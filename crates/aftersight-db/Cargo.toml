@@ -18,6 +18,7 @@ tokio = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+aftersight-scrub = { path = "../aftersight-scrub" }
 tempfile = "3"
 
 [lints]

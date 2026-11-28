@@ -53,6 +53,9 @@ pub enum DbError {
     /// `sqlite3_interrupt` stopped the query because the caller dropped it.
     #[error("the database query was interrupted")]
     Interrupted,
+    /// The query deadline elapsed. The reader interrupted the statement.
+    #[error("the database query timed out")]
+    Timeout,
 }
 
 /// A failure handing work to the writer task.

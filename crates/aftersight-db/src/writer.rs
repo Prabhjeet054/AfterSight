@@ -86,6 +86,9 @@ enum Command {
         last_used_at: i64,
         reply: Reply<()>,
     },
+    RebuildSearch {
+        reply: Reply<()>,
+    },
 }
 
 struct PendingFrame {
@@ -266,6 +269,14 @@ impl DbWriter {
         self.send_wait(Command::TokenTouch { id, last_used_at, reply }, rx).await
     }
 
+    /// Rebuilds `frame_text_fts` from the frames already stored.
+    ///
+    /// Runs on the writer task, in one transaction, so it does not race an insert.
+    pub async fn rebuild_search(&self) -> Result<(), WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::RebuildSearch { reply }, rx).await
+    }
+
     async fn send_wait<T>(
         &self,
         command: Command,
@@ -419,6 +430,14 @@ impl CaptureDb {
     #[must_use]
     pub fn reader(&self) -> &DbReader {
         &self.reader
+    }
+
+    /// Searches captured text. An empty query lists the timeline.
+    ///
+    /// The deadline defaults to [`crate::SEARCH_TIMEOUT`]. Dropping the future
+    /// interrupts the statement.
+    pub async fn search(&self, query: crate::SearchQuery) -> Result<crate::SearchPage, DbError> {
+        self.reader.search(query).await
     }
 }
 
@@ -650,6 +669,9 @@ impl Actor {
                 self.run_sql(reply, move |conn| write_sql::touch_token(conn, id, last_used_at))
                     .await;
             }
+            Command::RebuildSearch { reply } => {
+                self.run_sql(reply, write_sql::rebuild_fts).await;
+            }
         }
     }
 
@@ -742,6 +764,7 @@ fn reject(command: Command) {
         Command::TokenCreate { reply, .. } => fail(reply),
         Command::TokenRevoke { reply, .. } => fail(reply),
         Command::TokenTouch { reply, .. } => fail(reply),
+        Command::RebuildSearch { reply } => fail(reply),
     }
 }
 

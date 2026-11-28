@@ -84,6 +84,7 @@ version = "0.1.0"
 dependencies = [
  "aftersight-core",
  "aftersight-crypto",
+ "aftersight-scrub",
  "rusqlite",
  "rustix",
  "sha2",

@@ -4,7 +4,7 @@
 //!
 //! Open the capture database, migrate it, and read or write rows through bound
 //! parameters. [`CaptureDb`] runs one writer task and a read-only pool. Search
-//! and media deletion land in later prompts.
+//! goes through that pool. Media deletion lands in a later prompt.
 //!
 //! # Invariants
 //!
@@ -20,7 +20,8 @@
 //! - One task owns the read-write connection. Readers set `query_only`. A lock
 //!   file in the data directory keeps a second writer out.
 //! - Frame inserts commit in batches. A disk, corruption, or full-disk error
-//!   stops the writer. It does not reopen.
+//!   stops the writer. It does not reopen. The same transaction updates
+//!   `frame_text_fts`. Search quotes every term before `MATCH`.
 //! - Statements take their values as bound parameters.
 //!
 //! # Must never
@@ -43,6 +44,7 @@ mod migrate;
 mod open;
 mod reader;
 mod rows;
+mod search;
 mod store;
 mod write_sql;
 mod writer;
@@ -54,9 +56,14 @@ pub use rows::{
     ForgetRequestRow, FrameRow, FrameTextRow, FrameWrite, NewAudit, NewFrame, SchemaMeta,
     SegmentRow, ShredOutcome, TextSource,
 };
+pub use search::{SearchCursor, SearchHit, SearchPage, SearchQuery, SEARCH_TIMEOUT};
 pub use store::{Db, OperatingPragmas};
 pub use writer::{CaptureDb, DbWriter, WRITE_CHANNEL_CAPACITY};
 
+#[cfg(test)]
+mod search_load;
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod sql_lint;
 #[cfg(test)]

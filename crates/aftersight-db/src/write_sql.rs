@@ -552,3 +552,12 @@ fn delete_one(conn: &Connection, row: &Doomed) -> Result<(), StatementError> {
         .map(|_| ())
         .map_err(|err| statement_error(&err))
 }
+
+/// Rebuilds the external-content index from `frame_fts_source`.
+pub(crate) fn rebuild_fts(conn: &Connection) -> Result<(), StatementError> {
+    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    tx.execute("INSERT INTO frame_text_fts(frame_text_fts) VALUES ('rebuild')", [])
+        .map_err(|err| statement_error(&err))?;
+    tx.commit().map_err(|err| statement_error(&err))?;
+    Ok(())
+}

@@ -46,7 +46,7 @@ These exist so a stage can be rejected before the full-day bench exists. They ar
 | --- | --- | --- | --- |
 | Scrub 10 KB of mixed text | under 2 ms | prompt 10, criterion | 0.617 ms median |
 | Encrypt and write a 400 KB JPEG (ASM1) | under 3 ms on Apple Silicon | prompt 08, criterion | 10.2 ms median encrypt+fsync; cipher alone 0.92 ms |
-| Single-term search, 50,000 frames | p95 under 150 ms | prompt 13 | — |
+| Single-term search, 50,000 frames | p95 under 150 ms | prompt 13 | 1.10 ms p95 |
 | `InsertFrame` while retention is running | p99 under 50 ms | prompt 14 | — |
 | Batched writer throughput | above 2,000 frames/s in the unit load | prompt 12 | — |
 | Accessibility walk | deadline 300 ms; median across common apps recorded | prompt 19 | — |
@@ -55,6 +55,8 @@ These exist so a stage can be rejected before the full-day bench exists. They ar
 | Capture `try_send` under a full writer | under 1 ms, then a counted drop | prompt 15 | — |
 
 Criterion `asm1/encrypt_write_400kb` on this Apple Silicon machine measured `encrypt_to_file` for 400 KB at 10.2 ms median (30 samples, 10.0–10.4 ms). That call encrypts and then fsyncs the temporary file and the parent directory. Sealing the same buffer in memory takes 0.92 ms. The flush is what puts the call over the 3 ms stage target. The fsync stays so a crash cannot leave a torn screenshot.
+
+Single-term search was measured in the release unit test on this Apple Silicon machine: 50,000 frames over 30 days and 20 apps, 100 queries after one warmup (50 terms matching 1,000 frames and 50 matching 50). p95 was 1.10 ms, median 0.55 ms, max 1.15 ms.
 
 ## How to read a miss
 
