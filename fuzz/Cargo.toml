@@ -12,10 +12,18 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 aftersight-core = { path = "../crates/aftersight-core" }
 aftersight-crypto = { path = "../crates/aftersight-crypto" }
+aftersight-scrub = { path = "../crates/aftersight-scrub" }
 
 [[bin]]
 name = "media_decrypt"
 path = "fuzz_targets/media_decrypt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scrub"
+path = "fuzz_targets/scrub.rs"
 test = false
 doc = false
 bench = false

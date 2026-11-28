@@ -44,7 +44,7 @@ These exist so a stage can be rejected before the full-day bench exists. They ar
 
 | Stage | Target | Where it is measured | Measured |
 | --- | --- | --- | --- |
-| Scrub 10 KB of mixed text | under 2 ms | prompt 10, criterion | — |
+| Scrub 10 KB of mixed text | under 2 ms | prompt 10, criterion | 0.617 ms median |
 | Encrypt and write a 400 KB JPEG (ASM1) | under 3 ms on Apple Silicon | prompt 08, criterion | 10.2 ms median encrypt+fsync; cipher alone 0.92 ms |
 | Single-term search, 50,000 frames | p95 under 150 ms | prompt 13 | — |
 | `InsertFrame` while retention is running | p99 under 50 ms | prompt 14 | — |

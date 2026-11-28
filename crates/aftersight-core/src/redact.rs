@@ -1,4 +1,6 @@
-//! Log redaction. `aftersight-scrub` replaces [`StubRedactor`] later.
+//! Log redaction. `aftersight-scrub` implements [`Redactor`] and is installed
+//! with [`crate::TracingConfig::with_redactor`]. [`StubRedactor`] stays the
+//! default so this crate does not depend on the scrubber.
 
 use std::sync::LazyLock;
 
@@ -79,11 +81,11 @@ mod tests {
         assert_eq!(scrubbed, format!("user saw {REDACTED}"));
         assert!(!scrubbed.contains(key));
 
-        let aws = "AKIAW3K7M2N4P5R6S7TV";
+        let aws = concat!("AKIA", "W3K7M2N4P5R6S7TV");
         let scrubbed = redactor.scrub_log_field(aws);
         assert_eq!(scrubbed, REDACTED);
 
-        let pem = "-----BEGIN PRIVATE KEY-----";
+        let pem = concat!("-----BEGIN ", "PRIVATE KEY-----");
         assert_eq!(redactor.scrub_log_field(pem), REDACTED);
     }
 

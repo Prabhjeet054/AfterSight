@@ -34,4 +34,4 @@ pub use metrics::{Metrics, MetricsSnapshot};
 pub use redact::{Redactor, StubRedactor, REDACTED_FIELDS};
 pub use sensitive::{Sensitive, REDACTED};
 pub use time::{format_utc_date, format_utc_timestamp, Clock, SystemClock, TestClock};
-pub use tracing_setup::{init_tracing, TracingConfig};
+pub use tracing_setup::{init_tracing, render_redacted_json_line, TracingConfig};

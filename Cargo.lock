@@ -95,6 +95,15 @@ dependencies = [
 [[package]]
 name = "aftersight-scrub"
 version = "0.1.0"
+dependencies = [
+ "aftersight-config",
+ "aftersight-core",
+ "criterion",
+ "proptest",
+ "regex",
+ "sha2",
+ "tracing",
+]
 
 [[package]]
 name = "aftersight-secrets"

@@ -1,0 +1,215 @@
+# fake test values, not real credentials
+# '~ ~' is removed by the corpus test before scoring
+sk-proj-~ ~kCbekANd0f0RpzKChfUEP88vXCa3ImWYaS0rQdLr
+sk-proj-~ ~TqXIdx3PcnYClAPIM86TiXx5PUqjcbeEplU2gK1O
+sk-proj-~ ~aPCCfT0mqEi72FJYk8X6mJH9xxGcKzM8WbacPrRJ
+sk-proj-~ ~nhL3HRdTKqp80LxLexWUbOAitCV5UPFQcZlKY63f
+sk-proj-~ ~r5Pvh6RhemfEKfrd5ZIailWiYfsKjcG9a1C3AciE
+sk-proj-~ ~DWFJGmd1zfId3bxg7cVuQ5ysdbVph6hJvPUnCrMp
+sk-live-~ ~5lk1oeBzH9Sb22PtS4FCm6jx
+sk-live-~ ~9G0SKqeJXmZ6yMWLFlMbNGrT
+sk-live-~ ~49d3vws0hubcqvjNRmXHoyoA
+sk-live-~ ~Nbna3Y3zpMExbzF0DWQXdbwM
+sk-test-~ ~ovSdsSgfg6QZcoVWuRe5
+sk-test-~ ~c2eleFsiuXzuZ6yK9mau
+sk-test-~ ~kEm2u1TBlUpUEvZnXSmL
+sk-~ ~PKTGjy07DOkvE8aMkkc6z3lBZMV24kMh7zkwx91U3DqslDCk
+export OPENAI_API_KEY=sk-proj-~ ~X37ZUmoKxKHmy3WKBu6igzWFZck4WDJ7	sk-proj-~ ~X37ZUmoKxKHmy3WKBu6igzWFZck4WDJ7
+sk-ant-api03-~ ~3ctencucmLW0b00V9jgdYMGbpJC73LooMkb6y5Xj
+sk-ant-api03-~ ~Y9DmDKT98ODlLGokX1LT82CZmwbEWwMfKKZzw9d8
+sk-ant-api03-~ ~xV4CL14LltaJgp4sZGZ90HPGbuoTuSip25GW16hn
+sk-ant-api03-~ ~emPiSAqK9rYsOGgoweGk5ZlNSWE4Mn3jhBEZzCBp
+sk-ant-api03-~ ~1bV16LuDWUoeyKBNIS90MP5PYnilma3jwBIAHB1D
+sk-ant-api03-~ ~rxxLHsYEAqbvqLna5DjKDsYlddVLCZodf8ttXqEI
+sk-ant-api03-~ ~QQLFdAJRF6hTJxGiHStnzVzAkQo7whb4gJtDoDmD
+sk-ant-api03-~ ~pNiANJT3s1aJ2BXhqtHeTd2dL5oJBZmJcq5s00xL
+AKIA~ ~V6JC7YK6RN7WYJUU
+AKIA~ ~ID5DVDYFCICAX3O6
+AKIA~ ~FGEX53TLIZMPJYN7
+AKIA~ ~YMEJIEZ5FNA5LKXY
+AKIA~ ~NPVTQJD72WVAUSD2
+AKIA~ ~S5KH23FH5KEYFAQ6
+ASIA~ ~F2H26OZB4572TJ4K
+ASIA~ ~O675ZT4BX5TLPOXK
+ASIA~ ~BCDK2TKMBK5UCPCB
+ASIA~ ~J75WB2WQBJQCJPH6
+ASIA~ ~SWU3VS3DG6X736WE
+ASIA~ ~KMUSMA3CKK6XZHYP
+AIza~ ~ZJ_Gg_KLfWV5zY2d30Ydu9QZGXYKyAdpo_W
+AIza~ ~8fwz7N1LfHNIifjrkvRsQJB5PzCUR0e87IV
+AIza~ ~KriTH4FGE40nulR7qtIhlsNgwo72zVjOTVA
+AIza~ ~4u3iUoYQGGVTHlt7ungJZtIJf4eilG3r7Hv
+AIza~ ~q9_k_Avg8Xdx3pjNrOLNg3eWWAkUrYPVoBr
+AIza~ ~8Y5H9RClWNT-nmGxVSwB930CDVjzY9wercu
+AIza~ ~EBSBQaifJ_0H5vAbWasDlT_xLQ8JmX-8lH9
+AIza~ ~lFuIKt2EOVQFd1GJmF0vqlxgxBA7dIwtiEG
+ghp_~ ~Ul4qdTUKKW6fGvXOUDoT65vA9gSHvvtXDIk4
+gho_~ ~3BROWiBmTi74rY7qtio03Zn6c2UuA62qIS99
+ghu_~ ~MW9W9o0g5Sas7GcJOYiVrrTPlrb9BzEOYxsN
+ghs_~ ~KD9FXXGrLv6q2mq7D9pEBaPsEjqb0fQHBiG2
+ghr_~ ~zMkyno2E1w6w9YpQ9EUmHTtOPc1IeqyUwSMb
+github_pat_~ ~DbIb9QJwX5JkuxzzSq39koogjZ4NfZtGQDKZir0G
+github_pat_~ ~JhuOROHDzyDsaZpgsCxuG6IbTD1O5_bUScnib0B9
+github_pat_~ ~mN7Kq1uNECnJ8mRwU8Qhm7Wp2DrwiIwkNZQfbkZr
+github_pat_~ ~cWaU_2j1OUiZCBws9fdK55CcwPCelKEPsptp8Giv
+xoxb-~ ~pxKiNmXn0xKtyDhdPJtqdpEx
+xoxa-~ ~xpPfGDLpxrKInPEdCHzGE0sx
+xoxp-~ ~32DGe1cEm9mlNvw3xGMH8ok6
+xoxr-~ ~3tq6XKhRUMgiN9bMic0dlivT
+xoxs-~ ~qcxAWAQhQG9naaTbETK3xWJ3
+sk_live_~ ~HEYoRLP74CV1QxbZhEutQu8y
+sk_test_~ ~urV0tZPpA5vS3O2TPBN17LMA
+rk_live_~ ~HQQeH59W83z7Flq9jtyZrUGZ
+rk_test_~ ~ab2walyt2xDuWVAgm1GbikgD
+pk_live_~ ~mbHfkK5YzEQ9HIstqRWT3miy
+pk_test_~ ~PqGbb4VwNY7EnbHHdfUVyJkC
+eyJ~ ~hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ~ ~BhseoQ6bvQJIZT9y.D2kX013kditXeAkSJg02zqRL
+eyJ~ ~hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ~ ~mNgynIEMFeVUwcVH.Xt3KtGriC0hq2ukQFXmmuTkX
+eyJ~ ~hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ~ ~IxdF4pySuQdzb0yE.FgWfcWZ3pKXnO0sC002NYyCk
+eyJ~ ~hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ~ ~GDtN6lVfa2tAdaAE.wR7YBvwOsbbLhlvCsgMy3V0a
+eyJ~ ~hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ~ ~uZp9ieLhE7FGCO1u.l1A21wDwaUkuRr3sd6nq5gVk
+eyJ~ ~hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ~ ~xEw2iKUepccbYncP.zdrR4jJIIBusWPCAJyyn7F9o
+eyJ~ ~hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ~ ~ZGcLmC7mvf1CGDiy.qKPrYVEvwiaHNw28seY5mmgW
+eyJ~ ~hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ~ ~d39g32bllyVf2n1V.VjW78ioENI03S71I615ETUEb
+Bearer ~ ~I4xd8YghjEaf7PwKiDo5KPar
+Bearer ~ ~sZvZ30zQJcTcaxl6DZqCYEzq
+Bearer ~ ~9tFBZbjFLZBrYgKy6cJ4sUcm
+Bearer ~ ~7HeBprZXeh4ddvCPhFcxInMe
+Bearer ~ ~4cL3TTfRo1fTK0RDaUETa2Hc
+Bearer ~ ~Hzw0sPWOiEjjd9GrUMgpSIjz
+Bearer ~ ~Rw1EM6t4vW96yThaNTCbky1h
+Bearer ~ ~pzkN6Zup34Bn87zALwVR8g5q
+postgres://~ ~u:p@host/db
+postgresql://~ ~app:secret@localhost:5432/app
+mysql://~ ~root:root@127.0.0.1/db
+mongodb://~ ~user:pass@mongo.internal/db
+mongodb+srv://~ ~user:pass@cluster.example/db
+redis://~ ~default:secret@redis:6379/0
+rediss://~ ~default:secret@redis:6380/0
+amqp://~ ~guest:guest@rabbit/vhost
+see postgres://~ ~ada:hunter2@db.internal:5432/app.	hunter2
+https://~ ~user:pass@files.example/private	user:pass
+-----BEGIN ~ ~RSA PRIVATE KEY----- 061CFgAaZzBCDFGViReik0iERaZHymiiLIzslKoK -----END ~ ~RSA PRIVATE KEY-----	061CFgAaZzBCDFGViReik0iERaZHymiiLIzslKoK
+-----BEGIN ~ ~PRIVATE KEY----- kx5ImYu1Gf3UTFkmYoO5X7Uv634k0y6nEPH89kmh -----END ~ ~PRIVATE KEY-----	kx5ImYu1Gf3UTFkmYoO5X7Uv634k0y6nEPH89kmh
+-----BEGIN ~ ~OPENSSH PRIVATE KEY----- gXzgsfAp6vfsPqmPbmWOYm9gMthYd5Dpieknsdlq -----END ~ ~OPENSSH PRIVATE KEY-----	gXzgsfAp6vfsPqmPbmWOYm9gMthYd5Dpieknsdlq
+-----BEGIN ~ ~EC PRIVATE KEY----- QRG3yh22SvYbxeecws62bB9PRxLrPbHamhyoscV0 -----END ~ ~EC PRIVATE KEY-----	QRG3yh22SvYbxeecws62bB9PRxLrPbHamhyoscV0
+4111111111111111
+4111 1111 1111 1111
+4111-1111-1111-1111
+4242424242424242
+4242 4242 4242 4242
+4242-4242-4242-4242
+5555555555554444
+5555 5555 5555 4444
+5555-5555-5555-4444
+378282246310005
+3782 8224 6310 005
+3782-8224-6310-005
+6011111111111117
+6011 1111 1111 1117
+6011-1111-1111-1117
+4570416149373524
+4570 4161 4937 3524
+4570-4161-4937-3524
+4204903755461051
+4204 9037 5546 1051
+4204-9037-5546-1051
+4474546065709926
+4474 5460 6570 9926
+4474-5460-6570-9926
+4446044089781654
+4446 0440 8978 1654
+4446-0440-8978-1654
+4964510678732227
+4964 5106 7873 2227
+4964-5106-7873-2227
+4729573511807347
+4729 5735 1180 7347
+4729-5735-1180-7347
+GB82WEST12345698765432
+GB82 WEST 1234 5698 7654 32
+DE89370400440532013000
+DE89 3704 0044 0532 0130 00
+FR1420041010050500013M02606
+FR14 2004 1010 0505 0001 3M02 606
+GR1601101250000000012300695
+GR16 0110 1250 0000 0001 2300 695
+CH9300762011623852957
+CH93 0076 2011 6238 5295 7
+NL91ABNA0417164300
+BE61685390075470
+ada@example.com
+grace@example.org
+alan@example.net
+linus@test.invalid
+first.last@example.com
+user+tag@example.org
+qa@fake.test
+billing@example.com
+noreply@example.net
+dev.null@example.org
+reach ada.lovelace+notes@example.com today	ada.lovelace+notes@example.com
++1 415 555 2671
++44 20 7946 0958
++14155552671
+(415) 555-2671
+(212) 555-0199
+415-555-2671
+415.555.2671
+415 555 2671
+202-555-0148
+650-555-0100
+123-45-6789
+078-05-1120
+219-09-9999
+321-54-9876
+111-22-3333
+401-23-4567
+512-34-5678
+623-45-6780
+Your code is 482913	482913
+verification code: 493021	493021
+verification code is 102938	102938
+2fa: 493021	493021
+pin is 493021	493021
+otp is 102938	102938
+one-time code: 445566	445566
+password=hunter2	hunter2
+password: swordfish	swordfish
+password is swordfish	swordfish
+passcode=998877	998877
+secret=not-for-logs	not-for-logs
+passwd: letmein	letmein
+password="hunter2"	hunter2
+api_key=fakekey123456	fakekey123456
+apikey: fakekey123456	fakekey123456
+access_token=fakekey123456	fakekey123456
+client_secret=fakekey123456	fakekey123456
+secret_key=fakekey123456	fakekey123456
+pwd=hunter2	hunter2
+fHUgmIN01RCY3s2rPiAqhxpE
+ZuBdYEHl1mDcgv9p6Kb7zMAo
+0rPOkCY25ZTUsJnt3FNAoRvf
+gU2GQ3MoR8be4KsiYf1kcVup
+r70KVUlzeb6LtWigSO3pHPuv
+WbuAj7h0CXows8U3IyVElcBx
+WTGes5g61KV3ZwtaP7oi0yx8
+2H5PRxj7uZo6lwCUF9LfTB3r
+1VDBe5aqvrwb6IlAthET07ojJWufOCFp
+e63Y1UankHux4QBfJhyXtpSLOwolFg5W
+db7NKeTiJrS2qtWfDkcXnCgA0IF8yYHh
+4RSMDrTwtVmhWPapc57vxy31GjFN2dHE
+EuyjpmcYS7kM0XJxgqn8W1oQUbdzAtNf
+Hpcbx1BEwtTUrqGm5WOndNl6Sa3DjC97
+K2SvsZMICTWzAtdPiyfnBGlE7YaphqLx
+578vJDyYgKMnfZFhRscmUBACaule1NET
+abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about
+absurd amount doctor acoustic avoid letter advice cage absurd amount doctor adjust
+alpha deal scrub asthma idea logic bright thought alpha deal scrub autumn
+avoid letter advice cage absurd amount doctor acoustic avoid letter advice cancel
+cage absurd amount doctor acoustic avoid letter advice cage absurd amount document
+legal winner thank year wave sausage worth useful legal winner thank yellow
+abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art
+zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote
+alpha deal scrub asthma idea logic bright thought alpha deal scrub asthma idea logic bright thought alpha deal scrub asthma idea logic bright truly
+clay eyebrow melody february pencil bench post earn clay eyebrow melody february pencil bench post earn clay eyebrow melody february pencil bench post enhance

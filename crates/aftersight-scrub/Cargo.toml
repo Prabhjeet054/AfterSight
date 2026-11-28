@@ -7,5 +7,20 @@ publish.workspace = true
 rust-version.workspace = true
 description = "Detectors and redaction for secrets and other sensitive text."
 
+[dependencies]
+aftersight-config = { path = "../aftersight-config" }
+aftersight-core = { path = "../aftersight-core" }
+regex = { workspace = true }
+sha2 = "0.10"
+
+[dev-dependencies]
+criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+proptest = { workspace = true }
+tracing = { workspace = true }
+
+[[bench]]
+name = "scrub"
+harness = false
+
 [lints]
 workspace = true

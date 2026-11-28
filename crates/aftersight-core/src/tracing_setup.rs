@@ -15,7 +15,7 @@ use tracing_subscriber::Layer;
 use crate::error::CoreError;
 use crate::redact::{redact_field, Redactor, StubRedactor};
 use crate::sensitive::REDACTED;
-use crate::time::{format_utc_timestamp, Clock, SystemClock};
+use crate::time::{format_utc_timestamp, Clock, SystemClock, TestClock};
 
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -96,6 +96,24 @@ pub fn init_tracing(cfg: TracingConfig) -> Result<(), CoreError> {
             .try_init()
             .map_err(|_| CoreError::config("tracing is already initialized"))
     }
+}
+
+/// Renders the JSON line the redacting layer would write for events from `emit`.
+///
+/// The process-wide subscriber is left unchanged. String fields pass through
+/// `redactor`. `aftersight-scrub` uses this to prove a secret in a log message
+/// does not reach the line.
+pub fn render_redacted_json_line(redactor: Arc<dyn Redactor>, emit: impl FnOnce()) -> String {
+    let sink = Arc::new(MemorySink::default());
+    let layer = RedactingLayer::with_clock(
+        Arc::clone(&sink) as Arc<dyn LogSink>,
+        redactor,
+        Arc::new(TestClock::new(0)),
+        LogStyle::Json,
+    );
+    let subscriber = tracing_subscriber::registry().with(layer);
+    tracing::subscriber::with_default(subscriber, emit);
+    sink.contents()
 }
 
 fn env_filter(dev: bool) -> EnvFilter {
@@ -227,6 +245,26 @@ fn render_pretty(event: &Event<'_>, timestamp: &str, fields: &[(String, String)]
 
 trait LogSink: Send + Sync {
     fn write_line(&self, line: &str);
+}
+
+#[derive(Default)]
+struct MemorySink {
+    bytes: Mutex<Vec<u8>>,
+}
+
+impl LogSink for MemorySink {
+    fn write_line(&self, line: &str) {
+        let mut guard = self.bytes.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.extend_from_slice(line.as_bytes());
+        guard.push(b'\n');
+    }
+}
+
+impl MemorySink {
+    fn contents(&self) -> String {
+        let guard = self.bytes.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        String::from_utf8(guard.clone()).unwrap_or_default()
+    }
 }
 
 struct StderrSink;

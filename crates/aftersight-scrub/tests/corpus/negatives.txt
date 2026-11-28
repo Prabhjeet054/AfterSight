@@ -1,0 +1,281 @@
+# ordinary UI text that standard scrubbing must leave unchanged
+The quick brown fox jumps over the lazy dog.
+Enter your password to continue.
+The secret of good design is restraint.
+The pin is on the map.
+Your password is required.
+2fa is enabled in settings.
+Verification is complete.
+Pinned the note to the top of the board.
+A code review landed this morning.
+Build finished in under a second.
+No frames were dropped during the walk.
+Capture stays stopped until recovery is explicit.
+Health is the time of the last persisted frame.
+Window titles are truncated after scrubbing.
+Search returned twenty frames from yesterday.
+The menu bar stays visible while recording.
+Idle capture waits thirty seconds.
+Unchanged frames are skipped.
+JPEG quality is seventy.
+Retention keeps thirty days of frames.
+fn main() { println!("hello"); }
+let value = items.iter().map(|item| item.count).sum::<u32>();
+const MAX_FRAMES: usize = 256;
+if distance <= 4 { return Skip::Unchanged; }
+pub struct FrameId(u128);
+match source { TextSource::Ax => 1, TextSource::Ocr => 2, TextSource::None => 0 }
+tracing::info!(component = "capture");
+assert_eq!(mode, 0o600);
+for index in 0..20 { handles.push(index); }
+return Err(CoreError::config("tracing is already initialized"));
+https://example.com/docs?page=2&lang=en
+https://example.com/a?page=2&utm_source=docs&view=list
+see token=abc on the page
+prefix sk-live-short is truncated
+ghp_tooshort is not a token
+AIzaTooShort
+AKIA_NOT_A_KEY
+4111 1111 1111 1112
+4111111111111112
+550e8400-e29b-41d4-a716-446655440000
+0123456789abcdef0123456789abcdef01234567
+deadbeefcafebabe0123456789abcdef01234567
+2024-11-28
+2024-11-28T10:15:00Z
+01/02/2026
+order 100200300
+price $19.99
+color #c0ffee
+version 1.84.2
+ip 192.168.1.20
+port 5432
+build-17
+frame 42 skipped because the image was unchanged
+{"page":2,"limit":20,"ok":true}
+path /Users/example/Projects/AfterSight/README.md
+-----BEGIN CERTIFICATE-----
+not a key: sk-
+phone extension 1234
+year range 1999-2001
+hex color ff00aa
+Frame 0 was unchanged, so the walker skipped it at step 3.
+let count_0: u32 = 0;
+Frame 1 was unchanged, so the walker skipped it at step 4.
+let count_1: u32 = 1;
+Frame 2 was unchanged, so the walker skipped it at step 5.
+let count_2: u32 = 2;
+Frame 3 was unchanged, so the walker skipped it at step 6.
+let count_3: u32 = 3;
+Frame 4 was unchanged, so the walker skipped it at step 7.
+let count_4: u32 = 4;
+Frame 5 was unchanged, so the walker skipped it at step 8.
+let count_5: u32 = 5;
+Frame 6 was unchanged, so the walker skipped it at step 9.
+let count_6: u32 = 6;
+Frame 7 was unchanged, so the walker skipped it at step 10.
+let count_7: u32 = 7;
+Frame 8 was unchanged, so the walker skipped it at step 11.
+let count_8: u32 = 8;
+Frame 9 was unchanged, so the walker skipped it at step 12.
+let count_9: u32 = 9;
+Frame 10 was unchanged, so the walker skipped it at step 13.
+let count_10: u32 = 10;
+Frame 11 was unchanged, so the walker skipped it at step 14.
+let count_11: u32 = 11;
+Frame 12 was unchanged, so the walker skipped it at step 15.
+let count_12: u32 = 12;
+Frame 13 was unchanged, so the walker skipped it at step 16.
+let count_13: u32 = 13;
+Frame 14 was unchanged, so the walker skipped it at step 17.
+let count_14: u32 = 14;
+Frame 15 was unchanged, so the walker skipped it at step 18.
+let count_15: u32 = 15;
+Frame 16 was unchanged, so the walker skipped it at step 19.
+let count_16: u32 = 16;
+Frame 17 was unchanged, so the walker skipped it at step 20.
+let count_17: u32 = 17;
+Frame 18 was unchanged, so the walker skipped it at step 21.
+let count_18: u32 = 18;
+Frame 19 was unchanged, so the walker skipped it at step 22.
+let count_19: u32 = 19;
+Frame 20 was unchanged, so the walker skipped it at step 23.
+let count_20: u32 = 20;
+Frame 21 was unchanged, so the walker skipped it at step 24.
+let count_21: u32 = 21;
+Frame 22 was unchanged, so the walker skipped it at step 25.
+let count_22: u32 = 22;
+Frame 23 was unchanged, so the walker skipped it at step 26.
+let count_23: u32 = 23;
+Frame 24 was unchanged, so the walker skipped it at step 27.
+let count_24: u32 = 24;
+Frame 25 was unchanged, so the walker skipped it at step 28.
+let count_25: u32 = 25;
+Frame 26 was unchanged, so the walker skipped it at step 29.
+let count_26: u32 = 26;
+Frame 27 was unchanged, so the walker skipped it at step 30.
+let count_27: u32 = 27;
+Frame 28 was unchanged, so the walker skipped it at step 31.
+let count_28: u32 = 28;
+Frame 29 was unchanged, so the walker skipped it at step 32.
+let count_29: u32 = 29;
+Frame 30 was unchanged, so the walker skipped it at step 33.
+let count_30: u32 = 30;
+Frame 31 was unchanged, so the walker skipped it at step 34.
+let count_31: u32 = 31;
+Frame 32 was unchanged, so the walker skipped it at step 35.
+let count_32: u32 = 32;
+Frame 33 was unchanged, so the walker skipped it at step 36.
+let count_33: u32 = 33;
+Frame 34 was unchanged, so the walker skipped it at step 37.
+let count_34: u32 = 34;
+Frame 35 was unchanged, so the walker skipped it at step 38.
+let count_35: u32 = 35;
+Frame 36 was unchanged, so the walker skipped it at step 39.
+let count_36: u32 = 36;
+Frame 37 was unchanged, so the walker skipped it at step 40.
+let count_37: u32 = 37;
+Frame 38 was unchanged, so the walker skipped it at step 41.
+let count_38: u32 = 38;
+Frame 39 was unchanged, so the walker skipped it at step 42.
+let count_39: u32 = 39;
+Frame 40 was unchanged, so the walker skipped it at step 43.
+let count_40: u32 = 40;
+Frame 41 was unchanged, so the walker skipped it at step 44.
+let count_41: u32 = 41;
+Frame 42 was unchanged, so the walker skipped it at step 45.
+let count_42: u32 = 42;
+Frame 43 was unchanged, so the walker skipped it at step 46.
+let count_43: u32 = 43;
+Frame 44 was unchanged, so the walker skipped it at step 47.
+let count_44: u32 = 44;
+Frame 45 was unchanged, so the walker skipped it at step 48.
+let count_45: u32 = 45;
+Frame 46 was unchanged, so the walker skipped it at step 49.
+let count_46: u32 = 46;
+Frame 47 was unchanged, so the walker skipped it at step 50.
+let count_47: u32 = 47;
+Frame 48 was unchanged, so the walker skipped it at step 51.
+let count_48: u32 = 48;
+Frame 49 was unchanged, so the walker skipped it at step 52.
+let count_49: u32 = 49;
+Frame 50 was unchanged, so the walker skipped it at step 53.
+let count_50: u32 = 50;
+Frame 51 was unchanged, so the walker skipped it at step 54.
+let count_51: u32 = 51;
+Frame 52 was unchanged, so the walker skipped it at step 55.
+let count_52: u32 = 52;
+Frame 53 was unchanged, so the walker skipped it at step 56.
+let count_53: u32 = 53;
+Frame 54 was unchanged, so the walker skipped it at step 57.
+let count_54: u32 = 54;
+Frame 55 was unchanged, so the walker skipped it at step 58.
+let count_55: u32 = 55;
+Frame 56 was unchanged, so the walker skipped it at step 59.
+let count_56: u32 = 56;
+Frame 57 was unchanged, so the walker skipped it at step 60.
+let count_57: u32 = 57;
+Frame 58 was unchanged, so the walker skipped it at step 61.
+let count_58: u32 = 58;
+Frame 59 was unchanged, so the walker skipped it at step 62.
+let count_59: u32 = 59;
+Frame 60 was unchanged, so the walker skipped it at step 63.
+let count_60: u32 = 60;
+Frame 61 was unchanged, so the walker skipped it at step 64.
+let count_61: u32 = 61;
+Frame 62 was unchanged, so the walker skipped it at step 65.
+let count_62: u32 = 62;
+Frame 63 was unchanged, so the walker skipped it at step 66.
+let count_63: u32 = 63;
+Frame 64 was unchanged, so the walker skipped it at step 67.
+let count_64: u32 = 64;
+Frame 65 was unchanged, so the walker skipped it at step 68.
+let count_65: u32 = 65;
+Frame 66 was unchanged, so the walker skipped it at step 69.
+let count_66: u32 = 66;
+Frame 67 was unchanged, so the walker skipped it at step 70.
+let count_67: u32 = 67;
+Frame 68 was unchanged, so the walker skipped it at step 71.
+let count_68: u32 = 68;
+Frame 69 was unchanged, so the walker skipped it at step 72.
+let count_69: u32 = 69;
+Frame 70 was unchanged, so the walker skipped it at step 73.
+let count_70: u32 = 70;
+Frame 71 was unchanged, so the walker skipped it at step 74.
+let count_71: u32 = 71;
+Frame 72 was unchanged, so the walker skipped it at step 75.
+let count_72: u32 = 72;
+Frame 73 was unchanged, so the walker skipped it at step 76.
+let count_73: u32 = 73;
+Frame 74 was unchanged, so the walker skipped it at step 77.
+let count_74: u32 = 74;
+Frame 75 was unchanged, so the walker skipped it at step 78.
+let count_75: u32 = 75;
+Frame 76 was unchanged, so the walker skipped it at step 79.
+let count_76: u32 = 76;
+Frame 77 was unchanged, so the walker skipped it at step 80.
+let count_77: u32 = 77;
+Frame 78 was unchanged, so the walker skipped it at step 81.
+let count_78: u32 = 78;
+Frame 79 was unchanged, so the walker skipped it at step 82.
+let count_79: u32 = 79;
+Meeting notes 0: discuss the roadmap, then adjourn.
+Button label 0
+Sort by column 0 ascending
+Meeting notes 1: discuss the roadmap, then adjourn.
+Button label 1
+Sort by column 1 ascending
+Meeting notes 2: discuss the roadmap, then adjourn.
+Button label 2
+Sort by column 2 ascending
+Meeting notes 3: discuss the roadmap, then adjourn.
+Button label 3
+Sort by column 3 ascending
+Meeting notes 4: discuss the roadmap, then adjourn.
+Button label 4
+Sort by column 4 ascending
+Meeting notes 5: discuss the roadmap, then adjourn.
+Button label 5
+Sort by column 5 ascending
+Meeting notes 6: discuss the roadmap, then adjourn.
+Button label 6
+Sort by column 6 ascending
+Meeting notes 7: discuss the roadmap, then adjourn.
+Button label 7
+Sort by column 7 ascending
+Meeting notes 8: discuss the roadmap, then adjourn.
+Button label 8
+Sort by column 8 ascending
+Meeting notes 9: discuss the roadmap, then adjourn.
+Button label 9
+Sort by column 9 ascending
+Meeting notes 10: discuss the roadmap, then adjourn.
+Button label 10
+Sort by column 10 ascending
+Meeting notes 11: discuss the roadmap, then adjourn.
+Button label 11
+Sort by column 11 ascending
+Meeting notes 12: discuss the roadmap, then adjourn.
+Button label 12
+Sort by column 12 ascending
+Meeting notes 13: discuss the roadmap, then adjourn.
+Button label 13
+Sort by column 13 ascending
+Meeting notes 14: discuss the roadmap, then adjourn.
+Button label 14
+Sort by column 14 ascending
+Meeting notes 15: discuss the roadmap, then adjourn.
+Button label 15
+Sort by column 15 ascending
+Meeting notes 16: discuss the roadmap, then adjourn.
+Button label 16
+Sort by column 16 ascending
+Meeting notes 17: discuss the roadmap, then adjourn.
+Button label 17
+Sort by column 17 ascending
+Meeting notes 18: discuss the roadmap, then adjourn.
+Button label 18
+Sort by column 18 ascending
+Meeting notes 19: discuss the roadmap, then adjourn.
+Button label 19
+Sort by column 19 ascending

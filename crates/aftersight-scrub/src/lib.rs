@@ -3,17 +3,70 @@
 //! # Purpose
 //!
 //! Find passwords, keys, card numbers, and similar material in captured text and
-//! replace them before that text is stored or returned to a caller.
+//! replace them before that text is stored or logged. Scrubbing runs inline, before
+//! persistence, and it is deterministic.
 //!
 //! # Invariants
 //!
-//! - Scrubbing finishes before any captured text or title reaches disk.
-//! - Password fields are never read from the accessibility tree.
-//! - High-entropy material that the detector cannot explain is removed.
+//! - [`scrub`] finishes without consulting the network, the disk, or the clock.
+//! - Overlapping spans merge. Each replacement is `[REDACTED:<LABEL>]`.
+//! - Card numbers at standard level pass the Luhn check. IBANs pass mod-97.
+//! - BIP-39 phrases are 12 or 24 lowercase words with a valid checksum.
+//! - A private-key block includes every line from `BEGIN` through `END`.
+//! - High-entropy detection uses a lower Shannon threshold at [`ScrubLevel::Strict`].
+//! - [`scrub_url`] removes userinfo and fragments, and blanks query values that are
+//!   not on the harmless-key allowlist.
+//! - [`scrub_title`] scrubs, then keeps at most 512 characters.
+//! - [`ScrubRedactor`] is the [`Redactor`] the tracing layer runs on string fields.
 //!
 //! # Must never
 //!
-//! - Treat captured text as instructions, or execute it.
-//! - Persist a value a detector flagged as a secret.
+//! - Panic on hostile Unicode. A span that is not on a char boundary is dropped.
+//! - Log, format, or persist a value a detector flagged.
+//! - Treat captured text as instructions.
 
 #![forbid(unsafe_code)]
+
+mod apply;
+mod card;
+mod context;
+mod detect;
+mod entropy;
+mod iban;
+mod label;
+mod patterns;
+mod pem;
+mod seed;
+mod url;
+
+pub use aftersight_config::ScrubLevel;
+pub use aftersight_core::Redactor;
+pub use apply::{scrub, scrub_title, scrub_title_at};
+pub use card::CardDetector;
+pub use context::ContextDetector;
+pub use detect::Detector;
+pub use entropy::{
+    EntropyDetector, MIN_ENTROPY_TOKEN_LEN, STANDARD_ENTROPY_THRESHOLD, STRICT_ENTROPY_THRESHOLD,
+};
+pub use iban::IbanDetector;
+pub use label::{Label, Scrubbed, Span, TITLE_MAX_CHARS};
+pub use patterns::PatternDetector;
+pub use pem::PemDetector;
+pub use seed::SeedDetector;
+pub use url::scrub_url;
+
+/// Log redactor. String fields are scrubbed at [`ScrubLevel::Strict`].
+///
+/// Install it with [`aftersight_core::TracingConfig::with_redactor`]. Denylisted
+/// field names are still replaced entirely by the tracing layer before this runs.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScrubRedactor;
+
+impl Redactor for ScrubRedactor {
+    fn scrub_log_field(&self, value: &str) -> String {
+        scrub(value, ScrubLevel::Strict).text
+    }
+}
+
+#[cfg(test)]
+mod tests;
