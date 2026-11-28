@@ -1,0 +1,59 @@
+# Performance budget
+
+Phase 0 targets for an M1 or M2 MacBook Air on power, default settings, release build of `aftersightd`. Nothing here has been measured yet. Prompt 30's `scripts/bench/phase0.sh` records a 60-minute scripted workload and fails if a top-line number regresses by more than 15%. Stage numbers are filled in by the prompt that lands the bench.
+
+## Defaults the storage number assumes
+
+- Idle capture every 30 seconds, and only while the user has been active in the last 60 seconds.
+- At least 1500 ms between captures of the same monitor.
+- Triggers inside 300 ms collapse to one capture.
+- Unchanged frames are skipped (dHash Hamming distance at most 4, and the accessibility text hash is unchanged).
+- JPEG quality 70, longest side at most 2560, metadata stripped.
+- Encryption on (SQLCipher and ASM1). The budget includes that cost.
+
+Retention (`keep_days` 30, `max_storage_gb` 20) is a cap, not a substitute for the daily growth number. A day that writes 1.5 GB has already missed the budget, even if a later cleanup deletes it.
+
+## Top line
+
+| Budget | Target | Measured |
+| --- | --- | --- |
+| CPU, idle (user away, no triggers) | average under 3% for `aftersightd` | — |
+| CPU, active use (switch apps, scroll, type) | average under 8% for `aftersightd` | — |
+| Resident memory of `aftersightd` | under 300 MB during the workload | — |
+| Capture to searchable, p95 | under 5 seconds from trigger accepted to the frame returned by search | — |
+| New storage per 8-hour day | under 1.5 GB at the defaults above | — |
+| Silent frame loss | zero. Every skipped or dropped frame increments a metric with a reason | — |
+
+The desktop app is not part of the 300 MB figure. The daemon is the process that runs all day. UI memory is recorded separately when the window is open and is not allowed to push the daemon over its own cap.
+
+Capture-to-searchable includes the accessibility walk or one OCR pass, scrubbing, JPEG encode, ASM1 encryption, the atomic write, and the writer batch (at most 250 ms). OCR's own deadline is 3 seconds, so a single OCR frame still fits inside 5 seconds.
+
+## Silent loss
+
+After coalescing, for a scenario with a known trigger count:
+
+```
+persisted + skipped + dropped = triggers
+```
+
+Each term is split by reason (`unchanged`, `paused`, `locked`, `excluded`, `private_window`, `secure_field`, `backpressure`, `stage_timeout`, `disk`, and the rest of the gate). A frame that vanishes without a reason is a bug, not a performance tradeoff. The pipeline test in prompt 15 is the first proof. The 60-minute bench prints the same counters.
+
+## Stage budgets
+
+These exist so a stage can be rejected before the full-day bench exists. They are necessary for the top line, not a second product promise.
+
+| Stage | Target | Where it is measured | Measured |
+| --- | --- | --- | --- |
+| Scrub 10 KB of mixed text | under 2 ms | prompt 10, criterion | — |
+| Encrypt and write a 400 KB JPEG (ASM1) | under 3 ms on Apple Silicon | prompt 08, criterion | — |
+| Single-term search, 50,000 frames | p95 under 150 ms | prompt 13 | — |
+| `InsertFrame` while retention is running | p99 under 50 ms | prompt 14 | — |
+| Batched writer throughput | above 2,000 frames/s in the unit load | prompt 12 | — |
+| Accessibility walk | deadline 300 ms; median across common apps recorded | prompt 19 | — |
+| ScreenCaptureKit shot | hard timeout 2 s; 2,000-shot soak RSS growth under 20 MB | prompt 17 | — |
+| OCR | deadline 3 s, off the capture callback | prompt 20 | — |
+| Capture `try_send` under a full writer | under 1 ms, then a counted drop | prompt 15 | — |
+
+## How to read a miss
+
+A miss of the CPU, memory, latency, or storage row blocks the release bench. A miss of a stage row blocks the prompt that owns that stage until the number is back inside the target or this file is updated with a new target and a reason. Raising a target to match a bad measurement, without writing down what the user feels, is not a fix.

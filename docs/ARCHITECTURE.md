@@ -1,0 +1,396 @@
+# Architecture
+
+Phase 0 is a single-user macOS daemon, `aftersightd`, with a CLI, an MCP server, and a Tauri app. Captured frames and text are more sensitive than a password manager. This document is the contract for every later prompt. Code that disagrees with it is a bug.
+
+Related documents: [threat model](THREAT_MODEL.md), [privacy](PRIVACY.md), [performance budget](PERF_BUDGET.md), [security policy](SECURITY.md), [license](adr/0001-license.md).
+
+## Pipeline
+
+```
+┌──────────────────────────── aftersightd (daemon) ────────────────────────────┐
+│                                                                              │
+│  Triggers (NSWorkspace app/window switch, idle tick, manual)                 │
+│        │                                                                     │
+│        ▼                                                                     │
+│  PrivacyGate ── paused? locked? excluded app? private window? DRM? disk OK?  │
+│        │ pass                                                                │
+│        ▼                                                                     │
+│  CaptureBackend (ScreenCaptureKit, timeout) ──► FrameDiff (dHash, skip same) │
+│        │ changed                                                             │
+│        ▼                                                                     │
+│  TextSource: AX tree (pw fields excluded) ──► if empty: OCR worker (Vision)  │
+│        │                                                                     │
+│        ▼                                                                     │
+│  Scrubber (regex + Luhn + entropy + key-block) ──► redaction spans           │
+│        │                                                                     │
+│        ▼                                                                     │
+│  MediaWriter: JPEG ─► XChaCha20-Poly1305 ─► atomic write (0600)              │
+│        │                                                                     │
+│        ▼                                                                     │
+│  DbWriter actor (single writer) ──► SQLCipher: frames, frame_text, FTS5      │
+│                                                                              │
+│  Supervisor: liveness by progress, watchdog, disk pressure, fail-closed      │
+│  Retention: segment keys, crypto-shred, forget-last-N                        │
+│                                                                              │
+│  API (axum): UDS 0600 (default) + optional 127.0.0.1 TCP                     │
+│    auth (scoped bearer) · Host check · limits · audit log · OpenAPI          │
+└───────────────┬──────────────────────┬──────────────────────┬────────────────┘
+                ▼                      ▼                      ▼
+         aftersight CLI         aftersight mcp (stdio)   Tauri desktop app
+                                 (untrusted-data framing)  (onboarding, timeline,
+                                                           search, pause, forget)
+```
+
+Capture is the hot path. The OS callback never blocks on OCR, the database, disk, or the network. Stages connect with bounded channels. When a processing channel is full, the oldest pending processing work is dropped and a metric is incremented. The compare loop does not allocate per frame. See [ADR 0004](adr/0004-single-db-writer.md), [ADR 0005](adr/0005-a11y-first-ocr-fallback.md), and [ADR 0006](adr/0006-scrub-before-persist.md).
+
+Health is the timestamp of the last frame that was persisted, not a live thread. On permission loss, a full disk, a missing key, or a database fault, capture stops and stays stopped until recovery is explicit.
+
+## Key hierarchy
+
+```
+Master Key (256-bit, random)  ── stored in macOS Keychain (kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
+   │  HKDF-SHA256(info = "aftersight/v1/<class>")
+   ├── db_key           → SQLCipher PRAGMA key (raw key form)
+   ├── media_root_key   → HKDF(info="media/<segment_id>") → per-segment media key  (crypto-shredding)
+   ├── secrets_key      → encrypted credential store
+   ├── token_hmac_key   → hashing API tokens
+   └── audit_key        → HMAC chain over audit log entries (tamper evidence)
+```
+
+The master key is 32 bytes from the OS RNG. It is stored as a generic password, service `com.aftersight.master`, with accessibility `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, and it is not iCloud-synchronizable. Callers outside `aftersight-crypto` never see raw key bytes; they use a `with_key` closure. Key types have no `Debug` and no `Serialize`.
+
+Prompt 07 stores a wrapped per-segment media key (random key encrypted under `media_root_key`) so a segment can be crypto-shredded by deleting the wrapped key. Derivation info is `aftersight/v1/<class>/<context>`. A non-secret key-check value, `HMAC(master, "aftersight-kcv")`, distinguishes a wrong key from a corrupt file. Startup then fails closed and does not create a fresh database over an existing file.
+
+Encryption is always on. See [ADR 0002](adr/0002-encryption-at-rest.md).
+
+## Data model
+
+Phase 0 SQLite tables, inside the SQLCipher capture database:
+
+| Table | Purpose |
+|---|---|
+| `schema_meta` | schema version, created_at, app version |
+| `capture_sessions` | daemon run id, started/stopped, stop reason |
+| `segments` | 1-hour retention buckets; `key_id`, `shredded_at` |
+| `apps` | bundle id, display name (deduped) |
+| `frames` | id, ts, segment_id, monitor_id, app_id, window_title (scrubbed), url (scrubbed), media_path, phash, text_source (`ax`/`ocr`/`none`), redaction_count |
+| `frame_text` | frame_id, text (scrubbed), char_len |
+| `frame_text_fts` | FTS5 external-content index over `frame_text.text` + window title + app |
+| `api_tokens` | id, name, scope, hmac_hash, created_at, last_used_at, revoked_at |
+| `audit_log` | ts, actor_token_id, action, target, result, prev_hmac, hmac |
+| `forget_requests` | from_ts, to_ts, requested_at, completed_at |
+
+Indexes: `frames(ts)`, `frames(app_id, ts)`, `frames(segment_id)`.
+
+`frame_text_fts` uses tokenizer `unicode61 remove_diacritics 2` and `prefix='2 3'`. It is updated inside the same write transaction as the frame insert, not by triggers. Prompt 14 adds `segments.wrapped_key` for the wrapped per-segment media key. The credential store is a separate SQLCipher file, `secrets.db`, owned by `aftersight-secrets`, not this schema.
+
+Timestamps are UTC milliseconds (`i64`). Identifiers are opaque newtypes (`FrameId`, `SegmentId`, `SessionId`, `AppId`, `TokenId`).
+
+## Dependency direction
+
+Ranks increase toward the composition root. A workspace crate may depend on a crate of strictly lower rank. An edge to the same rank or a higher rank is forbidden.
+
+| Rank | Crate |
+| --- | --- |
+| 0 | `aftersight-core` |
+| 1 | `aftersight-config` |
+| 2 | `aftersight-fs` |
+| 3 | `aftersight-crypto` |
+| 4 | `aftersight-secrets` and `aftersight-scrub` (siblings) |
+| 5 | `aftersight-db` |
+| 6 | `aftersight-capture` |
+| 7 | `aftersight-capture-macos` |
+| 8 | `aftersight-api` |
+| 9 | `aftersight-daemon` |
+
+Written as the prompt states it, with the arrow pointing at the dependency:
+
+```
+core <- config <- fs <- crypto <- secrets/scrub <- db <- capture <- capture-macos <- api <- daemon
+```
+
+`aftersight-cli` is not on this stack. It depends only on API client types (the client module of `aftersight-api`) and on `aftersight-core` for ids, clocks, and error codes. It does not depend on the daemon, the database, capture, crypto, or the secrets store.
+
+Extra edges the rank rule would allow and this document still forbids:
+
+- `aftersight-api` does not depend on `aftersight-capture-macos`. The daemon is the only composition root that names the macOS backend.
+- `aftersight-db` does not depend on `aftersight-secrets`. The capture database and the credential database stay apart.
+- `aftersight-core` does not depend on `aftersight-scrub`. Core defines a `Redactor` trait; scrub implements it.
+- `aftersight-secrets` and `aftersight-scrub` do not depend on each other.
+
+A later test will parse each member `Cargo.toml` and fail if any crate depends on a crate above it, if either sibling depends on the other, or if `aftersight-cli` depends on anything outside `{aftersight-core, aftersight-api}`. The stricter bans on `api -> capture-macos`, `db -> secrets`, and `core -> scrub` belong in that same test.
+
+Dev-dependencies follow the same direction. `proptest` is a dev-dependency only.
+
+## Crates
+
+### aftersight-core
+
+Shared types, errors, identifiers, time, and redacting tracing. No capture, storage, or network knowledge.
+
+Public API sketch:
+
+```rust
+struct FrameId(/* newtype */); // same pattern for SegmentId, SessionId, AppId, TokenId
+trait Clock { fn now_ms(&self) -> i64; }
+struct SystemClock;
+struct TestClock; // advanced only by tests
+
+struct Sensitive<T>; // Debug and Display print "[REDACTED]"
+enum CoreError { Config, Io, Crypto, Db, Permission, Capture, Api, Integrity }
+// each variant carries a stable code ("AS-CRYPTO-001") and a user-safe message
+
+trait Redactor: Send + Sync { fn scrub_log_field(&self, value: &str) -> String; }
+fn init_tracing(cfg: TracingConfig);
+struct Metrics; // atomic counters; fn snapshot(&self) -> MetricsSnapshot
+struct HealthReport; // state, reasons, last_frame_persisted_at, metrics, disk, db, permissions
+```
+
+Dependencies allowed: none in the workspace.
+
+Dependencies forbidden: every other Aftersight crate.
+
+### aftersight-config
+
+Typed settings, validation, and secure defaults. Unknown keys are errors. There is no setting that disables API authentication or encryption.
+
+Public API sketch:
+
+```rust
+struct Settings { schema_version, capture, privacy, retention, api, ui }
+impl Settings {
+    fn validate(&self) -> Vec<Violation>; // all violations, not the first
+    fn load(paths: &AppPaths, env: &Env, cli: &Overrides) -> Result<Settings, CoreError>;
+    fn to_toml(&self) -> String;
+}
+```
+
+Load order is defaults, then the file, then `AFTERSIGHT_*` for non-security keys, then CLI overrides. Environment and CLI overrides can only make privacy settings stricter. Removing a default exclusion is a file or audited API edit, not an env var.
+
+Dependencies allowed: `aftersight-core`.
+
+Dependencies forbidden: `aftersight-fs` and everything above it. Atomic save is `aftersight-fs::atomic_write` called by the daemon with bytes this crate produced.
+
+### aftersight-fs
+
+Secure paths, permissions, and atomic writes.
+
+Public API sketch:
+
+```rust
+struct AppPaths { data_dir, config_dir, logs_dir, media_dir, runtime_dir }
+fn ensure_private_dir(path: &Path) -> Result<(), CoreError>;       // 0700
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), CoreError>; // 0600, fsync, rename
+fn secure_open_read(path: &Path) -> Result<File, CoreError>;       // refuse symlink, wrong uid
+fn disk_free_bytes(path: &Path) -> Result<u64, CoreError>;
+fn cleanup_stale_tmp(dir: &Path, older_than: Duration) -> Result<(), CoreError>;
+```
+
+`data_dir` resolves to `~/Library/Application Support/Aftersight`. `logs_dir` is `~/Library/Logs/Aftersight`. The Unix socket directory is `data_dir/run`, not `/tmp`. A data directory under `~/Documents` or `~/Desktop` is refused. `data_dir` and `media_dir` get the Time Machine exclusion xattr.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`.
+
+Dependencies forbidden: `aftersight-crypto` and everything above it.
+
+### aftersight-crypto
+
+Key hierarchy, Keychain access, and the ASM1 AEAD file format. This crate may contain `unsafe` only with a `// SAFETY:` comment and a test.
+
+Public API sketch:
+
+```rust
+struct MasterKey; // no Debug, no Serialize; zeroized on drop
+trait KeyStore {
+    fn load_or_create_master(&self) -> Result<MasterKey, CoreError>;
+    fn rotate_master(&self) -> Result<(), CoreError>;
+    fn destroy_master(&self) -> Result<(), CoreError>;
+}
+enum KeyClass { Db, MediaRoot, MediaSegment(SegmentId), Secrets, TokenHmac, Audit }
+fn derive(master: &MasterKey, class: KeyClass, context: &[u8]) -> Zeroizing<[u8; 32]>;
+fn with_key<T>(key: &MasterKey, f: impl FnOnce(&[u8; 32]) -> T) -> T;
+
+fn encrypt_to_file(key, frame_id, plaintext, dest) -> Result<(), CoreError>;
+fn decrypt_stream(key, frame_id, src) -> Result<impl Read, CoreError>;
+```
+
+`MacKeychainStore` is the production store. `InMemoryStore` exists only behind `test` or the `test-keystore` feature. The release daemon fails to compile if that feature is on.
+
+ASM1 layout: magic `ASM1`, version, segment id, XChaCha nonce base, chunk size, then 64 KiB STREAM chunks. AAD for every chunk is the header plus `frame_id`. Chunk size above 1 MiB is rejected. Parsing never panics.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-fs`.
+
+Dependencies forbidden: `aftersight-secrets`, `aftersight-scrub`, and everything above them.
+
+### aftersight-secrets
+
+Encrypted credential store. Phase 0 holds the desktop app's admin-token reference and, later, provider API keys. Values are `secrecy::SecretString`. Names match `^[a-z0-9_.-]{1,64}$`.
+
+Public API sketch:
+
+```rust
+fn put(name: &str, value: SecretString) -> Result<(), CoreError>;
+fn get(name: &str) -> Result<Option<SecretString>, CoreError>;
+fn delete(name: &str) -> Result<(), CoreError>;
+fn list_names() -> Result<Vec<String>, CoreError>;
+struct SecretRef; // resolved only at the point of use
+```
+
+The file is `secrets.db`, SQLCipher with `KeyClass::Secrets`, and each value is additionally sealed with XChaCha20-Poly1305 and a name-bound AAD. Wipe destroys the wrapping key and deletes the file. Overwriting bytes on APFS is not the wipe mechanism.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-fs`, `aftersight-crypto`.
+
+Dependencies forbidden: `aftersight-scrub` and everything above rank 4.
+
+### aftersight-scrub
+
+Secret and PII detectors and redaction. It runs inline, before persistence, and it is deterministic.
+
+Public API sketch:
+
+```rust
+fn scrub(text: &str, level: ScrubLevel) -> Scrubbed; // text, spans, counts
+fn scrub_url(url: &str) -> String;   // strip userinfo; strip query values except a harmless allowlist
+fn scrub_title(title: &str) -> String; // scrub, then truncate to 512 chars
+trait Detector { fn detect(&self, text: &str) -> Vec<Span>; }
+```
+
+Labels include passwords, API keys, JWTs, private-key blocks, cards (Luhn), IBANs, email, phone, SSN, OTP, high-entropy tokens, well-known vendor key shapes, connection strings, and BIP-39 seed phrases. Replacement text is `[REDACTED:<LABEL>]`. Overlapping spans merge. The function does not panic on Unicode. Output is idempotent.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-fs`, `aftersight-crypto`. In practice this crate should need only `aftersight-core`.
+
+Dependencies forbidden: `aftersight-secrets` and everything above rank 4.
+
+### aftersight-db
+
+SQLCipher capture database, migrations, the single writer, FTS5 search, and retention. See [ADR 0004](adr/0004-single-db-writer.md).
+
+Public API sketch:
+
+```rust
+struct DbWriter; // one task, bounded mpsc of 1024 WriteCmd values
+enum WriteCmd { InsertFrame, UpsertApp, StartSession, EndSession, InsertAudit,
+                ForgetRange, ShredSegment, TokenCreate, TokenRevoke, TokenTouch }
+struct DbReader; // pool of 4, PRAGMA query_only=ON, cancellable
+fn search(q: SearchQuery) -> Result<SearchPage, CoreError>;
+fn forget(from_ts: i64, to_ts: i64) -> Result<(), CoreError>;
+fn forget_last(minutes: u32) -> Result<(), CoreError>;
+```
+
+Open with `PRAGMA key` using the raw `db_key` hex form, then `cipher_memory_security=ON`. A wrong key or a corrupt file returns `WrongKeyOrCorrupt` and does not replace the file. Pragmas: WAL, `synchronous=NORMAL` (`FULL` for schema and meta), `foreign_keys=ON`, `busy_timeout=5000`, `secure_delete=ON`, `temp_store=MEMORY`, `trusted_schema=OFF`.
+
+Migrations are embedded SQL, forward-only, transactional, and checksummed. SQL uses bound parameters only. The writer batches up to 64 inserts or 250 ms. Capture uses `try_send` and treats `Full` as backpressure. `SQLITE_IOERR`, `CORRUPT`, `FULL`, and `NOTADB` move the writer to a terminal `Faulted` state. A lock file in the data directory keeps a second writer from opening the database.
+
+Search never passes raw user text to FTS5 `MATCH`. A forget writes `forget_requests` first so a crash can resume, then deletes rows, FTS entries, and media, and shreds a segment key when the whole segment is covered.
+
+Dependencies allowed: ranks 0 through 4, except `aftersight-secrets` (stricter ban).
+
+Dependencies forbidden: `aftersight-secrets`, `aftersight-capture`, and everything above capture.
+
+### aftersight-capture
+
+Platform-neutral pipeline and the traits a backend implements. No ScreenCaptureKit, Accessibility, or Vision calls in this crate. See [ADR 0005](adr/0005-a11y-first-ocr-fallback.md) and [ADR 0007](adr/0007-macos-first.md).
+
+Public API sketch:
+
+```rust
+trait ScreenSource { fn list_monitors(&self) -> Vec<Monitor>;
+                     fn capture(&self, id: MonitorId, deadline: Instant) -> Result<Frame, CoreError>; }
+trait TextSource { fn focused_text(&self, deadline: Instant) -> Result<AxSnapshot, CoreError>; }
+trait OcrEngine { fn recognize(&self, image: &Image, deadline: Instant) -> Result<Vec<TextBlock>, CoreError>; }
+trait TriggerSource { fn triggers(&self) -> impl Stream<Item = Trigger>; }
+trait SystemState { fn is_screen_locked(&self) -> bool; fn is_paused(&self) -> bool; fn is_sleeping(&self) -> bool; }
+
+enum CaptureState { Stopped, Starting, Running, Paused, Degraded, Faulted }
+// Faulted -> Running requires an explicit resume
+```
+
+Stages are tasks: Trigger, Gate, Grab, Diff, Text, Scrub, Encode+Encrypt, DbWriter. OCR uses a pool of two threads. Triggers inside 300 ms coalesce. Each monitor keeps `min_interval_ms` between captures. A stage that misses its deadline drops that frame from processing and counts the drop. Mock trait implementations are part of this crate's test surface.
+
+The gate drops a frame when capture is paused, the screen is locked or sleeping, the app is excluded, the window title matches an exclusion glob, the window is private, a secure field is focused, ScreenCaptureKit reports DRM, or the disk is under pressure. Metadata decisions happen before any pixels are captured.
+
+Frame diff downscales in place to 64×36 grayscale and skips when the dHash Hamming distance is at most 4 and the accessibility text hash is unchanged.
+
+Dependencies allowed: ranks 0 through 5.
+
+Dependencies forbidden: `aftersight-capture-macos`, `aftersight-api`, `aftersight-daemon`, `aftersight-cli`.
+
+### aftersight-capture-macos
+
+macOS implementations of the capture traits: ScreenCaptureKit, the Accessibility API, Vision OCR, NSWorkspace, and permission checks. Every OS call that can hang has a timeout. `unsafe` requires a `// SAFETY:` comment and a test.
+
+Public API sketch:
+
+```rust
+struct MacScreenSource;      // SCScreenshotManager, hard timeout 2s, rebuild after a wedge
+struct MacTextSource;        // AX walk, messaging timeout 0.25s, total deadline 300ms
+struct MacOcrEngine;         // VNRecognizeTextRequest, on device, deadline 3s
+struct MacTriggerSource;    // NSWorkspace, AXObserver, idle tick; no CGEventTap
+struct PermissionMonitor;    // polls every 5s; at most one pipeline restart per 30s
+```
+
+Screen Recording is requested only when the user asks during onboarding, never at daemon startup. Accessibility revoked moves the pipeline to `Degraded(NoAx)` and OCR continues. Screen Recording revoked moves it to `Faulted(PermissionRevoked)` until the user re-grants and something calls resume.
+
+Excluded bundle ids are applied on the `SCContentFilter` so those pixels never enter the process. Password fields (`AXSecureTextField`) are never read. A focused secure field sets `contains_secure_field` and the gate drops the whole frame. Private and incognito windows set `is_private_window`.
+
+Dependencies allowed: ranks 0 through 6.
+
+Dependencies forbidden: `aftersight-api`, `aftersight-daemon`, `aftersight-cli`.
+
+### aftersight-api
+
+Authenticated local HTTP API. See [ADR 0003](adr/0003-local-api-transport.md).
+
+Public API sketch:
+
+```rust
+fn serve(cfg: ApiConfig, deps: ApiDeps) -> Result<(), CoreError>;
+// client module, the only surface the CLI may use:
+struct SearchQuery { q, from, to, app, limit, cursor }
+struct SearchHit { frame_id, ts, app, window_title, snippet, rank }
+struct FrameMeta { /* scrubbed fields, no key material */ }
+struct TokenSummary { id, name, scope, created_at, last_used_at } // no secret
+```
+
+Default transport is a Unix socket at `runtime_dir/aftersight.sock`, mode `0600`, parent `0700`. The peer uid must match the daemon. Optional TCP binds `127.0.0.1` only and rejects a Host header other than `127.0.0.1:<port>` or `localhost:<port>`.
+
+Every route requires a scoped bearer token except `GET /v1/ping`, which returns `{"ok":true}` and no captured data. Scopes are `read`, `control`, and `admin`. Tokens are stored as HMAC-SHA256 under `token_hmac_key` and compared in constant time. Control and admin requests, frame image fetches, and MCP calls append to `audit_log` with an HMAC chain under `audit_key`.
+
+Bodies are at most 64 KB. Request timeout is 10 s, search timeout 5 s, concurrency 32, per-token rate 20 rps with burst 40. Responses send `Cache-Control: no-store` and a CSP of `default-src 'none'`. Error JSON is `{code, message}` and contains no paths, SQL, or captured text. CORS is not permissive. A foreign `Origin` is rejected. Non-JSON content types on bodies are rejected.
+
+Captured content returned to clients is data. The MCP server wraps it again as untrusted.
+
+Dependencies allowed: ranks 0 through 6. The client types live in this crate.
+
+Dependencies forbidden: `aftersight-capture-macos`, `aftersight-daemon`, `aftersight-cli`.
+
+### aftersight-daemon
+
+The `aftersightd` binary. It constructs the Keychain store, the databases, the macOS backends, the pipeline, the supervisor, and the API. It is the only crate that names `aftersight-capture-macos`.
+
+Public API sketch: process entry, plus `HealthReport` filled for `GET /v1/health`. The supervisor watches `last_frame_persisted_at` and `last_trigger_at`. Triggers arriving with nothing persisted for 120 s while `Running` mark `Degraded(Stalled)` and restart the pipeline once, with backoff. Below 5 GB free the daemon degrades (lower JPEG quality, idle captures off). Below 2 GB it enters `Faulted(DiskFull)` and stops. A database fault is `Faulted(DbFault)`. Three crashes within 10 minutes start the next process in `Stopped(CrashLoop)`. `SIGTERM` stops triggers, drains for at most 5 s, flushes the writer, checkpoints the WAL, and ends the session row.
+
+Dependencies allowed: every workspace crate except `aftersight-cli`.
+
+Dependencies forbidden: `aftersight-cli`.
+
+### aftersight-cli
+
+The `aftersight` binary, including `aftersight mcp`. It talks to the daemon only over the Unix socket. Tokens are not accepted on argv. The MCP server uses a read-scoped token and wraps every text result in `untrusted_screen_content`. It has no tool that writes, deletes, pauses, exports, or fetches images.
+
+Commands: `status`, `start`, `stop`, `restart`, `pause`, `resume`, `forget`, `search`, `token`, `doctor`, `mcp`, `export`. Export writes mode `0600`, warns that the output is unencrypted, and writes an audit row.
+
+Dependencies allowed: `aftersight-core`, and the client module of `aftersight-api`.
+
+Dependencies forbidden: `aftersight-daemon`, `aftersight-db`, `aftersight-capture`, `aftersight-capture-macos`, `aftersight-crypto`, `aftersight-secrets`, `aftersight-scrub`, `aftersight-fs`, `aftersight-config`.
+
+## Desktop app and TypeScript client
+
+`apps/desktop` is Tauri 2. The webview loads no remote URLs, uses a strict CSP, and does not receive the shell, fs, http, or process plugins. IPC commands validate their inputs. Frame images use an `aftersight-frame://` protocol implemented in Rust. The webview never sees the API token or the master key. Captured text is rendered as text nodes.
+
+`packages/client-ts` is generated from the OpenAPI document. It requires a token at construction and treats response bodies as untrusted data.
+
+## Phase 0 boundaries
+
+Audio, semantic search, Windows and Linux capture, a plugin runtime, and sync are later phases. Traits and key classes above are the seams those phases extend. Phase 0 does not implement them.
+
+Clean-room rule: see [ADR 0001](adr/0001-license.md). No code is copied from source-available screen-memory projects.
