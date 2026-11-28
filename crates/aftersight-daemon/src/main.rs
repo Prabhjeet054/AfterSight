@@ -19,4 +19,10 @@
 
 #![forbid(unsafe_code)]
 
-fn main() {}
+#[cfg(all(not(debug_assertions), feature = "test-keystore"))]
+compile_error!("the release daemon cannot be built with the in-memory test keystore");
+
+fn main() {
+    // Links the key hierarchy into this binary. The service name is not secret.
+    let _service = aftersight_crypto::MASTER_KEY_SERVICE;
+}

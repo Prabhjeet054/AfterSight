@@ -9,6 +9,13 @@ description = "The aftersightd supervisor. Wires capture, storage, and the local
 autobins = false
 default-run = "aftersightd"
 
+[dependencies]
+aftersight-crypto = { path = "../aftersight-crypto" }
+
+[features]
+# Forwards to aftersight-crypto. A release build with this feature does not compile.
+test-keystore = ["aftersight-crypto/test-keystore"]
+
 [lints]
 workspace = true
 

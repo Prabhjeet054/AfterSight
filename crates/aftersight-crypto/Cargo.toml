@@ -7,5 +7,26 @@ publish.workspace = true
 rust-version.workspace = true
 description = "Key hierarchy, OS keychain access, and the AEAD file format."
 
+[features]
+# In-memory keys for tests. A release build that enables this feature fails
+# to compile, including `aftersightd`.
+test-keystore = []
+
+[dependencies]
+aftersight-core = { path = "../aftersight-core" }
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+hmac = "0.12"
+rand = "0.9"
+sha2 = "0.10"
+zeroize = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+security-framework-sys = "2"
+
+[dev-dependencies]
+proptest = { workspace = true }
+
 [lints]
 workspace = true
