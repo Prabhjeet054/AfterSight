@@ -18,6 +18,10 @@ data/
 *.key
 *.pem
 
+# Generated SBOMs. CI uploads these as artifacts.
+/sbom/
+*.cdx.json
+
 # Editor rules and the local prompt pack
 .cursor/
 aftersight-phase0-cursor-prompts.md

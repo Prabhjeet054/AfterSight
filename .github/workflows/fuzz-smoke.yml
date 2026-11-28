@@ -1,0 +1,46 @@
+name: fuzz-smoke
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz-smoke:
+    name: fuzz smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install nightly Rust
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: nightly
+
+      - name: Run each fuzz target for 60 seconds
+        env:
+          # rust-toolchain.toml pins stable. This invocation must stay on nightly.
+          RUSTUP_TOOLCHAIN: nightly
+        run: |
+          set -euo pipefail
+          if [[ ! -f fuzz/Cargo.toml ]]; then
+            echo "no fuzz targets yet (fuzz/Cargo.toml absent)"
+            exit 0
+          fi
+          cargo install cargo-fuzz --locked
+          shopt -s nullglob
+          targets=(fuzz/fuzz_targets/*.rs)
+          if ((${#targets[@]} == 0)); then
+            echo "fuzz/Cargo.toml has no targets under fuzz/fuzz_targets"
+            exit 0
+          fi
+          for path in "${targets[@]}"; do
+            name="$(basename "$path" .rs)"
+            echo "fuzz smoke: ${name}"
+            cargo fuzz run "$name" -- -max_total_time=60
+          done

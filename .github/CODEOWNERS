@@ -1,0 +1,7 @@
+# Changes to the trust boundary require review.
+
+/crates/aftersight-crypto/ @Prabhjeet054
+/crates/aftersight-api/ @Prabhjeet054
+/crates/aftersight-scrub/ @Prabhjeet054
+/deny.toml @Prabhjeet054
+/.github/ @Prabhjeet054

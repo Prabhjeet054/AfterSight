@@ -19,3 +19,17 @@
 //! - Use `unsafe` without a `// SAFETY:` comment and a test.
 
 #![deny(unsafe_op_in_unsafe_fn)]
+#![cfg_attr(not(target_os = "macos"), forbid(unsafe_code))]
+
+// ScreenCaptureKit, Accessibility, Vision, and NSWorkspace stay in this module.
+// It is compiled only on macOS, so a non-macOS build of this crate is an empty library.
+#[cfg(target_os = "macos")]
+mod platform {}
+
+/// Tests in this module must not request Screen Recording or Accessibility.
+/// Tests that need those permissions are `#[ignore]` and are not run in CI.
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    #[test]
+    fn non_permission_smoke() {}
+}
