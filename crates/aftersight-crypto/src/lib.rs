@@ -1,4 +1,4 @@
-//! Key hierarchy and OS keychain access.
+//! Key hierarchy, OS keychain access, and the ASM1 media file format.
 //!
 //! # Purpose
 //!
@@ -18,6 +18,10 @@
 //!   under the media root, so master rotation re-wraps it and does not rewrite media.
 //! - The in-memory store exists for tests. A release build that enables the
 //!   `test-keystore` feature does not compile, so `aftersightd` cannot ship with it.
+//! - Screenshot bytes are ASM1: XChaCha20-Poly1305 STREAM, a random 19-byte nonce
+//!   base, 64 KiB chunks, and associated data of the header plus the frame id.
+//!   Parsing a file never panics. A bad version, an oversized chunk, or a short
+//!   header fails closed.
 //!
 //! # Must never
 //!
@@ -30,6 +34,7 @@
 #[cfg(all(not(debug_assertions), feature = "test-keystore"))]
 compile_error!("the release daemon cannot be built with the in-memory test keystore");
 
+mod asm1;
 mod class;
 mod kcv;
 mod kdf;
@@ -41,6 +46,10 @@ mod wrap;
 #[cfg(target_os = "macos")]
 mod keychain;
 
+pub use asm1::{
+    decrypt_stream, encrypt_to_file, parse_header, AsmHeader, AsmReader, MediaKeyId,
+    ASM1_CHUNK_SIZE, ASM1_HEADER_LEN, ASM1_MAGIC, ASM1_MAX_CHUNK_SIZE, ASM1_VERSION,
+};
 pub use class::KeyClass;
 pub use kcv::{key_check_value, verify_key_check, KeyCheckFailure, KeyCheckValue, KEY_CHECK_LABEL};
 pub use kdf::derive_key;

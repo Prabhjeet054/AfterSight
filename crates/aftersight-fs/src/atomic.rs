@@ -20,27 +20,78 @@ const TMP_MARKER: &[u8] = b".tmp.";
 /// or its target. The parent directory must already exist and belong to the
 /// current user.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), CoreError> {
-    let parent = parent_directory(path)?;
-    require_private_parent(&parent)?;
-    destination_allows_replace(path)?;
-    let file_name = path.file_name().ok_or(CoreError::io("path has no file name"))?;
+    let mut writer = AtomicWriter::create(path)?;
+    writer.write_all(bytes).map_err(io_err)?;
+    writer.commit()
+}
 
-    let mut temp_name = file_name.to_os_string();
-    temp_name.push(".tmp.");
-    temp_name.push(random_hex()?);
-    let temp_path = parent.join(&temp_name);
-    let mut cleanup = TempCleanup { path: &temp_path, keep: false };
+/// A mode-`0600` temporary file that replaces `dest` only after [`AtomicWriter::commit`].
+///
+/// Dropping the writer without [`commit`](AtomicWriter::commit) deletes the
+/// temporary file and leaves `dest` unchanged. The parent directory must already
+/// exist and belong to the current user. A symlink destination is refused.
+#[must_use = "commit the writer or the temporary file is deleted"]
+pub struct AtomicWriter {
+    file: Option<File>,
+    temp_path: PathBuf,
+    dest: PathBuf,
+    parent: PathBuf,
+    committed: bool,
+}
 
-    let mut file = open_new_private(&temp_path)?;
-    file.write_all(bytes).map_err(io_err)?;
-    set_mode(&temp_path, FILE_MODE)?;
-    file.sync_all().map_err(io_err)?;
-    drop(file);
+impl AtomicWriter {
+    /// Opens the temporary file for `dest`.
+    pub fn create(dest: &Path) -> Result<Self, CoreError> {
+        let parent = parent_directory(dest)?;
+        require_private_parent(&parent)?;
+        destination_allows_replace(dest)?;
+        let file_name = dest.file_name().ok_or(CoreError::io("path has no file name"))?;
+        let mut temp_name = file_name.to_os_string();
+        temp_name.push(".tmp.");
+        temp_name.push(random_hex()?);
+        let temp_path = parent.join(&temp_name);
+        let file = open_new_private(&temp_path)?;
+        Ok(Self { file: Some(file), temp_path, dest: dest.to_path_buf(), parent, committed: false })
+    }
 
-    destination_allows_replace(path)?;
-    fs::rename(&temp_path, path).map_err(io_err)?;
-    cleanup.keep = true;
-    sync_dir(&parent)
+    /// Syncs the temporary file, renames it onto the destination, and syncs the directory.
+    pub fn commit(mut self) -> Result<(), CoreError> {
+        let Some(file) = self.file.take() else {
+            return Err(CoreError::io("atomic writer is closed"));
+        };
+        set_mode(&self.temp_path, FILE_MODE)?;
+        file.sync_all().map_err(io_err)?;
+        drop(file);
+        destination_allows_replace(&self.dest)?;
+        fs::rename(&self.temp_path, &self.dest).map_err(io_err)?;
+        self.committed = true;
+        sync_dir(&self.parent)
+    }
+}
+
+impl Write for AtomicWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let Some(file) = self.file.as_mut() else {
+            return Err(std::io::Error::other("atomic writer is closed"));
+        };
+        file.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        let Some(file) = self.file.as_mut() else {
+            return Err(std::io::Error::other("atomic writer is closed"));
+        };
+        file.flush()
+    }
+}
+
+impl Drop for AtomicWriter {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.file.take();
+            let _ = fs::remove_file(&self.temp_path);
+        }
+    }
 }
 
 /// Removes regular files in `dir` whose names contain `.tmp.` and whose age is
@@ -80,19 +131,6 @@ pub fn cleanup_stale_tmp(dir: &Path, older_than: Duration) -> Result<(), CoreErr
         }
     }
     Ok(())
-}
-
-struct TempCleanup<'a> {
-    path: &'a Path,
-    keep: bool,
-}
-
-impl Drop for TempCleanup<'_> {
-    fn drop(&mut self) {
-        if !self.keep {
-            let _ = fs::remove_file(self.path);
-        }
-    }
 }
 
 fn parent_directory(path: &Path) -> Result<PathBuf, CoreError> {

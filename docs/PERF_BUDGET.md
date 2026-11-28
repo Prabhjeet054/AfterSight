@@ -45,7 +45,7 @@ These exist so a stage can be rejected before the full-day bench exists. They ar
 | Stage | Target | Where it is measured | Measured |
 | --- | --- | --- | --- |
 | Scrub 10 KB of mixed text | under 2 ms | prompt 10, criterion | — |
-| Encrypt and write a 400 KB JPEG (ASM1) | under 3 ms on Apple Silicon | prompt 08, criterion | — |
+| Encrypt and write a 400 KB JPEG (ASM1) | under 3 ms on Apple Silicon | prompt 08, criterion | 10.2 ms median encrypt+fsync; cipher alone 0.92 ms |
 | Single-term search, 50,000 frames | p95 under 150 ms | prompt 13 | — |
 | `InsertFrame` while retention is running | p99 under 50 ms | prompt 14 | — |
 | Batched writer throughput | above 2,000 frames/s in the unit load | prompt 12 | — |
@@ -53,6 +53,8 @@ These exist so a stage can be rejected before the full-day bench exists. They ar
 | ScreenCaptureKit shot | hard timeout 2 s; 2,000-shot soak RSS growth under 20 MB | prompt 17 | — |
 | OCR | deadline 3 s, off the capture callback | prompt 20 | — |
 | Capture `try_send` under a full writer | under 1 ms, then a counted drop | prompt 15 | — |
+
+Criterion `asm1/encrypt_write_400kb` on this Apple Silicon machine measured `encrypt_to_file` for 400 KB at 10.2 ms median (30 samples, 10.0–10.4 ms). That call encrypts and then fsyncs the temporary file and the parent directory. Sealing the same buffer in memory takes 0.92 ms. The flush is what puts the call over the 3 ms stage target. The fsync stays so a crash cannot leave a torn screenshot.
 
 ## How to read a miss
 

@@ -51,6 +51,17 @@ secret_key! {
     SegmentKey
 }
 
+impl SegmentKey {
+    /// Copies `bytes` into a segment key and zeroizes the local copy.
+    ///
+    /// The caller already holds the key, for example from [`crate::unwrap_segment_key`].
+    pub fn new(mut bytes: [u8; 32]) -> Self {
+        let key = Self::from_bytes(bytes);
+        bytes.zeroize();
+        key
+    }
+}
+
 impl MasterKey {
     /// Copies the key so the store can keep one and return another.
     #[cfg(any(test, feature = "test-keystore"))]

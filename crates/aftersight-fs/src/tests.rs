@@ -1,7 +1,7 @@
 //! Filesystem checks against temporary directories.
 
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,7 +12,7 @@ use tempfile::tempdir;
 
 use crate::{
     atomic_write, cleanup_stale_tmp, disk_free_bytes, ensure_private_dir, secure_open_read,
-    AppPaths, TIME_MACHINE_EXCLUDE_XATTR,
+    AppPaths, AtomicWriter, TIME_MACHINE_EXCLUDE_XATTR,
 };
 
 fn mode_bits(path: &Path) -> u32 {
@@ -166,6 +166,25 @@ fn disk_free_bytes_reads_the_temp_volume() {
     let link = temp.path().join("link");
     std::os::unix::fs::symlink(&real, &link).unwrap();
     assert_eq!(disk_free_bytes(&link).unwrap_err().message(), "refusing to stat a symlink");
+}
+
+#[test]
+fn atomic_writer_commit_replaces_the_destination_and_drop_removes_the_temp_file() {
+    let temp = tempdir().unwrap();
+    let dest = temp.path().join("frame.asm");
+    {
+        let mut writer = AtomicWriter::create(&dest).unwrap();
+        writer.write_all(b"partial").unwrap();
+    }
+    assert!(!dest.exists());
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+
+    let mut writer = AtomicWriter::create(&dest).unwrap();
+    writer.write_all(b"ciphertext").unwrap();
+    writer.commit().unwrap();
+    assert_eq!(fs::read(&dest).unwrap(), b"ciphertext");
+    assert_eq!(mode_bits(&dest), 0o600);
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
 }
 
 #[cfg(target_os = "macos")]

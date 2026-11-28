@@ -10,6 +10,8 @@
 //! - Directories this crate creates are mode `0700`. Files it writes are mode `0600`.
 //! - A destination that is a symlink is refused. Writes use a same-directory temporary
 //!   file, an `fsync`, a rename, and an `fsync` of the parent directory.
+//!   [`AtomicWriter`] streams that sequence so a caller can commit without holding
+//!   the whole file.
 //! - The runtime directory is `<data_dir>/run`. The socket does not live in `/tmp`.
 //! - `config_dir` is the data directory. Settings name excluded apps and must stay
 //!   in the same tree as the database.
@@ -38,7 +40,7 @@ mod open;
 mod paths;
 mod unix_util;
 
-pub use atomic::{atomic_write, cleanup_stale_tmp};
+pub use atomic::{atomic_write, cleanup_stale_tmp, AtomicWriter};
 pub use dir::ensure_private_dir;
 pub use disk::disk_free_bytes;
 pub use open::secure_open_read;

@@ -13,7 +13,9 @@ description = "Key hierarchy, OS keychain access, and the AEAD file format."
 test-keystore = []
 
 [dependencies]
+aead = { version = "0.5", features = ["alloc", "stream"] }
 aftersight-core = { path = "../aftersight-core" }
+aftersight-fs = { path = "../aftersight-fs" }
 chacha20poly1305 = "0.10"
 hkdf = "0.12"
 hmac = "0.12"
@@ -26,7 +28,13 @@ core-foundation = "0.10"
 security-framework-sys = "2"
 
 [dev-dependencies]
+criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 proptest = { workspace = true }
+tempfile = "3"
+
+[[bench]]
+name = "asm1"
+harness = false
 
 [lints]
 workspace = true
