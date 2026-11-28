@@ -1,0 +1,48 @@
+---
+source: crates/aftersight-config/src/tests.rs
+expression: settings.to_toml().unwrap()
+---
+# Aftersight settings.
+# There is no setting that disables API authentication. Every route except
+# GET /v1/ping requires a bearer token.
+
+schema_version = 1
+
+[capture]
+enabled = true
+idle_capture_interval_secs = 30
+min_interval_ms = 1500
+monitors = "all"
+jpeg_quality = 70
+max_frame_dimension = 2560
+
+[privacy]
+excluded_bundle_ids = [
+    "com.1password.1password",
+    "com.agilebits.onepassword7",
+    "com.bitwarden.desktop",
+    "com.lastpass.LastPass",
+    "com.dashlane.Dashlane",
+    "org.keepassxc.keepassxc",
+    "com.apple.Passwords",
+    "com.apple.keychainaccess",
+    "com.apple.systempreferences",
+    "placeholder.banking.app",
+]
+excluded_window_title_patterns = []
+skip_private_browsing = true
+scrub_level = "strict"
+pause_on_screen_lock = true
+
+[retention]
+keep_days = 30
+max_storage_gb = 20
+
+[api]
+uds_enabled = true
+tcp_enabled = false
+tcp_port = 47821
+
+[ui]
+launch_at_login = false
+show_menu_bar_indicator = true

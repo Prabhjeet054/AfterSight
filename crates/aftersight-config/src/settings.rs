@@ -1,0 +1,296 @@
+//! On-disk settings. Field names are the TOML keys.
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::ConfigError;
+use crate::migrate::{Migrator, CURRENT_SCHEMA_VERSION};
+
+/// Bundle ids excluded before a frame is captured.
+///
+/// Password managers and the system privacy surfaces are named explicitly.
+/// `placeholder.banking.app` matches nothing; replace it in the file with the
+/// banks you use. Removing a default id is a file edit, which the daemon audits.
+pub const DEFAULT_EXCLUDED_BUNDLE_IDS: &[&str] = &[
+    "com.1password.1password",
+    "com.agilebits.onepassword7",
+    "com.bitwarden.desktop",
+    "com.lastpass.LastPass",
+    "com.dashlane.Dashlane",
+    "org.keepassxc.keepassxc",
+    "com.apple.Passwords",
+    "com.apple.keychainaccess",
+    "com.apple.systempreferences",
+    "placeholder.banking.app",
+];
+
+const TOML_HEADER: &str = "\
+# Aftersight settings.
+# There is no setting that disables API authentication. Every route except
+# GET /v1/ping requires a bearer token.
+";
+
+/// The settings file at `<config_dir>/settings.toml`.
+///
+/// Unknown keys are errors. A typo such as `scrub_levle` must not be ignored,
+/// because the typed field would keep a quieter default and look intentional.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Settings {
+    /// File shape this build writes. Only version 1 exists today.
+    pub schema_version: u32,
+    /// When and how frames are taken.
+    pub capture: CaptureSettings,
+    /// What is never captured, and how text is scrubbed.
+    pub privacy: PrivacySettings,
+    /// How long frames are kept.
+    pub retention: RetentionSettings,
+    /// Local API transports. Authentication is not configurable.
+    pub api: ApiSettings,
+    /// Menu bar and login behavior.
+    pub ui: UiSettings,
+}
+
+/// Capture timing, monitors, and JPEG bounds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CaptureSettings {
+    /// When false, the daemon captures nothing.
+    pub enabled: bool,
+    /// Seconds between captures while the user is idle.
+    pub idle_capture_interval_secs: u32,
+    /// Minimum milliseconds between captures while the user is active.
+    pub min_interval_ms: u32,
+    /// `"all"` or a list of monitor ids.
+    pub monitors: Monitors,
+    /// JPEG quality, 30 through 95.
+    pub jpeg_quality: u32,
+    /// Longest edge of a stored frame, in pixels.
+    pub max_frame_dimension: u32,
+}
+
+/// Which displays to capture.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Monitors {
+    /// Every attached display.
+    #[default]
+    All,
+    /// Only these display identifiers.
+    List(Vec<String>),
+}
+
+/// Privacy gates. Environment and CLI overrides can add to these, not remove them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PrivacySettings {
+    /// macOS bundle ids that are never captured.
+    pub excluded_bundle_ids: Vec<String>,
+    /// Glob patterns matched against window titles. A match skips the frame.
+    pub excluded_window_title_patterns: Vec<String>,
+    /// Skip private and incognito browser windows.
+    pub skip_private_browsing: bool,
+    /// How aggressively captured text is scrubbed before it is stored.
+    pub scrub_level: ScrubLevel,
+    /// Stop capture while the screen is locked.
+    pub pause_on_screen_lock: bool,
+}
+
+/// Scrubber strictness. `strict` is the default and the stronger choice.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScrubLevel {
+    /// Drop every pattern the scrubber knows, including ambiguous ones.
+    #[default]
+    Strict,
+    /// Drop high-confidence secrets only.
+    Standard,
+}
+
+/// How long captured data may occupy disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RetentionSettings {
+    /// Days to keep a frame.
+    pub keep_days: u32,
+    /// Stop capture when the data directory exceeds this many gigabytes.
+    pub max_storage_gb: u32,
+}
+
+/// How the local API listens.
+///
+/// There is deliberately no `auth_enabled`, `disable_auth`, or similar field.
+/// Captured frames contain passwords, bank pages, and messages. A boolean that
+/// turned authentication off would be one typo, or one `AFTERSIGHT_*` variable,
+/// away from serving that data to any local process. The token check stays in
+/// the API crate and cannot be configured away.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ApiSettings {
+    /// Listen on the Unix socket under the data directory.
+    pub uds_enabled: bool,
+    /// Listen on `127.0.0.1` only. Off unless the operator turns it on in the file.
+    pub tcp_enabled: bool,
+    /// TCP port used when `tcp_enabled` is true. Still stored when TCP is off.
+    pub tcp_port: u32,
+}
+
+/// Desktop integration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct UiSettings {
+    /// Start Aftersight at login.
+    pub launch_at_login: bool,
+    /// Show the menu bar icon. Must stay on while capture is enabled.
+    pub show_menu_bar_indicator: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            capture: CaptureSettings::default(),
+            privacy: PrivacySettings::default(),
+            retention: RetentionSettings::default(),
+            api: ApiSettings::default(),
+            ui: UiSettings::default(),
+        }
+    }
+}
+
+impl Default for CaptureSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            idle_capture_interval_secs: 30,
+            min_interval_ms: 1_500,
+            monitors: Monitors::All,
+            jpeg_quality: 70,
+            max_frame_dimension: 2_560,
+        }
+    }
+}
+
+impl Default for PrivacySettings {
+    fn default() -> Self {
+        Self {
+            excluded_bundle_ids: DEFAULT_EXCLUDED_BUNDLE_IDS
+                .iter()
+                .map(|id| (*id).to_string())
+                .collect(),
+            excluded_window_title_patterns: Vec::new(),
+            skip_private_browsing: true,
+            scrub_level: ScrubLevel::Strict,
+            pause_on_screen_lock: true,
+        }
+    }
+}
+
+impl Default for RetentionSettings {
+    fn default() -> Self {
+        Self { keep_days: 30, max_storage_gb: 20 }
+    }
+}
+
+impl Default for ApiSettings {
+    fn default() -> Self {
+        Self { uds_enabled: true, tcp_enabled: false, tcp_port: 47_821 }
+    }
+}
+
+impl Default for UiSettings {
+    fn default() -> Self {
+        Self { launch_at_login: false, show_menu_bar_indicator: true }
+    }
+}
+
+impl Settings {
+    /// Secure defaults for a new install.
+    pub fn defaults() -> Self {
+        Self::default()
+    }
+
+    /// Renders the settings file, including the note that authentication is mandatory.
+    pub fn to_toml(&self) -> Result<String, ConfigError> {
+        let body = toml::to_string_pretty(self).map_err(ConfigError::parse)?;
+        Ok(format!("{TOML_HEADER}\n{body}"))
+    }
+
+    /// Parses TOML, migrating it to [`CURRENT_SCHEMA_VERSION`] first.
+    pub fn from_toml(text: &str) -> Result<Self, ConfigError> {
+        let value: toml::Value = toml::from_str(text).map_err(ConfigError::parse)?;
+        let value = Migrator::migrate_current(value)?;
+        Self::deserialize(value).map_err(ConfigError::parse)
+    }
+
+    /// Default bundle ids that this value does not contain.
+    ///
+    /// A non-empty result means the settings file removed them. Environment and
+    /// CLI overrides cannot remove a default, so they cannot create this list.
+    /// The daemon records it in the audit log.
+    pub fn removed_default_bundle_ids(&self) -> Vec<&str> {
+        DEFAULT_EXCLUDED_BUNDLE_IDS
+            .iter()
+            .copied()
+            .filter(|id| !self.privacy.excluded_bundle_ids.iter().any(|have| have == id))
+            .collect()
+    }
+}
+
+impl Serialize for Monitors {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match self {
+            Self::All => serializer.serialize_str("all"),
+            Self::List(ids) => ids.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Monitors {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Monitors;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("the string \"all\" or an array of monitor ids")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                if value == "all" {
+                    Ok(Monitors::All)
+                } else {
+                    Err(E::custom("monitors must be \"all\" or an array of ids"))
+                }
+            }
+
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                self.visit_str(&value)
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::SeqAccess<'de>,
+            {
+                let mut ids = Vec::new();
+                while let Some(id) = seq.next_element::<String>()? {
+                    ids.push(id);
+                }
+                Ok(Monitors::List(ids))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
