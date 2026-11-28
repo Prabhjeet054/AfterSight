@@ -1,0 +1,11 @@
+[package]
+name = "aftersight-capture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Platform-neutral capture pipeline and the traits a backend implements."
+
+[lints]
+workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "aftersight-secrets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Encrypted store for API credentials and other long-lived secrets."
+
+[lints]
+workspace = true

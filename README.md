@@ -1,0 +1,39 @@
+# Aftersight
+
+Aftersight is a local-first, private-by-construction memory of what you have seen on your computer. It records the screen when something meaningful changes, scrubs secrets before anything is stored, encrypts the result, and makes that history searchable by you and by AI agents on the same machine. What it records is more sensitive than a password manager: the screen can show typed passwords, 2FA codes, bank pages, health portals, and private messages.
+
+## Phase 0 scope
+
+Phase 0 is a single-user macOS application. It delivers event-driven screen capture (accessibility-tree text first, Apple Vision OCR as fallback), inline secret scrubbing, encryption at rest (SQLCipher for the database, XChaCha20-Poly1305 for screenshots, keys in the macOS Keychain), FTS5 search, an authenticated local API, a CLI, an MCP server, and a Tauri desktop app.
+
+Audio, semantic search, Windows and Linux capture, a plugin runtime, and sync are later phases. The Phase 0 crates leave traits and key classes for those seams.
+
+The Cargo workspace at the repository root holds twelve crates under `crates/`. `apps/desktop` and `packages/client-ts` are placeholders.
+
+## Build
+
+Install the stable toolchain pinned in `rust-toolchain.toml` (Rust 1.100.0, with `rustfmt` and `clippy`). From the repository root:
+
+```bash
+cargo build --workspace
+```
+
+That produces the `aftersightd` and `aftersight` binaries. They do not do anything yet. The desktop app is not scaffolded; see `apps/desktop/README.md`.
+
+## Test
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --all-targets
+```
+
+The `justfile` wraps the same checks: `just fmt`, `just lint`, `just test`, and `just ci`. It also defines `just deny`, `just audit`, `just fuzz-smoke`, and `just app-dev` for the gates added with CI and the app.
+
+## License
+
+[Apache License 2.0](LICENSE), as a placeholder decision. See [docs/adr/0001-license.md](docs/adr/0001-license.md). Implementation is clean-room: do not copy code from source-available projects such as screenpipe.
+
+## Security
+
+Captured data never leaves the device in Phase 0. Reporting a vulnerability, and which versions are supported, is described in [docs/SECURITY.md](docs/SECURITY.md).

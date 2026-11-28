@@ -1,0 +1,17 @@
+[package]
+name = "aftersight-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "The aftersight command-line client, including the MCP server."
+autobins = false
+default-run = "aftersight"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "aftersight"
+path = "src/main.rs"

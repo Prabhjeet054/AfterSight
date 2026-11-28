@@ -1,0 +1,4 @@
+# `clippy::pedantic` is reviewed and enabled per crate. It is not denied
+# workspace-wide, so a style nit cannot block a security fix.
+avoid-breaking-exported-api = false
+cognitive-complexity-threshold = 30

@@ -1,0 +1,11 @@
+[package]
+name = "aftersight-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Key hierarchy, OS keychain access, and the AEAD file format."
+
+[lints]
+workspace = true

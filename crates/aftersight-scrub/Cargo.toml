@@ -1,0 +1,11 @@
+[package]
+name = "aftersight-scrub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Detectors and redaction for secrets and other sensitive text."
+
+[lints]
+workspace = true

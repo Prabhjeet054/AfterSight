@@ -1,0 +1,54 @@
+# Virtual workspace for Aftersight. Crates under `crates/` are empty on purpose:
+# this skeleton compiles, and later prompts fill in behavior. `aftersight-daemon`
+# builds the `aftersightd` binary. `aftersight-cli` builds the `aftersight` binary.
+
+[workspace]
+resolver = "2"
+members = [
+    "crates/aftersight-core",
+    "crates/aftersight-config",
+    "crates/aftersight-fs",
+    "crates/aftersight-crypto",
+    "crates/aftersight-secrets",
+    "crates/aftersight-scrub",
+    "crates/aftersight-db",
+    "crates/aftersight-capture",
+    "crates/aftersight-capture-macos",
+    "crates/aftersight-api",
+    "crates/aftersight-daemon",
+    "crates/aftersight-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+rust-version = "1.100.0"
+
+# Declared now so every later crate shares one version. Nothing references them
+# until the crates grow behavior, so the unused-dependency lint is allowed here
+# rather than dropping the table the layout requires.
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"
+
+[workspace.dependencies]
+tokio = { version = "1", features = [
+    "fs",
+    "io-util",
+    "macros",
+    "net",
+    "rt-multi-thread",
+    "signal",
+    "sync",
+    "time",
+] }
+tracing = "0.1"
+thiserror = "2"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = { version = "1", features = ["derive"] }
+secrecy = "0.10"
+# Dev-only. Crates reference this from `[dev-dependencies]`, never `[dependencies]`.
+proptest = "1"

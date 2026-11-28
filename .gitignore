@@ -1,0 +1,23 @@
+# Rust build output
+target/
+
+# JavaScript / Tauri
+node_modules/
+
+# Local databases and captured data. Never commit these.
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+data/
+
+# Secrets and local environment
+.env*
+*.key
+*.pem
+
+# Editor rules and the local prompt pack
+.cursor/
+aftersight-phase0-cursor-prompts.md

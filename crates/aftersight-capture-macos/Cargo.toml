@@ -1,0 +1,11 @@
+[package]
+name = "aftersight-capture-macos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "macOS capture backend: ScreenCaptureKit, accessibility, Vision, and NSWorkspace."
+
+[lints]
+workspace = true
