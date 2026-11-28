@@ -1,0 +1,554 @@
+//! Statements the writer runs inside a transaction. Values are bound parameters.
+
+use aftersight_core::{AppId, FrameId, SegmentId, SessionId, TokenId};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
+
+use crate::error::{statement_error, StatementError};
+use crate::rows::{AuditWrite, ForgetOutcome, FrameWrite, ShredOutcome};
+use crate::store::{optional_text, require_text};
+use crate::DbError;
+
+const HMAC_LEN: usize = 32;
+const DELETE_BATCH: i64 = 500;
+
+pub(crate) fn validate_frame(frame: &FrameWrite) -> Result<(), DbError> {
+    if frame.redaction_count < 0 {
+        return Err(DbError::Invalid);
+    }
+    optional_text(frame.window_title.as_deref(), 4096)?;
+    optional_text(frame.url.as_deref(), 4096)?;
+    optional_text(frame.media_path.as_deref(), 4096)?;
+    if frame.phash.as_ref().is_some_and(|bytes| bytes.is_empty() || bytes.len() > 64) {
+        return Err(DbError::Invalid);
+    }
+    require_text(&frame.text, 0, 1_048_576)?;
+    Ok(())
+}
+
+pub(crate) fn upsert_app(
+    conn: &Connection,
+    bundle_id: &str,
+    display_name: &str,
+) -> Result<AppId, StatementError> {
+    require_text(bundle_id, 1, 256).map_err(StatementError::Db)?;
+    require_text(display_name, 0, 1024).map_err(StatementError::Db)?;
+    let id = conn
+        .query_row(
+            "INSERT INTO apps (bundle_id, display_name) VALUES (?1, ?2)
+             ON CONFLICT(bundle_id) DO UPDATE SET display_name = excluded.display_name
+             RETURNING id",
+            params![bundle_id, display_name],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(|err| statement_error(&err))?;
+    Ok(AppId::from_raw(id))
+}
+
+pub(crate) fn insert_segment(
+    conn: &Connection,
+    started_at: i64,
+    ended_at: Option<i64>,
+    key_id: Option<&str>,
+) -> Result<SegmentId, StatementError> {
+    if let Some(end) = ended_at {
+        if end < started_at {
+            return Err(StatementError::Db(DbError::Invalid));
+        }
+    }
+    if let Some(key) = key_id {
+        require_text(key, 1, 128).map_err(StatementError::Db)?;
+    }
+    let id = conn
+        .query_row(
+            "INSERT INTO segments (started_at, ended_at, key_id) VALUES (?1, ?2, ?3) RETURNING id",
+            params![started_at, ended_at, key_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(|err| statement_error(&err))?;
+    Ok(SegmentId::from_raw(id))
+}
+
+pub(crate) fn start_session(
+    conn: &Connection,
+    started_at: i64,
+) -> Result<SessionId, StatementError> {
+    let id = conn
+        .query_row(
+            "INSERT INTO capture_sessions (started_at) VALUES (?1) RETURNING id",
+            params![started_at],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(|err| statement_error(&err))?;
+    Ok(SessionId::from_raw(id))
+}
+
+pub(crate) fn end_session(
+    conn: &Connection,
+    id: SessionId,
+    stopped_at: i64,
+    stop_reason: Option<&str>,
+) -> Result<(), StatementError> {
+    optional_text(stop_reason, 256).map_err(StatementError::Db)?;
+    let changed = conn
+        .execute(
+            "UPDATE capture_sessions
+             SET stopped_at = ?1, stop_reason = ?2
+             WHERE id = ?3 AND stopped_at IS NULL AND ?1 >= started_at",
+            params![stopped_at, stop_reason, id.as_raw()],
+        )
+        .map_err(|err| statement_error(&err))?;
+    if changed == 0 {
+        return Err(StatementError::Db(DbError::Constraint));
+    }
+    Ok(())
+}
+
+pub(crate) fn insert_audit(conn: &Connection, audit: &AuditWrite) -> Result<i64, StatementError> {
+    require_text(&audit.action, 1, 64).map_err(StatementError::Db)?;
+    require_text(&audit.result, 1, 64).map_err(StatementError::Db)?;
+    optional_text(audit.target.as_deref(), 256).map_err(StatementError::Db)?;
+    if audit.hmac.len() != HMAC_LEN
+        || audit.prev_hmac.as_ref().is_some_and(|bytes| bytes.len() != HMAC_LEN)
+    {
+        return Err(StatementError::Db(DbError::Invalid));
+    }
+    conn.query_row(
+        "INSERT INTO audit_log (ts, actor_token_id, action, target, result, prev_hmac, hmac)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING id",
+        params![
+            audit.ts,
+            audit.actor_token_id.map(TokenId::as_raw),
+            audit.action,
+            audit.target,
+            audit.result,
+            audit.prev_hmac,
+            audit.hmac,
+        ],
+        |row| row.get(0),
+    )
+    .map_err(|err| statement_error(&err))
+}
+
+pub(crate) fn insert_token(
+    conn: &Connection,
+    name: &str,
+    scope: &str,
+    hmac_hash: &[u8],
+    created_at: i64,
+) -> Result<TokenId, StatementError> {
+    require_text(name, 1, 64).map_err(StatementError::Db)?;
+    require_text(scope, 1, 32).map_err(StatementError::Db)?;
+    if hmac_hash.len() != HMAC_LEN {
+        return Err(StatementError::Db(DbError::Invalid));
+    }
+    let id = conn
+        .query_row(
+            "INSERT INTO api_tokens (name, scope, hmac_hash, created_at)
+             VALUES (?1, ?2, ?3, ?4) RETURNING id",
+            params![name, scope, hmac_hash, created_at],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(|err| statement_error(&err))?;
+    Ok(TokenId::from_raw(id))
+}
+
+pub(crate) fn revoke_token(
+    conn: &Connection,
+    id: TokenId,
+    revoked_at: i64,
+) -> Result<(), StatementError> {
+    let existing: Option<Option<i64>> = conn
+        .query_row("SELECT revoked_at FROM api_tokens WHERE id = ?1", params![id.as_raw()], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(|err| statement_error(&err))?;
+    let Some(revoked_at_now) = existing else {
+        return Err(StatementError::Db(DbError::Constraint));
+    };
+    if revoked_at_now.is_some() {
+        return Ok(());
+    }
+    let changed = conn
+        .execute(
+            "UPDATE api_tokens SET revoked_at = ?1 WHERE id = ?2 AND revoked_at IS NULL",
+            params![revoked_at, id.as_raw()],
+        )
+        .map_err(|err| statement_error(&err))?;
+    if changed == 0 {
+        return Err(StatementError::Db(DbError::Constraint));
+    }
+    Ok(())
+}
+
+pub(crate) fn touch_token(
+    conn: &Connection,
+    id: TokenId,
+    last_used_at: i64,
+) -> Result<(), StatementError> {
+    let changed = conn
+        .execute(
+            "UPDATE api_tokens SET last_used_at = ?1 WHERE id = ?2 AND revoked_at IS NULL",
+            params![last_used_at, id.as_raw()],
+        )
+        .map_err(|err| statement_error(&err))?;
+    if changed == 0 {
+        return Err(StatementError::Db(DbError::Constraint));
+    }
+    Ok(())
+}
+
+/// Inserts each frame in its own savepoint, then commits the batch once.
+///
+/// A constraint rolls back that frame only. A fatal SQLite code rolls the
+/// whole batch back and returns [`StatementError::Fatal`].
+pub(crate) fn commit_frame_batch(
+    conn: &Connection,
+    frames: &[FrameWrite],
+) -> Result<Vec<Result<FrameId, DbError>>, StatementError> {
+    let mut tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    let mut out = Vec::with_capacity(frames.len());
+    for frame in frames {
+        match insert_one_frame(&mut tx, frame) {
+            Ok(id) => out.push(Ok(id)),
+            Err(StatementError::Fatal(kind)) => return Err(StatementError::Fatal(kind)),
+            Err(StatementError::Db(err)) => out.push(Err(err)),
+        }
+    }
+    tx.commit().map_err(|err| statement_error(&err))?;
+    Ok(out)
+}
+
+fn insert_one_frame(
+    tx: &mut Transaction<'_>,
+    frame: &FrameWrite,
+) -> Result<FrameId, StatementError> {
+    validate_frame(frame).map_err(StatementError::Db)?;
+    let savepoint = tx.savepoint().map_err(|err| statement_error(&err))?;
+    let id = write_frame_row(&savepoint, frame)?;
+    write_text_and_index(&savepoint, id, frame)?;
+    savepoint.commit().map_err(|err| statement_error(&err))?;
+    Ok(id)
+}
+
+fn write_frame_row(conn: &Connection, frame: &FrameWrite) -> Result<FrameId, StatementError> {
+    let id = conn
+        .query_row(
+            "INSERT INTO frames (
+                ts, segment_id, monitor_id, app_id, window_title, url, media_path, phash,
+                text_source, redaction_count
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             RETURNING id",
+            params![
+                frame.ts,
+                frame.segment_id.as_raw(),
+                frame.monitor_id,
+                frame.app_id.as_raw(),
+                frame.window_title,
+                frame.url,
+                frame.media_path,
+                frame.phash,
+                frame.text_source.as_str(),
+                frame.redaction_count,
+            ],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(|err| statement_error(&err))?;
+    Ok(FrameId::from_raw(id))
+}
+
+fn write_text_and_index(
+    conn: &Connection,
+    frame_id: FrameId,
+    frame: &FrameWrite,
+) -> Result<(), StatementError> {
+    let char_len = i64::try_from(frame.text.chars().count())
+        .map_err(|_| StatementError::Db(DbError::Invalid))?;
+    conn.execute(
+        "INSERT INTO frame_text (frame_id, text, char_len) VALUES (?1, ?2, ?3)",
+        params![frame_id.as_raw(), frame.text, char_len],
+    )
+    .map_err(|err| statement_error(&err))?;
+    let app = app_name(conn, frame.app_id)?;
+    let title = frame.window_title.as_deref().unwrap_or("");
+    index_text(conn, frame_id, &frame.text, title, &app)
+}
+
+pub(crate) fn insert_frame_text_tx(
+    conn: &Connection,
+    frame_id: FrameId,
+    text: &str,
+) -> Result<(), StatementError> {
+    let char_len =
+        i64::try_from(text.chars().count()).map_err(|_| StatementError::Db(DbError::Invalid))?;
+    conn.execute(
+        "INSERT INTO frame_text (frame_id, text, char_len) VALUES (?1, ?2, ?3)",
+        params![frame_id.as_raw(), text, char_len],
+    )
+    .map_err(|err| statement_error(&err))?;
+    let located = locate_frame(conn, frame_id)?;
+    let Some((title, app)) = located else {
+        return Err(StatementError::Db(DbError::Integrity));
+    };
+    index_text(conn, frame_id, text, &title, &app)
+}
+
+fn index_text(
+    conn: &Connection,
+    frame_id: FrameId,
+    text: &str,
+    title: &str,
+    app: &str,
+) -> Result<(), StatementError> {
+    conn.execute(
+        "INSERT INTO frame_text_fts(rowid, text, window_title, app) VALUES (?1, ?2, ?3, ?4)",
+        params![frame_id.as_raw(), text, title, app],
+    )
+    .map(|_| ())
+    .map_err(|err| statement_error(&err))
+}
+
+fn app_name(conn: &Connection, app_id: AppId) -> Result<String, StatementError> {
+    conn.query_row("SELECT display_name FROM apps WHERE id = ?1", params![app_id.as_raw()], |row| {
+        row.get(0)
+    })
+    .map_err(|err| statement_error(&err))
+}
+
+fn locate_frame(
+    conn: &Connection,
+    frame_id: FrameId,
+) -> Result<Option<(String, String)>, StatementError> {
+    conn.query_row(
+        "SELECT COALESCE(frames.window_title, ''), apps.display_name
+         FROM frames
+         JOIN apps ON apps.id = frames.app_id
+         WHERE frames.id = ?1",
+        params![frame_id.as_raw()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+    .map_err(|err| statement_error(&err))
+}
+
+pub(crate) fn forget_range(
+    conn: &Connection,
+    from_ts: i64,
+    to_ts: i64,
+    requested_at: i64,
+) -> Result<ForgetOutcome, StatementError> {
+    if from_ts > to_ts {
+        return Err(StatementError::Db(DbError::Invalid));
+    }
+    let request_id = insert_forget(conn, from_ts, to_ts, requested_at)?;
+    let (removed, paths) = delete_frames(conn, &FrameFilter::Range { from_ts, to_ts })?;
+    mark_forget_complete(conn, request_id, requested_at)?;
+    let count = u64::try_from(removed).map_err(|_| StatementError::Db(DbError::Operation))?;
+    Ok(ForgetOutcome::new(request_id, count, paths))
+}
+
+pub(crate) fn shred_segment(
+    conn: &Connection,
+    id: SegmentId,
+    shredded_at: i64,
+) -> Result<ShredOutcome, StatementError> {
+    let existing = segment_times(conn, id)?;
+    let Some((started_at, already)) = existing else {
+        return Err(StatementError::Db(DbError::Constraint));
+    };
+    if already.is_none() && shredded_at < started_at {
+        return Err(StatementError::Db(DbError::Invalid));
+    }
+    let (removed, paths) = delete_frames(conn, &FrameFilter::Segment(id))?;
+    if already.is_none() {
+        mark_shredded(conn, id, shredded_at)?;
+    }
+    let count = u64::try_from(removed).map_err(|_| StatementError::Db(DbError::Operation))?;
+    Ok(ShredOutcome::new(count, paths))
+}
+
+fn insert_forget(
+    conn: &Connection,
+    from_ts: i64,
+    to_ts: i64,
+    requested_at: i64,
+) -> Result<i64, StatementError> {
+    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    let id = tx
+        .query_row(
+            "INSERT INTO forget_requests (from_ts, to_ts, requested_at)
+             VALUES (?1, ?2, ?3) RETURNING id",
+            params![from_ts, to_ts, requested_at],
+            |row| row.get(0),
+        )
+        .map_err(|err| statement_error(&err))?;
+    tx.commit().map_err(|err| statement_error(&err))?;
+    Ok(id)
+}
+
+fn mark_forget_complete(
+    conn: &Connection,
+    id: i64,
+    completed_at: i64,
+) -> Result<(), StatementError> {
+    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    let changed = tx
+        .execute(
+            "UPDATE forget_requests SET completed_at = ?1 WHERE id = ?2 AND completed_at IS NULL",
+            params![completed_at, id],
+        )
+        .map_err(|err| statement_error(&err))?;
+    if changed == 0 {
+        return Err(StatementError::Db(DbError::Constraint));
+    }
+    tx.commit().map_err(|err| statement_error(&err))?;
+    Ok(())
+}
+
+fn segment_times(
+    conn: &Connection,
+    id: SegmentId,
+) -> Result<Option<(i64, Option<i64>)>, StatementError> {
+    conn.query_row(
+        "SELECT started_at, shredded_at FROM segments WHERE id = ?1",
+        params![id.as_raw()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+    .map_err(|err| statement_error(&err))
+}
+
+fn mark_shredded(conn: &Connection, id: SegmentId, shredded_at: i64) -> Result<(), StatementError> {
+    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    let changed = tx
+        .execute(
+            "UPDATE segments SET shredded_at = ?1 WHERE id = ?2 AND shredded_at IS NULL",
+            params![shredded_at, id.as_raw()],
+        )
+        .map_err(|err| statement_error(&err))?;
+    if changed == 0 {
+        return Err(StatementError::Db(DbError::Constraint));
+    }
+    tx.commit().map_err(|err| statement_error(&err))?;
+    Ok(())
+}
+
+enum FrameFilter {
+    Range { from_ts: i64, to_ts: i64 },
+    Segment(SegmentId),
+}
+
+fn delete_frames(
+    conn: &Connection,
+    filter: &FrameFilter,
+) -> Result<(i64, Vec<String>), StatementError> {
+    let mut removed = 0_i64;
+    let mut paths = Vec::new();
+    loop {
+        let batch = delete_batch(conn, filter)?;
+        let count = i64::try_from(batch.paths_and_count.0)
+            .map_err(|_| StatementError::Db(DbError::Operation))?;
+        removed = removed.checked_add(count).ok_or(StatementError::Db(DbError::Operation))?;
+        paths.extend(batch.paths_and_count.1);
+        if count < DELETE_BATCH {
+            break;
+        }
+    }
+    Ok((removed, paths))
+}
+
+struct Batch {
+    paths_and_count: (usize, Vec<String>),
+}
+
+fn delete_batch(conn: &Connection, filter: &FrameFilter) -> Result<Batch, StatementError> {
+    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    let rows = match filter {
+        FrameFilter::Range { from_ts, to_ts } => select_range(&tx, *from_ts, *to_ts)?,
+        FrameFilter::Segment(id) => select_segment(&tx, *id)?,
+    };
+    let mut paths = Vec::new();
+    for row in &rows {
+        delete_one(&tx, row)?;
+        if let Some(path) = &row.media_path {
+            paths.push(path.clone());
+        }
+    }
+    let count = rows.len();
+    tx.commit().map_err(|err| statement_error(&err))?;
+    Ok(Batch { paths_and_count: (count, paths) })
+}
+
+struct Doomed {
+    id: i64,
+    text: Option<String>,
+    title: String,
+    app: String,
+    media_path: Option<String>,
+}
+
+fn select_range(
+    conn: &Connection,
+    from_ts: i64,
+    to_ts: i64,
+) -> Result<Vec<Doomed>, StatementError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT frames.id, frame_text.text, COALESCE(frames.window_title, ''),
+                    apps.display_name, frames.media_path
+             FROM frames
+             JOIN apps ON apps.id = frames.app_id
+             LEFT JOIN frame_text ON frame_text.frame_id = frames.id
+             WHERE frames.ts >= ?1 AND frames.ts <= ?2
+             LIMIT ?3",
+        )
+        .map_err(|err| statement_error(&err))?;
+    let rows = stmt
+        .query_map(params![from_ts, to_ts, DELETE_BATCH], read_doomed)
+        .map_err(|err| statement_error(&err))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|err| statement_error(&err))
+}
+
+fn select_segment(conn: &Connection, id: SegmentId) -> Result<Vec<Doomed>, StatementError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT frames.id, frame_text.text, COALESCE(frames.window_title, ''),
+                    apps.display_name, frames.media_path
+             FROM frames
+             JOIN apps ON apps.id = frames.app_id
+             LEFT JOIN frame_text ON frame_text.frame_id = frames.id
+             WHERE frames.segment_id = ?1
+             LIMIT ?2",
+        )
+        .map_err(|err| statement_error(&err))?;
+    let rows = stmt
+        .query_map(params![id.as_raw(), DELETE_BATCH], read_doomed)
+        .map_err(|err| statement_error(&err))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|err| statement_error(&err))
+}
+
+fn read_doomed(row: &rusqlite::Row<'_>) -> rusqlite::Result<Doomed> {
+    Ok(Doomed {
+        id: row.get(0)?,
+        text: row.get(1)?,
+        title: row.get(2)?,
+        app: row.get(3)?,
+        media_path: row.get(4)?,
+    })
+}
+
+fn delete_one(conn: &Connection, row: &Doomed) -> Result<(), StatementError> {
+    if let Some(text) = &row.text {
+        conn.execute(
+            "INSERT INTO frame_text_fts(frame_text_fts, rowid, text, window_title, app)
+             VALUES ('delete', ?1, ?2, ?3, ?4)",
+            params![row.id, text, row.title, row.app],
+        )
+        .map_err(|err| statement_error(&err))?;
+        conn.execute("DELETE FROM frame_text WHERE frame_id = ?1", params![row.id])
+            .map_err(|err| statement_error(&err))?;
+    }
+    conn.execute("DELETE FROM frames WHERE id = ?1", params![row.id])
+        .map(|_| ())
+        .map_err(|err| statement_error(&err))
+}

@@ -16,11 +16,14 @@ pub(crate) struct Migration {
     pub sql: &'static str,
 }
 
-pub(crate) const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "0001_phase0",
-    sql: include_str!("../migrations/0001_phase0.sql"),
-}];
+pub(crate) const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "0001_phase0",
+        sql: include_str!("../migrations/0001_phase0.sql"),
+    },
+    Migration { version: 2, name: "0002_fts", sql: include_str!("../migrations/0002_fts.sql") },
+];
 
 const MIGRATIONS_TABLE: &str = "
 CREATE TABLE IF NOT EXISTS schema_migrations (

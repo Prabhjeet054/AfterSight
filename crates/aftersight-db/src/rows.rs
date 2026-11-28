@@ -265,3 +265,131 @@ pub struct NewFrame<'a> {
     /// How many spans the scrubber redacted.
     pub redaction_count: i64,
 }
+
+/// Owned frame, text, and search fields for the writer queue.
+///
+/// [`Debug`] prints the type name. It does not print titles, URLs, or text.
+#[derive(Clone)]
+pub struct FrameWrite {
+    /// Capture time, Unix milliseconds.
+    pub ts: i64,
+    /// Retention bucket. The segment row must already exist.
+    pub segment_id: SegmentId,
+    /// Monitor the frame was taken from.
+    pub monitor_id: i64,
+    /// App that owned the window. The app row must already exist.
+    pub app_id: AppId,
+    /// Scrubbed window title.
+    pub window_title: Option<String>,
+    /// Scrubbed URL.
+    pub url: Option<String>,
+    /// Relative path of the encrypted image. The writer stores it and returns
+    /// it from forget and shred. It does not delete the file.
+    pub media_path: Option<String>,
+    /// Perceptual hash, 1 through 64 bytes when present.
+    pub phash: Option<Vec<u8>>,
+    /// How the text was produced.
+    pub text_source: TextSource,
+    /// How many spans the scrubber redacted.
+    pub redaction_count: i64,
+    /// Scrubbed text indexed with the frame.
+    pub text: String,
+}
+
+impl std::fmt::Debug for FrameWrite {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("FrameWrite")
+    }
+}
+
+/// Owned audit row for the writer queue.
+///
+/// [`Debug`] prints the type name. It does not print the HMAC.
+#[derive(Clone)]
+pub struct AuditWrite {
+    /// When the action was recorded, Unix milliseconds.
+    pub ts: i64,
+    /// Token that performed the action.
+    pub actor_token_id: Option<TokenId>,
+    /// Action name.
+    pub action: String,
+    /// Target of the action.
+    pub target: Option<String>,
+    /// Outcome.
+    pub result: String,
+    /// Previous link in the HMAC chain. 32 bytes when present.
+    pub prev_hmac: Option<Vec<u8>>,
+    /// HMAC of this row. 32 bytes.
+    pub hmac: Vec<u8>,
+}
+
+impl std::fmt::Debug for AuditWrite {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("AuditWrite")
+    }
+}
+
+/// Result of a forget command.
+///
+/// Media paths are for the daemon to delete after the transaction commits.
+/// [`Debug`] omits them.
+pub struct ForgetOutcome {
+    /// `forget_requests` row id.
+    pub request_id: i64,
+    /// Frames removed.
+    pub frames_removed: u64,
+    media_paths: Vec<String>,
+}
+
+impl ForgetOutcome {
+    pub(crate) fn new(request_id: i64, frames_removed: u64, media_paths: Vec<String>) -> Self {
+        Self { request_id, frames_removed, media_paths }
+    }
+
+    /// Encrypted-image paths that belonged to the deleted frames.
+    #[must_use]
+    pub fn media_paths(&self) -> &[String] {
+        &self.media_paths
+    }
+}
+
+impl std::fmt::Debug for ForgetOutcome {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ForgetOutcome")
+            .field("request_id", &self.request_id)
+            .field("frames_removed", &self.frames_removed)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Result of a shred command.
+///
+/// Media paths are for the daemon to delete after the transaction commits.
+/// [`Debug`] omits them.
+pub struct ShredOutcome {
+    /// Frames removed.
+    pub frames_removed: u64,
+    media_paths: Vec<String>,
+}
+
+impl ShredOutcome {
+    pub(crate) fn new(frames_removed: u64, media_paths: Vec<String>) -> Self {
+        Self { frames_removed, media_paths }
+    }
+
+    /// Encrypted-image paths that belonged to the deleted frames.
+    #[must_use]
+    pub fn media_paths(&self) -> &[String] {
+        &self.media_paths
+    }
+}
+
+impl std::fmt::Debug for ShredOutcome {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ShredOutcome")
+            .field("frames_removed", &self.frames_removed)
+            .finish_non_exhaustive()
+    }
+}

@@ -11,8 +11,10 @@ description = "SQLCipher storage, migrations, the single writer, FTS5, and reten
 aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
 rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl"] }
+rustix = { version = "1", features = ["fs"] }
 sha2 = "0.10"
 thiserror = { workspace = true }
+tokio = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]

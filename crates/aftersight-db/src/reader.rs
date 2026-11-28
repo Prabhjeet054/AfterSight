@@ -1,0 +1,121 @@
+//! Read-only pool. Dropping a query interrupts it and returns the connection.
+
+use std::panic::AssertUnwindSafe;
+use std::sync::{Arc, Mutex};
+
+use rusqlite::{Connection, InterruptHandle};
+use tokio::sync::{oneshot, Semaphore};
+
+use crate::error::DbError;
+
+/// How many read-only connections [`crate::CaptureDb::open`] uses when the caller
+/// passes this value.
+pub const DEFAULT_READER_COUNT: usize = 4;
+
+/// A pool of read-only connections.
+///
+/// Every connection is opened with `PRAGMA query_only = ON`. Dropping the future
+/// returned by [`DbReader::read`] calls `sqlite3_interrupt` and checks the
+/// connection back in.
+#[derive(Clone)]
+pub struct DbReader {
+    pool: Arc<Pool>,
+}
+
+impl std::fmt::Debug for DbReader {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("DbReader")
+    }
+}
+
+struct Pool {
+    slots: Mutex<Vec<Connection>>,
+    available: Semaphore,
+}
+
+impl DbReader {
+    pub(crate) fn new(connections: Vec<Connection>) -> Result<Self, DbError> {
+        if connections.is_empty() {
+            return Err(DbError::Invalid);
+        }
+        let available = Semaphore::new(connections.len());
+        Ok(Self { pool: Arc::new(Pool { slots: Mutex::new(connections), available }) })
+    }
+
+    /// Runs `work` on a pooled connection.
+    ///
+    /// `work` must not assume it can write. The future is cancellable: dropping
+    /// it interrupts the query and returns the connection to the pool.
+    pub async fn read<T, F>(&self, work: F) -> Result<T, DbError>
+    where
+        F: FnOnce(&Connection) -> Result<T, DbError> + Send + 'static,
+        T: Send + 'static,
+    {
+        let conn = self.pool.checkout().await?;
+        let interrupt = conn.get_interrupt_handle();
+        let (back_tx, back_rx) = oneshot::channel();
+        let mut guard =
+            ReturnGuard { returning: Some(back_rx), interrupt, pool: Arc::clone(&self.pool) };
+        let join = tokio::task::spawn_blocking(move || {
+            let result = std::panic::catch_unwind(AssertUnwindSafe(|| work(&conn)));
+            let _ = back_tx.send(conn);
+            result
+        });
+        let joined = join.await;
+        let mut returning = guard.returning.take().ok_or(DbError::Operation)?;
+        let conn = returning.try_recv().map_err(|_| DbError::Operation)?;
+        self.pool.checkin(conn);
+        match joined {
+            Ok(Ok(Ok(value))) => Ok(value),
+            Ok(Ok(Err(err))) => Err(err),
+            Ok(Err(_)) | Err(_) => Err(DbError::Operation),
+        }
+    }
+}
+
+impl Pool {
+    async fn checkout(&self) -> Result<Connection, DbError> {
+        self.available.acquire().await.map_err(|_| DbError::Operation)?.forget();
+        let Ok(mut slots) = self.slots.lock() else {
+            self.available.add_permits(1);
+            return Err(DbError::Operation);
+        };
+        let Some(conn) = slots.pop() else {
+            self.available.add_permits(1);
+            return Err(DbError::Operation);
+        };
+        Ok(conn)
+    }
+
+    fn checkin(&self, conn: Connection) {
+        let Ok(mut slots) = self.slots.lock() else {
+            return;
+        };
+        slots.push(conn);
+        self.available.add_permits(1);
+    }
+}
+
+struct ReturnGuard {
+    returning: Option<oneshot::Receiver<Connection>>,
+    interrupt: InterruptHandle,
+    pool: Arc<Pool>,
+}
+
+impl Drop for ReturnGuard {
+    fn drop(&mut self) {
+        let Some(returning) = self.returning.take() else {
+            return;
+        };
+        self.interrupt.interrupt();
+        let pool = Arc::clone(&self.pool);
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        handle.spawn(async move {
+            if let Ok(conn) = returning.await {
+                pool.checkin(conn);
+            }
+        });
+    }
+}

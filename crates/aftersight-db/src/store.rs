@@ -38,8 +38,8 @@ pub struct OperatingPragmas {
 
 /// One `SQLCipher` connection to the capture database.
 ///
-/// The connection is the single writer until the actor in a later prompt owns
-/// it. [`Debug`] prints the type name and not the path.
+/// [`crate::CaptureDb`] keeps the read-write connection on its writer task.
+/// [`Debug`] prints the type name and not the path.
 pub struct Db {
     conn: Connection,
     path: PathBuf,
@@ -80,6 +80,11 @@ impl Db {
         migrate::migrate(&mut conn, migrations, app_version, clock.now_ms())?;
         open::tighten_database_files(path)?;
         Ok(Self { conn, path: path.to_path_buf() })
+    }
+
+    /// The connection the writer task uses for a transaction.
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.conn
     }
 
     /// Path passed to [`Db::open`].
@@ -307,17 +312,16 @@ impl Db {
         raw.into_iter().map(finish_frame).collect()
     }
 
-    /// Inserts scrubbed text for a frame. `char_len` is the Unicode scalar count.
+    /// Inserts scrubbed text for a frame and updates the search index.
+    ///
+    /// `char_len` is the Unicode scalar count. The text row and the index row
+    /// commit together.
     pub fn insert_frame_text(&self, frame_id: FrameId, text: &str) -> Result<(), DbError> {
         require_text(text, 0, 1_048_576)?;
-        let char_len = i64::try_from(text.chars().count()).map_err(|_| DbError::Invalid)?;
-        self.conn
-            .execute(
-                "INSERT INTO frame_text (frame_id, text, char_len) VALUES (?1, ?2, ?3)",
-                params![frame_id.as_raw(), text, char_len],
-            )
-            .map_err(|err| map_sql(&err))?;
-        Ok(())
+        let tx = self.conn.unchecked_transaction().map_err(|_| DbError::Operation)?;
+        crate::write_sql::insert_frame_text_tx(&tx, frame_id, text)
+            .map_err(crate::error::StatementError::into_db)?;
+        tx.commit().map_err(|err| crate::error::statement_error(&err).into_db())
     }
 
     /// Reads the text stored for a frame.
@@ -636,14 +640,14 @@ where
     rows.collect::<Result<Vec<_>, _>>().map_err(|_| DbError::Operation)
 }
 
-fn require_text(value: &str, min: usize, max: usize) -> Result<(), DbError> {
+pub(crate) fn require_text(value: &str, min: usize, max: usize) -> Result<(), DbError> {
     if value.contains('\0') || value.len() < min || value.len() > max {
         return Err(DbError::Invalid);
     }
     Ok(())
 }
 
-fn optional_text(value: Option<&str>, max: usize) -> Result<(), DbError> {
+pub(crate) fn optional_text(value: Option<&str>, max: usize) -> Result<(), DbError> {
     if let Some(value) = value {
         require_text(value, 0, max)?;
     }

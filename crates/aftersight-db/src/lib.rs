@@ -3,8 +3,8 @@
 //! # Purpose
 //!
 //! Open the capture database, migrate it, and read or write rows through bound
-//! parameters. One connection is the writer. Search, the writer actor, and
-//! retention land in later prompts.
+//! parameters. [`CaptureDb`] runs one writer task and a read-only pool. Search
+//! and media deletion land in later prompts.
 //!
 //! # Invariants
 //!
@@ -17,6 +17,10 @@
 //!   at FULL, then the connection returns to NORMAL.
 //! - Migrations are embedded, forward-only, and checksummed. An edited past
 //!   migration refuses to open.
+//! - One task owns the read-write connection. Readers set `query_only`. A lock
+//!   file in the data directory keeps a second writer out.
+//! - Frame inserts commit in batches. A disk, corruption, or full-disk error
+//!   stops the writer. It does not reopen.
 //! - Statements take their values as bound parameters.
 //!
 //! # Must never
@@ -25,6 +29,7 @@
 //! - Create a new database over a file that failed to open.
 //! - Build a statement with `format!`.
 //! - Put captured text, token hashes, or the key into an error string or [`Debug`].
+//! - Block the capture callback on the writer queue. Capture uses [`DbWriter::try_insert_frame`].
 
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
@@ -33,19 +38,28 @@
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
 mod error;
+mod guard;
 mod migrate;
 mod open;
+mod reader;
 mod rows;
 mod store;
+mod write_sql;
+mod writer;
 
-pub use error::DbError;
+pub use error::{DbError, FaultKind, WriteError};
+pub use reader::{DbReader, DEFAULT_READER_COUNT};
 pub use rows::{
-    ApiTokenRow, AppRow, AuditLogRow, CaptureSessionRow, ForgetRequestRow, FrameRow, FrameTextRow,
-    NewAudit, NewFrame, SchemaMeta, SegmentRow, TextSource,
+    ApiTokenRow, AppRow, AuditLogRow, AuditWrite, CaptureSessionRow, ForgetOutcome,
+    ForgetRequestRow, FrameRow, FrameTextRow, FrameWrite, NewAudit, NewFrame, SchemaMeta,
+    SegmentRow, ShredOutcome, TextSource,
 };
 pub use store::{Db, OperatingPragmas};
+pub use writer::{CaptureDb, DbWriter, WRITE_CHANNEL_CAPACITY};
 
 #[cfg(test)]
 mod sql_lint;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod writer_tests;

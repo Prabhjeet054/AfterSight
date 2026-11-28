@@ -46,6 +46,49 @@ pub(crate) fn connect(path: &Path, key: &DerivedKey) -> Result<Connection, DbErr
     Ok(conn)
 }
 
+const READER_PRAGMAS: &str = "
+PRAGMA query_only = ON;
+PRAGMA foreign_keys = ON;
+PRAGMA temp_store = MEMORY;
+PRAGMA trusted_schema = OFF;
+";
+
+/// Opens an existing database read-only, with the same raw key as the writer.
+///
+/// Does not create the file and does not change `journal_mode`. `query_only`
+/// is on, so a later `UPDATE` fails.
+pub(crate) fn connect_reader(path: &Path, key: &DerivedKey) -> Result<Connection, DbError> {
+    if inspect(path)? == OpenMode::Create {
+        return Err(DbError::Io);
+    }
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|_| DbError::Operation)?;
+    conn.busy_timeout(BUSY_TIMEOUT).map_err(|_| DbError::Operation)?;
+    if let Err(err) = key_and_verify(&conn, key) {
+        drop(conn);
+        return Err(err);
+    }
+    conn.execute_batch(READER_PRAGMAS).map_err(|_| DbError::Operation)?;
+    if !query_only_enabled(&conn)? {
+        return Err(DbError::Operation);
+    }
+    Ok(conn)
+}
+
+fn query_only_enabled(conn: &Connection) -> Result<bool, DbError> {
+    let on = conn
+        .query_row("PRAGMA query_only", [], |row| {
+            if let Ok(value) = row.get::<_, i64>(0) {
+                return Ok(value == 1);
+            }
+            let text: String = row.get(0)?;
+            let trimmed = text.trim();
+            Ok(trimmed == "1" || trimmed.eq_ignore_ascii_case("on"))
+        })
+        .map_err(|_| DbError::Operation)?;
+    Ok(on)
+}
+
 fn key_and_verify(conn: &Connection, key: &DerivedKey) -> Result<(), DbError> {
     apply_key(conn, key)?;
     conn.execute_batch("PRAGMA cipher_memory_security = ON;")
