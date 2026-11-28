@@ -14,13 +14,17 @@ Wipe has a second constraint. Overwriting a file is not a shred on APFS: the fil
 
 `rusqlite` is built with `bundled-sqlcipher-vendored-openssl`. SQLCipher and OpenSSL are compiled from source. Linux CI does not need a system `libssl`, and macOS does not take a different crypto backend from Linux. The cost is a longer first build.
 
-A database opens in this order:
+`aftersight-db` links this same feature. It does not switch the capture database to CommonCrypto.
+
+The credential database opens in this order:
 
 1. Refuse a symlink at the database path.
 2. `PRAGMA cipher_memory_security = ON` so key material in the SQLite allocator is wiped.
 3. `PRAGMA key = "x'<64 hex chars>'"` using the raw 32-byte derived key. No passphrase KDF. The hex string is zeroized after the pragma. It is never logged, and SQLite errors are replaced with a static message so the key cannot ride out in an error string.
 4. `SELECT count(*) FROM sqlite_master`. Failure means the key is wrong or the file is corrupt. Return an integrity error and leave the file unchanged. Do not create a replacement over it.
 5. Then `journal_mode=WAL`, `synchronous=FULL`, `secure_delete=ON`, `temp_store=MEMORY`, `trusted_schema=OFF`, and a 5 second busy timeout.
+
+The capture database uses the same raw-key pragma and the same refusal to replace a file that did not open. Its order follows the architecture: refuse a symlink, set a 5 second busy timeout, `PRAGMA key`, then `cipher_memory_security = ON`, then `SELECT count(*) FROM sqlite_master`. Failure is `DbError::WrongKeyOrCorrupt`. Operating pragmas are WAL, `foreign_keys=ON`, `secure_delete=ON`, `temp_store=MEMORY`, and `trusted_schema=OFF`, with `synchronous=NORMAL`. Migrations and `schema_meta` writes run at `synchronous=FULL`, then the connection returns to `NORMAL`.
 
 `secrets.db` uses `KeyClass::Secrets` with an empty context as that raw key. Each value is also sealed with XChaCha20-Poly1305. The seal key is a random 32-byte key stored in `secret_meta` inside the database, and the associated data is `aftersight/v1/secret-value/` plus the secret's name. A value blob moved onto another name fails authentication. Master rotation re-keys the SQLCipher pages with `PRAGMA rekey` to the new derived secrets key. The inner seal key rides along inside those pages, so the value blobs are not rewritten.
 

@@ -1,0 +1,9 @@
+# Reviewed for this crate. The workspace file sets the shared thresholds.
+# `format!` is denied in library code: SQL takes bound parameters.
+# `tests.rs` greps for `format!(` next to execute or prepare.
+cognitive-complexity-threshold = 30
+avoid-breaking-exported-api = false
+
+disallowed-macros = [
+    { path = "std::format", reason = "do not build SQL with format!; use rusqlite::params" },
+]

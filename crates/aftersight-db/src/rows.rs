@@ -1,0 +1,267 @@
+//! Owned rows. `Debug` prints identifiers only, never captured text or token hashes.
+
+use aftersight_core::{AppId, FrameId, SegmentId, SessionId, TokenId};
+
+use crate::error::DbError;
+
+/// Where the text on a frame came from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextSource {
+    /// Accessibility tree.
+    Ax,
+    /// Apple Vision OCR.
+    Ocr,
+    /// No text was captured.
+    None,
+}
+
+impl TextSource {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Ax => "ax",
+            Self::Ocr => "ocr",
+            Self::None => "none",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Result<Self, DbError> {
+        match value {
+            "ax" => Ok(Self::Ax),
+            "ocr" => Ok(Self::Ocr),
+            "none" => Ok(Self::None),
+            _ => Err(DbError::Integrity),
+        }
+    }
+}
+
+/// `schema_meta`, the single row that records how this file was created.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SchemaMeta {
+    /// Migration version currently applied.
+    pub schema_version: i64,
+    /// Unix milliseconds when the file was first migrated.
+    pub created_at: i64,
+    /// Application version that created the file.
+    pub app_version: String,
+}
+
+/// One row of `apps`.
+#[derive(Clone, Eq, PartialEq)]
+pub struct AppRow {
+    /// Row id.
+    pub id: AppId,
+    /// Bundle id, unique.
+    pub bundle_id: String,
+    /// Name shown for the app. This is captured metadata.
+    pub display_name: String,
+}
+
+impl std::fmt::Debug for AppRow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("AppRow").field("id", &self.id).finish_non_exhaustive()
+    }
+}
+
+/// One row of `segments`.
+#[derive(Clone, Eq, PartialEq)]
+pub struct SegmentRow {
+    /// Row id.
+    pub id: SegmentId,
+    /// Bucket start, Unix milliseconds.
+    pub started_at: i64,
+    /// Bucket end, when the segment has been closed.
+    pub ended_at: Option<i64>,
+    /// Identifier of the media key. Not the key bytes.
+    pub key_id: Option<String>,
+    /// When the segment was crypto-shredded.
+    pub shredded_at: Option<i64>,
+}
+
+impl std::fmt::Debug for SegmentRow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("SegmentRow").field("id", &self.id).finish_non_exhaustive()
+    }
+}
+
+/// One row of `capture_sessions`.
+#[derive(Clone, Eq, PartialEq)]
+pub struct CaptureSessionRow {
+    /// Row id.
+    pub id: SessionId,
+    /// When the daemon run started, Unix milliseconds.
+    pub started_at: i64,
+    /// When the run stopped.
+    pub stopped_at: Option<i64>,
+    /// Why the run stopped.
+    pub stop_reason: Option<String>,
+}
+
+impl std::fmt::Debug for CaptureSessionRow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("CaptureSessionRow").field("id", &self.id).finish_non_exhaustive()
+    }
+}
+
+/// One row of `frames`.
+#[derive(Clone, Eq, PartialEq)]
+pub struct FrameRow {
+    /// Row id.
+    pub id: FrameId,
+    /// Capture time, Unix milliseconds.
+    pub ts: i64,
+    /// Retention bucket.
+    pub segment_id: SegmentId,
+    /// Monitor the frame was taken from.
+    pub monitor_id: i64,
+    /// App that owned the window.
+    pub app_id: AppId,
+    /// Scrubbed window title.
+    pub window_title: Option<String>,
+    /// Scrubbed URL.
+    pub url: Option<String>,
+    /// Relative path of the encrypted image.
+    pub media_path: Option<String>,
+    /// Perceptual hash bytes.
+    pub phash: Option<Vec<u8>>,
+    /// How `frame_text` was produced.
+    pub text_source: TextSource,
+    /// How many spans the scrubber redacted.
+    pub redaction_count: i64,
+}
+
+impl std::fmt::Debug for FrameRow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("FrameRow").field("id", &self.id).finish_non_exhaustive()
+    }
+}
+
+/// One row of `frame_text`.
+#[derive(Clone, Eq, PartialEq)]
+pub struct FrameTextRow {
+    /// Frame this text belongs to.
+    pub frame_id: FrameId,
+    /// Scrubbed text.
+    pub text: String,
+    /// Unicode scalar count of `text`.
+    pub char_len: i64,
+}
+
+impl std::fmt::Debug for FrameTextRow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FrameTextRow")
+            .field("frame_id", &self.frame_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One row of `api_tokens`. The hash is the HMAC of the bearer secret.
+#[derive(Clone, Eq, PartialEq)]
+pub struct ApiTokenRow {
+    /// Row id.
+    pub id: TokenId,
+    /// Label chosen for the token.
+    pub name: String,
+    /// Scope stored for the token.
+    pub scope: String,
+    /// HMAC-SHA256 of the bearer secret.
+    pub hmac_hash: Vec<u8>,
+    /// When the token was created, Unix milliseconds.
+    pub created_at: i64,
+    /// Last successful use.
+    pub last_used_at: Option<i64>,
+    /// When the token was revoked.
+    pub revoked_at: Option<i64>,
+}
+
+impl std::fmt::Debug for ApiTokenRow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("ApiTokenRow").field("id", &self.id).finish_non_exhaustive()
+    }
+}
+
+/// One row of `audit_log`. HMAC fields are the chain, not captured text.
+#[derive(Clone, Eq, PartialEq)]
+pub struct AuditLogRow {
+    /// Row id.
+    pub id: i64,
+    /// When the action was recorded, Unix milliseconds.
+    pub ts: i64,
+    /// Token that performed the action, when a token did.
+    pub actor_token_id: Option<TokenId>,
+    /// Action name.
+    pub action: String,
+    /// Target of the action.
+    pub target: Option<String>,
+    /// Outcome.
+    pub result: String,
+    /// Previous link in the HMAC chain.
+    pub prev_hmac: Option<Vec<u8>>,
+    /// HMAC of this row.
+    pub hmac: Vec<u8>,
+}
+
+impl std::fmt::Debug for AuditLogRow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("AuditLogRow").field("id", &self.id).finish_non_exhaustive()
+    }
+}
+
+/// One row of `forget_requests`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ForgetRequestRow {
+    /// Row id.
+    pub id: i64,
+    /// Inclusive start, Unix milliseconds.
+    pub from_ts: i64,
+    /// Inclusive end, Unix milliseconds.
+    pub to_ts: i64,
+    /// When the request was recorded.
+    pub requested_at: i64,
+    /// When the delete finished.
+    pub completed_at: Option<i64>,
+}
+
+/// Values for one audit row. HMAC slices are borrowed for the insert.
+#[derive(Clone, Copy)]
+pub struct NewAudit<'a> {
+    /// When the action was recorded, Unix milliseconds.
+    pub ts: i64,
+    /// Token that performed the action.
+    pub actor_token_id: Option<TokenId>,
+    /// Action name.
+    pub action: &'a str,
+    /// Target of the action.
+    pub target: Option<&'a str>,
+    /// Outcome.
+    pub result: &'a str,
+    /// Previous link in the HMAC chain.
+    pub prev_hmac: Option<&'a [u8]>,
+    /// HMAC of this row. 32 bytes.
+    pub hmac: &'a [u8],
+}
+
+/// Values for a new frame. Strings are borrowed for the duration of the insert.
+#[derive(Clone, Copy)]
+pub struct NewFrame<'a> {
+    /// Capture time, Unix milliseconds.
+    pub ts: i64,
+    /// Retention bucket. The segment row must already exist.
+    pub segment_id: SegmentId,
+    /// Monitor the frame was taken from.
+    pub monitor_id: i64,
+    /// App that owned the window. The app row must already exist.
+    pub app_id: AppId,
+    /// Scrubbed window title.
+    pub window_title: Option<&'a str>,
+    /// Scrubbed URL.
+    pub url: Option<&'a str>,
+    /// Relative path of the encrypted image.
+    pub media_path: Option<&'a str>,
+    /// Perceptual hash.
+    pub phash: Option<&'a [u8]>,
+    /// How the text was produced.
+    pub text_source: TextSource,
+    /// How many spans the scrubber redacted.
+    pub redaction_count: i64,
+}

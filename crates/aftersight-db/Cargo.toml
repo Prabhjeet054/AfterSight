@@ -7,5 +7,16 @@ publish.workspace = true
 rust-version.workspace = true
 description = "SQLCipher storage, migrations, the single writer, FTS5, and retention."
 
+[dependencies]
+aftersight-core = { path = "../aftersight-core" }
+aftersight-crypto = { path = "../aftersight-crypto" }
+rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl"] }
+sha2 = "0.10"
+thiserror = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
+
 [lints]
 workspace = true
