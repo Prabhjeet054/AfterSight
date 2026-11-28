@@ -10,6 +10,8 @@
 //! - Identifiers are opaque newtypes.
 //! - Timestamps are UTC milliseconds, and time-dependent logic takes a clock.
 //! - `Display` of errors and info-level logs exclude secrets, titles, URLs, and captured text.
+//! - `Sensitive` values format as `[REDACTED]` and do not implement `Serialize`.
+//! - Release builds compile out `trace!` and `debug!` events.
 //!
 //! # Must never
 //!
@@ -17,3 +19,19 @@
 //! - Depend on a platform capture backend, the database, or the network.
 
 #![forbid(unsafe_code)]
+
+mod error;
+mod id;
+mod metrics;
+mod redact;
+mod sensitive;
+mod time;
+mod tracing_setup;
+
+pub use error::{CoreError, ErrorKind};
+pub use id::{AppId, FrameId, IdParseError, SegmentId, SessionId, TokenId};
+pub use metrics::{Metrics, MetricsSnapshot};
+pub use redact::{Redactor, StubRedactor, REDACTED_FIELDS};
+pub use sensitive::{Sensitive, REDACTED};
+pub use time::{format_utc_date, format_utc_timestamp, Clock, SystemClock, TestClock};
+pub use tracing_setup::{init_tracing, TracingConfig};
