@@ -6,13 +6,28 @@ use aftersight_crypto::{derive_key, KeyClass, MasterKey};
 
 use crate::rows::{FrameWrite, TextSource};
 use crate::search::time_range_plan;
-use crate::{CaptureDb, DbError, SearchCursor, SearchQuery, SEARCH_TIMEOUT};
+use crate::{
+    CaptureDb, DbError, NopMediaCleanup, SearchCursor, SearchQuery, WriterSecrets, SEARCH_TIMEOUT,
+};
 
 fn open_db(dir: &std::path::Path) -> CaptureDb {
     let master = MasterKey::generate().expect("os rng");
     let key = derive_key(&master, KeyClass::Db, b"");
-    CaptureDb::open(dir, &key, "0.1.0-test", &TestClock::new(1), Arc::new(Metrics::new()), 1)
-        .expect("open")
+    let secrets = WriterSecrets {
+        media_root: derive_key(&master, KeyClass::MediaRoot, b""),
+        audit_key: derive_key(&master, KeyClass::Audit, b""),
+    };
+    CaptureDb::open(
+        dir,
+        &key,
+        secrets,
+        Arc::new(NopMediaCleanup),
+        "0.1.0-test",
+        &TestClock::new(1),
+        Arc::new(Metrics::new()),
+        1,
+    )
+    .expect("open")
 }
 
 async fn insert(db: &CaptureDb, bundle: &str, name: &str, ts: i64, text: &str, title: &str) {

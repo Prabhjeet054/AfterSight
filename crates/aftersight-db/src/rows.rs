@@ -363,6 +363,19 @@ impl std::fmt::Debug for ForgetOutcome {
     }
 }
 
+/// Result of a retention pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetentionReport {
+    /// Segments whose wrapped key was cleared.
+    pub segments_shredded: u64,
+    /// Frames removed.
+    pub frames_removed: u64,
+    /// Media files unlinked.
+    pub media_removed: u64,
+    /// Media paths still queued.
+    pub media_remaining: u64,
+}
+
 /// Result of a shred command.
 ///
 /// Media paths are for the daemon to delete after the transaction commits.

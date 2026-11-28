@@ -10,7 +10,8 @@ use crate::error::statement_error;
 use crate::rows::{AuditWrite, FrameWrite, TextSource};
 use crate::writer::TestControls;
 use crate::{
-    CaptureDb, DbError, FaultKind, WriteError, DEFAULT_READER_COUNT, WRITE_CHANNEL_CAPACITY,
+    CaptureDb, DbError, FaultKind, NopMediaCleanup, WriteError, WriterSecrets,
+    DEFAULT_READER_COUNT, WRITE_CHANNEL_CAPACITY,
 };
 
 const APP_VERSION: &str = "0.1.0-test";
@@ -27,6 +28,13 @@ impl Keys {
     fn db_key(&self) -> aftersight_crypto::DerivedKey {
         derive_key(&self.master, KeyClass::Db, b"")
     }
+
+    fn secrets(&self) -> WriterSecrets {
+        WriterSecrets {
+            media_root: derive_key(&self.master, KeyClass::MediaRoot, b""),
+            audit_key: derive_key(&self.master, KeyClass::Audit, b""),
+        }
+    }
 }
 
 fn open_db(dir: &std::path::Path, readers: usize) -> (CaptureDb, Arc<Metrics>, Keys) {
@@ -35,6 +43,8 @@ fn open_db(dir: &std::path::Path, readers: usize) -> (CaptureDb, Arc<Metrics>, K
     let db = CaptureDb::open(
         dir,
         &keys.db_key(),
+        keys.secrets(),
+        Arc::new(NopMediaCleanup),
         APP_VERSION,
         &TestClock::new(1_700_000_000_000),
         Arc::clone(&metrics),
@@ -172,6 +182,8 @@ async fn a_second_writer_in_this_process_is_already_running() {
     let err = CaptureDb::open(
         dir.path(),
         &keys.db_key(),
+        keys.secrets(),
+        Arc::new(NopMediaCleanup),
         APP_VERSION,
         &TestClock::new(1),
         Arc::clone(&metrics),
@@ -180,9 +192,17 @@ async fn a_second_writer_in_this_process_is_already_running() {
     .expect_err("second");
     assert_eq!(err, DbError::AlreadyRunning);
     let other = tempfile::tempdir().expect("other");
-    let _second =
-        CaptureDb::open(other.path(), &keys.db_key(), APP_VERSION, &TestClock::new(1), metrics, 1)
-            .expect("other dir");
+    let _second = CaptureDb::open(
+        other.path(),
+        &keys.db_key(),
+        keys.secrets(),
+        Arc::new(NopMediaCleanup),
+        APP_VERSION,
+        &TestClock::new(1),
+        metrics,
+        1,
+    )
+    .expect("other dir");
     drop(db);
 }
 

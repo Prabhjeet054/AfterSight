@@ -1,20 +1,25 @@
 //! The single writer task. Capture uses `try_send`. API writes wait with a timeout.
 
+use std::collections::VecDeque;
+use std::ops::RangeInclusive;
 use std::panic::AssertUnwindSafe;
-use std::path::Path;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use aftersight_config::{KEEP_DAYS_RANGE, MAX_STORAGE_GB_RANGE};
 use aftersight_core::{AppId, Clock, FrameId, Metrics, SegmentId, SessionId, TokenId};
 use aftersight_crypto::DerivedKey;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::error::{FaultKind, StatementError, WriteError};
 use crate::guard::WriterGuard;
+use crate::lifecycle::{self, Job, Outcome, Progress, StepCtx};
+use crate::media::MediaCleanup;
 use crate::open::connect_reader;
 use crate::reader::DbReader;
-use crate::rows::{AuditWrite, ForgetOutcome, FrameWrite, ShredOutcome};
+use crate::rows::{AuditWrite, ForgetOutcome, FrameWrite, RetentionReport, ShredOutcome};
 use crate::write_sql::{self, validate_frame};
 use crate::{Db, DbError};
 
@@ -23,8 +28,15 @@ pub const WRITE_CHANNEL_CAPACITY: usize = 1024;
 
 const FRAME_BATCH_LIMIT: usize = 64;
 const FRAME_BATCH_WAIT: Duration = Duration::from_millis(250);
+/// How long to keep collecting frames while a retention or forget step is waiting.
+///
+/// The idle writer waits 250 ms so sparse frames share a transaction. A lifecycle
+/// job is in the same task, so that wait would also stall the next delete and
+/// push `InsertFrame` past the 50 ms capture budget.
+const LIFECYCLE_FRAME_WAIT: Duration = Duration::from_millis(5);
 const API_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_READERS: usize = 32;
+const FORGET_LAST_MINUTES: RangeInclusive<u32> = 1..=1_440;
 
 type Reply<T> = oneshot::Sender<Result<T, DbError>>;
 
@@ -89,6 +101,16 @@ enum Command {
     RebuildSearch {
         reply: Reply<()>,
     },
+    SegmentFor {
+        ts: i64,
+        reply: Reply<SegmentId>,
+    },
+    Retain {
+        now: i64,
+        keep_days: u32,
+        max_storage_gb: u32,
+        reply: Reply<RetentionReport>,
+    },
 }
 
 struct PendingFrame {
@@ -112,6 +134,8 @@ pub struct DbWriter {
     pause_ack: watch::Receiver<bool>,
     #[cfg_attr(not(test), allow(dead_code))]
     inject: Arc<AtomicU8>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    stop_after_key: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for DbWriter {
@@ -212,9 +236,13 @@ impl DbWriter {
         self.send_wait(Command::InsertAudit { audit, reply }, rx).await
     }
 
-    /// Deletes frames in the inclusive timestamp range, in batches of 500.
+    /// Deletes frames in the inclusive timestamp range.
     ///
-    /// The returned paths are not unlinked. `completed_at` is `requested_at`.
+    /// The `forget_requests` row is committed before any delete. A segment whose
+    /// whole hour is inside the range loses its wrapped key first. Media paths
+    /// are queued for [`crate::MediaCleanup`]. `PRAGMA wal_checkpoint(TRUNCATE)`
+    /// runs before the request is marked complete. Work yields between batches
+    /// of 128 rows so capture inserts can commit.
     pub async fn forget_range(
         &self,
         from_ts: i64,
@@ -226,9 +254,10 @@ impl DbWriter {
         self.send_wait(command, rx).await
     }
 
-    /// Deletes a segment's frames and records `shredded_at`.
+    /// Crypto-shreds one segment: clears its wrapped key, then deletes its frames.
     ///
-    /// The returned paths are not unlinked. An unknown segment is a constraint error.
+    /// Media paths are queued for [`crate::MediaCleanup`] and an audit row is
+    /// written. An unknown segment is a constraint error.
     pub async fn shred_segment(
         &self,
         id: SegmentId,
@@ -277,6 +306,52 @@ impl DbWriter {
         self.send_wait(Command::RebuildSearch { reply }, rx).await
     }
 
+    /// Returns the 1-hour segment that contains `ts`, creating it when needed.
+    ///
+    /// The new segment's media key is wrapped under the media root and stored in
+    /// `segments.wrapped_key`. The plaintext key is not returned.
+    pub async fn segment_for(&self, ts: i64) -> Result<SegmentId, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::SegmentFor { ts, reply }, rx).await
+    }
+
+    /// Shreds segments older than `keep_days` and, when the store is over
+    /// `max_storage_gb`, the oldest segments until usage is at most 90% of that cap.
+    ///
+    /// The open hour is kept. Work runs on the writer queue in batches of at most
+    /// 128 rows, yielding to frame inserts between batches. A gigabyte is
+    /// `1_000_000_000` bytes.
+    pub async fn retain(
+        &self,
+        now_ms: i64,
+        keep_days: u32,
+        max_storage_gb: u32,
+    ) -> Result<RetentionReport, WriteError> {
+        if !KEEP_DAYS_RANGE.contains(&keep_days) || !MAX_STORAGE_GB_RANGE.contains(&max_storage_gb)
+        {
+            return Err(WriteError::Db(DbError::Invalid));
+        }
+        let (reply, rx) = oneshot::channel();
+        let command = Command::Retain { now: now_ms, keep_days, max_storage_gb, reply };
+        self.send_wait(command, rx).await
+    }
+
+    /// Forgets the last `minutes` ending at `now_ms`.
+    ///
+    /// `minutes` is 1 through 1440. This is the UI and CLI helper for 5, 15, and
+    /// 60 minutes.
+    pub async fn forget_last(
+        &self,
+        minutes: u32,
+        now_ms: i64,
+    ) -> Result<ForgetOutcome, WriteError> {
+        if !FORGET_LAST_MINUTES.contains(&minutes) {
+            return Err(WriteError::Db(DbError::Invalid));
+        }
+        let from = now_ms.saturating_sub(i64::from(minutes).saturating_mul(60_000));
+        self.forget_range(from, now_ms, now_ms).await
+    }
+
     async fn send_wait<T>(
         &self,
         command: Command,
@@ -304,6 +379,7 @@ impl DbWriter {
             pause: self.pause.clone(),
             ack: self.pause_ack.clone(),
             inject: Arc::clone(&self.inject),
+            stop_after_key: Arc::clone(&self.stop_after_key),
         }
     }
 }
@@ -315,6 +391,7 @@ pub(crate) struct TestControls {
     pause: watch::Sender<bool>,
     ack: watch::Receiver<bool>,
     inject: Arc<AtomicU8>,
+    stop_after_key: Arc<AtomicBool>,
 }
 
 #[cfg(test)]
@@ -335,6 +412,11 @@ impl TestControls {
     /// Lets the writer take commands again.
     pub(crate) fn resume(&self) {
         let _ = self.pause.send(false);
+    }
+
+    /// The next key-clear commit stops that job. Rows and media stay for resume.
+    pub(crate) fn stop_after_key_shred(&self) {
+        self.stop_after_key.store(true, Ordering::SeqCst);
     }
 
     /// The next transaction fails as `kind` and the writer latches that fault.
@@ -370,10 +452,15 @@ impl CaptureDb {
     /// `data_dir` must already exist. A second open of the same directory, in
     /// this process or another, returns [`DbError::AlreadyRunning`]. Call this
     /// on a tokio runtime. `reader_count` is 1 through 32. The default pool size
-    /// is [`crate::DEFAULT_READER_COUNT`].
+    /// is [`crate::DEFAULT_READER_COUNT`]. `secrets` stays with the writer for
+    /// segment wrapping and the audit chain. `cleanup` unlinks media after a
+    /// shred or a forget.
+    #[allow(clippy::too_many_arguments)]
     pub fn open(
         data_dir: &Path,
         key: &DerivedKey,
+        secrets: WriterSecrets,
+        cleanup: Arc<dyn MediaCleanup>,
         app_version: &str,
         clock: &dyn Clock,
         metrics: Arc<Metrics>,
@@ -398,6 +485,7 @@ impl CaptureDb {
         let (pause_tx, pause_rx) = watch::channel(false);
         let (ack_tx, ack_rx) = watch::channel(false);
         let inject = Arc::new(AtomicU8::new(0));
+        let stop_after_key = Arc::new(AtomicBool::new(false));
         let writer = DbWriter {
             tx,
             faults: fault_rx,
@@ -405,15 +493,24 @@ impl CaptureDb {
             pause: pause_tx,
             pause_ack: ack_rx,
             inject: Arc::clone(&inject),
+            stop_after_key: Arc::clone(&stop_after_key),
         };
         let actor = Actor {
             db: Some(db),
+            db_path: path,
+            media: Some(secrets.media_root),
+            audit: Some(secrets.audit_key),
+            cleanup,
             rx,
             faults: fault_tx,
             metrics,
             pause: pause_rx,
             pause_ack: ack_tx,
             inject,
+            stop_after_key,
+            active: None,
+            queued: VecDeque::new(),
+            resume: true,
             _guard: guard,
         };
         tokio::spawn(async move { actor.run().await });
@@ -447,12 +544,20 @@ type BatchJoin = Result<(Db, Result<FrameBatchResult, PanicPayload>), tokio::tas
 
 struct Actor {
     db: Option<Db>,
+    db_path: PathBuf,
+    media: Option<DerivedKey>,
+    audit: Option<DerivedKey>,
+    cleanup: Arc<dyn MediaCleanup>,
     rx: mpsc::Receiver<Command>,
     faults: watch::Sender<Option<FaultKind>>,
     metrics: Arc<Metrics>,
     pause: watch::Receiver<bool>,
     pause_ack: watch::Sender<bool>,
     inject: Arc<AtomicU8>,
+    stop_after_key: Arc<AtomicBool>,
+    active: Option<Active>,
+    queued: VecDeque<Active>,
+    resume: bool,
     _guard: WriterGuard,
 }
 
@@ -488,6 +593,9 @@ impl Actor {
                         Some(other) => self.dispatch(other).await,
                     }
                 }
+                () = std::future::ready(()), if self.wants_lifecycle() => {
+                    self.lifecycle().await;
+                }
             }
         }
     }
@@ -507,7 +615,8 @@ impl Actor {
 
     async fn collect_and_commit(&mut self, first: PendingFrame) -> Result<(), ()> {
         let mut frames = vec![first];
-        let sleep = tokio::time::sleep(FRAME_BATCH_WAIT);
+        let wait = if self.wants_lifecycle() { LIFECYCLE_FRAME_WAIT } else { FRAME_BATCH_WAIT };
+        let sleep = tokio::time::sleep(wait);
         tokio::pin!(sleep);
         loop {
             if frames.len() >= FRAME_BATCH_LIMIT {
@@ -628,8 +737,14 @@ impl Actor {
                 .await;
             }
             Command::InsertSegment { started_at, ended_at, key_id, reply } => {
-                self.run_sql(reply, move |conn| {
-                    write_sql::insert_segment(conn, started_at, ended_at, key_id.as_deref())
+                self.with_media(reply, move |conn, media| {
+                    write_sql::insert_sealed_segment(
+                        conn,
+                        media,
+                        started_at,
+                        ended_at,
+                        key_id.as_deref(),
+                    )
                 })
                 .await;
             }
@@ -646,14 +761,17 @@ impl Actor {
                 self.run_sql(reply, move |conn| write_sql::insert_audit(conn, &audit)).await;
             }
             Command::ForgetRange { from_ts, to_ts, requested_at, reply } => {
-                self.run_sql(reply, move |conn| {
-                    write_sql::forget_range(conn, from_ts, to_ts, requested_at)
-                })
-                .await;
+                if from_ts > to_ts {
+                    let _ = reply.send(Err(DbError::Invalid));
+                } else {
+                    let job =
+                        Job::Forget(lifecycle::ForgetJob::start(from_ts, to_ts, requested_at));
+                    self.enqueue(Active { job, waiter: Waiter::Forget(reply) });
+                }
             }
             Command::ShredSegment { id, shredded_at, reply } => {
-                self.run_sql(reply, move |conn| write_sql::shred_segment(conn, id, shredded_at))
-                    .await;
+                let job = Job::Shred(lifecycle::ShredJob::start(id, shredded_at));
+                self.enqueue(Active { job, waiter: Waiter::Shred(reply) });
             }
             Command::TokenCreate { name, scope, hmac, created_at, reply } => {
                 self.run_sql(reply, move |conn| {
@@ -671,6 +789,14 @@ impl Actor {
             }
             Command::RebuildSearch { reply } => {
                 self.run_sql(reply, write_sql::rebuild_fts).await;
+            }
+            Command::SegmentFor { ts, reply } => {
+                self.with_media(reply, move |conn, media| lifecycle::segment_for(conn, media, ts))
+                    .await;
+            }
+            Command::Retain { now, keep_days, max_storage_gb, reply } => {
+                let job = Job::Retain(lifecycle::RetainJob::start(now, keep_days, max_storage_gb));
+                self.enqueue(Active { job, waiter: Waiter::Retain(reply) });
             }
         }
     }
@@ -725,12 +851,277 @@ impl Actor {
         }
     }
 
+    fn wants_lifecycle(&self) -> bool {
+        self.resume || self.active.is_some()
+    }
+
+    fn enqueue(&mut self, job: Active) {
+        if self.active.is_none() {
+            self.active = Some(job);
+        } else {
+            self.queued.push_back(job);
+        }
+    }
+
+    fn promote(&mut self) {
+        if self.active.is_none() {
+            self.active = self.queued.pop_front();
+        }
+    }
+
+    async fn lifecycle(&mut self) {
+        if self.resume {
+            self.resume = false;
+            self.scan_resume().await;
+            return;
+        }
+        self.step_active().await;
+    }
+
+    async fn scan_resume(&mut self) {
+        let Some(db) = self.db.take() else {
+            return;
+        };
+        let inject = Arc::clone(&self.inject);
+        let joined = tokio::task::spawn_blocking(move || {
+            let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                if let Some(kind) = take_inject(&inject) {
+                    return Err(StatementError::Fatal(kind));
+                }
+                lifecycle::resume_job(db.connection())
+            }));
+            (db, caught)
+        })
+        .await;
+        match joined {
+            Ok((db, Ok(Ok(maybe)))) => {
+                self.db = Some(db);
+                if let Some(job) = maybe {
+                    self.enqueue(Active { job, waiter: Waiter::None });
+                }
+            }
+            Ok((db, Ok(Err(StatementError::Fatal(kind))))) => {
+                self.db = Some(db);
+                self.enter_fault(kind);
+            }
+            Ok((db, Ok(Err(_err)))) => {
+                self.db = Some(db);
+            }
+            Ok((db, Err(_panic))) => {
+                self.db = Some(db);
+                self.enter_fault(FaultKind::Io);
+            }
+            Err(_join) => self.enter_fault(FaultKind::Io),
+        }
+    }
+
+    async fn step_active(&mut self) {
+        let Some(active) = self.active.take() else {
+            return;
+        };
+        if self.faults.borrow().is_some() {
+            fail_waiter(active.waiter, DbError::Faulted);
+            return;
+        }
+        let Some(db) = self.db.take() else {
+            fail_waiter(active.waiter, DbError::Faulted);
+            return;
+        };
+        let Some(audit) = self.audit.take() else {
+            self.db = Some(db);
+            fail_waiter(active.waiter, DbError::Faulted);
+            return;
+        };
+        let cleanup = Arc::clone(&self.cleanup);
+        let db_path = self.db_path.clone();
+        let stop_after_key = self.stop_after_key.load(Ordering::SeqCst);
+        let inject = Arc::clone(&self.inject);
+        let joined = tokio::task::spawn_blocking(move || {
+            let Active { mut job, waiter } = active;
+            let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                if let Some(kind) = take_inject(&inject) {
+                    return Err(StatementError::Fatal(kind));
+                }
+                let ctx = StepCtx {
+                    audit: &audit,
+                    cleanup: cleanup.as_ref(),
+                    db_path: &db_path,
+                    stop_after_key,
+                };
+                lifecycle::step(db.connection(), &mut job, &ctx)
+            }));
+            (db, audit, job, waiter, caught)
+        })
+        .await;
+        match joined {
+            Ok((db, audit, job, waiter, Ok(Ok(progress)))) => {
+                self.db = Some(db);
+                self.audit = Some(audit);
+                self.apply_progress(job, waiter, progress);
+            }
+            Ok((db, audit, _job, waiter, Ok(Err(StatementError::Fatal(kind))))) => {
+                self.db = Some(db);
+                self.audit = Some(audit);
+                self.enter_fault(kind);
+                fail_waiter(waiter, DbError::Faulted);
+            }
+            Ok((db, audit, _job, waiter, Ok(Err(StatementError::Db(err))))) => {
+                self.db = Some(db);
+                self.audit = Some(audit);
+                fail_waiter(waiter, err);
+                self.promote();
+            }
+            Ok((db, audit, _job, waiter, Err(_panic))) => {
+                self.db = Some(db);
+                self.audit = Some(audit);
+                self.enter_fault(FaultKind::Io);
+                fail_waiter(waiter, DbError::Faulted);
+            }
+            Err(_join) => self.enter_fault(FaultKind::Io),
+        }
+    }
+
+    fn apply_progress(&mut self, job: Job, waiter: Waiter, progress: Progress) {
+        match progress {
+            Progress::More => {
+                self.active = Some(Active { job, waiter });
+            }
+            Progress::StoppedAfterKey => {
+                self.stop_after_key.store(false, Ordering::SeqCst);
+                fail_waiter(waiter, DbError::Interrupted);
+                self.promote();
+            }
+            Progress::Finished(outcome) => {
+                reply_outcome(waiter, outcome);
+                self.promote();
+            }
+        }
+    }
+
+    async fn with_media<T, F>(&mut self, reply: Reply<T>, work: F)
+    where
+        T: Send + 'static,
+        F: FnOnce(&rusqlite::Connection, &DerivedKey) -> Result<T, StatementError> + Send + 'static,
+    {
+        if self.faults.borrow().is_some() {
+            let _ = reply.send(Err(DbError::Faulted));
+            return;
+        }
+        let Some(db) = self.db.take() else {
+            let _ = reply.send(Err(DbError::Faulted));
+            return;
+        };
+        let Some(media) = self.media.take() else {
+            self.db = Some(db);
+            let _ = reply.send(Err(DbError::Faulted));
+            return;
+        };
+        let inject = Arc::clone(&self.inject);
+        let joined = tokio::task::spawn_blocking(move || {
+            let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                if let Some(kind) = take_inject(&inject) {
+                    return Err(StatementError::Fatal(kind));
+                }
+                work(db.connection(), &media)
+            }));
+            (db, media, caught)
+        })
+        .await;
+        match joined {
+            Ok((db, media, Ok(Ok(value)))) => {
+                self.db = Some(db);
+                self.media = Some(media);
+                let _ = reply.send(Ok(value));
+            }
+            Ok((db, media, Ok(Err(StatementError::Fatal(kind))))) => {
+                self.db = Some(db);
+                self.media = Some(media);
+                self.enter_fault(kind);
+                let _ = reply.send(Err(DbError::Faulted));
+            }
+            Ok((db, media, Ok(Err(StatementError::Db(err))))) => {
+                self.db = Some(db);
+                self.media = Some(media);
+                let _ = reply.send(Err(err));
+            }
+            Ok((db, media, Err(_panic))) => {
+                self.db = Some(db);
+                self.media = Some(media);
+                self.enter_fault(FaultKind::Io);
+                let _ = reply.send(Err(DbError::Faulted));
+            }
+            Err(_join) => {
+                self.enter_fault(FaultKind::Io);
+                let _ = reply.send(Err(DbError::Faulted));
+            }
+        }
+    }
+
     fn enter_fault(&self, kind: FaultKind) {
         if self.faults.borrow().is_some() {
             return;
         }
         self.metrics.record_db_write_error();
         let _ = self.faults.send(Some(kind));
+    }
+}
+
+/// Keys the writer keeps for segment wrapping and the audit chain.
+///
+/// [`Debug`] prints the type name. It does not print key bytes.
+pub struct WriterSecrets {
+    /// Wraps each segment's media key.
+    pub media_root: DerivedKey,
+    /// HMAC key for retention and forget audit rows.
+    pub audit_key: DerivedKey,
+}
+
+impl std::fmt::Debug for WriterSecrets {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("WriterSecrets")
+    }
+}
+
+struct Active {
+    job: Job,
+    waiter: Waiter,
+}
+
+enum Waiter {
+    Forget(Reply<ForgetOutcome>),
+    Shred(Reply<ShredOutcome>),
+    Retain(Reply<RetentionReport>),
+    None,
+}
+
+fn reply_outcome(waiter: Waiter, outcome: Outcome) {
+    match (waiter, outcome) {
+        (Waiter::Forget(reply), Outcome::Forget(value)) => {
+            let _ = reply.send(Ok(value));
+        }
+        (Waiter::Shred(reply), Outcome::Shred(value)) => {
+            let _ = reply.send(Ok(value));
+        }
+        (Waiter::Retain(reply), Outcome::Retain(value)) => {
+            let _ = reply.send(Ok(value));
+        }
+        (Waiter::None, _) => {}
+        (waiter, _) => fail_waiter(waiter, DbError::Operation),
+    }
+}
+
+fn fail_waiter(waiter: Waiter, err: DbError) {
+    match waiter {
+        Waiter::Forget(reply) => {
+            let _ = reply.send(Err(err));
+        }
+        Waiter::Shred(reply) => {
+            let _ = reply.send(Err(err));
+        }
+        Waiter::Retain(reply) => {
+            let _ = reply.send(Err(err));
+        }
+        Waiter::None => {}
     }
 }
 
@@ -765,6 +1156,8 @@ fn reject(command: Command) {
         Command::TokenRevoke { reply, .. } => fail(reply),
         Command::TokenTouch { reply, .. } => fail(reply),
         Command::RebuildSearch { reply } => fail(reply),
+        Command::SegmentFor { reply, .. } => fail(reply),
+        Command::Retain { reply, .. } => fail(reply),
     }
 }
 

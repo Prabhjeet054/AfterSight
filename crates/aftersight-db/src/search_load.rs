@@ -13,7 +13,7 @@ use aftersight_crypto::{derive_key, KeyClass, MasterKey};
 use aftersight_scrub::{scrub, ScrubLevel};
 
 use crate::rows::{FrameWrite, TextSource};
-use crate::{CaptureDb, DbError, SearchQuery, WriteError};
+use crate::{CaptureDb, DbError, NopMediaCleanup, SearchQuery, WriteError, WriterSecrets};
 
 type Pending =
     VecDeque<(i64, u32, Vec<String>, tokio::sync::oneshot::Receiver<Result<FrameId, DbError>>)>;
@@ -331,8 +331,21 @@ async fn fifty_thousand_frames_match_a_brute_force_scan() {
     let metrics = Arc::new(Metrics::new());
     let master = MasterKey::generate().expect("os rng");
     let key = derive_key(&master, KeyClass::Db, b"");
-    let db = CaptureDb::open(dir.path(), &key, "0.1.0-test", &TestClock::new(START_MS), metrics, 4)
-        .expect("open");
+    let secrets = WriterSecrets {
+        media_root: derive_key(&master, KeyClass::MediaRoot, b""),
+        audit_key: derive_key(&master, KeyClass::Audit, b""),
+    };
+    let db = CaptureDb::open(
+        dir.path(),
+        &key,
+        secrets,
+        Arc::new(NopMediaCleanup),
+        "0.1.0-test",
+        &TestClock::new(START_MS),
+        metrics,
+        4,
+    )
+    .expect("open");
 
     let started = Instant::now();
     let (docs, redacted_id) = seed(&db).await;

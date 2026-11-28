@@ -26,7 +26,7 @@ Readers use a separate pool (default 4) opened with `PRAGMA query_only=ON`. Drop
 - Capture latency under load shows up as counted drops, not as a stuck OS callback.
 - A disk-full or corrupt database stops capture. `aftersight doctor` can run `integrity_check`. It does not delete the database on its own.
 - Tests can pause the writer and assert that `try_send` returns immediately.
-- Retention and forget run on this same queue, in batches of at most 500 rows, so a cleanup cannot hold the writer across a long delete.
+- Retention and forget run on this same queue, in batches of at most 128 rows, so a cleanup cannot hold the writer across a long delete. The prompt ceiling is 500; 128 is what keeps `InsertFrame` under 50 ms while a batch is in progress.
 
 ## Alternatives
 

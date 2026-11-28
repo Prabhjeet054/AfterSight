@@ -1,15 +1,21 @@
 //! Statements the writer runs inside a transaction. Values are bound parameters.
 
 use aftersight_core::{AppId, FrameId, SegmentId, SessionId, TokenId};
+use aftersight_crypto::{wrap_segment_key, DerivedKey};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::error::{statement_error, StatementError};
-use crate::rows::{AuditWrite, ForgetOutcome, FrameWrite, ShredOutcome};
+use crate::rows::{AuditWrite, FrameWrite};
 use crate::store::{optional_text, require_text};
 use crate::DbError;
 
 const HMAC_LEN: usize = 32;
-const DELETE_BATCH: i64 = 500;
+/// Frames deleted in one writer transaction.
+///
+/// External-content FTS maintenance makes a 500-row transaction hold the writer
+/// past the 50 ms `InsertFrame` budget. 128 stays inside that budget and still
+/// yields between batches.
+pub(crate) const DELETE_BATCH: i64 = 128;
 
 pub(crate) fn validate_frame(frame: &FrameWrite) -> Result<(), DbError> {
     if frame.redaction_count < 0 {
@@ -44,8 +50,9 @@ pub(crate) fn upsert_app(
     Ok(AppId::from_raw(id))
 }
 
-pub(crate) fn insert_segment(
+pub(crate) fn insert_sealed_segment(
     conn: &Connection,
+    media: &DerivedKey,
     started_at: i64,
     ended_at: Option<i64>,
     key_id: Option<&str>,
@@ -58,14 +65,56 @@ pub(crate) fn insert_segment(
     if let Some(key) = key_id {
         require_text(key, 1, 128).map_err(StatementError::Db)?;
     }
-    let id = conn
+    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    let id = tx
         .query_row(
             "INSERT INTO segments (started_at, ended_at, key_id) VALUES (?1, ?2, ?3) RETURNING id",
             params![started_at, ended_at, key_id],
             |row| row.get::<_, i64>(0),
         )
         .map_err(|err| statement_error(&err))?;
-    Ok(SegmentId::from_raw(id))
+    let segment = SegmentId::from_raw(id);
+    let (segment_key, wrapped) =
+        wrap_segment_key(media, segment).map_err(|_| StatementError::Db(DbError::Operation))?;
+    drop(segment_key);
+    tx.execute(
+        "UPDATE segments SET wrapped_key = ?1 WHERE id = ?2",
+        params![wrapped.as_bytes().as_slice(), id],
+    )
+    .map_err(|err| statement_error(&err))?;
+    tx.commit().map_err(|err| statement_error(&err))?;
+    Ok(segment)
+}
+
+/// Clears `wrapped_key` and sets `shredded_at` in its own transaction.
+///
+/// Returns true when this call removed a key that was still present. A segment
+/// that was already shredded returns false.
+pub(crate) fn clear_segment_key(
+    conn: &Connection,
+    id: SegmentId,
+    shredded_at: i64,
+) -> Result<bool, StatementError> {
+    let existing = segment_times(conn, id)?;
+    let Some((started_at, already)) = existing else {
+        return Err(StatementError::Db(DbError::Constraint));
+    };
+    if already.is_some() {
+        return Ok(false);
+    }
+    if shredded_at < started_at {
+        return Err(StatementError::Db(DbError::Invalid));
+    }
+    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    let changed = tx
+        .execute(
+            "UPDATE segments SET wrapped_key = NULL, shredded_at = ?1
+             WHERE id = ?2 AND shredded_at IS NULL",
+            params![shredded_at, id.as_raw()],
+        )
+        .map_err(|err| statement_error(&err))?;
+    tx.commit().map_err(|err| statement_error(&err))?;
+    Ok(changed == 1)
 }
 
 pub(crate) fn start_session(
@@ -331,43 +380,7 @@ fn locate_frame(
     .map_err(|err| statement_error(&err))
 }
 
-pub(crate) fn forget_range(
-    conn: &Connection,
-    from_ts: i64,
-    to_ts: i64,
-    requested_at: i64,
-) -> Result<ForgetOutcome, StatementError> {
-    if from_ts > to_ts {
-        return Err(StatementError::Db(DbError::Invalid));
-    }
-    let request_id = insert_forget(conn, from_ts, to_ts, requested_at)?;
-    let (removed, paths) = delete_frames(conn, &FrameFilter::Range { from_ts, to_ts })?;
-    mark_forget_complete(conn, request_id, requested_at)?;
-    let count = u64::try_from(removed).map_err(|_| StatementError::Db(DbError::Operation))?;
-    Ok(ForgetOutcome::new(request_id, count, paths))
-}
-
-pub(crate) fn shred_segment(
-    conn: &Connection,
-    id: SegmentId,
-    shredded_at: i64,
-) -> Result<ShredOutcome, StatementError> {
-    let existing = segment_times(conn, id)?;
-    let Some((started_at, already)) = existing else {
-        return Err(StatementError::Db(DbError::Constraint));
-    };
-    if already.is_none() && shredded_at < started_at {
-        return Err(StatementError::Db(DbError::Invalid));
-    }
-    let (removed, paths) = delete_frames(conn, &FrameFilter::Segment(id))?;
-    if already.is_none() {
-        mark_shredded(conn, id, shredded_at)?;
-    }
-    let count = u64::try_from(removed).map_err(|_| StatementError::Db(DbError::Operation))?;
-    Ok(ShredOutcome::new(count, paths))
-}
-
-fn insert_forget(
+pub(crate) fn insert_forget(
     conn: &Connection,
     from_ts: i64,
     to_ts: i64,
@@ -386,25 +399,6 @@ fn insert_forget(
     Ok(id)
 }
 
-fn mark_forget_complete(
-    conn: &Connection,
-    id: i64,
-    completed_at: i64,
-) -> Result<(), StatementError> {
-    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
-    let changed = tx
-        .execute(
-            "UPDATE forget_requests SET completed_at = ?1 WHERE id = ?2 AND completed_at IS NULL",
-            params![completed_at, id],
-        )
-        .map_err(|err| statement_error(&err))?;
-    if changed == 0 {
-        return Err(StatementError::Db(DbError::Constraint));
-    }
-    tx.commit().map_err(|err| statement_error(&err))?;
-    Ok(())
-}
-
 fn segment_times(
     conn: &Connection,
     id: SegmentId,
@@ -418,43 +412,34 @@ fn segment_times(
     .map_err(|err| statement_error(&err))
 }
 
-fn mark_shredded(conn: &Connection, id: SegmentId, shredded_at: i64) -> Result<(), StatementError> {
-    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
-    let changed = tx
-        .execute(
-            "UPDATE segments SET shredded_at = ?1 WHERE id = ?2 AND shredded_at IS NULL",
-            params![shredded_at, id.as_raw()],
-        )
-        .map_err(|err| statement_error(&err))?;
-    if changed == 0 {
-        return Err(StatementError::Db(DbError::Constraint));
-    }
-    tx.commit().map_err(|err| statement_error(&err))?;
-    Ok(())
-}
-
 enum FrameFilter {
     Range { from_ts: i64, to_ts: i64 },
     Segment(SegmentId),
 }
 
-fn delete_frames(
+pub(crate) fn delete_range_batch(
+    conn: &Connection,
+    from_ts: i64,
+    to_ts: i64,
+) -> Result<(i64, Vec<String>), StatementError> {
+    one_batch(conn, &FrameFilter::Range { from_ts, to_ts })
+}
+
+pub(crate) fn delete_segment_batch(
+    conn: &Connection,
+    id: SegmentId,
+) -> Result<(i64, Vec<String>), StatementError> {
+    one_batch(conn, &FrameFilter::Segment(id))
+}
+
+fn one_batch(
     conn: &Connection,
     filter: &FrameFilter,
 ) -> Result<(i64, Vec<String>), StatementError> {
-    let mut removed = 0_i64;
-    let mut paths = Vec::new();
-    loop {
-        let batch = delete_batch(conn, filter)?;
-        let count = i64::try_from(batch.paths_and_count.0)
-            .map_err(|_| StatementError::Db(DbError::Operation))?;
-        removed = removed.checked_add(count).ok_or(StatementError::Db(DbError::Operation))?;
-        paths.extend(batch.paths_and_count.1);
-        if count < DELETE_BATCH {
-            break;
-        }
-    }
-    Ok((removed, paths))
+    let batch = delete_batch(conn, filter)?;
+    let count = i64::try_from(batch.paths_and_count.0)
+        .map_err(|_| StatementError::Db(DbError::Operation))?;
+    Ok((count, batch.paths_and_count.1))
 }
 
 struct Batch {
@@ -468,13 +453,39 @@ fn delete_batch(conn: &Connection, filter: &FrameFilter) -> Result<Batch, Statem
         FrameFilter::Segment(id) => select_segment(&tx, *id)?,
     };
     let mut paths = Vec::new();
-    for row in &rows {
-        delete_one(&tx, row)?;
-        if let Some(path) = &row.media_path {
-            paths.push(path.clone());
+    let count = rows.len();
+    {
+        let mut forget_fts = tx
+            .prepare(
+                "INSERT INTO frame_text_fts(frame_text_fts, rowid, text, window_title, app)
+                 VALUES ('delete', ?1, ?2, ?3, ?4)",
+            )
+            .map_err(|err| statement_error(&err))?;
+        let mut drop_text = tx
+            .prepare("DELETE FROM frame_text WHERE frame_id = ?1")
+            .map_err(|err| statement_error(&err))?;
+        let mut drop_frame =
+            tx.prepare("DELETE FROM frames WHERE id = ?1").map_err(|err| statement_error(&err))?;
+        let mut queue_media = tx
+            .prepare(
+                "INSERT INTO media_deletions (path, attempts) VALUES (?1, 0)
+                 ON CONFLICT(path) DO NOTHING",
+            )
+            .map_err(|err| statement_error(&err))?;
+        for row in &rows {
+            if let Some(text) = &row.text {
+                forget_fts
+                    .execute(params![row.id, text, row.title, row.app])
+                    .map_err(|err| statement_error(&err))?;
+                drop_text.execute(params![row.id]).map_err(|err| statement_error(&err))?;
+            }
+            drop_frame.execute(params![row.id]).map_err(|err| statement_error(&err))?;
+            if let Some(path) = &row.media_path {
+                queue_media.execute(params![path]).map_err(|err| statement_error(&err))?;
+                paths.push(path.clone());
+            }
         }
     }
-    let count = rows.len();
     tx.commit().map_err(|err| statement_error(&err))?;
     Ok(Batch { paths_and_count: (count, paths) })
 }
@@ -535,22 +546,6 @@ fn read_doomed(row: &rusqlite::Row<'_>) -> rusqlite::Result<Doomed> {
         app: row.get(3)?,
         media_path: row.get(4)?,
     })
-}
-
-fn delete_one(conn: &Connection, row: &Doomed) -> Result<(), StatementError> {
-    if let Some(text) = &row.text {
-        conn.execute(
-            "INSERT INTO frame_text_fts(frame_text_fts, rowid, text, window_title, app)
-             VALUES ('delete', ?1, ?2, ?3, ?4)",
-            params![row.id, text, row.title, row.app],
-        )
-        .map_err(|err| statement_error(&err))?;
-        conn.execute("DELETE FROM frame_text WHERE frame_id = ?1", params![row.id])
-            .map_err(|err| statement_error(&err))?;
-    }
-    conn.execute("DELETE FROM frames WHERE id = ?1", params![row.id])
-        .map(|_| ())
-        .map_err(|err| statement_error(&err))
 }
 
 /// Rebuilds the external-content index from `frame_fts_source`.

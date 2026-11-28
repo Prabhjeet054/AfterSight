@@ -34,7 +34,7 @@ pub use settings::{
     ApiSettings, CaptureSettings, Monitors, PrivacySettings, RetentionSettings, ScrubLevel,
     Settings, UiSettings, DEFAULT_EXCLUDED_BUNDLE_IDS,
 };
-pub use validate::{Violation, JPEG_QUALITY_RANGE, KEEP_DAYS_RANGE};
+pub use validate::{Violation, JPEG_QUALITY_RANGE, KEEP_DAYS_RANGE, MAX_STORAGE_GB_RANGE};
 
 #[cfg(test)]
 mod tests;

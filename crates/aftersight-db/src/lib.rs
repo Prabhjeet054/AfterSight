@@ -4,7 +4,8 @@
 //!
 //! Open the capture database, migrate it, and read or write rows through bound
 //! parameters. [`CaptureDb`] runs one writer task and a read-only pool. Search
-//! goes through that pool. Media deletion lands in a later prompt.
+//! goes through that pool. Retention and forget run on the writer, in batches,
+//! and a [`MediaCleanup`] unlinks encrypted files after the rows are gone.
 //!
 //! # Invariants
 //!
@@ -21,7 +22,8 @@
 //!   file in the data directory keeps a second writer out.
 //! - Frame inserts commit in batches. A disk, corruption, or full-disk error
 //!   stops the writer. It does not reopen. The same transaction updates
-//!   `frame_text_fts`. Search quotes every term before `MATCH`.
+//!   `frame_text_fts`. A segment's wrapped media key is cleared in its own
+//!   transaction before its rows are deleted. Search quotes every term before `MATCH`.
 //! - Statements take their values as bound parameters.
 //!
 //! # Must never
@@ -40,6 +42,8 @@
 
 mod error;
 mod guard;
+mod lifecycle;
+mod media;
 mod migrate;
 mod open;
 mod reader;
@@ -50,16 +54,20 @@ mod write_sql;
 mod writer;
 
 pub use error::{DbError, FaultKind, WriteError};
+pub use lifecycle::SEGMENT_MS;
+pub use media::{DirectoryMediaCleanup, MediaCleanup, NopMediaCleanup};
 pub use reader::{DbReader, DEFAULT_READER_COUNT};
 pub use rows::{
     ApiTokenRow, AppRow, AuditLogRow, AuditWrite, CaptureSessionRow, ForgetOutcome,
-    ForgetRequestRow, FrameRow, FrameTextRow, FrameWrite, NewAudit, NewFrame, SchemaMeta,
-    SegmentRow, ShredOutcome, TextSource,
+    ForgetRequestRow, FrameRow, FrameTextRow, FrameWrite, NewAudit, NewFrame, RetentionReport,
+    SchemaMeta, SegmentRow, ShredOutcome, TextSource,
 };
 pub use search::{SearchCursor, SearchHit, SearchPage, SearchQuery, SEARCH_TIMEOUT};
 pub use store::{Db, OperatingPragmas};
-pub use writer::{CaptureDb, DbWriter, WRITE_CHANNEL_CAPACITY};
+pub use writer::{CaptureDb, DbWriter, WriterSecrets, WRITE_CHANNEL_CAPACITY};
 
+#[cfg(test)]
+mod lifecycle_tests;
 #[cfg(test)]
 mod search_load;
 #[cfg(test)]

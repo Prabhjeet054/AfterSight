@@ -82,9 +82,11 @@ dependencies = [
 name = "aftersight-db"
 version = "0.1.0"
 dependencies = [
+ "aftersight-config",
  "aftersight-core",
  "aftersight-crypto",
  "aftersight-scrub",
+ "hmac",
  "rusqlite",
  "rustix",
  "sha2",

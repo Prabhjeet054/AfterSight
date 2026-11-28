@@ -40,7 +40,7 @@ fn fresh_database_migrates_once_and_reopen_is_a_no_op() {
     let clock = TestClock::new(1_700_000_000_000);
     let db = open_at(&path, &keys, &clock);
     let meta = db.schema_meta().expect("meta");
-    assert_eq!(meta.schema_version, 2);
+    assert_eq!(meta.schema_version, 3);
     assert_eq!(meta.created_at, 1_700_000_000_000);
     assert_eq!(meta.app_version, APP_VERSION);
     let applied = db.migration_applied_at(1).expect("applied").expect("row");
@@ -57,18 +57,21 @@ fn fresh_database_migrates_once_and_reopen_is_a_no_op() {
         "audit_log",
         "forget_requests",
         "frame_text_fts",
+        "media_deletions",
     ] {
         assert!(names.iter().any(|name| name == required), "{required}");
     }
     let indexes = db.column_names("frames").expect("frames");
     assert!(indexes.iter().any(|name| name == "ts"));
+    let segment_columns = db.column_names("segments").expect("segments");
+    assert!(segment_columns.iter().any(|name| name == "wrapped_key"));
     drop(db);
 
     clock.advance(60_000);
     let again = open_at(&path, &keys, &clock);
     assert_eq!(again.migration_applied_at(1).expect("applied"), Some(applied));
     let meta = again.schema_meta().expect("meta");
-    assert_eq!(meta.schema_version, 2);
+    assert_eq!(meta.schema_version, 3);
     assert_eq!(meta.created_at, 1_700_000_000_000);
     assert_eq!(meta.app_version, APP_VERSION);
 }
@@ -106,7 +109,7 @@ fn wrong_key_leaves_the_file_byte_for_byte() {
     assert_eq!(snapshot(&path), before);
 
     let again = open_at(&path, &keys, &clock);
-    assert_eq!(again.schema_meta().expect("meta").schema_version, 2);
+    assert_eq!(again.schema_meta().expect("meta").schema_version, 3);
 }
 
 #[test]
