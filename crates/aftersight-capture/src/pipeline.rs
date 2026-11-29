@@ -1,0 +1,764 @@
+//! Stage tasks. Trigger intake never waits on OCR, disk, or the database.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use aftersight_core::Metrics;
+use aftersight_scrub::{scrub, scrub_title_at, scrub_url, Label};
+use tokio::sync::{broadcast, watch};
+
+use crate::diff::{hamming, perceptual_hash, SAME_DISTANCE};
+use crate::encode::encode_jpeg;
+use crate::error::CaptureError;
+use crate::event::{
+    DropReason, FaultReason, PipelineEvent, PipelineStats, SkipReason, StageId, Stats,
+};
+use crate::gate::{metadata_skip, system_skip, SystemFlags};
+use crate::model::{hash_text, join_text, AxSnapshot, PipelineConfig, Trigger};
+use crate::ocr_pool::OcrPool;
+use crate::pool::{BufferPool, PooledBuffer};
+use crate::queue::{Push, StageQueue};
+use crate::sink::{FrameSink, PersistFrame, SinkError, TextOrigin};
+use crate::source::{MediaSealer, OcrEngine, ScreenSource, SystemState, TextSource, TriggerSource};
+use crate::state::{CaptureState, Transition};
+
+const TRIGGER_BOUND: usize = 64;
+const STAGE_BOUND: usize = 4;
+
+struct Shared {
+    triggers: StageQueue<Trigger>,
+    gates: StageQueue<Burst>,
+    grabs: StageQueue<GrabJob>,
+    diffs: StageQueue<DiffJob>,
+    texts: StageQueue<TextJob>,
+    scrubs: StageQueue<ScrubJob>,
+    encodes: StageQueue<EncodeJob>,
+    persists: StageQueue<PersistJob>,
+    config: PipelineConfig,
+    screen: Arc<dyn ScreenSource>,
+    text: Arc<dyn TextSource>,
+    system: Arc<dyn SystemState>,
+    ocr: OcrPool,
+    sink: Arc<dyn FrameSink>,
+    sealer: Arc<dyn MediaSealer>,
+    pool: Arc<BufferPool>,
+    events: broadcast::Sender<PipelineEvent>,
+    stats: Arc<Stats>,
+    state: watch::Sender<CaptureState>,
+    disk_blocked: AtomicBool,
+    metrics: Arc<Metrics>,
+    last_capture: Mutex<HashMap<i64, i64>>,
+    digest: Mutex<HashMap<i64, Digest>>,
+}
+
+struct Digest {
+    pixels: u64,
+    text: u64,
+}
+
+struct GrabJob {
+    ts: i64,
+    monitor_id: i64,
+    snapshot: AxSnapshot,
+}
+
+struct DiffJob {
+    ts: i64,
+    monitor_id: i64,
+    snapshot: AxSnapshot,
+    buffer: PooledBuffer,
+}
+
+struct TextJob {
+    ts: i64,
+    monitor_id: i64,
+    snapshot: AxSnapshot,
+    buffer: PooledBuffer,
+    hash: u64,
+    pixels_changed: bool,
+}
+
+struct ScrubJob {
+    ts: i64,
+    monitor_id: i64,
+    bundle_id: String,
+    app_name: String,
+    window_title: Option<String>,
+    url: Option<String>,
+    text: String,
+    origin: TextOrigin,
+    buffer: PooledBuffer,
+    hash: u64,
+    text_hash: u64,
+}
+
+struct EncodeJob {
+    ts: i64,
+    monitor_id: i64,
+    bundle_id: String,
+    app_name: String,
+    window_title: Option<String>,
+    url: Option<String>,
+    text: String,
+    origin: TextOrigin,
+    redaction_count: i64,
+    buffer: PooledBuffer,
+    hash: u64,
+    text_hash: u64,
+}
+
+struct PersistJob {
+    frame: PersistFrame,
+    monitor_id: i64,
+    hash: u64,
+    text_hash: u64,
+}
+
+enum Pick {
+    All,
+    Ids(Vec<i64>),
+}
+
+struct Burst {
+    ts: i64,
+    pick: Pick,
+    count: u64,
+}
+
+/// Running stages and the handle used to push triggers.
+pub struct Pipeline {
+    shared: Arc<Shared>,
+}
+
+impl Pipeline {
+    /// Spawns the stage tasks on the current runtime.
+    ///
+    /// `push` does not wait for a stage. Call this from a Tokio runtime.
+    #[must_use]
+    pub fn start(parts: PipelineParts) -> Self {
+        let (events, _) = broadcast::channel(256);
+        let (state, _) = watch::channel(CaptureState::Running);
+        let shared = Arc::new(Shared {
+            triggers: StageQueue::new(TRIGGER_BOUND),
+            gates: StageQueue::new(STAGE_BOUND),
+            grabs: StageQueue::new(STAGE_BOUND),
+            diffs: StageQueue::new(STAGE_BOUND),
+            texts: StageQueue::new(STAGE_BOUND),
+            scrubs: StageQueue::new(STAGE_BOUND),
+            encodes: StageQueue::new(STAGE_BOUND),
+            persists: StageQueue::new(STAGE_BOUND),
+            config: parts.config,
+            screen: parts.screen,
+            text: parts.text,
+            system: parts.system,
+            ocr: OcrPool::start(&parts.ocr),
+            sink: parts.sink,
+            sealer: parts.sealer,
+            pool: BufferPool::new(8),
+            events,
+            stats: Arc::new(Stats::new()),
+            state,
+            disk_blocked: AtomicBool::new(false),
+            metrics: parts.metrics,
+            last_capture: Mutex::new(HashMap::new()),
+            digest: Mutex::new(HashMap::new()),
+        });
+        spawn(&shared);
+        Self { shared }
+    }
+
+    /// Enqueues a trigger. This does not wait for capture, OCR, or the database.
+    ///
+    /// A full trigger queue drops the oldest trigger and counts it.
+    pub fn push(&self, trigger: Trigger) {
+        self.shared.stats.push_trigger();
+        if !matches!(self.shared.triggers.push(trigger), Push::Queued) {
+            self.shared.drop_frame(DropReason::ChannelFull, None);
+        }
+    }
+
+    /// A copy of the counters.
+    #[must_use]
+    pub fn stats(&self) -> PipelineStats {
+        self.shared.stats.snapshot()
+    }
+
+    /// Subscribes to pipeline events. Slow subscribers lag instead of stalling capture.
+    #[must_use]
+    pub fn subscribe(&self) -> broadcast::Receiver<PipelineEvent> {
+        self.shared.events.subscribe()
+    }
+
+    /// Waits until every accepted trigger has an outcome.
+    pub async fn settled(&self) {
+        loop {
+            if self.idle() {
+                return;
+            }
+            let notified = self.shared.stats.progress().notified();
+            tokio::pin!(notified);
+            if self.idle() {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    /// Sets the disk-pressure flag read by the gate.
+    pub fn set_disk_blocked(&self, blocked: bool) {
+        self.shared.disk_blocked.store(blocked, Ordering::Relaxed);
+    }
+
+    /// Applies a state transition.
+    ///
+    /// # Errors
+    ///
+    /// [`CaptureError::InvalidTransition`] when the current state refuses it.
+    /// `Faulted` refuses [`Transition::Start`].
+    pub fn apply(&self, transition: Transition) -> Result<CaptureState, CaptureError> {
+        let next = self.shared.state.borrow().apply(transition)?;
+        let _ = self.shared.state.send(next);
+        Ok(next)
+    }
+
+    fn idle(&self) -> bool {
+        let stats = self.shared.stats.snapshot();
+        stats.balanced() && self.shared.stats.in_flight() == 0 && self.shared.triggers.is_empty()
+    }
+}
+
+impl Drop for Pipeline {
+    fn drop(&mut self) {
+        self.shared.triggers.close();
+        self.shared.gates.close();
+        self.shared.grabs.close();
+        self.shared.diffs.close();
+        self.shared.texts.close();
+        self.shared.scrubs.close();
+        self.shared.encodes.close();
+        self.shared.persists.close();
+    }
+}
+
+/// The backends and settings [`Pipeline::start`] takes.
+pub struct PipelineParts {
+    /// Screen backend.
+    pub screen: Arc<dyn ScreenSource>,
+    /// Accessibility backend.
+    pub text: Arc<dyn TextSource>,
+    /// OCR backend. Calls run on the two-thread pool.
+    pub ocr: Arc<dyn OcrEngine>,
+    /// Lock, pause, and sleep.
+    pub system: Arc<dyn SystemState>,
+    /// Database writer, or a test double.
+    pub sink: Arc<dyn FrameSink>,
+    /// Encrypts JPEG bytes.
+    pub sealer: Arc<dyn MediaSealer>,
+    /// Deadlines and privacy rules.
+    pub config: PipelineConfig,
+    /// Process counters.
+    pub metrics: Arc<Metrics>,
+}
+
+/// Forwards `source` into [`Pipeline::push`] until the stream ends.
+pub async fn drive_triggers(pipeline: &Pipeline, source: impl TriggerSource) {
+    let mut stream = std::pin::pin!(source.triggers());
+    loop {
+        let next = std::future::poll_fn(|cx| {
+            use futures_core::Stream;
+            stream.as_mut().poll_next(cx)
+        })
+        .await;
+        match next {
+            Some(trigger) => pipeline.push(trigger),
+            None => break,
+        }
+    }
+}
+
+fn spawn(shared: &Arc<Shared>) {
+    let stages: [fn(Arc<Shared>); 8] = [
+        |shared| {
+            tokio::spawn(async move { coalesce(shared).await });
+        },
+        |shared| {
+            tokio::spawn(async move { gate(shared).await });
+        },
+        |shared| {
+            tokio::spawn(async move { grab(shared).await });
+        },
+        |shared| {
+            tokio::spawn(async move { diff(shared).await });
+        },
+        |shared| {
+            tokio::spawn(async move { text_stage(shared).await });
+        },
+        |shared| {
+            tokio::spawn(async move { scrub_stage(shared).await });
+        },
+        |shared| {
+            tokio::spawn(async move { encode_stage(shared).await });
+        },
+        |shared| {
+            tokio::spawn(async move { persist_stage(shared).await });
+        },
+    ];
+    for stage in stages {
+        stage(Arc::clone(shared));
+    }
+}
+
+async fn coalesce(shared: Arc<Shared>) {
+    while let Some(first) = shared.triggers.pop().await {
+        let mut burst = Burst::from_trigger(first);
+        let window = tokio::time::sleep(shared.config.coalesce);
+        tokio::pin!(window);
+        loop {
+            tokio::select! {
+                biased;
+                next = shared.triggers.pop() => {
+                    match next {
+                        Some(trigger) => burst.merge(trigger),
+                        None => break,
+                    }
+                }
+                () = &mut window => break,
+            }
+        }
+        shared.stats.coalesced(burst.count.saturating_sub(1));
+        shared.enqueue(&shared.gates, burst);
+    }
+}
+
+async fn gate(shared: Arc<Shared>) {
+    while let Some(burst) = shared.gates.pop().await {
+        let state = *shared.state.borrow();
+        if let Some(reason) = system_skip(
+            state,
+            &shared.config,
+            SystemFlags {
+                locked: shared.system.is_screen_locked(),
+                paused: shared.system.is_paused(),
+                sleeping: shared.system.is_sleeping(),
+                disk_blocked: shared.disk_blocked.load(Ordering::Relaxed),
+            },
+        ) {
+            shared.skip(reason);
+            continue;
+        }
+        let Ok(monitors) = shared.screen.list_monitors() else {
+            shared.drop_frame(DropReason::Rejected, None);
+            continue;
+        };
+        let ids = burst.pick.resolve(&monitors);
+        if ids.is_empty() {
+            shared.skip(SkipReason::Disabled);
+            continue;
+        }
+        let deadline = Instant::now() + shared.config.ax_deadline;
+        let text = Arc::clone(&shared.text);
+        let read = tokio::task::spawn_blocking(move || text.focused_text(deadline));
+        let snapshot = match wait_deadline(deadline, read).await {
+            Wait::Ready(Ok(Ok(snapshot))) => snapshot,
+            Wait::Ready(Ok(Err(_)) | Err(())) => {
+                shared.drop_frame(DropReason::Rejected, Some(StageId::Gate));
+                continue;
+            }
+            Wait::Missed => {
+                shared.drop_frame(DropReason::StageTimeout, Some(StageId::Gate));
+                continue;
+            }
+        };
+        if let Some(reason) = metadata_skip(&shared.config, &snapshot) {
+            shared.skip(reason);
+            continue;
+        }
+        let extra = u64::try_from(ids.len().saturating_sub(1)).unwrap_or(0);
+        shared.stats.fanout(extra);
+        for id in ids {
+            if shared.rate_limited(id, burst.ts) {
+                shared.skip(SkipReason::RateLimited);
+                continue;
+            }
+            shared.enqueue(
+                &shared.grabs,
+                GrabJob { ts: burst.ts, monitor_id: id, snapshot: snapshot.clone() },
+            );
+        }
+    }
+}
+
+async fn grab(shared: Arc<Shared>) {
+    while let Some(job) = shared.grabs.pop().await {
+        let deadline = Instant::now() + shared.config.grab_deadline;
+        let screen = Arc::clone(&shared.screen);
+        let monitor_id = job.monitor_id;
+        let buffer = shared.pool.checkout();
+        let read = tokio::task::spawn_blocking(move || {
+            let mut buffer = buffer;
+            let result = screen.capture(monitor_id, deadline, buffer.get_mut());
+            (buffer, result)
+        });
+        match wait_deadline(deadline, read).await {
+            Wait::Ready(Ok((buffer, Ok(())))) => {
+                shared.mark_captured(job.monitor_id, job.ts);
+                shared.enqueue(
+                    &shared.diffs,
+                    DiffJob {
+                        ts: job.ts,
+                        monitor_id: job.monitor_id,
+                        snapshot: job.snapshot,
+                        buffer,
+                    },
+                );
+            }
+            Wait::Ready(Ok((_, Err(_)))) => {
+                shared.drop_frame(DropReason::Rejected, Some(StageId::Grab));
+            }
+            Wait::Ready(Err(())) | Wait::Missed => {
+                shared.drop_frame(DropReason::StageTimeout, Some(StageId::Grab));
+            }
+        }
+    }
+}
+
+async fn diff(shared: Arc<Shared>) {
+    while let Some(job) = shared.diffs.pop().await {
+        let Some(hash) = perceptual_hash(
+            job.buffer.get().bytes(),
+            job.buffer.get().width(),
+            job.buffer.get().height(),
+        ) else {
+            shared.drop_frame(DropReason::Rejected, Some(StageId::Diff));
+            continue;
+        };
+        let pixels_changed = lock_guard(&shared.digest)
+            .get(&job.monitor_id)
+            .is_none_or(|prior| hamming(prior.pixels, hash) > SAME_DISTANCE);
+        shared.enqueue(
+            &shared.texts,
+            TextJob {
+                ts: job.ts,
+                monitor_id: job.monitor_id,
+                snapshot: job.snapshot,
+                buffer: job.buffer,
+                hash,
+                pixels_changed,
+            },
+        );
+    }
+}
+
+async fn text_stage(shared: Arc<Shared>) {
+    while let Some(job) = shared.texts.pop().await {
+        let text_hash = hash_text(&job.snapshot.text_nodes);
+        if !job.pixels_changed && text_matches(&shared, job.monitor_id, text_hash) {
+            shared.metrics.record_frame_skipped_same();
+            shared.skip(SkipReason::Unchanged);
+            continue;
+        }
+        let preferred = shared.config.ocr_preferred.iter().any(|id| id == &job.snapshot.bundle_id);
+        if !preferred && !job.snapshot.text_is_empty() {
+            let text = join_text(&job.snapshot.text_nodes);
+            forward_text(&shared, job, text_hash, TextOrigin::Ax, text);
+            continue;
+        }
+        shared.metrics.record_ocr_run();
+        let deadline = Instant::now() + shared.config.ocr_deadline;
+        let rx = match shared.ocr.try_submit(job.buffer, deadline) {
+            Ok(rx) => rx,
+            Err(_buffer) => {
+                shared.drop_frame(DropReason::Backpressure, Some(StageId::Ocr));
+                continue;
+            }
+        };
+        let Ok(Ok(done)) = tokio::time::timeout(shared.config.ocr_deadline, rx).await else {
+            shared.drop_frame(DropReason::StageTimeout, Some(StageId::Ocr));
+            continue;
+        };
+        let Ok(blocks) = done.blocks else {
+            drop(done.buffer);
+            shared.drop_frame(DropReason::StageTimeout, Some(StageId::Ocr));
+            continue;
+        };
+        let nodes: Vec<String> = blocks.into_iter().map(|block| block.text).collect();
+        let text = join_text(&nodes);
+        forward_text(
+            &shared,
+            TextJob {
+                ts: job.ts,
+                monitor_id: job.monitor_id,
+                snapshot: job.snapshot,
+                buffer: done.buffer,
+                hash: job.hash,
+                pixels_changed: job.pixels_changed,
+            },
+            text_hash,
+            TextOrigin::Ocr,
+            text,
+        );
+    }
+}
+
+fn text_matches(shared: &Shared, monitor_id: i64, text_hash: u64) -> bool {
+    lock_guard(&shared.digest).get(&monitor_id).is_some_and(|prior| prior.text == text_hash)
+}
+
+fn forward_text(shared: &Shared, job: TextJob, text_hash: u64, origin: TextOrigin, text: String) {
+    shared.enqueue(
+        &shared.scrubs,
+        ScrubJob {
+            ts: job.ts,
+            monitor_id: job.monitor_id,
+            bundle_id: job.snapshot.bundle_id,
+            app_name: job.snapshot.app_name,
+            window_title: job.snapshot.window_title,
+            url: job.snapshot.url,
+            text,
+            origin,
+            buffer: job.buffer,
+            hash: job.hash,
+            text_hash,
+        },
+    );
+}
+
+async fn scrub_stage(shared: Arc<Shared>) {
+    while let Some(job) = shared.scrubs.pop().await {
+        let deadline = Instant::now() + shared.config.scrub_deadline;
+        if Instant::now() >= deadline {
+            shared.drop_frame(DropReason::StageTimeout, Some(StageId::Scrub));
+            continue;
+        }
+        let scrubbed = scrub(&job.text, shared.config.scrub_level);
+        if Instant::now() >= deadline {
+            shared.drop_frame(DropReason::StageTimeout, Some(StageId::Scrub));
+            continue;
+        }
+        if scrubbed.counts.contains_key(&Label::PrivateKeyBlock) {
+            shared.skip(SkipReason::Secret);
+            continue;
+        }
+        if scrubbed.redaction_count() > 0 {
+            shared.metrics.record_scrub_hit();
+        }
+        let window_title =
+            job.window_title.map(|title| scrub_title_at(&title, shared.config.scrub_level));
+        let url = job.url.map(|url| scrub_url(&url));
+        let redaction_count = i64::try_from(scrubbed.redaction_count()).unwrap_or(i64::MAX);
+        shared.enqueue(
+            &shared.encodes,
+            EncodeJob {
+                ts: job.ts,
+                monitor_id: job.monitor_id,
+                bundle_id: job.bundle_id,
+                app_name: job.app_name,
+                window_title,
+                url,
+                text: scrubbed.text,
+                origin: job.origin,
+                redaction_count,
+                buffer: job.buffer,
+                hash: job.hash,
+                text_hash: job.text_hash,
+            },
+        );
+    }
+}
+
+async fn encode_stage(shared: Arc<Shared>) {
+    while let Some(job) = shared.encodes.pop().await {
+        let deadline = Instant::now() + shared.config.encode_deadline;
+        if Instant::now() >= deadline {
+            shared.drop_frame(DropReason::StageTimeout, Some(StageId::Encode));
+            continue;
+        }
+        let Ok(jpeg) = encode_jpeg(job.buffer.get(), shared.config.jpeg_quality) else {
+            shared.drop_frame(DropReason::Rejected, Some(StageId::Encode));
+            continue;
+        };
+        let Ok(sealed) = shared.sealer.seal(&jpeg, job.ts, job.monitor_id) else {
+            shared.fail(FaultReason::KeyUnavailable);
+            shared.drop_frame(DropReason::Fault, Some(StageId::Encode));
+            continue;
+        };
+        if Instant::now() >= deadline {
+            shared.drop_frame(DropReason::StageTimeout, Some(StageId::Encode));
+            continue;
+        }
+        drop(job.buffer);
+        shared.enqueue(
+            &shared.persists,
+            PersistJob {
+                frame: PersistFrame {
+                    ts: job.ts,
+                    monitor_id: job.monitor_id,
+                    bundle_id: job.bundle_id,
+                    app_name: job.app_name,
+                    window_title: job.window_title,
+                    url: job.url,
+                    text: job.text,
+                    origin: job.origin,
+                    redaction_count: job.redaction_count,
+                    media_path: Some(sealed.path),
+                    phash: job.hash.to_be_bytes().to_vec(),
+                },
+                monitor_id: job.monitor_id,
+                hash: job.hash,
+                text_hash: job.text_hash,
+            },
+        );
+    }
+}
+
+async fn persist_stage(shared: Arc<Shared>) {
+    while let Some(job) = shared.persists.pop().await {
+        let ts = job.frame.ts;
+        let pending = shared.sink.persist(job.frame);
+        match tokio::time::timeout(shared.config.persist_deadline, pending).await {
+            Ok(Ok(())) => {
+                shared.remember(job.monitor_id, job.hash, job.text_hash);
+                shared.metrics.record_frame_captured();
+                shared.stats.persisted();
+                let _ = shared
+                    .events
+                    .send(PipelineEvent::FramePersisted { monitor_id: job.monitor_id, ts });
+            }
+            Ok(Err(SinkError::Backpressure)) => {
+                shared.drop_frame(DropReason::Backpressure, Some(StageId::Persist));
+            }
+            Ok(Err(SinkError::Timeout)) => {
+                shared.drop_frame(DropReason::StageTimeout, Some(StageId::Persist));
+            }
+            Ok(Err(SinkError::Fault)) => {
+                shared.metrics.record_db_write_error();
+                shared.fail(FaultReason::DbFault);
+                shared.drop_frame(DropReason::Fault, Some(StageId::Persist));
+            }
+            Ok(Err(SinkError::Rejected)) => {
+                shared.drop_frame(DropReason::Rejected, Some(StageId::Persist));
+            }
+            Err(_elapsed) => {
+                shared.drop_frame(DropReason::StageTimeout, Some(StageId::Persist));
+            }
+        }
+    }
+}
+
+enum Wait<T> {
+    Ready(T),
+    Missed,
+}
+
+async fn wait_deadline<T>(
+    deadline: Instant,
+    work: tokio::task::JoinHandle<T>,
+) -> Wait<Result<T, ()>> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Wait::Missed;
+    }
+    match tokio::time::timeout(remaining, work).await {
+        Ok(Ok(value)) => Wait::Ready(Ok(value)),
+        Ok(Err(_join)) => Wait::Ready(Err(())),
+        Err(_elapsed) => Wait::Missed,
+    }
+}
+
+impl Burst {
+    fn from_trigger(trigger: Trigger) -> Self {
+        let pick = match trigger.monitor_id {
+            Some(id) => Pick::Ids(vec![id]),
+            None => Pick::All,
+        };
+        Self { ts: trigger.ts, pick, count: 1 }
+    }
+
+    fn merge(&mut self, trigger: Trigger) {
+        self.count = self.count.saturating_add(1);
+        if trigger.ts > self.ts {
+            self.ts = trigger.ts;
+        }
+        match (&mut self.pick, trigger.monitor_id) {
+            (Pick::All, _) => {}
+            (_, None) => self.pick = Pick::All,
+            (Pick::Ids(ids), Some(id)) => {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+}
+
+impl Pick {
+    fn resolve(&self, monitors: &[crate::model::Monitor]) -> Vec<i64> {
+        match self {
+            Self::All => monitors.iter().map(|monitor| monitor.id).collect(),
+            Self::Ids(ids) => ids
+                .iter()
+                .copied()
+                .filter(|id| monitors.iter().any(|monitor| monitor.id == *id))
+                .collect(),
+        }
+    }
+}
+
+impl Shared {
+    fn skip(&self, reason: SkipReason) {
+        self.stats.skip(reason);
+        let _ = self.events.send(PipelineEvent::FrameSkipped { reason });
+    }
+
+    fn drop_frame(&self, reason: DropReason, stage: Option<StageId>) {
+        self.stats.drop_reason(reason);
+        if matches!(reason, DropReason::Backpressure | DropReason::ChannelFull) {
+            self.metrics.record_frame_dropped_backpressure();
+        }
+        match reason {
+            DropReason::StageTimeout => {
+                if let Some(stage) = stage {
+                    let _ = self.events.send(PipelineEvent::StageTimeout { stage });
+                }
+            }
+            _ => {
+                let _ = self.events.send(PipelineEvent::Dropped { reason });
+            }
+        }
+    }
+
+    fn fail(&self, reason: FaultReason) {
+        let current = *self.state.borrow();
+        if let Ok(next) = current.apply(Transition::Fault(reason)) {
+            let _ = self.state.send(next);
+        }
+        let _ = self.events.send(PipelineEvent::Fault { reason });
+    }
+
+    fn rate_limited(&self, monitor_id: i64, ts: i64) -> bool {
+        let min = i64::try_from(self.config.min_interval_ms).unwrap_or(i64::MAX);
+        lock_guard(&self.last_capture)
+            .get(&monitor_id)
+            .is_some_and(|previous| ts.saturating_sub(*previous) < min)
+    }
+
+    fn mark_captured(&self, monitor_id: i64, ts: i64) {
+        lock_guard(&self.last_capture).insert(monitor_id, ts);
+    }
+
+    fn remember(&self, monitor_id: i64, pixels: u64, text: u64) {
+        lock_guard(&self.digest).insert(monitor_id, Digest { pixels, text });
+    }
+
+    fn enqueue<T>(&self, queue: &StageQueue<T>, item: T) {
+        if !matches!(queue.push(item), Push::Queued) {
+            self.drop_frame(DropReason::ChannelFull, None);
+        }
+    }
+}
+
+fn lock_guard<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}

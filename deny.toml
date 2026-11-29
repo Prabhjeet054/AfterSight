@@ -27,6 +27,9 @@ allow = [
     "Unicode-DFS-2016",
     "Zlib",
     "MPL-2.0",
+    # jpeg-encoder 0.6 is `(MIT OR Apache-2.0) AND IJG`. IJG is the permissive
+    # Independent JPEG Group license used by the JPEG encoder.
+    "IJG",
 ]
 
 [licenses.private]

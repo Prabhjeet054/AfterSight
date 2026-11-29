@@ -7,5 +7,26 @@ publish.workspace = true
 rust-version.workspace = true
 description = "Platform-neutral capture pipeline and the traits a backend implements."
 
+[dependencies]
+aftersight-config = { path = "../aftersight-config" }
+aftersight-core = { path = "../aftersight-core" }
+aftersight-db = { path = "../aftersight-db" }
+aftersight-scrub = { path = "../aftersight-scrub" }
+futures-core = "0.3"
+jpeg-encoder = "0.6"
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[[test]]
+name = "grab_diff_alloc"
+path = "tests/grab_diff_alloc.rs"
+
+[[bench]]
+name = "grab_diff"
+harness = false
+
 [lints]
 workspace = true
