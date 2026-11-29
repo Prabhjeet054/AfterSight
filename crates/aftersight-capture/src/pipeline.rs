@@ -216,7 +216,9 @@ impl Pipeline {
     /// # Errors
     ///
     /// [`CaptureError::InvalidTransition`] when the current state refuses it.
-    /// `Faulted` refuses [`Transition::Start`].
+    /// `Faulted` refuses [`Transition::Start`]. `Faulted(PermissionRevoked)`
+    /// also refuses [`Transition::Resume`]; that resume goes through
+    /// [`crate::CaptureState::resume_with_screen`].
     pub fn apply(&self, transition: Transition) -> Result<CaptureState, CaptureError> {
         let next = self.shared.state.borrow().apply(transition)?;
         let _ = self.shared.state.send(next);

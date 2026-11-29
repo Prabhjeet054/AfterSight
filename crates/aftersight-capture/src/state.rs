@@ -1,4 +1,5 @@
-//! Capture state. `Faulted` returns to `Running` only through [`Transition::Resume`].
+//! Capture state. `Faulted` returns to `Running` only through an explicit resume.
+//! `Faulted(PermissionRevoked)` also requires a passing Screen Recording preflight.
 
 use crate::error::CaptureError;
 use crate::event::FaultReason;
@@ -52,8 +53,11 @@ pub enum Transition {
     /// `Running` or `Degraded` to `Paused`.
     Pause,
     /// `Paused`, `Degraded`, or `Faulted` to `Running`.
+    ///
+    /// `Faulted(PermissionRevoked)` refuses this. Screen Recording has to pass
+    /// preflight and the caller has to use [`CaptureState::resume_with_screen`].
     Resume,
-    /// `Running` or `Paused` to `Degraded`.
+    /// `Starting` or `Running` to `Degraded`.
     Degrade(DegradeReason),
     /// Any live state to `Faulted`.
     Fault(FaultReason),
@@ -69,19 +73,42 @@ impl CaptureState {
     ///
     /// [`CaptureError::InvalidTransition`] when the pair is not in the table.
     /// `Faulted` does not accept [`Transition::Start`] or [`Transition::Started`].
+    /// `Faulted(PermissionRevoked)` does not accept [`Transition::Resume`].
     pub fn apply(self, transition: Transition) -> Result<Self, CaptureError> {
         use CaptureState::{Degraded, Faulted, Paused, Running, Starting, Stopped};
         use Transition::{Degrade, Fault, Pause, Resume, Start, Started, Stop};
         let next = match (self, transition) {
             (Stopped(_), Start) => Starting,
+            (Faulted(FaultReason::PermissionRevoked), Resume) => {
+                return Err(CaptureError::InvalidTransition);
+            }
             (Starting, Started) | (Paused | Degraded(_) | Faulted(_), Resume) => Running,
             (Starting | Running | Paused | Degraded(_), Fault(reason)) => Faulted(reason),
             (Running | Degraded(_), Pause) => Paused,
-            (Running | Paused, Degrade(reason)) => Degraded(reason),
+            (Starting | Running, Degrade(reason)) => Degraded(reason),
             (_, Stop(reason)) => Stopped(reason),
             _ => return Err(CaptureError::InvalidTransition),
         };
         Ok(next)
+    }
+
+    /// Leaves `Faulted(PermissionRevoked)` only when Screen Recording preflight
+    /// passed and the user or an agent asked to resume.
+    ///
+    /// Other states use [`Transition::Resume`]. A missing grant stays faulted.
+    ///
+    /// # Errors
+    ///
+    /// [`CaptureError::InvalidTransition`] when the state cannot resume, or
+    /// Screen Recording is still absent.
+    pub fn resume_with_screen(self, screen_recording: bool) -> Result<Self, CaptureError> {
+        if matches!(self, Self::Faulted(FaultReason::PermissionRevoked)) {
+            if !screen_recording {
+                return Err(CaptureError::InvalidTransition);
+            }
+            return Ok(Self::Running);
+        }
+        self.apply(Transition::Resume)
     }
 }
 
@@ -94,7 +121,9 @@ mod tests {
         let faulted = CaptureState::Faulted(FaultReason::PermissionRevoked);
         assert!(faulted.apply(Transition::Start).is_err());
         assert!(faulted.apply(Transition::Started).is_err());
-        assert_eq!(faulted.apply(Transition::Resume), Ok(CaptureState::Running));
+        assert!(faulted.apply(Transition::Resume).is_err());
+        assert!(faulted.resume_with_screen(false).is_err());
+        assert_eq!(faulted.resume_with_screen(true), Ok(CaptureState::Running));
     }
 
     #[test]

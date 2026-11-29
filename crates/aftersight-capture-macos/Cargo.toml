@@ -9,3 +9,16 @@ description = "macOS capture backend: ScreenCaptureKit, accessibility, Vision, a
 
 [lints]
 workspace = true
+
+[dependencies]
+aftersight-capture = { version = "0.1.0", path = "../aftersight-capture" }
+aftersight-core = { version = "0.1.0", path = "../aftersight-core" }
+tokio.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", features = ["NSWorkspace"] }
+objc2-application-services = { version = "0.3.2", features = ["AXUIElement", "HIServices"] }
+objc2-core-foundation = { version = "0.3.2", features = ["CFDictionary", "CFString", "CFNumber"] }
+objc2-core-graphics = { version = "0.3.2", features = ["CGWindow"] }
+objc2-foundation = { version = "0.3.2", features = ["NSURL", "NSString"] }

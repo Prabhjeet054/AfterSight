@@ -38,6 +38,7 @@ mod gate;
 mod mock;
 mod model;
 mod ocr_pool;
+mod permission;
 mod pipeline;
 mod pool;
 mod queue;
@@ -56,6 +57,7 @@ pub use model::{
     hash_text, join_text, AxSnapshot, Image, Monitor, PipelineConfig, TextBlock, Trigger,
     TriggerKind, COALESCE_WINDOW,
 };
+pub use permission::{permission_effect, PermissionEffect};
 pub use pipeline::{drive_triggers, Pipeline, PipelineParts};
 pub use pool::{BufferPool, PooledBuffer, RgbaBuffer};
 pub use sink::{DbWriterSink, FrameSink, PersistFrame, SinkError, TextOrigin};
