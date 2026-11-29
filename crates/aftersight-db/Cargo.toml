@@ -11,7 +11,7 @@ description = "SQLCipher storage, migrations, the single writer, FTS5, and reten
 aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-config = { path = "../aftersight-config" }
-hmac = "0.12"
+hmac = "0.13"
 rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl"] }
 rustix = { version = "1", features = ["fs"] }
 sha2 = "0.10"
