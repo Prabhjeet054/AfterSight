@@ -16,9 +16,22 @@ aftersight-core = { version = "0.1.0", path = "../aftersight-core" }
 tokio.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", features = ["NSWorkspace"] }
 objc2-application-services = { version = "0.3.2", features = ["AXUIElement", "HIServices"] }
-objc2-core-foundation = { version = "0.3.2", features = ["CFDictionary", "CFString", "CFNumber"] }
-objc2-core-graphics = { version = "0.3.2", features = ["CGWindow"] }
-objc2-foundation = { version = "0.3.2", features = ["NSURL", "NSString"] }
+objc2-core-foundation = { version = "0.3.2", features = ["CFData", "CFDictionary", "CFString", "CFNumber"] }
+objc2-core-graphics = { version = "0.3.2", features = ["CGDataProvider", "CGDirectDisplay", "CGImage", "CGWindow"] }
+objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSBundle", "NSURL", "NSString"] }
+objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = ["SCScreenshotManager", "SCShareableContent", "SCStream", "block2", "libc", "objc2-core-foundation", "objc2-core-graphics", "std"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", features = ["NSWorkspace"] }
+objc2-core-foundation = { version = "0.3.2", features = ["CFDate", "CFRunLoop"] }
+objc2-foundation = { version = "0.3.2", features = ["NSString"] }
+
+[[test]]
+name = "sck_live"
+path = "tests/sck_live.rs"
+harness = false

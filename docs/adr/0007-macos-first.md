@@ -14,7 +14,7 @@ Later phases are expected to add Windows and Linux. If the pipeline calls Screen
 
 Phase 0 runs on macOS only. The capture pipeline and its traits live in `aftersight-capture`. Every ScreenCaptureKit, Accessibility, Vision, and NSWorkspace call lives in `aftersight-capture-macos`. The daemon is the only crate that constructs those macOS types and passes them in as trait objects.
 
-The screen-capture backend targets `SCScreenshotManager` on macOS 14 and newer. If a macOS 13 fallback is required, that choice is its own ADR written with the backend. Until that ADR, the supported OS is macOS 14+.
+The screen-capture backend targets `SCScreenshotManager` on macOS 14 and newer. [ADR 0011](0011-screencapturekit.md) keeps that floor: there is no macOS 13 `SCStream` fallback.
 
 `unsafe` is allowed only in `aftersight-capture-macos` and `aftersight-crypto`. Each block has a `// SAFETY:` comment and a test. Every other crate forbids `unsafe`.
 

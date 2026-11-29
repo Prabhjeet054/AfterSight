@@ -2,9 +2,10 @@
 //!
 //! # Purpose
 //!
-//! Check Screen Recording and Accessibility, and later implement the capture
-//! traits. Permission prompts stay on the onboarding button. The poll and the
-//! daemon startup only preflight.
+//! Check Screen Recording and Accessibility, and grab frames with
+//! `ScreenCaptureKit`. Permission prompts stay on the onboarding button. The
+//! poll and the daemon startup only preflight. Grabs use `SCScreenshotManager`
+//! on macOS 14 and newer.
 //!
 //! # Invariants
 //!
@@ -15,6 +16,9 @@
 //! - Accessibility trust and opening System Settings return within 2 seconds.
 //!   The Screen Recording request dialog is not timed: the user is answering
 //!   it, and the poll never calls it.
+//! - A screen grab runs on `aftersight-sck` and returns within 2 seconds.
+//!   Three abandoned grabs in a row report `Degraded(CaptureWedge)`.
+//! - Excluded bundle ids are removed by `SCContentFilter` before pixels are copied.
 //! - `unsafe` is paired with a `// SAFETY:` comment and a test.
 //!
 //! # Must never
@@ -30,13 +34,24 @@
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
 mod monitor;
+mod screen;
 mod source;
+
+#[cfg(target_os = "macos")]
+mod sck;
 
 #[cfg(target_os = "macos")]
 mod mac;
 
 pub use monitor::{PermissionEvent, PermissionMonitor, POLL_INTERVAL, RESTART_INTERVAL};
+pub use screen::{
+    copy_packed_rgba, exclusion_ids, fit_longest_edge, select_monitors, AllowedMonitors,
+    DisplayInfo, ScreenEngine, ScreenOptions, CAPTURE_TIMEOUT, WEDGE_LIMIT,
+};
 pub use source::{PermissionSnapshot, PermissionSource, ScriptPermissions};
+
+#[cfg(target_os = "macos")]
+pub use sck::MacScreenSource;
 
 #[cfg(target_os = "macos")]
 pub use mac::{
