@@ -10,7 +10,7 @@ description = "Typed settings, validation, and secure defaults."
 [dependencies]
 aftersight-core = { path = "../aftersight-core" }
 serde = { workspace = true }
-toml = "0.9"
+toml = "1.2"
 
 [dev-dependencies]
 insta = "1"
