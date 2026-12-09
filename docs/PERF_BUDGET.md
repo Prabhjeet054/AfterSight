@@ -49,7 +49,7 @@ These exist so a stage can be rejected before the full-day bench exists. They ar
 | Single-term search, 50,000 frames | p95 under 150 ms | prompt 13 | 1.10 ms p95 |
 | `InsertFrame` while retention is running | p99 under 50 ms | prompt 14 | 27.1 ms p99 |
 | Batched writer throughput | above 2,000 frames/s in the unit load | prompt 12 | — |
-| Accessibility walk | deadline 300 ms; median across common apps recorded | prompt 19 | — |
+| Accessibility walk | deadline 300 ms; median across common apps recorded | prompt 19 | not measured |
 | ScreenCaptureKit shot | hard timeout 2 s; 2,000-shot soak RSS growth under 20 MB | prompt 17 | — |
 | OCR | deadline 3 s, off the capture callback | prompt 20 | — |
 | Capture `try_send` under a full writer | under 1 ms, then a counted drop | prompt 15 | — |
@@ -59,6 +59,8 @@ Criterion `asm1/encrypt_write_400kb` on this Apple Silicon machine measured `enc
 Single-term search was measured in the release unit test on this Apple Silicon machine: 50,000 frames over 30 days and 20 apps, 100 queries after one warmup (50 terms matching 1,000 frames and 50 matching 50). p95 was 1.10 ms, median 0.55 ms, max 1.15 ms.
 
 `InsertFrame` during retention was measured in the release unit test on this Apple Silicon machine: 100,000 frames in one segment older than 30 days, then 787 live inserts submitted one at a time while that retention ran. p99 was 27.1 ms, median 20.0 ms, max 252.6 ms. The max is a single sample from before the retention job was the active writer work. The same test in a debug build was 39.5 ms p99. Deletes run 128 rows at a time, and while that job is active the writer flushes a frame batch after 5 ms instead of 250 ms, so a capture insert waits for at most one of those transactions.
+
+The accessibility median across 10 common apps was not recorded. On this Apple Silicon machine the debug test binary could not change the front app: it stayed the editor (`com.todesktop.230313mzl4w4u92`) on a fullscreen space, and the other apps' windows were off that space, so their `AXWindows` lists were empty. Walking the editor's application element (it has no document window in the accessibility tree while the agent is attached) reached the caller deadline with 0 text nodes. Finder's desktop scroll area, visible to accessibility while Finder is not front, returned 14 text nodes and stopped at a 2 s probe deadline with `truncated` set. The 300 ms deadline is unchanged.
 
 ## How to read a miss
 

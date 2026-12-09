@@ -25,13 +25,18 @@
 //!   No capture trigger is queued while any of those holds is set.
 //! - Workspace notifications arrive on an operation queue and only set flags.
 //!   The engine runs on `aftersight-triggers`. A full queue drops the oldest trigger.
+//! - The accessibility walk runs on `aftersight-ax`, stops at depth 40, 5,000
+//!   nodes, 100,000 characters, or 300 ms, and sets a 0.25 s messaging timeout.
+//! - `AXValue` of an `AXSecureTextField`, or of that subrole, is never read.
+//!   A focused secure field sets `contains_secure_field`.
 //! - `unsafe` is paired with a `// SAFETY:` comment and a test.
 //!
 //! # Must never
 //!
 //! - Call `CGRequestScreenCaptureAccess` from the poll, from daemon startup, or
 //!   from a test that is not `#[ignore]`.
-//! - Read a password field, or capture an excluded app or a private window.
+//! - Read `AXValue` of a secure text field, or capture an excluded app or a
+//!   private window.
 //! - Install a `CGEventTap`, or read a window title, an accessibility value, or a
 //!   keystroke from the trigger callback.
 //! - Use `unsafe` without a `// SAFETY:` comment and a test.
@@ -44,6 +49,7 @@
 mod monitor;
 mod screen;
 mod source;
+mod text;
 mod trigger;
 
 #[cfg(target_os = "macos")]
@@ -51,6 +57,9 @@ mod sck;
 
 #[cfg(target_os = "macos")]
 mod mac;
+
+#[cfg(target_os = "macos")]
+mod text_mac;
 
 #[cfg(target_os = "macos")]
 mod trigger_mac;
@@ -68,6 +77,9 @@ pub use trigger::{
 
 #[cfg(target_os = "macos")]
 pub use sck::MacScreenSource;
+
+#[cfg(target_os = "macos")]
+pub use text_mac::MacTextSource;
 
 #[cfg(target_os = "macos")]
 pub use trigger_mac::MacTriggerSource;

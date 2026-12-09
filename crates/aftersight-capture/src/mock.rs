@@ -145,6 +145,7 @@ impl TextSource for MockText {
             text_nodes: snapshot.text_nodes.clone(),
             contains_secure_field: snapshot.contains_secure_field,
             is_private_window: snapshot.is_private_window,
+            truncated: snapshot.truncated,
         })
     }
 }

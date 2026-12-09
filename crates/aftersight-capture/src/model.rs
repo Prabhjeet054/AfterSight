@@ -105,6 +105,8 @@ pub struct AxSnapshot {
     pub contains_secure_field: bool,
     /// A private or incognito window.
     pub is_private_window: bool,
+    /// The walk stopped at its depth, node, character, or time limit.
+    pub truncated: bool,
 }
 
 impl fmt::Debug for AxSnapshot {
@@ -114,6 +116,7 @@ impl fmt::Debug for AxSnapshot {
             .field("nodes", &self.text_nodes.len())
             .field("secure", &self.contains_secure_field)
             .field("private", &self.is_private_window)
+            .field("truncated", &self.truncated)
             .finish_non_exhaustive()
     }
 }

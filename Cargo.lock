@@ -35,6 +35,7 @@ name = "aftersight-capture-macos"
 version = "0.1.0"
 dependencies = [
  "aftersight-capture",
+ "aftersight-config",
  "aftersight-core",
  "block2",
  "futures-core",

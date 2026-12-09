@@ -2,15 +2,16 @@
 //!
 //! The thread is `aftersight-triggers`. Workspace notifications are delivered
 //! on an operation queue, because the main run loop is not pumped. The front
-//! app is read from the process manager for the same reason. Callbacks
-//! only set flags. The engine decides, and a bounded queue delivers triggers
-//! to tokio, dropping the oldest when it is full. There is no `CGEventTap`
-//! and the callbacks do not read window titles, accessibility values, or
-//! keystrokes.
+//! app is the owner of the frontmost on-screen window: `GetFrontProcess` and
+//! `NSWorkspace` both report `loginwindow` from a process that has no
+//! window-server connection. Callbacks only set flags. The engine decides,
+//! and a bounded queue delivers triggers to tokio, dropping the oldest when
+//! it is full. There is no `CGEventTap` and the callbacks do not read window
+//! titles, accessibility values, or keystrokes.
 //!
 //! Keystrokes are out of scope. See `docs/adr/0012-no-keystroke-logging.md`.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{c_char, c_void, CStr};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -25,17 +26,20 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass};
 use objc2_app_kit::{
-    NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
+    NSRunningApplication, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
     NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
     NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
     NSWorkspaceWillSleepNotification,
 };
 use objc2_application_services::{AXError, AXObserver, AXUIElement};
 use objc2_core_foundation::{
-    kCFRunLoopDefaultMode, CFRetained, CFRunLoop, CFRunLoopMode, CFRunLoopSource, CFString,
+    kCFRunLoopDefaultMode, CFDictionary, CFGetTypeID, CFNumber, CFNumberType, CFRetained,
+    CFRunLoop, CFRunLoopMode, CFRunLoopSource, CFString, CFType, ConcreteType,
 };
 use objc2_core_graphics::{
-    CGDisplayIsAsleep, CGEventSource, CGEventSourceStateID, CGEventType, CGMainDisplayID,
+    kCGNullWindowID, kCGWindowLayer, kCGWindowOwnerPID, CGDisplayIsAsleep, CGEventSource,
+    CGEventSourceStateID, CGEventType, CGMainDisplayID, CGWindowListCopyWindowInfo,
+    CGWindowListOption,
 };
 use objc2_foundation::{
     ns_string, NSDistributedNotificationCenter, NSNotification, NSNotificationCenter,
@@ -600,10 +604,91 @@ fn sync_ax(slot: &mut Option<AxWatch>, bridge: *mut c_void, mode: Option<&CFRunL
     }
 }
 
-fn front_pid() -> Option<i32> {
-    // `NSWorkspace::frontmostApplication` stays stale until this process runs
-    // the main run loop. The process manager is current without that.
-    front_pid_from_process_manager().or_else(front_pid_from_workspace)
+pub(crate) fn front_pid() -> Option<i32> {
+    // The window list is ordered front to back and works without a
+    // window-server connection. `GetFrontProcess` is deprecated and, like
+    // `NSWorkspace`, returns `loginwindow` from this kind of process. The
+    // lock screen is not a layer-0 window, and its pid is rejected so a
+    // password field there is not walked.
+    front_pid_from_windows()
+        .or_else(front_pid_from_process_manager)
+        .or_else(front_pid_from_workspace)
+        .filter(|pid| !is_loginwindow(*pid))
+}
+
+/// First layer-0 owner. `windows` is `(pid, layer)` from front to back.
+fn front_owner(windows: impl IntoIterator<Item = (i32, i32)>) -> Option<i32> {
+    windows.into_iter().find_map(|(pid, layer)| (layer == 0 && pid > 0).then_some(pid))
+}
+
+fn front_pid_from_windows() -> Option<i32> {
+    // SAFETY: the two keys are process-lifetime Core Graphics constants.
+    // `CGWindowListCopyWindowInfo` copies the list. Only the owner pid and
+    // the layer are read. Window names are not read and nothing is logged.
+    let (layer_key, pid_key) = unsafe { (kCGWindowLayer, kCGWindowOwnerPID) };
+    let info = CGWindowListCopyWindowInfo(
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+        kCGNullWindowID,
+    )?;
+    let mut windows = Vec::new();
+    let count = info.count();
+    for index in 0..count {
+        // SAFETY: `index` is inside `0..count`. The pointer is borrowed from
+        // `info` for this iteration. A matching type id is a dictionary, and
+        // the two values read from it are numbers.
+        let raw = unsafe { info.value_at_index(index) };
+        let Some(ptr) = NonNull::new(raw.cast_mut()) else {
+            continue;
+        };
+        let cf = unsafe { ptr.cast::<CFType>().as_ref() };
+        if CFGetTypeID(Some(cf)) != CFDictionary::type_id() {
+            continue;
+        }
+        let dict = unsafe { ptr.cast::<CFDictionary>().as_ref() };
+        let Some(pid) = dict_i32(dict, pid_key) else {
+            continue;
+        };
+        let Some(layer) = dict_i32(dict, layer_key) else {
+            continue;
+        };
+        windows.push((pid, layer));
+    }
+    front_owner(windows)
+}
+
+fn dict_i32(dict: &CFDictionary, key: &CFString) -> Option<i32> {
+    // SAFETY: `key` is a live `CFString`. The returned pointer is borrowed
+    // from `dict` for this call.
+    let raw = unsafe { dict.value(std::ptr::from_ref(key).cast()) };
+    let ptr = NonNull::new(raw.cast_mut())?;
+    let cf = unsafe { ptr.cast::<CFType>().as_ref() };
+    if CFGetTypeID(Some(cf)) != CFNumber::type_id() {
+        return None;
+    }
+    let number = unsafe { ptr.cast::<CFNumber>().as_ref() };
+    let mut value = 0_i32;
+    // SAFETY: `value` is a writable `i32`. `SInt32Type` matches that layout.
+    // The call only writes `value` when it returns true.
+    let ok =
+        unsafe { number.value(CFNumberType::SInt32Type, std::ptr::from_mut(&mut value).cast()) };
+    ok.then_some(value)
+}
+
+fn is_loginwindow(pid: i32) -> bool {
+    let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else {
+        return false;
+    };
+    let Some(bundle) = app.bundleIdentifier() else {
+        return false;
+    };
+    let ptr = bundle.UTF8String();
+    if ptr.is_null() {
+        return false;
+    }
+    // SAFETY: `UTF8String` is a NUL-terminated view of `bundle` for this call.
+    // The bytes are compared before `bundle` is released.
+    let text = unsafe { CStr::from_ptr(ptr) };
+    text.to_bytes() == b"com.apple.loginwindow"
 }
 
 fn front_pid_from_process_manager() -> Option<i32> {
@@ -821,11 +906,18 @@ mod tests {
     use objc2_foundation::ns_string;
 
     use super::{
-        default_mode, feed_for_name, front_pid, input_age_ms, main_display_asleep,
+        default_mode, feed_for_name, front_owner, front_pid, input_age_ms, main_display_asleep,
         screen_is_locked, AxWatch, Bridge, Holds, MacTriggerSource, Shutdown, LOCKED_NOTE,
         UNLOCKED_NOTE,
     };
     use crate::trigger::Feed;
+
+    #[test]
+    fn front_window_is_the_first_layer_zero_owner() {
+        assert_eq!(front_owner([(7, 25), (9, 0), (3, 0)]), Some(9));
+        assert_eq!(front_owner([(417, 2000), (417, 1999)]), None);
+        assert_eq!(front_owner([(0, 0), (4, 0)]), Some(4));
+    }
 
     #[test]
     fn workspace_and_lock_names_map_to_feeds() {

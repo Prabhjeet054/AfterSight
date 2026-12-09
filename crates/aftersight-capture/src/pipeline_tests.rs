@@ -20,6 +20,7 @@ fn snapshot(bundle: &str, nodes: &[&str]) -> AxSnapshot {
         text_nodes: nodes.iter().map(|node| (*node).to_owned()).collect(),
         contains_secure_field: false,
         is_private_window: false,
+        truncated: false,
     }
 }
 
