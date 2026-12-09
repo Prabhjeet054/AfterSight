@@ -190,6 +190,7 @@ fn frame_of(
 ) -> FrameWrite {
     let index = usize::try_from(app).expect("app");
     FrameWrite {
+        id: None,
         ts,
         segment_id: segment,
         monitor_id: 1,
@@ -218,6 +219,7 @@ async fn insert_redacted(db: &CaptureDb, app: AppId, segment: SegmentId) -> Fram
     assert!(!scrubbed.text.contains(&secret), "secret survived scrubbing");
     let count = i64::try_from(scrubbed.redaction_count()).expect("count");
     let frame = FrameWrite {
+        id: None,
         ts: ts_of(COUNT - 1) + 1,
         segment_id: segment,
         monitor_id: 1,

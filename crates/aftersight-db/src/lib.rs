@@ -20,6 +20,7 @@
 //!   migration refuses to open.
 //! - One task owns the read-write connection. Readers set `query_only`. A lock
 //!   file in the data directory keeps a second writer out.
+//! - Startup calls [`CaptureDb::reconcile_media`] so a media file with no frame row is removed.
 //! - Frame inserts commit in batches. A disk, corruption, or full-disk error
 //!   stops the writer. It does not reopen. The same transaction updates
 //!   `frame_text_fts`. A segment's wrapped media key is cleared in its own
@@ -55,12 +56,12 @@ mod writer;
 
 pub use error::{DbError, FaultKind, WriteError};
 pub use lifecycle::SEGMENT_MS;
-pub use media::{DirectoryMediaCleanup, MediaCleanup, NopMediaCleanup};
+pub use media::{sweep_orphan_files, DirectoryMediaCleanup, MediaCleanup, NopMediaCleanup};
 pub use reader::{DbReader, DEFAULT_READER_COUNT};
 pub use rows::{
     ApiTokenRow, AppRow, AuditLogRow, AuditWrite, CaptureSessionRow, ForgetOutcome,
-    ForgetRequestRow, FrameRow, FrameTextRow, FrameWrite, NewAudit, NewFrame, RetentionReport,
-    SchemaMeta, SegmentRow, ShredOutcome, TextSource,
+    ForgetRequestRow, FrameRow, FrameTextRow, FrameWrite, NewAudit, NewFrame, OpenedSegmentKey,
+    RetentionReport, SchemaMeta, SegmentRow, ShredOutcome, TextSource,
 };
 pub use search::{SearchCursor, SearchHit, SearchPage, SearchQuery, SEARCH_TIMEOUT};
 pub use store::{Db, OperatingPragmas};

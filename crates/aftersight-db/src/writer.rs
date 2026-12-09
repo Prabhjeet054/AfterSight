@@ -19,7 +19,9 @@ use crate::lifecycle::{self, Job, Outcome, Progress, StepCtx};
 use crate::media::MediaCleanup;
 use crate::open::connect_reader;
 use crate::reader::DbReader;
-use crate::rows::{AuditWrite, ForgetOutcome, FrameWrite, RetentionReport, ShredOutcome};
+use crate::rows::{
+    AuditWrite, ForgetOutcome, FrameWrite, OpenedSegmentKey, RetentionReport, ShredOutcome,
+};
 use crate::write_sql::{self, validate_frame};
 use crate::{Db, DbError};
 
@@ -104,6 +106,10 @@ enum Command {
     SegmentFor {
         ts: i64,
         reply: Reply<SegmentId>,
+    },
+    OpenSegment {
+        ts: i64,
+        reply: Reply<OpenedSegmentKey>,
     },
     Retain {
         now: i64,
@@ -313,6 +319,14 @@ impl DbWriter {
     pub async fn segment_for(&self, ts: i64) -> Result<SegmentId, WriteError> {
         let (reply, rx) = oneshot::channel();
         self.send_wait(Command::SegmentFor { ts, reply }, rx).await
+    }
+
+    /// Opens the media key for the hour that contains `ts`.
+    ///
+    /// The plaintext key is returned to the caller and is not logged.
+    pub async fn open_segment_key(&self, ts: i64) -> Result<OpenedSegmentKey, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::OpenSegment { ts, reply }, rx).await
     }
 
     /// Shreds segments older than `keep_days` and, when the store is over
@@ -527,6 +541,14 @@ impl CaptureDb {
     #[must_use]
     pub fn reader(&self) -> &DbReader {
         &self.reader
+    }
+
+    /// Deletes media files that have no frame row.
+    ///
+    /// Call this at startup, after the database is open. Symlinks are left alone.
+    pub async fn reconcile_media(&self, media_dir: &Path) -> Result<u64, DbError> {
+        let known = self.reader.media_paths().await?;
+        Ok(crate::media::sweep_orphan_files(media_dir, &known))
     }
 
     /// Searches captured text. An empty query lists the timeline.
@@ -789,6 +811,12 @@ impl Actor {
             }
             Command::RebuildSearch { reply } => {
                 self.run_sql(reply, write_sql::rebuild_fts).await;
+            }
+            Command::OpenSegment { ts, reply } => {
+                self.with_media(reply, move |conn, media| {
+                    lifecycle::open_segment_media(conn, media, ts)
+                })
+                .await;
             }
             Command::SegmentFor { ts, reply } => {
                 self.with_media(reply, move |conn, media| lifecycle::segment_for(conn, media, ts))
@@ -1157,6 +1185,7 @@ fn reject(command: Command) {
         Command::TokenTouch { reply, .. } => fail(reply),
         Command::RebuildSearch { reply } => fail(reply),
         Command::SegmentFor { reply, .. } => fail(reply),
+        Command::OpenSegment { reply, .. } => fail(reply),
         Command::Retain { reply, .. } => fail(reply),
     }
 }

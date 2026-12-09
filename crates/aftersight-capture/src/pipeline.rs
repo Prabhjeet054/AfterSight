@@ -5,12 +5,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use aftersight_core::Metrics;
-use aftersight_scrub::{scrub, scrub_title_at, scrub_url, Label};
+use aftersight_core::{FrameId, Metrics};
+use aftersight_scrub::{scrub, scrub_title_at, scrub_url, Label, Scrubbed};
 use tokio::sync::{broadcast, watch};
 
 use crate::diff::{hamming, hash_into, mean_abs_diff, same_picture, GRAY_LEN};
-use crate::encode::encode_jpeg;
+use crate::encode::{encode_jpeg_into, JpegPool};
 use crate::error::CaptureError;
 use crate::event::{
     DropReason, FaultReason, PipelineEvent, PipelineStats, SkipReason, StageId, Stats,
@@ -20,6 +20,7 @@ use crate::model::{hash_text, join_text, AxSnapshot, PipelineConfig, Trigger, Tr
 use crate::ocr_pool::OcrPool;
 use crate::pool::{BufferPool, PooledBuffer};
 use crate::queue::{Push, StageQueue};
+use crate::seal::next_frame_id;
 use crate::sink::{FrameSink, PersistFrame, SinkError, TextOrigin};
 use crate::source::{
     MediaSealer, OcrEngine, OcrLevel, ScreenSource, SystemState, TextSource, TriggerSource,
@@ -53,6 +54,7 @@ struct Shared {
     metrics: Arc<Metrics>,
     last_capture: Mutex<HashMap<i64, i64>>,
     digest: Mutex<HashMap<i64, Digest>>,
+    jpeg: JpegPool,
 }
 
 struct Digest {
@@ -106,6 +108,8 @@ struct ScrubJob {
 }
 
 struct EncodeJob {
+    frame_id: FrameId,
+    keep_image: bool,
     ts: i64,
     monitor_id: i64,
     bundle_id: String,
@@ -180,6 +184,7 @@ impl Pipeline {
             metrics: parts.metrics,
             last_capture: Mutex::new(HashMap::new()),
             digest: Mutex::new(HashMap::new()),
+            jpeg: JpegPool::new(),
         });
         spawn(&shared);
         Self { shared }
@@ -235,6 +240,12 @@ impl Pipeline {
         self.shared.disk_blocked.store(blocked, Ordering::Relaxed);
     }
 
+    /// Menu-bar state. Recording means this pipeline can still persist a frame.
+    #[must_use]
+    pub fn menu_indicator(&self) -> crate::MenuIndicator {
+        self.shared.state.borrow().menu_indicator()
+    }
+
     /// Applies a state transition.
     ///
     /// # Errors
@@ -245,7 +256,7 @@ impl Pipeline {
     /// [`crate::CaptureState::resume_with_screen`].
     pub fn apply(&self, transition: Transition) -> Result<CaptureState, CaptureError> {
         let next = self.shared.state.borrow().apply(transition)?;
-        let _ = self.shared.state.send(next);
+        let _ = self.shared.state.send_replace(next);
         Ok(next)
     }
 
@@ -404,6 +415,10 @@ async fn gate(shared: Arc<Shared>) {
         let extra = u64::try_from(ids.len().saturating_sub(1)).unwrap_or(0);
         shared.stats.fanout(extra);
         for id in ids {
+            if shared.screen.protected_content(id) {
+                shared.skip(SkipReason::Protected);
+                continue;
+            }
             if shared.rate_limited(id, burst.ts) {
                 shared.skip(SkipReason::RateLimited);
                 continue;
@@ -582,25 +597,37 @@ async fn scrub_stage(shared: Arc<Shared>) {
             shared.drop_frame(DropReason::StageTimeout, Some(StageId::Scrub));
             continue;
         }
-        let scrubbed = scrub(&job.text, shared.config.scrub_level);
+        let level = shared.config.scrub_level;
+        let scrubbed = scrub(&job.text, level);
+        let title_scrub = job.window_title.as_deref().map(|title| scrub(title, level));
+        let url_scrub = job.url.as_deref().map(|url| scrub(url, level));
         if Instant::now() >= deadline {
             shared.drop_frame(DropReason::StageTimeout, Some(StageId::Scrub));
             continue;
         }
-        if scrubbed.counts.contains_key(&Label::PrivateKeyBlock) {
-            shared.skip(SkipReason::Secret);
-            continue;
-        }
-        if scrubbed.redaction_count() > 0 {
+        let withhold = leaks_in_image(&scrubbed)
+            || title_scrub.as_ref().is_some_and(leaks_in_image)
+            || url_scrub.as_ref().is_some_and(leaks_in_image);
+        if scrubbed.redaction_count() > 0
+            || title_scrub.as_ref().is_some_and(|title| title.redaction_count() > 0)
+            || url_scrub.as_ref().is_some_and(|url| url.redaction_count() > 0)
+        {
             shared.metrics.record_scrub_hit();
         }
-        let window_title =
-            job.window_title.map(|title| scrub_title_at(&title, shared.config.scrub_level));
-        let url = job.url.map(|url| scrub_url(&url));
-        let redaction_count = i64::try_from(scrubbed.redaction_count()).unwrap_or(i64::MAX);
+        if withhold {
+            shared.metrics.record_gate_skip(SkipReason::Secret as u8);
+        }
+        let extra = title_scrub.as_ref().map_or(0, Scrubbed::redaction_count)
+            + url_scrub.as_ref().map_or(0, Scrubbed::redaction_count);
+        let window_title = title_scrub.as_ref().map(|title| scrub_title_at(&title.text, level));
+        let url = job.url.as_deref().map(|raw| scrub(&scrub_url(raw), level).text);
+        let redaction_count =
+            i64::try_from(scrubbed.redaction_count().saturating_add(extra)).unwrap_or(i64::MAX);
         shared.enqueue(
             &shared.encodes,
             EncodeJob {
+                frame_id: next_frame_id(job.ts),
+                keep_image: !withhold,
                 ts: job.ts,
                 monitor_id: job.monitor_id,
                 bundle_id: job.bundle_id,
@@ -627,16 +654,18 @@ async fn encode_stage(shared: Arc<Shared>) {
             shared.drop_frame(DropReason::StageTimeout, Some(StageId::Encode));
             continue;
         }
-        let Ok(jpeg) = encode_jpeg(job.buffer.get(), shared.config.jpeg_quality) else {
-            shared.drop_frame(DropReason::Rejected, Some(StageId::Encode));
-            continue;
-        };
-        let Ok(sealed) = shared.sealer.seal(&jpeg, job.ts, job.monitor_id) else {
-            shared.fail(FaultReason::KeyUnavailable);
-            shared.drop_frame(DropReason::Fault, Some(StageId::Encode));
-            continue;
+        let media_path = if job.keep_image {
+            match seal_jpeg(&shared, &job, deadline).await {
+                Seal::Ready(path) => Some(path),
+                Seal::Stop => continue,
+            }
+        } else {
+            None
         };
         if Instant::now() >= deadline {
+            if let Some(path) = &media_path {
+                shared.sealer.discard(path);
+            }
             shared.drop_frame(DropReason::StageTimeout, Some(StageId::Encode));
             continue;
         }
@@ -645,6 +674,7 @@ async fn encode_stage(shared: Arc<Shared>) {
             &shared.persists,
             PersistJob {
                 frame: PersistFrame {
+                    frame_id: job.frame_id,
                     ts: job.ts,
                     monitor_id: job.monitor_id,
                     bundle_id: job.bundle_id,
@@ -654,7 +684,7 @@ async fn encode_stage(shared: Arc<Shared>) {
                     text: job.text,
                     origin: job.origin,
                     redaction_count: job.redaction_count,
-                    media_path: Some(sealed.path),
+                    media_path,
                     phash: job.hash.to_be_bytes().to_vec(),
                 },
                 monitor_id: job.monitor_id,
@@ -667,9 +697,40 @@ async fn encode_stage(shared: Arc<Shared>) {
     }
 }
 
+enum Seal {
+    Ready(String),
+    Stop,
+}
+
+async fn seal_jpeg(shared: &Shared, job: &EncodeJob, deadline: Instant) -> Seal {
+    let mut jpeg = shared.jpeg.checkout();
+    if encode_jpeg_into(job.buffer.get(), shared.config.jpeg_quality, &mut jpeg).is_err() {
+        shared.jpeg.checkin(jpeg);
+        shared.drop_frame(DropReason::Rejected, Some(StageId::Encode));
+        return Seal::Stop;
+    }
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let sealed =
+        tokio::time::timeout(remaining, shared.sealer.seal(&jpeg, job.ts, job.frame_id)).await;
+    shared.jpeg.checkin(jpeg);
+    match sealed {
+        Ok(Ok(sealed)) => Seal::Ready(sealed.path),
+        Ok(Err(_)) => {
+            shared.fail(FaultReason::KeyUnavailable);
+            shared.drop_frame(DropReason::Fault, Some(StageId::Encode));
+            Seal::Stop
+        }
+        Err(_elapsed) => {
+            shared.drop_frame(DropReason::StageTimeout, Some(StageId::Encode));
+            Seal::Stop
+        }
+    }
+}
+
 async fn persist_stage(shared: Arc<Shared>) {
     while let Some(job) = shared.persists.pop().await {
         let ts = job.frame.ts;
+        let media_path = job.frame.media_path.clone();
         let pending = shared.sink.persist(job.frame);
         match tokio::time::timeout(shared.config.persist_deadline, pending).await {
             Ok(Ok(())) => {
@@ -687,20 +748,25 @@ async fn persist_stage(shared: Arc<Shared>) {
                     .send(PipelineEvent::FramePersisted { monitor_id: job.monitor_id, ts });
             }
             Ok(Err(SinkError::Backpressure)) => {
+                discard_media(&shared, media_path.as_deref());
                 shared.drop_frame(DropReason::Backpressure, Some(StageId::Persist));
             }
             Ok(Err(SinkError::Timeout)) => {
+                discard_media(&shared, media_path.as_deref());
                 shared.drop_frame(DropReason::StageTimeout, Some(StageId::Persist));
             }
             Ok(Err(SinkError::Fault)) => {
+                discard_media(&shared, media_path.as_deref());
                 shared.metrics.record_db_write_error();
                 shared.fail(FaultReason::DbFault);
                 shared.drop_frame(DropReason::Fault, Some(StageId::Persist));
             }
             Ok(Err(SinkError::Rejected)) => {
+                discard_media(&shared, media_path.as_deref());
                 shared.drop_frame(DropReason::Rejected, Some(StageId::Persist));
             }
             Err(_elapsed) => {
+                discard_media(&shared, media_path.as_deref());
                 shared.drop_frame(DropReason::StageTimeout, Some(StageId::Persist));
             }
         }
@@ -772,6 +838,7 @@ impl Pick {
 impl Shared {
     fn skip(&self, reason: SkipReason) {
         self.stats.skip(reason);
+        self.metrics.record_gate_skip(reason as u8);
         let _ = self.events.send(PipelineEvent::FrameSkipped { reason });
     }
 
@@ -795,7 +862,7 @@ impl Shared {
     fn fail(&self, reason: FaultReason) {
         let current = *self.state.borrow();
         if let Ok(next) = current.apply(Transition::Fault(reason)) {
-            let _ = self.state.send(next);
+            let _ = self.state.send_replace(next);
         }
         let _ = self.events.send(PipelineEvent::Fault { reason });
     }
@@ -827,6 +894,17 @@ impl Shared {
         if !matches!(queue.push(item), Push::Queued) {
             self.drop_frame(DropReason::ChannelFull, None);
         }
+    }
+}
+
+fn leaks_in_image(scrubbed: &Scrubbed) -> bool {
+    scrubbed.counts.contains_key(&Label::PrivateKeyBlock)
+        || scrubbed.counts.contains_key(&Label::SeedPhrase)
+}
+
+fn discard_media(shared: &Shared, path: Option<&str>) {
+    if let Some(path) = path {
+        shared.sealer.discard(path);
     }
 }
 

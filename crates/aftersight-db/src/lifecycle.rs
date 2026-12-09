@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use aftersight_core::SegmentId;
-use aftersight_crypto::DerivedKey;
+use aftersight_crypto::{unwrap_segment_key, DerivedKey, MediaKeyId, WrappedSegmentKey};
 use hmac::{Hmac, Mac};
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::Sha256;
@@ -15,7 +15,7 @@ use sha2::Sha256;
 use crate::error::{statement_error, StatementError};
 use crate::media::MediaCleanup;
 use crate::open::sibling;
-use crate::rows::{AuditWrite, ForgetOutcome, RetentionReport, ShredOutcome};
+use crate::rows::{AuditWrite, ForgetOutcome, OpenedSegmentKey, RetentionReport, ShredOutcome};
 use crate::write_sql::{
     self, clear_segment_key, delete_range_batch, delete_segment_batch, insert_sealed_segment,
     DELETE_BATCH,
@@ -53,6 +53,30 @@ pub(crate) fn segment_for(
         return Ok(id);
     }
     insert_sealed_segment(conn, media, start, Some(end), None)
+}
+
+/// Opens the media key for the hour that contains `ts`, creating the segment when needed.
+pub(crate) fn open_segment_media(
+    conn: &Connection,
+    media: &DerivedKey,
+    ts: i64,
+) -> Result<OpenedSegmentKey, StatementError> {
+    let segment_id = segment_for(conn, media, ts)?;
+    let blob: Vec<u8> = conn
+        .query_row(
+            "SELECT wrapped_key FROM segments WHERE id = ?1",
+            params![segment_id.as_raw()],
+            |row| row.get(0),
+        )
+        .map_err(|err| statement_error(&err))?;
+    let wrapped =
+        WrappedSegmentKey::from_bytes(&blob).map_err(|_| StatementError::Db(DbError::Operation))?;
+    let key = unwrap_segment_key(media, segment_id, &wrapped)
+        .map_err(|_| StatementError::Db(DbError::Operation))?;
+    let mut key_bytes = [0_u8; MediaKeyId::LEN];
+    let raw = segment_id.as_raw().to_be_bytes();
+    key_bytes[..raw.len()].copy_from_slice(&raw);
+    Ok(OpenedSegmentKey { segment_id, key, key_id: MediaKeyId::new(key_bytes) })
 }
 
 fn find_open_hour(

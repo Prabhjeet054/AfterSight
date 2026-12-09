@@ -30,7 +30,7 @@ mod tracing_setup;
 
 pub use error::{CoreError, ErrorKind};
 pub use id::{AppId, FrameId, IdParseError, SegmentId, SessionId, TokenId};
-pub use metrics::{Metrics, MetricsSnapshot};
+pub use metrics::{Metrics, MetricsSnapshot, GATE_SKIP_SLOTS};
 pub use redact::{Redactor, StubRedactor, REDACTED_FIELDS};
 pub use sensitive::{Sensitive, REDACTED};
 pub use time::{format_utc_date, format_utc_timestamp, Clock, SystemClock, TestClock};

@@ -10,7 +10,9 @@ description = "Platform-neutral capture pipeline and the traits a backend implem
 [dependencies]
 aftersight-config = { path = "../aftersight-config" }
 aftersight-core = { path = "../aftersight-core" }
+aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-db = { path = "../aftersight-db" }
+aftersight-fs = { path = "../aftersight-fs" }
 aftersight-scrub = { path = "../aftersight-scrub" }
 futures-core = "0.3"
 jpeg-encoder = "0.6"
@@ -18,6 +20,10 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
+bytes = "1.12.2"
+img-parts = "0.4"
+kamadak-exif = "0.6"
+tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
 
 [[test]]

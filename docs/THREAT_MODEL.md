@@ -158,7 +158,7 @@ These are product limits, not missing tickets.
 - **Asset:** Text, frames
 - **Impact:** Critical. A stored password or mailbox is the failure this product has to avoid.
 - **Likelihood:** High that such pixels appear on screen every day. The gate is what keeps them out of storage.
-- **Mitigation:** Password fields are never read. A focused secure field drops the frame before a screenshot is taken. Password managers and Keychain Access are excluded by default. Private and incognito windows are skipped. Titles, URLs, and text are scrubbed before persistence, including OTP-shaped values. The menu bar stays visible while recording.
+- **Mitigation:** Password fields are never read. A focused secure field drops the frame before a screenshot is taken. Password managers and Keychain Access are excluded by default. Private and incognito windows are skipped. Titles, URLs, and text are scrubbed before persistence, including OTP-shaped values. The menu bar stays visible while recording. Its label comes from the capture state and shows recording while that state can still persist a frame: starting, running, and degraded.
 - **Prompt:** 05, 10, 19, 21
 - **Residual risk:** A password drawn in a normal text field, or shown as an image, can be captured. Private-window detection is a per-browser heuristic and will miss a browser that does not match it. Scrubbing is deterministic pattern matching and will miss a secret that looks like prose.
 
@@ -171,7 +171,7 @@ These are product limits, not missing tickets.
 - **Likelihood:** Medium on a machine where terminals, dashboards, or email show tokens.
 - **Mitigation:** A hit labeled `PrivateKeyBlock` or `SeedPhrase` drops the screenshot and stores scrubbed text with `media_path` NULL. Every other hit still stores the JPEG and records `redaction_count`. EXIF is stripped from the JPEG before encryption.
 - **Prompt:** 10, 21
-- **Residual risk:** This is an accepted Phase 0 limit. API keys, card numbers, and one-time codes can remain visible in the encrypted JPEG after the text was redacted. Painting over those regions is Phase 1. Anyone who can decrypt the frame can see them.
+- **Residual risk:** This is an accepted Phase 0 limit. Phase 0 does not paint over pixels. API keys, card numbers, and one-time codes can remain visible in the encrypted JPEG after the text was redacted, and `redaction_count` is only a count. Painting over those regions is Phase 1. Anyone who can decrypt the frame can see them. Private-key blocks and seed phrases do not have this residual: those rows keep scrubbed text and a NULL `media_path`.
 
 ### T13. Prompt injection via content on screen
 

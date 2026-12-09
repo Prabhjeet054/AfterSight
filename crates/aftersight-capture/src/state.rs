@@ -26,6 +26,19 @@ pub enum DegradeReason {
     CaptureWedge,
 }
 
+/// What the menu bar shows. It is derived from [`CaptureState`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MenuIndicator {
+    /// A frame can still be persisted.
+    Recording,
+    /// Grabbing is suspended.
+    Paused,
+    /// Capture is stopped.
+    Stopped,
+    /// Capture is faulted and will not persist until an explicit resume.
+    Faulted,
+}
+
 /// Where the pipeline is. Illegal transitions return [`CaptureError::InvalidTransition`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CaptureState {
@@ -92,6 +105,23 @@ impl CaptureState {
         Ok(next)
     }
 
+    /// Menu-bar state. Recording means a frame can still be persisted.
+    #[must_use]
+    pub const fn menu_indicator(self) -> MenuIndicator {
+        match self {
+            Self::Starting | Self::Running | Self::Degraded(_) => MenuIndicator::Recording,
+            Self::Paused => MenuIndicator::Paused,
+            Self::Stopped(_) => MenuIndicator::Stopped,
+            Self::Faulted(_) => MenuIndicator::Faulted,
+        }
+    }
+
+    /// True when the gate is allowed to persist a frame that passes its checks.
+    #[must_use]
+    pub const fn can_persist(self) -> bool {
+        matches!(self, Self::Starting | Self::Running | Self::Degraded(_))
+    }
+
     /// Leaves `Faulted(PermissionRevoked)` only when Screen Recording preflight
     /// passed and the user or an agent asked to resume.
     ///
@@ -114,7 +144,7 @@ impl CaptureState {
 
 #[cfg(test)]
 mod tests {
-    use super::{CaptureState, DegradeReason, FaultReason, StopReason, Transition};
+    use super::{CaptureState, DegradeReason, FaultReason, MenuIndicator, StopReason, Transition};
 
     #[test]
     fn faulted_does_not_start_without_resume() {
@@ -138,5 +168,28 @@ mod tests {
             running.apply(Transition::Stop(StopReason::Manual)),
             Ok(CaptureState::Stopped(StopReason::Manual))
         );
+    }
+
+    #[test]
+    fn the_indicator_shows_recording_only_while_frames_can_be_persisted() {
+        assert_eq!(CaptureState::Starting.menu_indicator(), MenuIndicator::Recording);
+        assert_eq!(CaptureState::Running.menu_indicator(), MenuIndicator::Recording);
+        assert_eq!(
+            CaptureState::Degraded(DegradeReason::NoAx).menu_indicator(),
+            MenuIndicator::Recording
+        );
+        assert!(CaptureState::Running.can_persist());
+        assert!(CaptureState::Degraded(DegradeReason::DiskLow).can_persist());
+        assert_eq!(CaptureState::Paused.menu_indicator(), MenuIndicator::Paused);
+        assert_eq!(
+            CaptureState::Stopped(StopReason::Manual).menu_indicator(),
+            MenuIndicator::Stopped
+        );
+        assert_eq!(
+            CaptureState::Faulted(FaultReason::DiskFull).menu_indicator(),
+            MenuIndicator::Faulted
+        );
+        assert!(!CaptureState::Paused.can_persist());
+        assert!(!CaptureState::Faulted(FaultReason::DbFault).can_persist());
     }
 }

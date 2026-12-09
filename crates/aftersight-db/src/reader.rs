@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use rusqlite::{Connection, InterruptHandle};
 use tokio::sync::{oneshot, Semaphore};
 
-use crate::error::DbError;
+use crate::error::{statement_error, DbError, StatementError};
 
 /// How many read-only connections [`crate::CaptureDb::open`] uses when the caller
 /// passes this value.
@@ -71,6 +71,30 @@ impl DbReader {
             Ok(Err(_)) | Err(_) => Err(DbError::Operation),
         }
     }
+
+    /// Relative media paths stored on frame rows.
+    pub async fn media_paths(&self) -> Result<Vec<String>, DbError> {
+        self.read(|conn| {
+            list_media_paths(conn).map_err(|err| match err {
+                StatementError::Db(err) => err,
+                StatementError::Fatal(_) => DbError::Faulted,
+            })
+        })
+        .await
+    }
+}
+
+fn list_media_paths(conn: &Connection) -> Result<Vec<String>, StatementError> {
+    let mut stmt = conn
+        .prepare("SELECT media_path FROM frames WHERE media_path IS NOT NULL")
+        .map_err(|err| statement_error(&err))?;
+    let rows =
+        stmt.query_map([], |row| row.get::<_, String>(0)).map_err(|err| statement_error(&err))?;
+    let mut paths = Vec::new();
+    for row in rows {
+        paths.push(row.map_err(|err| statement_error(&err))?);
+    }
+    Ok(paths)
 }
 
 impl Pool {

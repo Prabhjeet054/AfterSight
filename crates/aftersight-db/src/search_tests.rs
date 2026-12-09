@@ -34,6 +34,7 @@ async fn insert(db: &CaptureDb, bundle: &str, name: &str, ts: i64, text: &str, t
     let app = db.writer().upsert_app(bundle, name).await.expect("app");
     let segment = db.writer().insert_segment(ts, None, Some("seg")).await.expect("segment");
     let frame = FrameWrite {
+        id: None,
         ts,
         segment_id: segment,
         monitor_id: 1,

@@ -79,6 +79,7 @@ async fn frame(db: &CaptureDb, segment: SegmentId, ts: i64, text: &str, media: O
     let queued = db
         .writer()
         .try_insert_frame(FrameWrite {
+            id: None,
             ts,
             segment_id: segment,
             monitor_id: 1,
@@ -593,6 +594,7 @@ async fn insert_p99_during_a_hundred_thousand_row_retention() {
         let queued = db
             .writer()
             .try_insert_frame(FrameWrite {
+                id: None,
                 ts: now,
                 segment_id: live,
                 monitor_id: 1,
@@ -639,6 +641,7 @@ async fn insert_id(
     let app = db.writer().upsert_app("com.example.notes", "Notes").await.expect("app");
     db.writer()
         .try_insert_frame(FrameWrite {
+            id: None,
             ts,
             segment_id: segment,
             monitor_id: 1,
@@ -691,6 +694,7 @@ async fn seed_frames(db: &CaptureDb, app: AppId, segment: SegmentId, ts0: i64, c
         let queued = db
             .writer()
             .try_insert_frame(FrameWrite {
+                id: None,
                 ts: ts0 + i,
                 segment_id: segment,
                 monitor_id: 1,

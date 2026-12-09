@@ -29,6 +29,8 @@ objc2-vision = { version = "0.3.2", default-features = false, features = ["std",
 
 [dev-dependencies]
 aftersight-config = { version = "0.1.0", path = "../aftersight-config" }
+aftersight-crypto = { path = "../aftersight-crypto" }
+aftersight-db = { path = "../aftersight-db" }
 png = "0.18.1"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
@@ -40,4 +42,9 @@ objc2-foundation = { version = "0.3.2", features = ["NSString"] }
 [[test]]
 name = "sck_live"
 path = "tests/sck_live.rs"
+harness = false
+
+[[test]]
+name = "privacy_canary"
+path = "tests/privacy_canary.rs"
 harness = false

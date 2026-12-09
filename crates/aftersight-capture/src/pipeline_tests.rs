@@ -51,6 +51,8 @@ struct Rig {
     pipeline: Pipeline,
     screen: Arc<MockScreen>,
     text: Arc<MockText>,
+    sealer: Arc<MockSealer>,
+    sink: Arc<MockSink>,
 }
 
 fn start(
@@ -61,17 +63,18 @@ fn start(
     sink: &Arc<MockSink>,
     config: PipelineConfig,
 ) -> Rig {
+    let sealer = Arc::new(MockSealer::new());
     let pipeline = Pipeline::start(PipelineParts {
         screen: Arc::clone(&screen) as Arc<dyn crate::ScreenSource>,
         text: Arc::clone(&text) as Arc<dyn crate::TextSource>,
         ocr: ocr as Arc<dyn crate::OcrEngine>,
         system: system as Arc<dyn crate::SystemState>,
         sink: Arc::clone(sink) as Arc<dyn crate::FrameSink>,
-        sealer: Arc::new(MockSealer::new()) as Arc<dyn crate::MediaSealer>,
+        sealer: Arc::clone(&sealer) as Arc<dyn crate::MediaSealer>,
         config,
         metrics: Arc::new(Metrics::new()),
     });
-    Rig { pipeline, screen, text }
+    Rig { pipeline, screen, text, sealer, sink: Arc::clone(sink) }
 }
 
 async fn quiet() {
@@ -379,4 +382,284 @@ async fn idle_trigger_uses_accurate_ocr() {
     quiet().await;
     rig.pipeline.settled().await;
     assert_eq!(ocr.level(), Some(OcrLevel::Accurate));
+}
+
+#[tokio::test(start_paused = true)]
+async fn protected_content_is_dropped_before_pixels() {
+    let screen = Arc::new(MockScreen::new(1, 8, 8, 20));
+    screen.set_protected(true);
+    let rig = start(
+        Arc::clone(&screen),
+        Arc::new(MockText::new(snapshot("com.example.Notes", &["hello"]))),
+        Arc::new(MockOcr::new(vec![], Duration::ZERO)),
+        Arc::new(MockSystem::new()),
+        &Arc::new(MockSink::new()),
+        config(),
+    );
+    assert_eq!(rig.pipeline.menu_indicator(), crate::MenuIndicator::Recording);
+    rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
+    quiet().await;
+    rig.pipeline.settled().await;
+    assert_eq!(screen.calls(), 0);
+    assert_eq!(rig.pipeline.stats().skipped(SkipReason::Protected), 1);
+    assert_eq!(rig.pipeline.apply(crate::Transition::Pause), Ok(crate::CaptureState::Paused));
+    assert_eq!(rig.pipeline.menu_indicator(), crate::MenuIndicator::Paused);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_private_key_keeps_scrubbed_text_and_drops_the_image() {
+    let pem = "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----";
+    let rig = start(
+        Arc::new(MockScreen::new(1, 8, 8, 20)),
+        Arc::new(MockText::new(snapshot("com.example.Notes", &[pem]))),
+        Arc::new(MockOcr::new(vec![], Duration::ZERO)),
+        Arc::new(MockSystem::new()),
+        &Arc::new(MockSink::new()),
+        config(),
+    );
+    rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
+    quiet().await;
+    rig.pipeline.settled().await;
+    assert_eq!(rig.sealer.frames(), 0);
+    let stored = rig.sink.frames();
+    assert_eq!(stored.len(), 1);
+    assert!(stored[0].media_path.is_none());
+    assert!(stored[0].text.contains("[REDACTED:PRIVATEKEY]"));
+    assert!(!stored[0].text.contains("PRIVATE KEY"));
+    assert!(stored[0].redaction_count >= 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn title_and_url_are_scrubbed_before_the_row_is_stored() {
+    let mut shot = snapshot("com.example.Notes", &["visible notes"]);
+    shot.window_title = Some("invoice sk_live_abcdefghij".to_owned());
+    shot.url =
+        Some("https://user:pw@example.com/sk_live_abcdefghij?token=abc&page=2#frag".to_owned());
+    let rig = start(
+        Arc::new(MockScreen::new(1, 8, 8, 20)),
+        Arc::new(MockText::new(shot)),
+        Arc::new(MockOcr::new(vec![], Duration::ZERO)),
+        Arc::new(MockSystem::new()),
+        &Arc::new(MockSink::new()),
+        config(),
+    );
+    rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
+    quiet().await;
+    rig.pipeline.settled().await;
+    let stored = rig.sink.frames();
+    assert_eq!(stored.len(), 1);
+    let title = stored[0].window_title.as_deref().unwrap_or("");
+    let url = stored[0].url.as_deref().unwrap_or("");
+    assert!(title.contains("[REDACTED:STRIPEKEY]"));
+    assert!(!title.contains("sk_live_abcdefghij"));
+    assert!(!url.contains("user:pw"));
+    assert!(!url.contains("sk_live_abcdefghij"));
+    assert!(!url.contains("#frag"));
+    assert!(url.contains("[REDACTED:STRIPEKEY]"));
+    assert!(url.contains("page=2"));
+    assert!(url.contains("token=[REDACTED]"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_scrub_hit_keeps_the_image_and_the_redaction_count() {
+    let rig = start(
+        Arc::new(MockScreen::new(1, 8, 8, 20)),
+        Arc::new(MockText::new(snapshot("com.example.Notes", &["sk_live_abcdefghij"]))),
+        Arc::new(MockOcr::new(vec![], Duration::ZERO)),
+        Arc::new(MockSystem::new()),
+        &Arc::new(MockSink::new()),
+        config(),
+    );
+    rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
+    quiet().await;
+    rig.pipeline.settled().await;
+    assert_eq!(rig.sealer.frames(), 1);
+    let stored = rig.sink.frames();
+    assert_eq!(stored.len(), 1);
+    assert!(stored[0].media_path.is_some());
+    assert!(stored[0].text.contains("[REDACTED:STRIPEKEY]"));
+    assert!(!stored[0].text.contains("sk_live_abcdefghij"));
+    assert!(stored[0].redaction_count >= 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_pre_pixel_gate_makes_zero_capture_calls() {
+    check_system_gate(SkipReason::Disabled, |config, _system, pipeline| {
+        config.enabled = false;
+        let _ = pipeline;
+    })
+    .await;
+    check_system_gate(SkipReason::Faulted, |_config, _system, pipeline| {
+        assert_eq!(
+            pipeline.apply(crate::Transition::Fault(crate::FaultReason::DbFault)),
+            Ok(crate::CaptureState::Faulted(crate::FaultReason::DbFault))
+        );
+    })
+    .await;
+    check_system_gate(SkipReason::Disk, |_config, _system, pipeline| {
+        pipeline.set_disk_blocked(true);
+    })
+    .await;
+    check_system_gate(SkipReason::Sleeping, |_config, system, _pipeline| {
+        system.set_sleeping(true);
+    })
+    .await;
+    check_system_gate(SkipReason::Locked, |_config, system, _pipeline| {
+        system.set_locked(true);
+    })
+    .await;
+    check_system_gate(SkipReason::Paused, |_config, system, _pipeline| {
+        system.set_paused(true);
+    })
+    .await;
+
+    let mut secure = snapshot("com.example.Notes", &["hello"]);
+    secure.contains_secure_field = true;
+    check_metadata_gate(SkipReason::SecureField, secure, config()).await;
+
+    let mut private = snapshot("com.example.Browser", &["hello"]);
+    private.is_private_window = true;
+    check_metadata_gate(SkipReason::PrivateWindow, private, config()).await;
+
+    let mut excluded = config();
+    excluded.excluded_bundles = vec!["com.example.Vault".to_owned()];
+    check_metadata_gate(SkipReason::Excluded, snapshot("com.example.Vault", &["hello"]), excluded)
+        .await;
+
+    let mut titled = snapshot("com.example.Notes", &["hello"]);
+    titled.window_title = Some("Account — 1Password".to_owned());
+    let mut globs = config();
+    globs.excluded_title_globs = vec!["*1Password*".to_owned()];
+    check_metadata_gate(SkipReason::Excluded, titled, globs).await;
+
+    check_metadata_gate(
+        SkipReason::Protected,
+        snapshot("com.example.Player", &["hello"]),
+        config(),
+    )
+    .await;
+}
+
+async fn check_system_gate(
+    reason: SkipReason,
+    prepare: impl Fn(&mut PipelineConfig, &MockSystem, &Pipeline),
+) {
+    let screen = Arc::new(MockScreen::new(1, 8, 8, 20));
+    let text = Arc::new(MockText::new(snapshot("com.example.Notes", &["hello"])));
+    let system = Arc::new(MockSystem::new());
+    let metrics = Arc::new(Metrics::new());
+    let mut settings = config();
+    let pipeline = Pipeline::start(PipelineParts {
+        screen: Arc::clone(&screen) as Arc<dyn crate::ScreenSource>,
+        text: Arc::clone(&text) as Arc<dyn crate::TextSource>,
+        ocr: Arc::new(MockOcr::new(vec![], Duration::ZERO)) as Arc<dyn crate::OcrEngine>,
+        system: Arc::clone(&system) as Arc<dyn crate::SystemState>,
+        sink: Arc::new(MockSink::new()) as Arc<dyn crate::FrameSink>,
+        sealer: Arc::new(MockSealer::new()) as Arc<dyn crate::MediaSealer>,
+        config: settings.clone(),
+        metrics: Arc::clone(&metrics),
+    });
+    prepare(&mut settings, &system, &pipeline);
+    // `settings` was moved into the pipeline. System and state changes are live.
+    // Enabled is read from the config stored at start, so rebuild when it changes.
+    if reason == SkipReason::Disabled {
+        drop(pipeline);
+        settings.enabled = false;
+        let pipeline = Pipeline::start(PipelineParts {
+            screen: Arc::clone(&screen) as Arc<dyn crate::ScreenSource>,
+            text: Arc::clone(&text) as Arc<dyn crate::TextSource>,
+            ocr: Arc::new(MockOcr::new(vec![], Duration::ZERO)) as Arc<dyn crate::OcrEngine>,
+            system: Arc::clone(&system) as Arc<dyn crate::SystemState>,
+            sink: Arc::new(MockSink::new()) as Arc<dyn crate::FrameSink>,
+            sealer: Arc::new(MockSealer::new()) as Arc<dyn crate::MediaSealer>,
+            config: settings,
+            metrics: Arc::clone(&metrics),
+        });
+        push_one(&pipeline, 10).await;
+        assert_eq!(screen.calls(), 0, "{reason:?}");
+        assert_eq!(text.calls(), 0, "{reason:?}");
+        assert_eq!(pipeline.stats().skipped(reason), 1, "{reason:?}");
+        assert_eq!(metrics.snapshot().gate_skips[reason as usize], 1, "{reason:?}");
+        return;
+    }
+    push_one(&pipeline, 10).await;
+    assert_eq!(screen.calls(), 0, "{reason:?}");
+    assert_eq!(text.calls(), 0, "{reason:?}");
+    assert_eq!(pipeline.stats().skipped(reason), 1, "{reason:?}");
+    assert_eq!(metrics.snapshot().gate_skips[reason as usize], 1, "{reason:?}");
+}
+
+async fn check_metadata_gate(reason: SkipReason, shot: AxSnapshot, settings: PipelineConfig) {
+    let screen = Arc::new(MockScreen::new(1, 8, 8, 20));
+    if reason == SkipReason::Protected {
+        screen.set_protected(true);
+    }
+    let text = Arc::new(MockText::new(shot));
+    let metrics = Arc::new(Metrics::new());
+    let pipeline = Pipeline::start(PipelineParts {
+        screen: Arc::clone(&screen) as Arc<dyn crate::ScreenSource>,
+        text: Arc::clone(&text) as Arc<dyn crate::TextSource>,
+        ocr: Arc::new(MockOcr::new(vec![], Duration::ZERO)) as Arc<dyn crate::OcrEngine>,
+        system: Arc::new(MockSystem::new()) as Arc<dyn crate::SystemState>,
+        sink: Arc::new(MockSink::new()) as Arc<dyn crate::FrameSink>,
+        sealer: Arc::new(MockSealer::new()) as Arc<dyn crate::MediaSealer>,
+        config: settings,
+        metrics: Arc::clone(&metrics),
+    });
+    push_one(&pipeline, 10).await;
+    assert_eq!(screen.calls(), 0, "{reason:?}");
+    assert_eq!(text.calls(), 1, "{reason:?}");
+    assert_eq!(pipeline.stats().skipped(reason), 1, "{reason:?}");
+    assert_eq!(metrics.snapshot().gate_skips[reason as usize], 1, "{reason:?}");
+}
+
+async fn push_one(pipeline: &Pipeline, ts: i64) {
+    pipeline.push(Trigger::all(TriggerKind::WindowFocus, ts));
+    quiet().await;
+    pipeline.settled().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rate_limited_trigger_adds_zero_capture_calls() {
+    let screen = Arc::new(MockScreen::new(1, 8, 8, 20));
+    let text = Arc::new(MockText::new(snapshot("com.example.Notes", &["hello"])));
+    let metrics = Arc::new(Metrics::new());
+    let mut settings = config();
+    settings.min_interval_ms = 60_000;
+    let pipeline = Pipeline::start(PipelineParts {
+        screen: Arc::clone(&screen) as Arc<dyn crate::ScreenSource>,
+        text: Arc::clone(&text) as Arc<dyn crate::TextSource>,
+        ocr: Arc::new(MockOcr::new(vec![], Duration::ZERO)) as Arc<dyn crate::OcrEngine>,
+        system: Arc::new(MockSystem::new()) as Arc<dyn crate::SystemState>,
+        sink: Arc::new(MockSink::new()) as Arc<dyn crate::FrameSink>,
+        sealer: Arc::new(MockSealer::new()) as Arc<dyn crate::MediaSealer>,
+        config: settings,
+        metrics: Arc::clone(&metrics),
+    });
+    push_one(&pipeline, 1_000).await;
+    assert_eq!(screen.calls(), 1);
+    push_one(&pipeline, 1_100).await;
+    assert_eq!(screen.calls(), 1);
+    assert_eq!(pipeline.stats().skipped(SkipReason::RateLimited), 1);
+    assert_eq!(metrics.snapshot().gate_skips[SkipReason::RateLimited as usize], 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_insert_deletes_the_media_file() {
+    let sink = Arc::new(MockSink::new());
+    sink.refuse_next(1);
+    let rig = start(
+        Arc::new(MockScreen::new(1, 8, 8, 20)),
+        Arc::new(MockText::new(snapshot("com.example.Notes", &["visible notes"]))),
+        Arc::new(MockOcr::new(vec![], Duration::ZERO)),
+        Arc::new(MockSystem::new()),
+        &sink,
+        config(),
+    );
+    rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
+    quiet().await;
+    rig.pipeline.settled().await;
+    assert_eq!(sink.accepted(), 0);
+    assert_eq!(rig.sealer.frames(), 1);
+    assert_eq!(rig.sealer.discarded().len(), 1);
 }

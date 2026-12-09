@@ -3,14 +3,14 @@
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use futures_core::Stream;
 
-use aftersight_core::CoreError;
+use aftersight_core::{CoreError, FrameId};
 
 use crate::error::CaptureError;
 use crate::model::{AxSnapshot, Image, Monitor, TextBlock, Trigger};
@@ -31,6 +31,7 @@ pub struct MockScreen {
     fill: AtomicU8,
     calls: AtomicU64,
     delay: Mutex<Duration>,
+    protected: AtomicBool,
 }
 
 impl MockScreen {
@@ -42,7 +43,13 @@ impl MockScreen {
             fill: AtomicU8::new(fill),
             calls: AtomicU64::new(0),
             delay: Mutex::new(Duration::ZERO),
+            protected: AtomicBool::new(false),
         }
+    }
+
+    /// The next gate treats this screen as protected content.
+    pub fn set_protected(&self, protected: bool) {
+        self.protected.store(protected, Ordering::Relaxed);
     }
 
     /// Changes the fill byte so the next hash can move.
@@ -89,6 +96,10 @@ impl ScreenSource for MockScreen {
         dest.prepare(monitor.width, monitor.height);
         dest.bytes_mut().fill(self.fill.load(Ordering::Relaxed));
         Ok(())
+    }
+
+    fn protected_content(&self, _monitor_id: i64) -> bool {
+        self.protected.load(Ordering::Relaxed)
     }
 }
 
@@ -339,6 +350,12 @@ impl MockSink {
     pub fn origins(&self) -> Vec<crate::sink::TextOrigin> {
         lock(&self.accepted).iter().map(|frame| frame.origin).collect()
     }
+
+    /// Accepted frames, in persist order.
+    #[must_use]
+    pub fn frames(&self) -> Vec<PersistFrame> {
+        lock(&self.accepted).clone()
+    }
 }
 
 impl Default for MockSink {
@@ -363,17 +380,17 @@ impl FrameSink for MockSink {
     }
 }
 
-/// Remembers JPEG bytes and returns a path. It does not write plaintext to disk.
-#[derive(Default)]
+/// Remembers that a seal was requested. It does not write plaintext to disk.
 pub struct MockSealer {
     frames: AtomicU64,
+    discarded: Mutex<Vec<String>>,
 }
 
 impl MockSealer {
     /// An empty sealer.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        Self { frames: AtomicU64::new(0), discarded: Mutex::new(Vec::new()) }
     }
 
     /// How many images were sealed.
@@ -381,15 +398,36 @@ impl MockSealer {
     pub fn frames(&self) -> u64 {
         self.frames.load(Ordering::Relaxed)
     }
+
+    /// Relative paths [`MediaSealer::discard`] was asked to delete.
+    #[must_use]
+    pub fn discarded(&self) -> Vec<String> {
+        lock(&self.discarded).clone()
+    }
+}
+
+impl Default for MockSealer {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl MediaSealer for MockSealer {
-    fn seal(&self, _jpeg: &[u8], ts: i64, monitor_id: i64) -> Result<SealedMedia, CoreError> {
+    fn seal<'a>(
+        &'a self,
+        _jpeg: &'a [u8],
+        ts: i64,
+        frame_id: FrameId,
+    ) -> Pin<Box<dyn Future<Output = Result<SealedMedia, CoreError>> + Send + 'a>> {
         self.frames.fetch_add(1, Ordering::Relaxed);
         let mut path = String::from("mem/");
-        path.push_str(&monitor_id.to_string());
+        path.push_str(&frame_id.as_raw().to_string());
         path.push('-');
         path.push_str(&ts.to_string());
-        Ok(SealedMedia { path })
+        Box::pin(async move { Ok(SealedMedia { path, frame_id }) })
+    }
+
+    fn discard(&self, relative: &str) {
+        lock(&self.discarded).push(relative.to_owned());
     }
 }

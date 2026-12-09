@@ -56,6 +56,7 @@ fn open_db(dir: &std::path::Path, readers: usize) -> (CaptureDb, Arc<Metrics>, K
 
 fn frame(app: AppId, segment: SegmentId, ts: i64, media: Option<&str>) -> FrameWrite {
     FrameWrite {
+        id: None,
         ts,
         segment_id: segment,
         monitor_id: 1,

@@ -37,8 +37,8 @@ use objc2_core_foundation::{
     CFRunLoop, CFRunLoopMode, CFRunLoopSource, CFString, CFType, ConcreteType,
 };
 use objc2_core_graphics::{
-    kCGNullWindowID, kCGWindowLayer, kCGWindowOwnerPID, CGDisplayIsAsleep, CGEventSource,
-    CGEventSourceStateID, CGEventType, CGMainDisplayID, CGWindowListCopyWindowInfo,
+    kCGNullWindowID, kCGWindowLayer, kCGWindowOwnerPID, kCGWindowSharingState, CGDisplayIsAsleep,
+    CGEventSource, CGEventSourceStateID, CGEventType, CGMainDisplayID, CGWindowListCopyWindowInfo,
     CGWindowListOption,
 };
 use objc2_foundation::{
@@ -621,6 +621,56 @@ fn front_owner(windows: impl IntoIterator<Item = (i32, i32)>) -> Option<i32> {
     windows.into_iter().find_map(|(pid, layer)| (layer == 0 && pid > 0).then_some(pid))
 }
 
+/// True when the front layer-0 window has `kCGWindowSharingNone`.
+///
+/// `ScreenCaptureKit`'s `SCWindow` has no DRM property. A sharing state of none
+/// is the window-server flag for content that must not be copied, including
+/// protected video and secure UI. The list is front to back.
+pub(crate) fn front_window_refuses_capture() -> bool {
+    let windows = sharing_windows();
+    front_layer_refuses_capture(&windows)
+}
+
+fn front_layer_refuses_capture(windows: &[(i32, i32)]) -> bool {
+    windows.iter().find(|(layer, _)| *layer == 0).is_some_and(|(_, sharing)| *sharing == 0)
+}
+
+fn sharing_windows() -> Vec<(i32, i32)> {
+    // SAFETY: the keys are process-lifetime Core Graphics constants.
+    // `CGWindowListCopyWindowInfo` copies the list. Only the layer and the
+    // sharing state are read. Titles are not read and nothing is logged.
+    let (layer_key, sharing_key) = unsafe { (kCGWindowLayer, kCGWindowSharingState) };
+    let Some(info) = CGWindowListCopyWindowInfo(
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+        kCGNullWindowID,
+    ) else {
+        return Vec::new();
+    };
+    let mut windows = Vec::new();
+    let count = info.count();
+    for index in 0..count {
+        // SAFETY: `index` is inside `0..count`. The pointer is borrowed from
+        // `info` for this iteration. A matching type id is a dictionary.
+        let raw = unsafe { info.value_at_index(index) };
+        let Some(ptr) = NonNull::new(raw.cast_mut()) else {
+            continue;
+        };
+        let cf = unsafe { ptr.cast::<CFType>().as_ref() };
+        if CFGetTypeID(Some(cf)) != CFDictionary::type_id() {
+            continue;
+        }
+        let dict = unsafe { ptr.cast::<CFDictionary>().as_ref() };
+        let Some(layer) = dict_i32(dict, layer_key) else {
+            continue;
+        };
+        let Some(sharing) = dict_i32(dict, sharing_key) else {
+            continue;
+        };
+        windows.push((layer, sharing));
+    }
+    windows
+}
+
 fn front_pid_from_windows() -> Option<i32> {
     // SAFETY: the two keys are process-lifetime Core Graphics constants.
     // `CGWindowListCopyWindowInfo` copies the list. Only the owner pid and
@@ -906,11 +956,19 @@ mod tests {
     use objc2_foundation::ns_string;
 
     use super::{
-        default_mode, feed_for_name, front_owner, front_pid, input_age_ms, main_display_asleep,
-        screen_is_locked, AxWatch, Bridge, Holds, MacTriggerSource, Shutdown, LOCKED_NOTE,
-        UNLOCKED_NOTE,
+        default_mode, feed_for_name, front_layer_refuses_capture, front_owner, front_pid,
+        input_age_ms, main_display_asleep, screen_is_locked, AxWatch, Bridge, Holds,
+        MacTriggerSource, Shutdown, LOCKED_NOTE, UNLOCKED_NOTE,
     };
     use crate::trigger::Feed;
+
+    #[test]
+    fn a_front_layer_zero_window_with_sharing_none_is_protected() {
+        assert!(front_layer_refuses_capture(&[(25, 0), (0, 0), (0, 1)]));
+        assert!(!front_layer_refuses_capture(&[(0, 1)]));
+        assert!(!front_layer_refuses_capture(&[(3, 0), (0, 1)]));
+        assert!(!front_layer_refuses_capture(&[]));
+    }
 
     #[test]
     fn front_window_is_the_first_layer_zero_owner() {

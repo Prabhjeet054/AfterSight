@@ -1,6 +1,7 @@
 //! Owned rows. `Debug` prints identifiers only, never captured text or token hashes.
 
 use aftersight_core::{AppId, FrameId, SegmentId, SessionId, TokenId};
+use aftersight_crypto::{MediaKeyId, SegmentKey};
 
 use crate::error::DbError;
 
@@ -273,6 +274,8 @@ pub struct NewFrame<'a> {
 /// [`Debug`] prints the type name. It does not print titles, URLs, or text.
 #[derive(Clone)]
 pub struct FrameWrite {
+    /// Explicit row id. `None` lets the database assign one.
+    pub id: Option<FrameId>,
     /// Capture time, Unix milliseconds.
     pub ts: i64,
     /// Retention bucket. The segment row must already exist.
@@ -301,6 +304,27 @@ pub struct FrameWrite {
 impl std::fmt::Debug for FrameWrite {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("FrameWrite")
+    }
+}
+
+/// A segment key opened for one media file.
+///
+/// [`Debug`] prints the segment id. It does not print the key.
+pub struct OpenedSegmentKey {
+    /// Segment that owns the key.
+    pub segment_id: SegmentId,
+    /// Plaintext media key. It stays in this process.
+    pub key: SegmentKey,
+    /// Non-secret id stored in the ASM1 header.
+    pub key_id: MediaKeyId,
+}
+
+impl std::fmt::Debug for OpenedSegmentKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OpenedSegmentKey")
+            .field("segment_id", &self.segment_id)
+            .finish_non_exhaustive()
     }
 }
 

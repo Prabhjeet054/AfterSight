@@ -2,10 +2,13 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Slots for privacy-gate reasons. Index is the capture `SkipReason` discriminant.
+pub const GATE_SKIP_SLOTS: usize = 16;
+
 /// Atomic counters for the capture pipeline.
 ///
 /// Increments use relaxed ordering. These counters never synchronize other state.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Metrics {
     frames_captured: AtomicU64,
     frames_skipped_same: AtomicU64,
@@ -13,6 +16,7 @@ pub struct Metrics {
     ocr_runs: AtomicU64,
     scrub_hits: AtomicU64,
     db_write_errors: AtomicU64,
+    gate_skips: [AtomicU64; GATE_SKIP_SLOTS],
 }
 
 /// A point-in-time copy of [`Metrics`].
@@ -30,6 +34,8 @@ pub struct MetricsSnapshot {
     pub scrub_hits: u64,
     /// Failed database writes.
     pub db_write_errors: u64,
+    /// Privacy-gate skips, indexed by reason discriminant.
+    pub gate_skips: [u64; GATE_SKIP_SLOTS],
 }
 
 impl Metrics {
@@ -42,7 +48,16 @@ impl Metrics {
             ocr_runs: AtomicU64::new(0),
             scrub_hits: AtomicU64::new(0),
             db_write_errors: AtomicU64::new(0),
+            gate_skips: [const { AtomicU64::new(0) }; GATE_SKIP_SLOTS],
         }
+    }
+
+    /// Records one privacy-gate skip. `reason` is the capture skip discriminant.
+    pub fn record_gate_skip(&self, reason: u8) {
+        let Some(slot) = self.gate_skips.get(usize::from(reason)) else {
+            return;
+        };
+        slot.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Records one accepted frame.
@@ -84,7 +99,14 @@ impl Metrics {
             ocr_runs: self.ocr_runs.load(Ordering::Relaxed),
             scrub_hits: self.scrub_hits.load(Ordering::Relaxed),
             db_write_errors: self.db_write_errors.load(Ordering::Relaxed),
+            gate_skips: std::array::from_fn(|index| self.gate_skips[index].load(Ordering::Relaxed)),
         }
+    }
+}
+
+impl Default for Metrics {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -104,8 +126,10 @@ mod tests {
                 ocr_runs: 0,
                 scrub_hits: 0,
                 db_write_errors: 0,
+                gate_skips: [0; GATE_SKIP_SLOTS],
             }
         );
+        metrics.record_gate_skip(3);
         metrics.record_frame_captured();
         metrics.record_frame_captured();
         metrics.record_frame_skipped_same();
@@ -122,6 +146,11 @@ mod tests {
                 ocr_runs: 1,
                 scrub_hits: 1,
                 db_write_errors: 1,
+                gate_skips: {
+                    let mut skips = [0; GATE_SKIP_SLOTS];
+                    skips[3] = 1;
+                    skips
+                },
             }
         );
     }

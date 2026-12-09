@@ -6,7 +6,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Mutex, MutexGuard};
 
-use aftersight_core::{AppId, SegmentId};
+use aftersight_core::{AppId, FrameId, SegmentId};
 use aftersight_db::{
     DbError, DbWriter, FrameWrite, TextSource as StoredText, WriteError, SEGMENT_MS,
 };
@@ -14,7 +14,10 @@ use aftersight_db::{
 /// One scrubbed frame ready for the writer.
 ///
 /// `Debug` prints ids and counts. It does not print text, titles, or URLs.
+#[derive(Clone)]
 pub struct PersistFrame {
+    /// Row id. The media file, when present, is sealed for this id.
+    pub frame_id: FrameId,
     /// Capture time, Unix milliseconds.
     pub ts: i64,
     /// Monitor id.
@@ -61,6 +64,7 @@ impl fmt::Debug for PersistFrame {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("PersistFrame")
+            .field("frame_id", &self.frame_id)
             .field("ts", &self.ts)
             .field("monitor_id", &self.monitor_id)
             .field("origin", &self.origin)
@@ -110,6 +114,7 @@ impl DbWriterSink {
         let queued = self
             .writer
             .try_insert_frame(FrameWrite {
+                id: Some(frame.frame_id),
                 ts: frame.ts,
                 segment_id: segment,
                 monitor_id: frame.monitor_id,

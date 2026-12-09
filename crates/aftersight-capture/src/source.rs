@@ -1,10 +1,12 @@
 //! Traits a platform backend implements. This crate does not call an OS API.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::time::Instant;
 
 use futures_core::Stream;
 
-use aftersight_core::CoreError;
+use aftersight_core::{CoreError, FrameId};
 
 use crate::model::{AxSnapshot, Image, Monitor, TextBlock, Trigger};
 use crate::pool::RgbaBuffer;
@@ -33,6 +35,14 @@ pub trait ScreenSource: Send + Sync {
         deadline: Instant,
         dest: &mut RgbaBuffer,
     ) -> Result<(), CoreError>;
+
+    /// True when this monitor's front window is protected content.
+    ///
+    /// The gate calls this before [`capture`](Self::capture). A backend that
+    /// cannot see a DRM flag returns false.
+    fn protected_content(&self, _monitor_id: i64) -> bool {
+        false
+    }
 }
 
 /// Reads the focused window. Password values are not part of the snapshot.
@@ -90,16 +100,26 @@ pub trait SystemState: Send + Sync {
 
 /// Encrypted media ready to name in a frame row.
 pub struct SealedMedia {
-    /// Relative path of the encrypted file.
+    /// Relative path of the encrypted file, under the media directory.
     pub path: String,
+    /// Row id bound into the file header. The insert uses the same id.
+    pub frame_id: FrameId,
 }
 
 /// Turns JPEG bytes into an encrypted file. Plaintext is not written.
 pub trait MediaSealer: Send + Sync {
-    /// Seals `jpeg` and returns the relative path.
+    /// Seals `jpeg` for `frame_id` and returns the relative path.
     ///
     /// # Errors
     ///
     /// Key or I/O failure. The message does not include pixels or paths.
-    fn seal(&self, jpeg: &[u8], ts: i64, monitor_id: i64) -> Result<SealedMedia, CoreError>;
+    fn seal<'a>(
+        &'a self,
+        jpeg: &'a [u8],
+        ts: i64,
+        frame_id: FrameId,
+    ) -> Pin<Box<dyn Future<Output = Result<SealedMedia, CoreError>> + Send + 'a>>;
+
+    /// Deletes a file this sealer wrote. A missing file is success.
+    fn discard(&self, relative: &str);
 }

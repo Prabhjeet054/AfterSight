@@ -87,6 +87,71 @@ fn safe_join(root: &Path, relative: &str) -> Option<PathBuf> {
     Some(root.join(rel))
 }
 
+/// Deletes regular files under `root` whose relative path is not in `known`.
+///
+/// Symlinks are left in place. `known` entries are the `frames.media_path` values.
+/// The return value is how many files were removed.
+#[must_use]
+pub fn sweep_orphan_files(root: &Path, known: &[String]) -> u64 {
+    let known: std::collections::HashSet<&str> = known.iter().map(String::as_str).collect();
+    let mut removed = 0_u64;
+    sweep_dir(root, root, &known, &mut removed);
+    removed
+}
+
+fn sweep_dir(root: &Path, dir: &Path, known: &std::collections::HashSet<&str>, removed: &mut u64) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            sweep_dir(root, &path, known, removed);
+            continue;
+        }
+        if !meta.is_file() {
+            continue;
+        }
+        let Some(relative) = relative_to(root, &path) else {
+            continue;
+        };
+        if known.contains(relative.as_str()) {
+            continue;
+        }
+        if fs::remove_file(&path).is_ok() {
+            *removed = removed.saturating_add(1);
+        }
+    }
+}
+
+fn relative_to(root: &Path, path: &Path) -> Option<String> {
+    let stripped = path.strip_prefix(root).ok()?;
+    let mut out = String::new();
+    for component in stripped.components() {
+        let Component::Normal(part) = component else {
+            return None;
+        };
+        if !out.is_empty() {
+            out.push('/');
+        }
+        out.push_str(&part.to_string_lossy());
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
 fn directory_bytes(root: &Path) -> u64 {
     let mut total = 0_u64;
     walk(root, &mut total);
@@ -137,5 +202,20 @@ mod tests {
         std::fs::write(nested.join("a.bin"), b"xx").expect("write");
         assert!(safe_join(dir.path(), "day/a.bin").is_some());
         assert!(cleanup.remove("day/a.bin"));
+    }
+
+    #[test]
+    fn sweep_removes_planted_files_and_keeps_known_ones() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let nested = dir.path().join("2026/12/09/4");
+        std::fs::create_dir_all(&nested).expect("dir");
+        let kept = nested.join("7.asm");
+        let orphan = nested.join("9.asm");
+        std::fs::write(&kept, b"cipher").expect("kept");
+        std::fs::write(&orphan, b"orphan").expect("orphan");
+        let known = ["2026/12/09/4/7.asm".to_owned()];
+        assert_eq!(super::sweep_orphan_files(dir.path(), &known), 1);
+        assert!(kept.exists());
+        assert!(!orphan.exists());
     }
 }

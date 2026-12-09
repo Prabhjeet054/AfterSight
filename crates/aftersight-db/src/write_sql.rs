@@ -18,7 +18,7 @@ const HMAC_LEN: usize = 32;
 pub(crate) const DELETE_BATCH: i64 = 128;
 
 pub(crate) fn validate_frame(frame: &FrameWrite) -> Result<(), DbError> {
-    if frame.redaction_count < 0 {
+    if frame.redaction_count < 0 || frame.id.is_some_and(|id| id.as_raw() <= 0) {
         return Err(DbError::Invalid);
     }
     optional_text(frame.window_title.as_deref(), 4096)?;
@@ -281,13 +281,41 @@ fn insert_one_frame(
 }
 
 fn write_frame_row(conn: &Connection, frame: &FrameWrite) -> Result<FrameId, StatementError> {
-    let id = conn
-        .query_row(
-            "INSERT INTO frames (
-                ts, segment_id, monitor_id, app_id, window_title, url, media_path, phash,
-                text_source, redaction_count
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-             RETURNING id",
+    let assigned = frame.id;
+    let sql = if assigned.is_some() {
+        "INSERT INTO frames (
+            id, ts, segment_id, monitor_id, app_id, window_title, url, media_path, phash,
+            text_source, redaction_count
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         RETURNING id"
+    } else {
+        "INSERT INTO frames (
+            ts, segment_id, monitor_id, app_id, window_title, url, media_path, phash,
+            text_source, redaction_count
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         RETURNING id"
+    };
+    let id = if let Some(id) = assigned {
+        conn.query_row(
+            sql,
+            params![
+                id.as_raw(),
+                frame.ts,
+                frame.segment_id.as_raw(),
+                frame.monitor_id,
+                frame.app_id.as_raw(),
+                frame.window_title,
+                frame.url,
+                frame.media_path,
+                frame.phash,
+                frame.text_source.as_str(),
+                frame.redaction_count,
+            ],
+            |row| row.get::<_, i64>(0),
+        )
+    } else {
+        conn.query_row(
+            sql,
             params![
                 frame.ts,
                 frame.segment_id.as_raw(),
@@ -302,7 +330,8 @@ fn write_frame_row(conn: &Connection, frame: &FrameWrite) -> Result<FrameId, Sta
             ],
             |row| row.get::<_, i64>(0),
         )
-        .map_err(|err| statement_error(&err))?;
+    }
+    .map_err(|err| statement_error(&err))?;
     Ok(FrameId::from_raw(id))
 }
 

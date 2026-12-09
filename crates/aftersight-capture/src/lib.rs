@@ -14,8 +14,8 @@
 //!   the previous stage free to continue.
 //! - Grab and diff reuse pooled RGBA buffers. After the first frame of a size,
 //!   the compare loop does not allocate.
-//! - A locked, paused, sleeping, excluded, private, or secure window is skipped
-//!   before pixels are read.
+//! - A locked, paused, sleeping, excluded, private, secure, protected, or
+//!   disk-blocked window is skipped before pixels are read.
 //! - A pixel hash does not skip a frame by itself. The text stage skips only
 //!   when the picture is close and the accessibility text hash is unchanged.
 //!
@@ -23,7 +23,8 @@
 //!
 //! - Call `ScreenCaptureKit`, the accessibility API, or Vision from this crate.
 //! - Resume capture silently after a permission, disk, key, or database failure.
-//! - Persist a frame whose text contains a private-key block.
+//! - Persist a screenshot when the text contained a private-key block or a seed phrase.
+//! - Persist a title, URL, or text that has not been scrubbed.
 //! - Log window titles, URLs, or captured text.
 
 #![forbid(unsafe_code)]
@@ -42,6 +43,7 @@ mod permission;
 mod pipeline;
 mod pool;
 mod queue;
+mod seal;
 mod sink;
 mod source;
 mod state;
@@ -63,12 +65,13 @@ pub use model::{
 pub use permission::{permission_effect, PermissionEffect};
 pub use pipeline::{drive_triggers, Pipeline, PipelineParts};
 pub use pool::{BufferPool, PooledBuffer, RgbaBuffer};
+pub use seal::{media_relative, next_frame_id, DbMediaSealer};
 pub use sink::{stored_text_source, DbWriterSink, FrameSink, PersistFrame, SinkError, TextOrigin};
 pub use source::{
     MediaSealer, OcrEngine, OcrLevel, ScreenSource, SealedMedia, SystemState, TextSource,
     TriggerSource,
 };
-pub use state::{CaptureState, DegradeReason, StopReason, Transition};
+pub use state::{CaptureState, DegradeReason, MenuIndicator, StopReason, Transition};
 
 #[cfg(test)]
 mod pipeline_tests;

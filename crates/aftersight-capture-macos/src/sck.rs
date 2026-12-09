@@ -446,6 +446,10 @@ impl aftersight_capture::ScreenSource for MacScreenSource {
     ) -> Result<(), CoreError> {
         self.engine.capture(monitor_id, deadline, dest)
     }
+
+    fn protected_content(&self, _monitor_id: i64) -> bool {
+        crate::trigger_mac::front_window_refuses_capture()
+    }
 }
 
 #[cfg(test)]
