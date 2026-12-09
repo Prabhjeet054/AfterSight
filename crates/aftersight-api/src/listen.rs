@@ -306,6 +306,10 @@ pub fn current_uid() -> u32 {
 }
 
 fn bind_unix(runtime_dir: &Path) -> Result<(UnixListener, PathBuf), CoreError> {
+    // `umask` applies to the whole process. Overlapping binds would restore it
+    // before the other `bind` and create a socket that is not mode `0600`.
+    static UMASK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _umask_guard = UMASK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     ensure_private_dir(runtime_dir)?;
     let path = runtime_dir.join(SOCKET_NAME);
     match fs::symlink_metadata(&path) {
