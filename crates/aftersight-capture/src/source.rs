@@ -47,15 +47,29 @@ pub trait TextSource: Send + Sync {
     fn focused_text(&self, deadline: Instant) -> Result<AxSnapshot, CoreError>;
 }
 
+/// How carefully OCR reads one frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OcrLevel {
+    /// `VNRequestTextRecognitionLevelAccurate`. Used when the burst includes an idle trigger.
+    Accurate,
+    /// `VNRequestTextRecognitionLevelFast`. Used for every other trigger.
+    Fast,
+}
+
 /// On-device OCR. The pipeline calls this on a two-thread pool, never on the
-/// trigger path.
+/// trigger path. The image stays in this process.
 pub trait OcrEngine: Send + Sync {
-    /// Recognizes `image`.
+    /// Recognizes `image` at `level`.
     ///
     /// # Errors
     ///
     /// Deadline or backend failure.
-    fn recognize(&self, image: Image<'_>, deadline: Instant) -> Result<Vec<TextBlock>, CoreError>;
+    fn recognize(
+        &self,
+        image: Image<'_>,
+        level: OcrLevel,
+        deadline: Instant,
+    ) -> Result<Vec<TextBlock>, CoreError>;
 }
 
 /// A stream of capture requests. The macOS backend bridges observers into this.

@@ -32,7 +32,7 @@ pub use load::{Env, LoadReport, Overrides};
 pub use migrate::{Migration, Migrator, CURRENT_SCHEMA_VERSION};
 pub use settings::{
     ApiSettings, CaptureSettings, Monitors, PrivacySettings, RetentionSettings, ScrubLevel,
-    Settings, UiSettings, DEFAULT_EXCLUDED_BUNDLE_IDS,
+    Settings, UiSettings, DEFAULT_EXCLUDED_BUNDLE_IDS, DEFAULT_OCR_PREFERRED_BUNDLE_IDS,
 };
 pub use validate::{Violation, JPEG_QUALITY_RANGE, KEEP_DAYS_RANGE, MAX_STORAGE_GB_RANGE};
 

@@ -17,7 +17,8 @@ use crate::model::{AxSnapshot, Image, Monitor, TextBlock, Trigger};
 use crate::pool::RgbaBuffer;
 use crate::sink::{FrameSink, PersistFrame, SinkError};
 use crate::source::{
-    MediaSealer, OcrEngine, ScreenSource, SealedMedia, SystemState, TextSource, TriggerSource,
+    MediaSealer, OcrEngine, OcrLevel, ScreenSource, SealedMedia, SystemState, TextSource,
+    TriggerSource,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -157,6 +158,7 @@ pub struct MockOcr {
     calls: AtomicU64,
     block: std::sync::atomic::AtomicBool,
     parked: Mutex<Option<std::thread::Thread>>,
+    level: Mutex<Option<OcrLevel>>,
 }
 
 impl MockOcr {
@@ -169,6 +171,7 @@ impl MockOcr {
             calls: AtomicU64::new(0),
             block: std::sync::atomic::AtomicBool::new(false),
             parked: Mutex::new(None),
+            level: Mutex::new(None),
         }
     }
 
@@ -181,6 +184,12 @@ impl MockOcr {
     #[must_use]
     pub fn calls(&self) -> u64 {
         self.calls.load(Ordering::Relaxed)
+    }
+
+    /// The level of the latest recognition.
+    #[must_use]
+    pub fn level(&self) -> Option<OcrLevel> {
+        *lock(&self.level)
     }
 
     /// The next recognition parks the worker until [`release`](Self::release).
@@ -201,8 +210,14 @@ impl MockOcr {
 }
 
 impl OcrEngine for MockOcr {
-    fn recognize(&self, _image: Image<'_>, deadline: Instant) -> Result<Vec<TextBlock>, CoreError> {
+    fn recognize(
+        &self,
+        _image: Image<'_>,
+        level: OcrLevel,
+        deadline: Instant,
+    ) -> Result<Vec<TextBlock>, CoreError> {
         self.calls.fetch_add(1, Ordering::Relaxed);
+        *lock(&self.level) = Some(level);
         if self.block.load(Ordering::Relaxed) {
             *lock(&self.parked) = Some(std::thread::current());
             std::thread::park();
@@ -215,7 +230,7 @@ impl OcrEngine for MockOcr {
             return Err(CaptureError::deadline_error());
         }
         let blocks = lock(&self.blocks);
-        Ok(blocks.iter().map(|block| TextBlock { text: block.text.clone() }).collect())
+        Ok(blocks.clone())
     }
 }
 
@@ -317,6 +332,12 @@ impl MockSink {
     #[must_use]
     pub fn accepted(&self) -> usize {
         lock(&self.accepted).len()
+    }
+
+    /// Where each accepted frame's text came from, in persist order.
+    #[must_use]
+    pub fn origins(&self) -> Vec<crate::sink::TextOrigin> {
+        lock(&self.accepted).iter().map(|frame| frame.origin).collect()
     }
 }
 

@@ -46,7 +46,10 @@ mod sink;
 mod source;
 mod state;
 
-pub use diff::{grab_and_diff, hamming, perceptual_hash, DIFF_HEIGHT, DIFF_WIDTH, SAME_DISTANCE};
+pub use diff::{
+    grab_and_diff, hamming, hash_into, mean_abs_diff, perceptual_hash, same_picture, PixelDigest,
+    DIFF_HEIGHT, DIFF_WIDTH, GRAY_LEN, SAME_DISTANCE,
+};
 pub use error::CaptureError;
 pub use event::{
     DropReason, FaultReason, PipelineEvent, PipelineStats, SkipReason, StageId, DROP_COUNT,
@@ -54,15 +57,16 @@ pub use event::{
 };
 pub use mock::{MockOcr, MockScreen, MockSealer, MockSink, MockSystem, MockText, MockTriggers};
 pub use model::{
-    hash_text, join_text, AxSnapshot, Image, Monitor, PipelineConfig, TextBlock, Trigger,
-    TriggerKind, COALESCE_WINDOW,
+    hash_text, join_text, sort_reading_order, AxSnapshot, Image, Monitor, PipelineConfig,
+    TextBlock, Trigger, TriggerKind, COALESCE_WINDOW,
 };
 pub use permission::{permission_effect, PermissionEffect};
 pub use pipeline::{drive_triggers, Pipeline, PipelineParts};
 pub use pool::{BufferPool, PooledBuffer, RgbaBuffer};
-pub use sink::{DbWriterSink, FrameSink, PersistFrame, SinkError, TextOrigin};
+pub use sink::{stored_text_source, DbWriterSink, FrameSink, PersistFrame, SinkError, TextOrigin};
 pub use source::{
-    MediaSealer, OcrEngine, ScreenSource, SealedMedia, SystemState, TextSource, TriggerSource,
+    MediaSealer, OcrEngine, OcrLevel, ScreenSource, SealedMedia, SystemState, TextSource,
+    TriggerSource,
 };
 pub use state::{CaptureState, DegradeReason, StopReason, Transition};
 

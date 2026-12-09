@@ -48,6 +48,15 @@ pub enum TextOrigin {
     Ocr,
 }
 
+/// Database `text_source` for a frame that came from `origin`.
+#[must_use]
+pub fn stored_text_source(origin: TextOrigin) -> StoredText {
+    match origin {
+        TextOrigin::Ax => StoredText::Ax,
+        TextOrigin::Ocr => StoredText::Ocr,
+    }
+}
+
 impl fmt::Debug for PersistFrame {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -109,10 +118,7 @@ impl DbWriterSink {
                 url: frame.url,
                 media_path: frame.media_path,
                 phash: Some(frame.phash),
-                text_source: match frame.origin {
-                    TextOrigin::Ax => StoredText::Ax,
-                    TextOrigin::Ocr => StoredText::Ocr,
-                },
+                text_source: stored_text_source(frame.origin),
                 redaction_count: frame.redaction_count,
                 text: frame.text,
             })

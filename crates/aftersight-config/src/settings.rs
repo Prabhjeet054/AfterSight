@@ -23,6 +23,27 @@ pub const DEFAULT_EXCLUDED_BUNDLE_IDS: &[&str] = &[
     "placeholder.banking.app",
 ];
 
+/// Bundle ids whose text comes from OCR even when the accessibility tree has text.
+///
+/// These are remote-desktop and canvas apps, where the tree is empty or names
+/// the window rather than the picture. Game bundle ids are not a stable set;
+/// add the ones you run in `settings.toml`. An empty list in the file turns
+/// this preference off. A missing key keeps this list.
+pub const DEFAULT_OCR_PREFERRED_BUNDLE_IDS: &[&str] = &[
+    "com.microsoft.rdc.macos",
+    "com.apple.ScreenSharing",
+    "com.teamviewer.TeamViewer",
+    "com.realvnc.vncviewer",
+    "com.figma.Desktop",
+    "com.bohemiancoding.sketch3",
+    "com.adobe.Photoshop",
+    "com.seriflabs.affinityphoto2",
+];
+
+fn default_ocr_preferred_bundle_ids() -> Vec<String> {
+    DEFAULT_OCR_PREFERRED_BUNDLE_IDS.iter().map(|id| (*id).to_owned()).collect()
+}
+
 const TOML_HEADER: &str = "\
 # Aftersight settings.
 # There is no setting that disables API authentication. Every route except
@@ -92,6 +113,9 @@ pub struct PrivacySettings {
     pub scrub_level: ScrubLevel,
     /// Stop capture while the screen is locked.
     pub pause_on_screen_lock: bool,
+    /// Bundle ids that are recognized with OCR even when the accessibility tree has text.
+    #[serde(default = "default_ocr_preferred_bundle_ids")]
+    pub ocr_preferred_bundle_ids: Vec<String>,
 }
 
 /// Scrubber strictness. `strict` is the default and the stronger choice.
@@ -180,6 +204,7 @@ impl Default for PrivacySettings {
             skip_private_browsing: true,
             scrub_level: ScrubLevel::Strict,
             pause_on_screen_lock: true,
+            ocr_preferred_bundle_ids: default_ocr_preferred_bundle_ids(),
         }
     }
 }

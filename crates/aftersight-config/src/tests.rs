@@ -6,7 +6,7 @@ use proptest::prelude::*;
 
 use crate::{
     ConfigError, Env, Monitors, Overrides, Rejection, ScrubLevel, Settings,
-    DEFAULT_EXCLUDED_BUNDLE_IDS,
+    DEFAULT_EXCLUDED_BUNDLE_IDS, DEFAULT_OCR_PREFERRED_BUNDLE_IDS,
 };
 
 #[test]
@@ -169,6 +169,22 @@ fn hidden_menu_bar_while_recording_fails_validation() {
 
     settings.capture.enabled = false;
     assert!(settings.validate().is_empty());
+}
+
+#[test]
+fn a_missing_ocr_preferred_key_keeps_the_default_list() {
+    let loaded = Settings::from_toml("schema_version = 1\n").unwrap();
+    assert_eq!(
+        loaded.privacy.ocr_preferred_bundle_ids,
+        DEFAULT_OCR_PREFERRED_BUNDLE_IDS.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>()
+    );
+    let cleared =
+        Settings::from_toml("schema_version = 1\n[privacy]\nocr_preferred_bundle_ids = []\n")
+            .unwrap();
+    assert!(cleared.privacy.ocr_preferred_bundle_ids.is_empty());
+    let mut empty = Settings::defaults();
+    empty.privacy.ocr_preferred_bundle_ids = vec![String::new()];
+    assert!(empty.validate().iter().any(|violation| violation.code == "AS-CONFIG-022"));
 }
 
 #[test]

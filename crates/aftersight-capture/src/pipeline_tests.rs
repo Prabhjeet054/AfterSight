@@ -10,6 +10,8 @@ use crate::event::{DropReason, SkipReason};
 use crate::mock::{MockOcr, MockScreen, MockSealer, MockSink, MockSystem, MockText};
 use crate::model::{AxSnapshot, PipelineConfig, TextBlock, Trigger, TriggerKind};
 use crate::pipeline::{Pipeline, PipelineParts};
+use crate::sink::TextOrigin;
+use crate::source::OcrLevel;
 
 fn snapshot(bundle: &str, nodes: &[&str]) -> AxSnapshot {
     AxSnapshot {
@@ -272,10 +274,7 @@ async fn five_second_ocr_times_out_while_ax_persists() {
     let mut settings = config();
     settings.ocr_deadline = Duration::from_millis(100);
     let text = Arc::new(MockText::new(snapshot("com.example.Empty", &[])));
-    let ocr = Arc::new(MockOcr::new(
-        vec![TextBlock { text: "from ocr".to_owned() }],
-        Duration::from_secs(5),
-    ));
+    let ocr = Arc::new(MockOcr::new(vec![TextBlock::new("from ocr")], Duration::from_secs(5)));
     let rig = start(
         Arc::new(MockScreen::new(1, 8, 8, 20)),
         Arc::clone(&text),
@@ -321,4 +320,63 @@ async fn five_second_ocr_times_out_while_ax_persists() {
         "ocr push={slowest_push:?} ax_path={ax_elapsed:?} worker_join={join_wait:?} {}",
         accounts(&stats)
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn empty_accessibility_text_is_stored_as_ocr() {
+    let sink = Arc::new(MockSink::new());
+    let ocr = Arc::new(MockOcr::new(vec![TextBlock::new("seen")], Duration::ZERO));
+    let rig = start(
+        Arc::new(MockScreen::new(1, 8, 8, 20)),
+        Arc::new(MockText::new(snapshot("com.example.Empty", &[]))),
+        Arc::clone(&ocr),
+        Arc::new(MockSystem::new()),
+        &sink,
+        config(),
+    );
+    rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
+    quiet().await;
+    rig.pipeline.settled().await;
+    assert_eq!(sink.origins(), vec![TextOrigin::Ocr]);
+    assert_eq!(crate::stored_text_source(TextOrigin::Ocr).as_str(), "ocr");
+    assert_eq!(ocr.level(), Some(OcrLevel::Fast));
+    assert_eq!(rig.pipeline.last_mean_abs_diff(1), Some(0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn ocr_preferred_runs_when_accessibility_has_text() {
+    let sink = Arc::new(MockSink::new());
+    let ocr = Arc::new(MockOcr::new(vec![TextBlock::new("canvas")], Duration::ZERO));
+    let mut settings = config();
+    settings.ocr_preferred = vec!["com.example.Canvas".to_owned()];
+    let rig = start(
+        Arc::new(MockScreen::new(1, 8, 8, 20)),
+        Arc::new(MockText::new(snapshot("com.example.Canvas", &["tree"]))),
+        Arc::clone(&ocr),
+        Arc::new(MockSystem::new()),
+        &sink,
+        settings,
+    );
+    rig.pipeline.push(Trigger::all(TriggerKind::Manual, 1));
+    quiet().await;
+    rig.pipeline.settled().await;
+    assert_eq!(ocr.calls(), 1);
+    assert_eq!(sink.origins(), vec![TextOrigin::Ocr]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn idle_trigger_uses_accurate_ocr() {
+    let ocr = Arc::new(MockOcr::new(vec![TextBlock::new("idle")], Duration::ZERO));
+    let rig = start(
+        Arc::new(MockScreen::new(1, 8, 8, 20)),
+        Arc::new(MockText::new(snapshot("com.example.Empty", &[]))),
+        Arc::clone(&ocr),
+        Arc::new(MockSystem::new()),
+        &Arc::new(MockSink::new()),
+        config(),
+    );
+    rig.pipeline.push(Trigger::all(TriggerKind::Idle, 1));
+    quiet().await;
+    rig.pipeline.settled().await;
+    assert_eq!(ocr.level(), Some(OcrLevel::Accurate));
 }

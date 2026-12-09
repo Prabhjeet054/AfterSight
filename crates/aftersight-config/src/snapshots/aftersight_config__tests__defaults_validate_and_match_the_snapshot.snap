@@ -33,6 +33,16 @@ excluded_window_title_patterns = []
 skip_private_browsing = true
 scrub_level = "strict"
 pause_on_screen_lock = true
+ocr_preferred_bundle_ids = [
+    "com.microsoft.rdc.macos",
+    "com.apple.ScreenSharing",
+    "com.teamviewer.TeamViewer",
+    "com.realvnc.vncviewer",
+    "com.figma.Desktop",
+    "com.bohemiancoding.sketch3",
+    "com.adobe.Photoshop",
+    "com.seriflabs.affinityphoto2",
+]
 
 [retention]
 keep_days = 30

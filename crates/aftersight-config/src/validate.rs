@@ -105,6 +105,13 @@ impl Settings {
                 "a bundle id must not be empty",
             ));
         }
+        if self.privacy.ocr_preferred_bundle_ids.iter().any(String::is_empty) {
+            violations.push(Violation::new(
+                "privacy.ocr_preferred_bundle_ids",
+                "AS-CONFIG-022",
+                "a bundle id must not be empty",
+            ));
+        }
         if self.privacy.excluded_window_title_patterns.iter().any(String::is_empty) {
             violations.push(Violation::new(
                 "privacy.excluded_window_title_patterns",

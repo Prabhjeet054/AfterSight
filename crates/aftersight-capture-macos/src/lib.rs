@@ -29,6 +29,11 @@
 //!   nodes, 100,000 characters, or 300 ms, and sets a 0.25 s messaging timeout.
 //! - `AXValue` of an `AXSecureTextField`, or of that subrole, is never read.
 //!   A focused secure field sets `contains_secure_field`.
+//! - OCR uses `VNRecognizeTextRequest` on a local `CGImage`. Idle bursts use
+//!   accurate recognition. Every other burst uses fast recognition. Language
+//!   correction and automatic language detection stay on. The longest edge is
+//!   capped at 2560 before Vision sees the pixels. A call that exceeds 3
+//!   seconds returns while at most two Vision calls are still in flight.
 //! - `unsafe` is paired with a `// SAFETY:` comment and a test.
 //!
 //! # Must never
@@ -39,6 +44,8 @@
 //!   private window.
 //! - Install a `CGEventTap`, or read a window title, an accessibility value, or a
 //!   keystroke from the trigger callback.
+//! - Send a captured image, or the text recognized from it, off the machine.
+//!   OCR has no URL and no network request.
 //! - Use `unsafe` without a `// SAFETY:` comment and a test.
 
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -64,6 +71,9 @@ mod text_mac;
 #[cfg(target_os = "macos")]
 mod trigger_mac;
 
+#[cfg(target_os = "macos")]
+mod ocr_mac;
+
 pub use monitor::{PermissionEvent, PermissionMonitor, POLL_INTERVAL, RESTART_INTERVAL};
 pub use screen::{
     copy_packed_rgba, exclusion_ids, fit_longest_edge, select_monitors, AllowedMonitors,
@@ -83,6 +93,9 @@ pub use text_mac::MacTextSource;
 
 #[cfg(target_os = "macos")]
 pub use trigger_mac::MacTriggerSource;
+
+#[cfg(target_os = "macos")]
+pub use ocr_mac::{deny_outbound_network, MacOcrEngine, OCR_MAX_EDGE};
 
 #[cfg(target_os = "macos")]
 pub use mac::{

@@ -9,19 +9,21 @@ use aftersight_core::Metrics;
 use aftersight_scrub::{scrub, scrub_title_at, scrub_url, Label};
 use tokio::sync::{broadcast, watch};
 
-use crate::diff::{hamming, perceptual_hash, SAME_DISTANCE};
+use crate::diff::{hamming, hash_into, mean_abs_diff, same_picture, GRAY_LEN};
 use crate::encode::encode_jpeg;
 use crate::error::CaptureError;
 use crate::event::{
     DropReason, FaultReason, PipelineEvent, PipelineStats, SkipReason, StageId, Stats,
 };
 use crate::gate::{metadata_skip, system_skip, SystemFlags};
-use crate::model::{hash_text, join_text, AxSnapshot, PipelineConfig, Trigger};
+use crate::model::{hash_text, join_text, AxSnapshot, PipelineConfig, Trigger, TriggerKind};
 use crate::ocr_pool::OcrPool;
 use crate::pool::{BufferPool, PooledBuffer};
 use crate::queue::{Push, StageQueue};
 use crate::sink::{FrameSink, PersistFrame, SinkError, TextOrigin};
-use crate::source::{MediaSealer, OcrEngine, ScreenSource, SystemState, TextSource, TriggerSource};
+use crate::source::{
+    MediaSealer, OcrEngine, OcrLevel, ScreenSource, SystemState, TextSource, TriggerSource,
+};
 use crate::state::{CaptureState, Transition};
 
 const TRIGGER_BOUND: usize = 64;
@@ -56,12 +58,15 @@ struct Shared {
 struct Digest {
     pixels: u64,
     text: u64,
+    gray: [u8; GRAY_LEN],
+    mean_abs_diff: u32,
 }
 
 struct GrabJob {
     ts: i64,
     monitor_id: i64,
     snapshot: AxSnapshot,
+    accurate: bool,
 }
 
 struct DiffJob {
@@ -69,6 +74,7 @@ struct DiffJob {
     monitor_id: i64,
     snapshot: AxSnapshot,
     buffer: PooledBuffer,
+    accurate: bool,
 }
 
 struct TextJob {
@@ -78,6 +84,9 @@ struct TextJob {
     buffer: PooledBuffer,
     hash: u64,
     pixels_changed: bool,
+    accurate: bool,
+    gray: [u8; GRAY_LEN],
+    mean_abs_diff: u32,
 }
 
 struct ScrubJob {
@@ -92,6 +101,8 @@ struct ScrubJob {
     buffer: PooledBuffer,
     hash: u64,
     text_hash: u64,
+    gray: [u8; GRAY_LEN],
+    mean_abs_diff: u32,
 }
 
 struct EncodeJob {
@@ -107,6 +118,8 @@ struct EncodeJob {
     buffer: PooledBuffer,
     hash: u64,
     text_hash: u64,
+    gray: [u8; GRAY_LEN],
+    mean_abs_diff: u32,
 }
 
 struct PersistJob {
@@ -114,6 +127,8 @@ struct PersistJob {
     monitor_id: i64,
     hash: u64,
     text_hash: u64,
+    gray: [u8; GRAY_LEN],
+    mean_abs_diff: u32,
 }
 
 enum Pick {
@@ -125,6 +140,7 @@ struct Burst {
     ts: i64,
     pick: Pick,
     count: u64,
+    accurate: bool,
 }
 
 /// Running stages and the handle used to push triggers.
@@ -183,6 +199,14 @@ impl Pipeline {
     #[must_use]
     pub fn stats(&self) -> PipelineStats {
         self.shared.stats.snapshot()
+    }
+
+    /// Mean absolute difference stored with the last persisted frame of `monitor_id`.
+    ///
+    /// `None` until that monitor has a stored frame. The first stored frame records 0.
+    #[must_use]
+    pub fn last_mean_abs_diff(&self, monitor_id: i64) -> Option<u32> {
+        lock_guard(&self.shared.digest).get(&monitor_id).map(|digest| digest.mean_abs_diff)
     }
 
     /// Subscribes to pipeline events. Slow subscribers lag instead of stalling capture.
@@ -386,7 +410,12 @@ async fn gate(shared: Arc<Shared>) {
             }
             shared.enqueue(
                 &shared.grabs,
-                GrabJob { ts: burst.ts, monitor_id: id, snapshot: snapshot.clone() },
+                GrabJob {
+                    ts: burst.ts,
+                    monitor_id: id,
+                    snapshot: snapshot.clone(),
+                    accurate: burst.accurate,
+                },
             );
         }
     }
@@ -413,6 +442,7 @@ async fn grab(shared: Arc<Shared>) {
                         monitor_id: job.monitor_id,
                         snapshot: job.snapshot,
                         buffer,
+                        accurate: job.accurate,
                     },
                 );
             }
@@ -428,17 +458,26 @@ async fn grab(shared: Arc<Shared>) {
 
 async fn diff(shared: Arc<Shared>) {
     while let Some(job) = shared.diffs.pop().await {
-        let Some(hash) = perceptual_hash(
+        let mut gray = [0_u8; GRAY_LEN];
+        let Some(hash) = hash_into(
             job.buffer.get().bytes(),
             job.buffer.get().width(),
             job.buffer.get().height(),
+            &mut gray,
         ) else {
             shared.drop_frame(DropReason::Rejected, Some(StageId::Diff));
             continue;
         };
-        let pixels_changed = lock_guard(&shared.digest)
-            .get(&job.monitor_id)
-            .is_none_or(|prior| hamming(prior.pixels, hash) > SAME_DISTANCE);
+        let (pixels_changed, mean_abs_diff) = {
+            let prior = lock_guard(&shared.digest);
+            match prior.get(&job.monitor_id) {
+                None => (true, 0),
+                Some(prior) => {
+                    let distance = hamming(prior.pixels, hash);
+                    (!same_picture(distance), mean_abs_diff(&prior.gray, &gray))
+                }
+            }
+        };
         shared.enqueue(
             &shared.texts,
             TextJob {
@@ -448,6 +487,9 @@ async fn diff(shared: Arc<Shared>) {
                 buffer: job.buffer,
                 hash,
                 pixels_changed,
+                accurate: job.accurate,
+                gray,
+                mean_abs_diff,
             },
         );
     }
@@ -468,8 +510,9 @@ async fn text_stage(shared: Arc<Shared>) {
             continue;
         }
         shared.metrics.record_ocr_run();
+        let level = if job.accurate { OcrLevel::Accurate } else { OcrLevel::Fast };
         let deadline = Instant::now() + shared.config.ocr_deadline;
-        let rx = match shared.ocr.try_submit(job.buffer, deadline) {
+        let rx = match shared.ocr.try_submit(job.buffer, level, deadline) {
             Ok(rx) => rx,
             Err(_buffer) => {
                 shared.drop_frame(DropReason::Backpressure, Some(StageId::Ocr));
@@ -496,6 +539,9 @@ async fn text_stage(shared: Arc<Shared>) {
                 buffer: done.buffer,
                 hash: job.hash,
                 pixels_changed: job.pixels_changed,
+                accurate: job.accurate,
+                gray: job.gray,
+                mean_abs_diff: job.mean_abs_diff,
             },
             text_hash,
             TextOrigin::Ocr,
@@ -523,6 +569,8 @@ fn forward_text(shared: &Shared, job: TextJob, text_hash: u64, origin: TextOrigi
             buffer: job.buffer,
             hash: job.hash,
             text_hash,
+            gray: job.gray,
+            mean_abs_diff: job.mean_abs_diff,
         },
     );
 }
@@ -565,6 +613,8 @@ async fn scrub_stage(shared: Arc<Shared>) {
                 buffer: job.buffer,
                 hash: job.hash,
                 text_hash: job.text_hash,
+                gray: job.gray,
+                mean_abs_diff: job.mean_abs_diff,
             },
         );
     }
@@ -610,6 +660,8 @@ async fn encode_stage(shared: Arc<Shared>) {
                 monitor_id: job.monitor_id,
                 hash: job.hash,
                 text_hash: job.text_hash,
+                gray: job.gray,
+                mean_abs_diff: job.mean_abs_diff,
             },
         );
     }
@@ -621,7 +673,13 @@ async fn persist_stage(shared: Arc<Shared>) {
         let pending = shared.sink.persist(job.frame);
         match tokio::time::timeout(shared.config.persist_deadline, pending).await {
             Ok(Ok(())) => {
-                shared.remember(job.monitor_id, job.hash, job.text_hash);
+                shared.remember(
+                    job.monitor_id,
+                    job.hash,
+                    job.text_hash,
+                    &job.gray,
+                    job.mean_abs_diff,
+                );
                 shared.metrics.record_frame_captured();
                 shared.stats.persisted();
                 let _ = shared
@@ -675,11 +733,14 @@ impl Burst {
             Some(id) => Pick::Ids(vec![id]),
             None => Pick::All,
         };
-        Self { ts: trigger.ts, pick, count: 1 }
+        Self { ts: trigger.ts, pick, count: 1, accurate: trigger.kind == TriggerKind::Idle }
     }
 
     fn merge(&mut self, trigger: Trigger) {
         self.count = self.count.saturating_add(1);
+        if trigger.kind == TriggerKind::Idle {
+            self.accurate = true;
+        }
         if trigger.ts > self.ts {
             self.ts = trigger.ts;
         }
@@ -750,8 +811,16 @@ impl Shared {
         lock_guard(&self.last_capture).insert(monitor_id, ts);
     }
 
-    fn remember(&self, monitor_id: i64, pixels: u64, text: u64) {
-        lock_guard(&self.digest).insert(monitor_id, Digest { pixels, text });
+    fn remember(
+        &self,
+        monitor_id: i64,
+        pixels: u64,
+        text: u64,
+        gray: &[u8; GRAY_LEN],
+        mean_abs_diff: u32,
+    ) {
+        lock_guard(&self.digest)
+            .insert(monitor_id, Digest { pixels, text, gray: *gray, mean_abs_diff });
     }
 
     fn enqueue<T>(&self, queue: &StageQueue<T>, item: T) {

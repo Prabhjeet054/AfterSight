@@ -16,7 +16,9 @@ pub enum TextSource {
 }
 
 impl TextSource {
-    pub(crate) fn as_str(self) -> &'static str {
+    /// The `text_source` value stored on a frame row.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Ax => "ax",
             Self::Ocr => "ocr",

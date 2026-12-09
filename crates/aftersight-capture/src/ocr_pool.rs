@@ -11,10 +11,11 @@ use tokio::sync::oneshot;
 use crate::error::CaptureError;
 use crate::model::{Image, TextBlock};
 use crate::pool::PooledBuffer;
-use crate::source::OcrEngine;
+use crate::source::{OcrEngine, OcrLevel};
 
 struct Job {
     buffer: PooledBuffer,
+    level: OcrLevel,
     deadline: Instant,
     reply: oneshot::Sender<OcrDone>,
 }
@@ -62,10 +63,11 @@ impl OcrPool {
     pub(crate) fn try_submit(
         &self,
         buffer: PooledBuffer,
+        level: OcrLevel,
         deadline: Instant,
     ) -> Result<oneshot::Receiver<OcrDone>, PooledBuffer> {
         let (reply, rx) = oneshot::channel();
-        let job = Job { buffer, deadline, reply };
+        let job = Job { buffer, level, deadline, reply };
         let mut slot = self.queue.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if slot.closed || slot.jobs.len() >= 2 {
             return Err(job.buffer);
@@ -117,5 +119,5 @@ fn recognize(engine: &Arc<dyn OcrEngine>, job: &Job) -> Result<Vec<TextBlock>, C
         width: job.buffer.get().width(),
         height: job.buffer.get().height(),
     };
-    engine.recognize(image, job.deadline)
+    engine.recognize(image, job.level, job.deadline)
 }

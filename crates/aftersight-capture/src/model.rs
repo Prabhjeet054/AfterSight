@@ -73,15 +73,58 @@ pub struct Monitor {
     pub height: u32,
 }
 
-/// One OCR line. `Debug` prints the length, not the characters.
+/// One OCR observation. `Debug` prints the length, not the characters.
+///
+/// The box is normalized to the image, origin at the top left, `y` growing
+/// downward. Phase 1 stores the box. The pipeline concatenates `text` in
+/// reading order until then.
+#[derive(Clone)]
 pub struct TextBlock {
     /// Recognized characters.
     pub text: String,
+    /// Left edge, 0 through 1.
+    pub x: f32,
+    /// Top edge, 0 through 1.
+    pub y: f32,
+    /// Width, 0 through 1.
+    pub width: f32,
+    /// Height, 0 through 1.
+    pub height: f32,
+}
+
+impl TextBlock {
+    /// A block with an empty box. Tests and accessibility joins use this.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self { text: text.into(), x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
+    }
+}
+
+/// Orders blocks as a reader would: top to bottom, then left to right.
+///
+/// Observations whose tops fall in the same 2% band are one line.
+pub fn sort_reading_order(blocks: &mut [TextBlock]) {
+    blocks.sort_by(|left, right| {
+        line_band(left.y).cmp(&line_band(right.y)).then_with(|| left.x.total_cmp(&right.x))
+    });
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn line_band(y: f32) -> i32 {
+    let scaled = (y.clamp(0.0, 1.0) * 50.0).round();
+    if !scaled.is_finite() {
+        return i32::MAX;
+    }
+    let whole = scaled as i64;
+    i32::try_from(whole).unwrap_or(i32::MAX)
 }
 
 impl fmt::Debug for TextBlock {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("TextBlock").field("chars", &self.text.chars().count()).finish()
+        formatter
+            .debug_struct("TextBlock")
+            .field("chars", &self.text.chars().count())
+            .finish_non_exhaustive()
     }
 }
 
@@ -188,7 +231,7 @@ impl PipelineConfig {
             coalesce: COALESCE_WINDOW,
             excluded_bundles: settings.privacy.excluded_bundle_ids.clone(),
             excluded_title_globs: settings.privacy.excluded_window_title_patterns.clone(),
-            ocr_preferred: Vec::new(),
+            ocr_preferred: settings.privacy.ocr_preferred_bundle_ids.clone(),
             skip_private: settings.privacy.skip_private_browsing,
             pause_on_lock: settings.privacy.pause_on_screen_lock,
             enabled: settings.capture.enabled,
@@ -238,4 +281,22 @@ pub fn join_text(nodes: &[String]) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{sort_reading_order, TextBlock};
+
+    fn block(text: &str, x: f32, y: f32) -> TextBlock {
+        TextBlock { text: text.to_owned(), x, y, width: 0.1, height: 0.02 }
+    }
+
+    #[test]
+    fn reading_order_is_top_to_bottom_then_left_to_right() {
+        let mut blocks =
+            vec![block("right", 0.6, 0.10), block("lower", 0.1, 0.40), block("left", 0.1, 0.105)];
+        sort_reading_order(&mut blocks);
+        let text: Vec<&str> = blocks.iter().map(|block| block.text.as_str()).collect();
+        assert_eq!(text, ["left", "right", "lower"]);
+    }
 }
