@@ -1,0 +1,214 @@
+//! Health as observed progress. A live thread is not an input.
+
+use crate::metrics::MetricsSnapshot;
+
+/// How long ungated work may wait before a running capture is stale.
+pub const STALL_AFTER_MS: i64 = 120_000;
+
+/// Where the daemon is, as far as callers of `/health` need to know.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HealthState {
+    /// Capture is not running.
+    Stopped,
+    /// The pipeline is coming up.
+    Starting,
+    /// Capture is running and frames can be persisted.
+    Running,
+    /// Grabbing is suspended.
+    Paused,
+    /// Capture continues with a reduced source or a stall.
+    Degraded,
+    /// Capture is stopped until an explicit resume.
+    Faulted,
+}
+
+/// Why health is not a plain running capture.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HealthReason {
+    /// Triggers are arriving and frames are not being persisted.
+    Stalled,
+    /// Free disk is low. Quality is reduced and idle captures are off.
+    DiskLow,
+    /// Free disk is below the stop threshold.
+    DiskFull,
+    /// The database writer faulted. The file was not deleted.
+    DbFault,
+    /// Three crashes landed inside the crash window.
+    CrashLoop,
+    /// Screen Recording is missing.
+    PermissionRevoked,
+    /// Accessibility is missing. OCR can still run.
+    NoAx,
+    /// The screen backend wedged.
+    CaptureWedge,
+    /// The media key could not be unwrapped.
+    KeyUnavailable,
+}
+
+/// Screen Recording and Accessibility, as last sampled.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Permissions {
+    /// Screen Recording preflight passed.
+    pub screen_recording: bool,
+    /// Accessibility trust is on, with the prompt forced off.
+    pub accessibility: bool,
+}
+
+/// Inputs [`HealthReport::from_observation`] uses. `healthy` is not one of them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HealthObservation {
+    /// Mapped capture state.
+    pub state: HealthState,
+    /// Reasons already known to the supervisor.
+    pub reasons: Vec<HealthReason>,
+    /// Unix milliseconds of the last persisted frame.
+    pub last_frame_persisted_at: Option<i64>,
+    /// Unix milliseconds of the last accepted trigger.
+    pub last_trigger_at: Option<i64>,
+    /// Ungated work has been outstanding for at least [`STALL_AFTER_MS`].
+    pub progress_stale: bool,
+    /// Process counters.
+    pub metrics: MetricsSnapshot,
+    /// Free bytes on the data volume, when the stat succeeded.
+    pub disk_free_bytes: Option<u64>,
+    /// The writer has not reported a fault.
+    pub db_ok: bool,
+    /// Latest permission sample.
+    pub permissions: Permissions,
+    /// Recovery command when the database is faulted. `aftersight doctor`.
+    pub recovery: Option<&'static str>,
+}
+
+/// Snapshot consumed by `GET /v1/health`.
+///
+/// [`HealthReport::healthy`] is computed by [`HealthReport::from_observation`].
+/// There is no field for a thread being alive.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HealthReport {
+    /// Daemon state.
+    pub state: HealthState,
+    /// Why the state is degraded, faulted, or stopped.
+    pub reasons: Vec<HealthReason>,
+    /// Unix milliseconds of the last persisted frame.
+    pub last_frame_persisted_at: Option<i64>,
+    /// Unix milliseconds of the last accepted trigger.
+    pub last_trigger_at: Option<i64>,
+    /// Process counters.
+    pub metrics: MetricsSnapshot,
+    /// Free bytes on the data volume.
+    pub disk_free_bytes: Option<u64>,
+    /// The writer has not reported a fault.
+    pub db_ok: bool,
+    /// Latest permission sample.
+    pub permissions: Permissions,
+    /// Set when the database is faulted. The database file is left in place.
+    pub recovery: Option<&'static str>,
+    healthy: bool,
+}
+
+impl HealthReport {
+    /// Builds a report. `healthy` is true only for a running capture whose
+    /// database is ok and whose ungated work is inside the stall window.
+    #[must_use]
+    pub fn from_observation(observation: HealthObservation) -> Self {
+        let healthy = observation.state == HealthState::Running
+            && observation.db_ok
+            && !observation.progress_stale;
+        Self {
+            state: observation.state,
+            reasons: observation.reasons,
+            last_frame_persisted_at: observation.last_frame_persisted_at,
+            last_trigger_at: observation.last_trigger_at,
+            metrics: observation.metrics,
+            disk_free_bytes: observation.disk_free_bytes,
+            db_ok: observation.db_ok,
+            permissions: observation.permissions,
+            recovery: observation.recovery,
+            healthy,
+        }
+    }
+
+    /// True when capture is running, the database is ok, and progress is fresh.
+    ///
+    /// A running state with stale ungated work is not healthy.
+    #[must_use]
+    pub const fn healthy(&self) -> bool {
+        self.healthy
+    }
+}
+
+/// True when ungated work has been waiting at least [`STALL_AFTER_MS`] while
+/// triggers are still arriving.
+#[must_use]
+pub const fn progress_is_stale(
+    now_ms: i64,
+    waiting_since: Option<i64>,
+    triggers_arriving: bool,
+    ungated_outstanding: bool,
+) -> bool {
+    let Some(since) = waiting_since else {
+        return false;
+    };
+    ungated_outstanding && triggers_arriving && now_ms.saturating_sub(since) >= STALL_AFTER_MS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        progress_is_stale, HealthObservation, HealthReason, HealthReport, HealthState, Permissions,
+        STALL_AFTER_MS,
+    };
+    use crate::metrics::Metrics;
+
+    fn observation(stale: bool, state: HealthState) -> HealthObservation {
+        HealthObservation {
+            state,
+            reasons: Vec::new(),
+            last_frame_persisted_at: Some(0),
+            last_trigger_at: Some(STALL_AFTER_MS),
+            progress_stale: stale,
+            metrics: Metrics::new().snapshot(),
+            disk_free_bytes: Some(1),
+            db_ok: true,
+            permissions: Permissions { screen_recording: true, accessibility: true },
+            recovery: None,
+        }
+    }
+
+    #[test]
+    fn a_running_report_with_stale_progress_is_not_healthy() {
+        let report = HealthReport::from_observation(observation(true, HealthState::Running));
+        assert!(!report.healthy());
+        assert!(progress_is_stale(STALL_AFTER_MS, Some(0), true, true));
+        assert!(!progress_is_stale(STALL_AFTER_MS - 1, Some(0), true, true));
+        assert!(!progress_is_stale(STALL_AFTER_MS, Some(0), false, true));
+        assert!(!progress_is_stale(STALL_AFTER_MS, Some(0), true, false));
+    }
+
+    #[test]
+    fn running_and_healthy_is_refused_when_the_last_persist_is_125_seconds_old() {
+        let mut observation = observation(true, HealthState::Running);
+        observation.last_frame_persisted_at = Some(0);
+        observation.last_trigger_at = Some(125_000);
+        let report = HealthReport::from_observation(observation);
+        assert_eq!(report.last_frame_persisted_at, Some(0));
+        let age = 125_000 - report.last_frame_persisted_at.unwrap_or(125_000);
+        assert!(age >= STALL_AFTER_MS);
+        assert_eq!(report.state, HealthState::Running);
+        assert!(!report.healthy());
+        assert!(!(report.state == HealthState::Running && report.healthy()));
+    }
+
+    #[test]
+    fn fresh_running_progress_is_healthy_and_a_fault_is_not() {
+        let fresh = HealthReport::from_observation(observation(false, HealthState::Running));
+        assert!(fresh.healthy());
+        let mut faulted = observation(false, HealthState::Faulted);
+        faulted.db_ok = false;
+        faulted.reasons.push(HealthReason::DbFault);
+        faulted.recovery = Some("aftersight doctor");
+        let report = HealthReport::from_observation(faulted);
+        assert!(!report.healthy());
+        assert_eq!(report.recovery, Some("aftersight doctor"));
+    }
+}

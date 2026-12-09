@@ -18,7 +18,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use aftersight_capture::{SystemState, Trigger, TriggerSource};
+use aftersight_capture::{SystemState, Trigger, TriggerKind, TriggerSource};
 use aftersight_core::{Clock, SystemClock};
 use block2::RcBlock;
 use futures_core::Stream;
@@ -120,6 +120,7 @@ struct Bridge {
     app: AtomicBool,
     focus: AtomicBool,
     stop: AtomicBool,
+    idle_captures: AtomicBool,
     wake: AtomicUsize,
     shutdown: Shutdown,
 }
@@ -350,6 +351,7 @@ impl MacTriggerSource {
             app: AtomicBool::new(false),
             focus: AtomicBool::new(false),
             stop: AtomicBool::new(false),
+            idle_captures: AtomicBool::new(true),
             wake: AtomicUsize::new(0),
             shutdown: Shutdown::new(),
         });
@@ -366,6 +368,37 @@ impl MacTriggerSource {
             bridge.desired.locked.store(true, Ordering::Release);
         }
         Self { triggers, sessions, bridge, thread: Mutex::new(thread) }
+    }
+
+    /// Turns idle captures on or off. Disk pressure turns them off.
+    ///
+    /// App, focus, and wake triggers are unchanged. Idle decisions already
+    /// queued are left in the queue; later idle ticks are dropped.
+    pub fn set_idle_captures(&self, enabled: bool) {
+        self.bridge.idle_captures.store(enabled, Ordering::Release);
+    }
+
+    /// Whether idle ticks may become capture triggers.
+    #[must_use]
+    pub fn idle_captures(&self) -> bool {
+        self.bridge.idle_captures.load(Ordering::Acquire)
+    }
+
+    /// Asks the trigger thread to leave its run loop.
+    ///
+    /// [`Drop`] joins the thread. Shutdown calls this before draining the
+    /// pipeline so new triggers stop while in-flight frames can still finish.
+    pub fn request_stop(&self) {
+        self.bridge.stop.store(true, Ordering::Release);
+        wake(&self.bridge.wake);
+    }
+
+    /// A trigger stream that does not borrow this source.
+    ///
+    /// The supervisor holds the source and the stream at the same time so it
+    /// can turn idle captures off while triggers are still arriving.
+    pub fn trigger_stream(self: &Arc<Self>) -> impl Stream<Item = Trigger> + Send + use<> {
+        queue_stream_triggers(&self.triggers)
     }
 
     /// Pause and resume as the holds change.
@@ -555,9 +588,17 @@ fn pump(
     ));
     publish(bridge, engine);
     deliver_suppressed(bridge, engine, &decisions, now, triggers, sessions);
-    let polled = engine.poll(now, input_age_ms());
+    let mut polled = engine.poll(now, input_age_ms());
+    if !bridge.idle_captures.load(Ordering::Acquire) {
+        polled.retain(|decision| keep_when_idle_captures_are_off(*decision));
+    }
     publish(bridge, engine);
     deliver_suppressed(bridge, engine, &polled, now, triggers, sessions);
+}
+
+/// Disk pressure drops idle captures and keeps every other decision.
+fn keep_when_idle_captures_are_off(decision: Decision) -> bool {
+    !matches!(decision, Decision::Capture(TriggerKind::Idle))
 }
 
 fn deliver_suppressed(
@@ -963,6 +1004,17 @@ mod tests {
     use crate::trigger::Feed;
 
     #[test]
+    fn disk_pressure_keeps_every_decision_except_idle() {
+        use crate::trigger::Decision;
+        let idle = Decision::Capture(TriggerKind::Idle);
+        let switched = Decision::Capture(TriggerKind::AppSwitch);
+        assert!(!super::keep_when_idle_captures_are_off(idle));
+        assert!(super::keep_when_idle_captures_are_off(switched));
+        assert!(super::keep_when_idle_captures_are_off(Decision::Pause));
+        assert!(super::keep_when_idle_captures_are_off(Decision::Resume));
+    }
+
+    #[test]
     fn a_front_layer_zero_window_with_sharing_none_is_protected() {
         assert!(front_layer_refuses_capture(&[(25, 0), (0, 0), (0, 1)]));
         assert!(!front_layer_refuses_capture(&[(0, 1)]));
@@ -1047,6 +1099,7 @@ mod tests {
             app: AtomicBool::new(false),
             focus: AtomicBool::new(false),
             stop: AtomicBool::new(false),
+            idle_captures: AtomicBool::new(true),
             wake: AtomicUsize::new(0),
             shutdown: Shutdown::new(),
         });

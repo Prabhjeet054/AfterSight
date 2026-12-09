@@ -24,6 +24,11 @@ pub enum DegradeReason {
     DiskLow,
     /// The screen backend wedged and was rebuilt.
     CaptureWedge,
+    /// Triggers are still arriving and frames are not being persisted.
+    ///
+    /// The supervisor sets this from `last_frame_persisted_at` and
+    /// `last_trigger_at`. A live thread is not a reason to leave this state.
+    Stalled,
 }
 
 /// What the menu bar shows. It is derived from [`CaptureState`].
@@ -180,6 +185,14 @@ mod tests {
         );
         assert!(CaptureState::Running.can_persist());
         assert!(CaptureState::Degraded(DegradeReason::DiskLow).can_persist());
+        assert!(CaptureState::Degraded(DegradeReason::Stalled).can_persist());
+        assert_eq!(
+            CaptureState::Degraded(DegradeReason::Stalled).menu_indicator(),
+            MenuIndicator::Recording
+        );
+        assert!(CaptureState::Degraded(DegradeReason::Stalled)
+            .apply(Transition::Degrade(DegradeReason::DiskLow))
+            .is_err());
         assert_eq!(CaptureState::Paused.menu_indicator(), MenuIndicator::Paused);
         assert_eq!(
             CaptureState::Stopped(StopReason::Manual).menu_indicator(),

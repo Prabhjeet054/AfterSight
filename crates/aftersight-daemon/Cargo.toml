@@ -10,11 +10,26 @@ autobins = false
 default-run = "aftersightd"
 
 [dependencies]
+aftersight-capture = { path = "../aftersight-capture" }
+aftersight-capture-macos = { path = "../aftersight-capture-macos" }
+aftersight-config = { path = "../aftersight-config" }
+aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
+aftersight-db = { path = "../aftersight-db" }
+aftersight-fs = { path = "../aftersight-fs" }
+futures-core = "0.3"
+rusqlite = { version = "0.37", optional = true, features = ["bundled-sqlcipher-vendored-openssl"] }
+tokio = { workspace = true }
+tracing = { workspace = true }
+zeroize = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = "3"
 
 [features]
 # Forwards to aftersight-crypto. A release build with this feature does not compile.
-test-keystore = ["aftersight-crypto/test-keystore"]
+# rusqlite is only linked for the mock load-test process, which cannot ship in release.
+test-keystore = ["aftersight-crypto/test-keystore", "dep:rusqlite", "dep:zeroize"]
 
 [lints]
 workspace = true

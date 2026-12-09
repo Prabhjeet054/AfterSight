@@ -19,7 +19,12 @@ fn states() -> Vec<CaptureState> {
         CaptureState::Running,
         CaptureState::Paused,
     ];
-    for reason in [DegradeReason::NoAx, DegradeReason::DiskLow, DegradeReason::CaptureWedge] {
+    for reason in [
+        DegradeReason::NoAx,
+        DegradeReason::DiskLow,
+        DegradeReason::CaptureWedge,
+        DegradeReason::Stalled,
+    ] {
         states.push(CaptureState::Degraded(reason));
     }
     for reason in [
@@ -36,7 +41,12 @@ fn states() -> Vec<CaptureState> {
 fn transitions() -> Vec<Transition> {
     let mut transitions =
         vec![Transition::Start, Transition::Started, Transition::Pause, Transition::Resume];
-    for reason in [DegradeReason::NoAx, DegradeReason::DiskLow, DegradeReason::CaptureWedge] {
+    for reason in [
+        DegradeReason::NoAx,
+        DegradeReason::DiskLow,
+        DegradeReason::CaptureWedge,
+        DegradeReason::Stalled,
+    ] {
         transitions.push(Transition::Degrade(reason));
     }
     for reason in [
@@ -139,7 +149,7 @@ fn every_transition_is_explicit_and_illegal_ones_are_refused() {
     assert!(revoked.resume_with_screen(false).is_err());
     assert_eq!(revoked.resume_with_screen(true), Ok(CaptureState::Running));
     assert!(pairs > refused);
-    assert_eq!(pairs, 13 * 14);
+    assert_eq!(pairs, 14 * 15);
 }
 
 #[test]

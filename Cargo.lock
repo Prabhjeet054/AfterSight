@@ -116,7 +116,19 @@ dependencies = [
 name = "aftersight-daemon"
 version = "0.1.0"
 dependencies = [
+ "aftersight-capture",
+ "aftersight-capture-macos",
+ "aftersight-config",
+ "aftersight-core",
  "aftersight-crypto",
+ "aftersight-db",
+ "aftersight-fs",
+ "futures-core",
+ "rusqlite",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "zeroize",
 ]
 
 [[package]]

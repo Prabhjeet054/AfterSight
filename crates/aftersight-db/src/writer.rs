@@ -117,6 +117,10 @@ enum Command {
         max_storage_gb: u32,
         reply: Reply<RetentionReport>,
     },
+    /// Commit the open frame batch, then `PRAGMA wal_checkpoint(TRUNCATE)`.
+    FlushCheckpoint {
+        reply: Reply<()>,
+    },
 }
 
 struct PendingFrame {
@@ -234,6 +238,22 @@ impl DbWriter {
             reply,
         };
         self.send_wait(command, rx).await
+    }
+
+    /// Commits the open frame batch and checkpoints the WAL.
+    ///
+    /// The checkpoint is `wal_checkpoint(TRUNCATE)`. This does not delete the
+    /// database. A faulted writer returns an error and leaves the file in
+    /// place for `aftersight doctor`.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError::Timeout`] when the queue does not accept the command
+    /// within 5 seconds, [`WriteError::Closed`] when the writer has exited,
+    /// and [`WriteError::Db`] when the statement fails or the writer is faulted.
+    pub async fn flush_and_checkpoint(&self) -> Result<(), WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::FlushCheckpoint { reply }, rx).await
     }
 
     /// Appends an audit row. Waits up to 5 seconds for a queue slot.
@@ -826,6 +846,9 @@ impl Actor {
                 let job = Job::Retain(lifecycle::RetainJob::start(now, keep_days, max_storage_gb));
                 self.enqueue(Active { job, waiter: Waiter::Retain(reply) });
             }
+            Command::FlushCheckpoint { reply } => {
+                self.run_sql(reply, lifecycle::checkpoint).await;
+            }
         }
     }
 
@@ -1187,6 +1210,7 @@ fn reject(command: Command) {
         Command::SegmentFor { reply, .. } => fail(reply),
         Command::OpenSegment { reply, .. } => fail(reply),
         Command::Retain { reply, .. } => fail(reply),
+        Command::FlushCheckpoint { reply } => fail(reply),
     }
 }
 

@@ -69,6 +69,16 @@ impl MasterKey {
         self.with_key(|bytes| Self::from_bytes(*bytes))
     }
 
+    /// Builds a key from `bytes` for tests. Release builds cannot call this.
+    ///
+    /// `test-keystore` does not compile in a release daemon, so this constructor
+    /// cannot ship in `aftersightd`.
+    #[cfg(any(test, feature = "test-keystore"))]
+    #[must_use]
+    pub fn from_test_bytes(bytes: [u8; 32]) -> Self {
+        Self::from_bytes(bytes)
+    }
+
     /// Draws a new master key from the operating-system RNG.
     ///
     /// The key is not written to the Keychain until a [`crate::KeyStore`] stores it.

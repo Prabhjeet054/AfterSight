@@ -432,3 +432,19 @@ async fn forget_and_shred_remove_rows_and_return_media_paths() {
     let rendered = format!("{shredded:?}");
     assert!(!rendered.contains("other.bin"));
 }
+
+#[tokio::test]
+async fn flush_commits_the_open_batch_and_checkpoints_the_wal() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (db, _metrics, _keys) = open_db(dir.path(), DEFAULT_READER_COUNT);
+    let (app, segment) = seed(&db).await;
+    let writer = db.writer().clone();
+    let pending = writer.try_insert_frame(frame(app, segment, 42, None)).expect("queue");
+    writer.flush_and_checkpoint().await.expect("checkpoint");
+    let id = pending.await.expect("reply").expect("insert");
+    assert!(id.as_raw() > 0);
+    let session = writer.start_session(43).await.expect("session");
+    writer.flush_and_checkpoint().await.expect("second checkpoint");
+    writer.end_session(session, 44, Some("sigterm")).await.expect("end");
+    assert!(dir.path().join("capture.db").is_file());
+}

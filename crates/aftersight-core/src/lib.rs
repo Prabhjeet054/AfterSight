@@ -9,6 +9,9 @@
 //!
 //! - Identifiers are opaque newtypes.
 //! - Timestamps are UTC milliseconds, and time-dependent logic takes a clock.
+//! - Health is progress: a report is healthy only when the state is running, the
+//!   database is ok, and ungated work has not been waiting past the stall window.
+//!   A live thread is not an input.
 //! - `Display` of errors and info-level logs exclude secrets, titles, URLs, and captured text.
 //! - `Sensitive` values format as `[REDACTED]` and do not implement `Serialize`.
 //! - Release builds compile out `trace!` and `debug!` events.
@@ -21,6 +24,7 @@
 #![forbid(unsafe_code)]
 
 mod error;
+mod health;
 mod id;
 mod metrics;
 mod redact;
@@ -29,6 +33,10 @@ mod time;
 mod tracing_setup;
 
 pub use error::{CoreError, ErrorKind};
+pub use health::{
+    progress_is_stale, HealthObservation, HealthReason, HealthReport, HealthState, Permissions,
+    STALL_AFTER_MS,
+};
 pub use id::{AppId, FrameId, IdParseError, SegmentId, SessionId, TokenId};
 pub use metrics::{Metrics, MetricsSnapshot, GATE_SKIP_SLOTS};
 pub use redact::{Redactor, StubRedactor, REDACTED_FIELDS};

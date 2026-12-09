@@ -785,7 +785,7 @@ fn mac(key: &[u8; 32], payload: &[u8]) -> Result<Vec<u8>, ()> {
     Ok(hasher.finalize().into_bytes().to_vec())
 }
 
-fn checkpoint(conn: &Connection) -> Result<(), StatementError> {
+pub(crate) fn checkpoint(conn: &Connection) -> Result<(), StatementError> {
     for _ in 0..2 {
         let busy: i64 = conn
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))

@@ -22,7 +22,148 @@
 #[cfg(all(not(debug_assertions), feature = "test-keystore"))]
 compile_error!("the release daemon cannot be built with the in-memory test keystore");
 
-fn main() {
-    // Links the key hierarchy into this binary. The service name is not secret.
-    let _service = aftersight_crypto::MASTER_KEY_SERVICE;
+use std::env;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use aftersight_capture::{CaptureState, StopReason};
+use aftersight_core::{init_tracing, Clock, CoreError, SystemClock, TracingConfig};
+use aftersight_daemon::{
+    install_panic_hook, note_clean_shutdown, note_start, publish_health, run, wait_for_stop,
+    StartGate, Supervisor,
+};
+#[cfg(feature = "test-keystore")]
+use aftersight_daemon::{run_load_inspect, run_load_test};
+use aftersight_fs::AppPaths;
+
+fn main() -> ExitCode {
+    install_panic_hook();
+    match run_process() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("aftersightd: {err}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run_process() -> Result<(), CoreError> {
+    let args = parse_args()?;
+    if args.panic_on_start {
+        let runtime = if let Some(dir) = args.runtime_dir {
+            ensure_runtime(&dir)?;
+            dir
+        } else {
+            let paths = AppPaths::system()?;
+            paths.prepare()?;
+            paths.runtime_dir().to_path_buf()
+        };
+        let _gate = note_start(&runtime, SystemClock.now_ms())?;
+        panic!("supervisor test panic");
+    }
+    let paths = match &args.data_root {
+        Some(root) => AppPaths::from_root(root)?,
+        None => AppPaths::system()?,
+    };
+    paths.prepare()?;
+    init_tracing(TracingConfig::new(paths.logs_dir()))?;
+    let runtime = args.runtime_dir.clone().unwrap_or_else(|| paths.runtime_dir().to_path_buf());
+    ensure_runtime(&runtime)?;
+    let gate = note_start(&runtime, SystemClock.now_ms())?;
+    let runtime_for_stop = runtime.clone();
+    let load_test = args.load_test;
+    let load_inspect = args.load_inspect;
+    let load_sweep = args.load_sweep;
+    let result = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| CoreError::io("the runtime could not start"))?
+        .block_on(async move {
+            if gate == StartGate::CrashLoop {
+                let supervisor = Supervisor::new(CaptureState::Stopped(StopReason::CrashLoop), 70);
+                publish_health(supervisor.health(SystemClock.now_ms()));
+                tracing::error!("capture stayed stopped after repeated crashes");
+                wait_for_stop().await?;
+                note_clean_shutdown(&runtime_for_stop)?;
+                return Ok(());
+            }
+            if load_test || load_inspect {
+                return run_load(&paths, load_inspect, load_sweep).await;
+            }
+            run(&paths).await
+        });
+    result
+}
+
+async fn run_load(paths: &AppPaths, inspect: bool, sweep: bool) -> Result<(), CoreError> {
+    #[cfg(feature = "test-keystore")]
+    {
+        if inspect {
+            return run_load_inspect(paths, sweep).await;
+        }
+        let _ = sweep;
+        return run_load_test(paths).await;
+    }
+    #[cfg(not(feature = "test-keystore"))]
+    {
+        let _ = (paths, inspect, sweep);
+        Err(CoreError::config("the load test is not in this build"))
+    }
+}
+
+struct Args {
+    panic_on_start: bool,
+    runtime_dir: Option<PathBuf>,
+    data_root: Option<PathBuf>,
+    load_test: bool,
+    load_inspect: bool,
+    load_sweep: bool,
+}
+
+fn parse_args() -> Result<Args, CoreError> {
+    let mut parsed = Args {
+        panic_on_start: false,
+        runtime_dir: None,
+        data_root: None,
+        load_test: false,
+        load_inspect: false,
+        load_sweep: false,
+    };
+    if env::var_os("AFTERSIGHT_SUPERVISOR_PANIC").is_some_and(|value| value == "1") {
+        parsed.panic_on_start = true;
+    }
+    let mut args = env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--panic-on-start" => parsed.panic_on_start = true,
+            "--runtime-dir" => {
+                let Some(dir) = args.next() else {
+                    return Err(CoreError::config("runtime dir is missing"));
+                };
+                parsed.runtime_dir = Some(PathBuf::from(dir));
+            }
+            "--data-root" => {
+                let Some(dir) = args.next() else {
+                    return Err(CoreError::config("data root is missing"));
+                };
+                parsed.data_root = Some(PathBuf::from(dir));
+            }
+            "--load-test" => parsed.load_test = true,
+            "--load-inspect" => parsed.load_inspect = true,
+            "--load-sweep" => parsed.load_sweep = true,
+            _ => return Err(CoreError::config("unknown argument")),
+        }
+    }
+    Ok(parsed)
+}
+
+fn ensure_runtime(dir: &std::path::Path) -> Result<(), CoreError> {
+    std::fs::create_dir_all(dir).map_err(|err| CoreError::from_io(&err))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|err| CoreError::from_io(&err))?;
+    }
+    Ok(())
 }

@@ -663,3 +663,26 @@ async fn a_failed_insert_deletes_the_media_file() {
     assert_eq!(rig.sealer.frames(), 1);
     assert_eq!(rig.sealer.discarded().len(), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn jpeg_quality_changes_without_a_restart_and_drain_returns() {
+    let sink = Arc::new(MockSink::new());
+    let rig = start(
+        Arc::new(MockScreen::new(1, 8, 8, 20)),
+        Arc::new(MockText::new(snapshot("com.example.Notes", &["hello"]))),
+        Arc::new(MockOcr::new(vec![], Duration::ZERO)),
+        Arc::new(MockSystem::new()),
+        &sink,
+        config(),
+    );
+    assert_eq!(rig.pipeline.jpeg_quality(), 40);
+    rig.pipeline.set_jpeg_quality(30);
+    assert_eq!(rig.pipeline.jpeg_quality(), 30);
+    rig.pipeline.set_jpeg_quality(1);
+    assert_eq!(rig.pipeline.jpeg_quality(), 30);
+    rig.pipeline.set_jpeg_quality(100);
+    assert_eq!(rig.pipeline.jpeg_quality(), 95);
+    tokio::time::timeout(Duration::from_secs(2), rig.pipeline.drain(Duration::from_secs(5)))
+        .await
+        .expect("drain");
+}

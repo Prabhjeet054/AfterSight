@@ -1,9 +1,9 @@
 //! Stage tasks. Trigger intake never waits on OCR, disk, or the database.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use aftersight_core::{FrameId, Metrics};
 use aftersight_scrub::{scrub, scrub_title_at, scrub_url, Label, Scrubbed};
@@ -51,6 +51,7 @@ struct Shared {
     stats: Arc<Stats>,
     state: watch::Sender<CaptureState>,
     disk_blocked: AtomicBool,
+    jpeg_quality: AtomicU8,
     metrics: Arc<Metrics>,
     last_capture: Mutex<HashMap<i64, i64>>,
     digest: Mutex<HashMap<i64, Digest>>,
@@ -160,6 +161,7 @@ impl Pipeline {
     pub fn start(parts: PipelineParts) -> Self {
         let (events, _) = broadcast::channel(256);
         let (state, _) = watch::channel(CaptureState::Running);
+        let jpeg_quality = parts.config.jpeg_quality;
         let shared = Arc::new(Shared {
             triggers: StageQueue::new(TRIGGER_BOUND),
             gates: StageQueue::new(STAGE_BOUND),
@@ -181,6 +183,7 @@ impl Pipeline {
             stats: Arc::new(Stats::new()),
             state,
             disk_blocked: AtomicBool::new(false),
+            jpeg_quality: AtomicU8::new(jpeg_quality),
             metrics: parts.metrics,
             last_capture: Mutex::new(HashMap::new()),
             digest: Mutex::new(HashMap::new()),
@@ -238,6 +241,29 @@ impl Pipeline {
     /// Sets the disk-pressure flag read by the gate.
     pub fn set_disk_blocked(&self, blocked: bool) {
         self.shared.disk_blocked.store(blocked, Ordering::Relaxed);
+    }
+
+    /// JPEG quality the encoder will use for the next frame, from 30 through 95.
+    #[must_use]
+    pub fn jpeg_quality(&self) -> u8 {
+        self.shared.jpeg_quality.load(Ordering::Relaxed)
+    }
+
+    /// Lowers or restores JPEG quality without restarting the pipeline.
+    ///
+    /// Values outside 30..=95 are clamped. The capture hot path reads this
+    /// atomically and does not take a lock.
+    pub fn set_jpeg_quality(&self, quality: u8) {
+        self.shared.jpeg_quality.store(quality.clamp(30, 95), Ordering::Relaxed);
+    }
+
+    /// Stops new triggers and waits until queued work finishes, or until `limit`.
+    ///
+    /// Later stage queues stay open so a frame already inside the pipeline can
+    /// still be persisted. `limit` is the supervisor's shutdown budget.
+    pub async fn drain(&self, limit: Duration) {
+        self.shared.triggers.close();
+        let _ = tokio::time::timeout(limit, self.settled()).await;
     }
 
     /// Menu-bar state. Recording means this pipeline can still persist a frame.
@@ -704,7 +730,8 @@ enum Seal {
 
 async fn seal_jpeg(shared: &Shared, job: &EncodeJob, deadline: Instant) -> Seal {
     let mut jpeg = shared.jpeg.checkout();
-    if encode_jpeg_into(job.buffer.get(), shared.config.jpeg_quality, &mut jpeg).is_err() {
+    let quality = shared.jpeg_quality.load(Ordering::Relaxed);
+    if encode_jpeg_into(job.buffer.get(), quality, &mut jpeg).is_err() {
         shared.jpeg.checkin(jpeg);
         shared.drop_frame(DropReason::Rejected, Some(StageId::Encode));
         return Seal::Stop;

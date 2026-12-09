@@ -1,0 +1,147 @@
+//! SIGTERM order: stop triggers, drain, flush, checkpoint, end the session.
+
+use std::path::Path;
+use std::time::Duration;
+
+use aftersight_core::CoreError;
+
+use crate::crash::note_clean_shutdown;
+
+/// How long in-flight frames may take to finish after triggers stop.
+pub const DRAIN_LIMIT: Duration = Duration::from_secs(5);
+/// Session `stop_reason` stored for a signal shutdown.
+pub const STOP_REASON_SIGNAL: &str = "sigterm";
+
+/// One step of a graceful shutdown, in the order they run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShutdownPhase {
+    /// The trigger source stops accepting new work.
+    StopTriggers,
+    /// Queued frames get [`DRAIN_LIMIT`] to persist.
+    Drain,
+    /// The writer commits its open batch.
+    FlushWriter,
+    /// `wal_checkpoint(TRUNCATE)`.
+    CheckpointWal,
+    /// The session row records [`STOP_REASON_SIGNAL`].
+    EndSession,
+}
+
+/// The shutdown sequence. Callers run it in this order and then clear the crash marker.
+#[must_use]
+pub const fn shutdown_plan() -> [ShutdownPhase; 5] {
+    [
+        ShutdownPhase::StopTriggers,
+        ShutdownPhase::Drain,
+        ShutdownPhase::FlushWriter,
+        ShutdownPhase::CheckpointWal,
+        ShutdownPhase::EndSession,
+    ]
+}
+
+/// A capture host the supervisor can stop without knowing the platform backend.
+pub trait ShutdownSteps {
+    /// Stop the trigger source.
+    fn stop_triggers(&mut self);
+    /// Drain the pipeline. `limit` is [`DRAIN_LIMIT`].
+    fn drain(&mut self, limit: Duration);
+    /// Commit the open writer batch.
+    fn flush_writer(&mut self);
+    /// Checkpoint the WAL. This does not delete the database.
+    fn checkpoint_wal(&mut self);
+    /// End the session row with `reason`.
+    fn end_session(&mut self, reason: &str);
+}
+
+/// Waits for SIGTERM or SIGINT.
+///
+/// # Errors
+///
+/// [`CoreError::io`] when the process cannot install the signal handler.
+pub async fn wait_for_stop() -> Result<(), CoreError> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut terminate = signal(SignalKind::terminate())
+            .map_err(|_| CoreError::io("the stop signal could not be installed"))?;
+        let mut interrupt = signal(SignalKind::interrupt())
+            .map_err(|_| CoreError::io("the stop signal could not be installed"))?;
+        tokio::select! {
+            _ = terminate.recv() => Ok(()),
+            _ = interrupt.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c()
+            .await
+            .map_err(|_| CoreError::io("the stop signal could not be installed"))
+    }
+}
+
+/// Runs [`shutdown_plan`] and then removes the crash marker.
+///
+/// # Errors
+///
+/// [`CoreError::io`] when the crash marker cannot be removed.
+pub fn graceful_shutdown(
+    host: &mut impl ShutdownSteps,
+    runtime_dir: &Path,
+) -> Result<(), CoreError> {
+    for phase in shutdown_plan() {
+        match phase {
+            ShutdownPhase::StopTriggers => host.stop_triggers(),
+            ShutdownPhase::Drain => host.drain(DRAIN_LIMIT),
+            ShutdownPhase::FlushWriter => host.flush_writer(),
+            ShutdownPhase::CheckpointWal => host.checkpoint_wal(),
+            ShutdownPhase::EndSession => host.end_session(STOP_REASON_SIGNAL),
+        }
+    }
+    note_clean_shutdown(runtime_dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{graceful_shutdown, ShutdownPhase, ShutdownSteps, DRAIN_LIMIT, STOP_REASON_SIGNAL};
+
+    struct Host {
+        steps: Vec<&'static str>,
+        drain: Option<Duration>,
+        reason: Option<String>,
+    }
+
+    impl ShutdownSteps for Host {
+        fn stop_triggers(&mut self) {
+            self.steps.push("stop");
+        }
+        fn drain(&mut self, limit: Duration) {
+            self.drain = Some(limit);
+            self.steps.push("drain");
+        }
+        fn flush_writer(&mut self) {
+            self.steps.push("flush");
+        }
+        fn checkpoint_wal(&mut self) {
+            self.steps.push("checkpoint");
+        }
+        fn end_session(&mut self, reason: &str) {
+            self.reason = Some(reason.to_owned());
+            self.steps.push("session");
+        }
+    }
+
+    #[test]
+    fn sigterm_drains_for_five_seconds_then_checkpoints() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut host = Host { steps: Vec::new(), drain: None, reason: None };
+        graceful_shutdown(&mut host, dir.path()).expect("shutdown");
+        assert_eq!(host.steps, ["stop", "drain", "flush", "checkpoint", "session"]);
+        assert_eq!(host.drain, Some(DRAIN_LIMIT));
+        assert_eq!(DRAIN_LIMIT, Duration::from_secs(5));
+        assert_eq!(host.reason.as_deref(), Some(STOP_REASON_SIGNAL));
+        assert_eq!(super::shutdown_plan()[0], ShutdownPhase::StopTriggers);
+        assert!(!dir.path().join("supervisor.running").exists());
+    }
+}
