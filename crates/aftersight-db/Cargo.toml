@@ -13,6 +13,7 @@ aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-config = { path = "../aftersight-config" }
 hmac = "0.12"
 rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl"] }
+subtle = "2"
 rustix = { version = "1", features = ["fs"] }
 sha2 = "0.10"
 thiserror = { workspace = true }

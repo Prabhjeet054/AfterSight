@@ -1,0 +1,233 @@
+//! One table of route scope, timeout, and audit requirements.
+
+use std::time::Duration;
+
+use http::Method;
+
+use crate::scope::Scope;
+
+/// How long a request may run.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Search is shorter than the general request timeout.
+pub const SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Maximum JSON body.
+pub const BODY_LIMIT: usize = 64 * 1024;
+/// In-flight requests across both listeners.
+pub const CONCURRENCY_LIMIT: usize = 32;
+/// Sustained requests per token.
+pub const RATE_PER_SECOND: u32 = 20;
+/// Burst per token.
+pub const RATE_BURST: u32 = 40;
+/// How long the server waits for the request headers.
+pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Which handler a matched route uses.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RouteId {
+    /// `GET /v1/ping`.
+    Ping,
+    /// `GET /v1/health`.
+    Health,
+    /// `GET /v1/search`.
+    Search,
+    /// `GET /v1/timeline`.
+    Timeline,
+    /// `GET /v1/frames/{id}`.
+    Frame,
+    /// `GET /v1/frames/{id}/image`.
+    FrameImage,
+    /// `GET /v1/apps`.
+    Apps,
+    /// `GET /v1/events`.
+    Events,
+    /// `POST /v1/capture/pause`.
+    Pause,
+    /// `POST /v1/capture/resume`.
+    Resume,
+    /// `POST /v1/forget`.
+    Forget,
+    /// `GET /v1/tokens`.
+    ListTokens,
+    /// `POST /v1/tokens`.
+    CreateToken,
+    /// `DELETE /v1/tokens/{id}`.
+    DeleteToken,
+    /// `GET /v1/settings`.
+    ReadSettings,
+    /// `PATCH /v1/settings`.
+    UpdateSettings,
+}
+
+/// Scope, timeout, and audit action for one route.
+pub struct RouteSpec {
+    /// Handler id.
+    pub id: RouteId,
+    /// HTTP method.
+    pub method: &'static Method,
+    /// Axum path, including `{id}` where the route has one.
+    pub path: &'static str,
+    /// `None` only for [`RouteId::Ping`].
+    pub scope: Option<Scope>,
+    /// Request deadline.
+    pub timeout: Duration,
+    /// Audit action. `None` when the route is not audited.
+    pub audit: Option<&'static str>,
+}
+
+/// Every route the server registers. Scope checks read this table.
+pub const ROUTES: &[RouteSpec] = &[
+    RouteSpec {
+        id: RouteId::Ping,
+        method: &Method::GET,
+        path: "/v1/ping",
+        scope: None,
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::Health,
+        method: &Method::GET,
+        path: "/v1/health",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::Search,
+        method: &Method::GET,
+        path: "/v1/search",
+        scope: Some(Scope::Read),
+        timeout: SEARCH_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::Timeline,
+        method: &Method::GET,
+        path: "/v1/timeline",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::Frame,
+        method: &Method::GET,
+        path: "/v1/frames/{id}",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::FrameImage,
+        method: &Method::GET,
+        path: "/v1/frames/{id}/image",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("frames.image"),
+    },
+    RouteSpec {
+        id: RouteId::Apps,
+        method: &Method::GET,
+        path: "/v1/apps",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::Events,
+        method: &Method::GET,
+        path: "/v1/events",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::Pause,
+        method: &Method::POST,
+        path: "/v1/capture/pause",
+        scope: Some(Scope::Control),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("capture.pause"),
+    },
+    RouteSpec {
+        id: RouteId::Resume,
+        method: &Method::POST,
+        path: "/v1/capture/resume",
+        scope: Some(Scope::Control),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("capture.resume"),
+    },
+    RouteSpec {
+        id: RouteId::Forget,
+        method: &Method::POST,
+        path: "/v1/forget",
+        scope: Some(Scope::Control),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("forget"),
+    },
+    RouteSpec {
+        id: RouteId::ListTokens,
+        method: &Method::GET,
+        path: "/v1/tokens",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("tokens.list"),
+    },
+    RouteSpec {
+        id: RouteId::CreateToken,
+        method: &Method::POST,
+        path: "/v1/tokens",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("tokens.create"),
+    },
+    RouteSpec {
+        id: RouteId::DeleteToken,
+        method: &Method::DELETE,
+        path: "/v1/tokens/{id}",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("tokens.delete"),
+    },
+    RouteSpec {
+        id: RouteId::ReadSettings,
+        method: &Method::GET,
+        path: "/v1/settings",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("settings.read"),
+    },
+    RouteSpec {
+        id: RouteId::UpdateSettings,
+        method: &Method::PATCH,
+        path: "/v1/settings",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("settings.update"),
+    },
+];
+
+/// The route Axum matched, if it is one of [`ROUTES`].
+#[must_use]
+pub fn find_route(method: &Method, path: &str) -> Option<&'static RouteSpec> {
+    ROUTES.iter().find(|spec| spec.method == method && spec.path == path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{find_route, ROUTES};
+    use crate::scope::Scope;
+    use http::Method;
+
+    #[test]
+    fn ping_is_the_only_unauthenticated_route() {
+        let public: Vec<_> = ROUTES.iter().filter(|spec| spec.scope.is_none()).collect();
+        assert_eq!(public.len(), 1);
+        assert_eq!(public[0].path, "/v1/ping");
+        assert!(ROUTES.iter().any(|spec| spec.audit == Some("frames.image")));
+        assert!(ROUTES.iter().any(|spec| spec.scope == Some(Scope::Control)));
+        assert_eq!(
+            find_route(&Method::POST, "/v1/capture/pause").map(|spec| spec.audit),
+            Some(Some("capture.pause"))
+        );
+    }
+}

@@ -397,7 +397,34 @@ impl Db {
             .optional()
             .map_err(|_| DbError::Operation)
     }
+}
 
+/// Reads one token row. The hash is returned to the caller and is not logged.
+pub(crate) fn select_api_token(
+    conn: &Connection,
+    id: TokenId,
+) -> Result<Option<ApiTokenRow>, DbError> {
+    conn.query_row(
+        "SELECT id, name, scope, hmac_hash, created_at, last_used_at, revoked_at
+         FROM api_tokens WHERE id = ?1",
+        params![id.as_raw()],
+        |row| {
+            Ok(ApiTokenRow {
+                id: TokenId::from_raw(row.get(0)?),
+                name: row.get(1)?,
+                scope: row.get(2)?,
+                hmac_hash: row.get(3)?,
+                created_at: row.get(4)?,
+                last_used_at: row.get(5)?,
+                revoked_at: row.get(6)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|_| DbError::Operation)
+}
+
+impl Db {
     /// Inserts a token row. `hmac_hash` is 32 bytes and is not the bearer secret.
     pub fn insert_api_token(
         &self,
@@ -425,25 +452,7 @@ impl Db {
 
     /// Reads one token row.
     pub fn api_token(&self, id: TokenId) -> Result<Option<ApiTokenRow>, DbError> {
-        self.conn
-            .query_row(
-                "SELECT id, name, scope, hmac_hash, created_at, last_used_at, revoked_at
-                 FROM api_tokens WHERE id = ?1",
-                params![id.as_raw()],
-                |row| {
-                    Ok(ApiTokenRow {
-                        id: TokenId::from_raw(row.get(0)?),
-                        name: row.get(1)?,
-                        scope: row.get(2)?,
-                        hmac_hash: row.get(3)?,
-                        created_at: row.get(4)?,
-                        last_used_at: row.get(5)?,
-                        revoked_at: row.get(6)?,
-                    })
-                },
-            )
-            .optional()
-            .map_err(|_| DbError::Operation)
+        select_api_token(&self.conn, id)
     }
 
     /// Appends an audit row.

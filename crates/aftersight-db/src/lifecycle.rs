@@ -8,14 +8,12 @@ use std::path::Path;
 
 use aftersight_core::SegmentId;
 use aftersight_crypto::{unwrap_segment_key, DerivedKey, MediaKeyId, WrappedSegmentKey};
-use hmac::{Hmac, Mac};
 use rusqlite::{params, Connection, OptionalExtension};
-use sha2::Sha256;
 
 use crate::error::{statement_error, StatementError};
 use crate::media::MediaCleanup;
 use crate::open::sibling;
-use crate::rows::{AuditWrite, ForgetOutcome, OpenedSegmentKey, RetentionReport, ShredOutcome};
+use crate::rows::{ForgetOutcome, OpenedSegmentKey, RetentionReport, ShredOutcome};
 use crate::write_sql::{
     self, clear_segment_key, delete_range_batch, delete_segment_batch, insert_sealed_segment,
     DELETE_BATCH,
@@ -735,54 +733,7 @@ fn write_audit(
     target: &str,
     actor: Option<aftersight_core::TokenId>,
 ) -> Result<(), StatementError> {
-    let prev = last_hmac(conn)?;
-    let hmac = chain_hmac(key, &prev, ts, action, target, "ok")?;
-    write_sql::insert_audit(
-        conn,
-        &AuditWrite {
-            ts,
-            actor_token_id: actor,
-            action: action.to_owned(),
-            target: Some(target.to_owned()),
-            result: "ok".to_owned(),
-            prev_hmac: Some(prev),
-            hmac,
-        },
-    )?;
-    Ok(())
-}
-
-fn last_hmac(conn: &Connection) -> Result<Vec<u8>, StatementError> {
-    let found: Option<Vec<u8>> = conn
-        .query_row("SELECT hmac FROM audit_log ORDER BY id DESC LIMIT 1", [], |row| row.get(0))
-        .optional()
-        .map_err(|err| statement_error(&err))?;
-    Ok(found.unwrap_or_else(|| vec![0_u8; 32]))
-}
-
-fn chain_hmac(
-    key: &DerivedKey,
-    prev: &[u8],
-    ts: i64,
-    action: &str,
-    target: &str,
-    result: &str,
-) -> Result<Vec<u8>, StatementError> {
-    let mut payload = Vec::new();
-    payload.extend_from_slice(prev);
-    payload.extend_from_slice(&ts.to_be_bytes());
-    payload.extend_from_slice(action.as_bytes());
-    payload.push(0xff);
-    payload.extend_from_slice(target.as_bytes());
-    payload.push(0xff);
-    payload.extend_from_slice(result.as_bytes());
-    key.with_key(|bytes| mac(bytes, &payload)).map_err(|()| StatementError::Db(DbError::Operation))
-}
-
-fn mac(key: &[u8; 32], payload: &[u8]) -> Result<Vec<u8>, ()> {
-    let mut hasher = Hmac::<Sha256>::new_from_slice(key).map_err(|_| ())?;
-    hasher.update(payload);
-    Ok(hasher.finalize().into_bytes().to_vec())
+    crate::audit::append_chained(conn, key, ts, actor, action, Some(target), "ok").map(|_| ())
 }
 
 pub(crate) fn checkpoint(conn: &Connection) -> Result<(), StatementError> {

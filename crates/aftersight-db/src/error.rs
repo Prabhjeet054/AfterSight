@@ -90,6 +90,7 @@ pub enum FaultKind {
 }
 
 /// A statement failure, with fatal SQLite codes split out for the writer.
+#[derive(Debug)]
 pub(crate) enum StatementError {
     Fatal(FaultKind),
     Db(DbError),

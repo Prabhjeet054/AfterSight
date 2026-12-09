@@ -338,12 +338,12 @@ Dependencies forbidden: `aftersight-api`, `aftersight-daemon`, `aftersight-cli`.
 
 ### aftersight-api
 
-Authenticated local HTTP API. See [ADR 0003](adr/0003-local-api-transport.md).
+Authenticated local HTTP API. See [ADR 0003](adr/0003-local-api-transport.md) and [ADR 0014](adr/0014-api-token-and-peer.md).
 
 Public API sketch:
 
 ```rust
-fn serve(cfg: ApiConfig, deps: ApiDeps) -> Result<(), CoreError>;
+fn serve(cfg: ApiConfig, deps: ApiDeps) -> Result<RunningApi, CoreError>;
 // client module, the only surface the CLI may use:
 struct SearchQuery { q, from, to, app, limit, cursor }
 struct SearchHit { frame_id, ts, app, window_title, snippet, rank }

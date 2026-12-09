@@ -41,6 +41,7 @@
 #![warn(clippy::pedantic)]
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
+mod audit;
 mod error;
 mod guard;
 mod lifecycle;
@@ -54,6 +55,7 @@ mod store;
 mod write_sql;
 mod writer;
 
+pub use audit::{verify_audit_chain, AuditChainBreak};
 pub use error::{DbError, FaultKind, WriteError};
 pub use lifecycle::SEGMENT_MS;
 pub use media::{sweep_orphan_files, DirectoryMediaCleanup, MediaCleanup, NopMediaCleanup};

@@ -201,6 +201,26 @@ pub(crate) fn insert_token(
     Ok(TokenId::from_raw(id))
 }
 
+pub(crate) fn update_token_hmac(
+    conn: &Connection,
+    id: TokenId,
+    hmac_hash: &[u8],
+) -> Result<(), StatementError> {
+    if hmac_hash.len() != HMAC_LEN {
+        return Err(StatementError::Db(DbError::Invalid));
+    }
+    let changed = conn
+        .execute(
+            "UPDATE api_tokens SET hmac_hash = ?1 WHERE id = ?2 AND revoked_at IS NULL",
+            params![hmac_hash, id.as_raw()],
+        )
+        .map_err(|err| statement_error(&err))?;
+    if changed == 0 {
+        return Err(StatementError::Db(DbError::Constraint));
+    }
+    Ok(())
+}
+
 pub(crate) fn revoke_token(
     conn: &Connection,
     id: TokenId,

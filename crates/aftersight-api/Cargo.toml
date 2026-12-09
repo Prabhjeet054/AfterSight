@@ -7,5 +7,33 @@ publish.workspace = true
 rust-version.workspace = true
 description = "Authenticated local API: Unix socket, optional loopback TCP, routes, and OpenAPI."
 
+[dependencies]
+aftersight-config = { path = "../aftersight-config" }
+aftersight-core = { path = "../aftersight-core" }
+aftersight-crypto = { path = "../aftersight-crypto" }
+aftersight-db = { path = "../aftersight-db" }
+aftersight-fs = { path = "../aftersight-fs" }
+axum = "0.8"
+base64 = "0.22"
+governor = "0.8"
+hmac = "0.12"
+http = "1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+rand = "0.9"
+rustix = { version = "1.1", features = ["fs", "process"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+subtle = "2"
+tokio = { workspace = true }
+tower = { version = "0.5", features = ["limit"] }
+tower-http = { version = "0.6", features = ["limit"] }
+tracing = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
+
 [lints]
 workspace = true

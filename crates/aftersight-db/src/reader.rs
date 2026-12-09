@@ -72,6 +72,25 @@ impl DbReader {
         }
     }
 
+    /// One API token row, including the stored HMAC. The HMAC is not logged.
+    pub async fn api_token(
+        &self,
+        id: aftersight_core::TokenId,
+    ) -> Result<Option<crate::ApiTokenRow>, DbError> {
+        self.read(move |conn| crate::store::select_api_token(conn, id)).await
+    }
+
+    /// Audit rows in id order, for [`crate::verify_audit_chain`].
+    pub async fn audit_log(&self) -> Result<Vec<crate::AuditLogRow>, DbError> {
+        self.read(|conn| {
+            crate::audit::list_audit(conn).map_err(|err| match err {
+                StatementError::Db(err) => err,
+                StatementError::Fatal(_) => DbError::Faulted,
+            })
+        })
+        .await
+    }
+
     /// Relative media paths stored on frame rows.
     pub async fn media_paths(&self) -> Result<Vec<String>, DbError> {
         self.read(|conn| {

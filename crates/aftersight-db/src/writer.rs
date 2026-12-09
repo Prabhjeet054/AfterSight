@@ -8,11 +8,6 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use aftersight_config::{KEEP_DAYS_RANGE, MAX_STORAGE_GB_RANGE};
-use aftersight_core::{AppId, Clock, FrameId, Metrics, SegmentId, SessionId, TokenId};
-use aftersight_crypto::DerivedKey;
-use tokio::sync::{mpsc, oneshot, watch};
-
 use crate::error::{FaultKind, StatementError, WriteError};
 use crate::guard::WriterGuard;
 use crate::lifecycle::{self, Job, Outcome, Progress, StepCtx};
@@ -24,6 +19,10 @@ use crate::rows::{
 };
 use crate::write_sql::{self, validate_frame};
 use crate::{Db, DbError};
+use aftersight_config::{KEEP_DAYS_RANGE, MAX_STORAGE_GB_RANGE};
+use aftersight_core::{AppId, Clock, FrameId, Metrics, SegmentId, SessionId, TokenId};
+use aftersight_crypto::DerivedKey;
+use tokio::sync::{mpsc, oneshot, watch};
 
 /// Queue length between capture and the writer task.
 pub const WRITE_CHANNEL_CAPACITY: usize = 1024;
@@ -99,6 +98,19 @@ enum Command {
         id: TokenId,
         last_used_at: i64,
         reply: Reply<()>,
+    },
+    TokenSetHmac {
+        id: TokenId,
+        hmac: Vec<u8>,
+        reply: Reply<()>,
+    },
+    AppendAudit {
+        ts: i64,
+        actor: Option<TokenId>,
+        action: String,
+        target: Option<String>,
+        result: String,
+        reply: Reply<i64>,
     },
     RebuildSearch {
         reply: Reply<()>,
@@ -316,6 +328,38 @@ impl DbWriter {
     pub async fn revoke_token(&self, id: TokenId, revoked_at: i64) -> Result<(), WriteError> {
         let (reply, rx) = oneshot::channel();
         self.send_wait(Command::TokenRevoke { id, revoked_at, reply }, rx).await
+    }
+
+    /// Replaces the stored HMAC of an active token. `hmac` is 32 bytes.
+    ///
+    /// A revoked token is left unchanged.
+    pub async fn set_token_hmac(&self, id: TokenId, hmac: &[u8]) -> Result<(), WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::TokenSetHmac { id, hmac: hmac.to_vec(), reply }, rx).await
+    }
+
+    /// Appends an audit row and links it to the previous HMAC with the audit key.
+    ///
+    /// The previous link is read on the writer task, so concurrent appends stay
+    /// one chain. `action` and `result` are short labels, not captured text.
+    pub async fn append_chained_audit(
+        &self,
+        ts: i64,
+        actor: Option<TokenId>,
+        action: &str,
+        target: Option<&str>,
+        result: &str,
+    ) -> Result<i64, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        let command = Command::AppendAudit {
+            ts,
+            actor,
+            action: action.to_owned(),
+            target: target.map(str::to_owned),
+            result: result.to_owned(),
+            reply,
+        };
+        self.send_wait(command, rx).await
     }
 
     /// Records `last_used_at` for a token that is still active.
@@ -767,6 +811,7 @@ impl Actor {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn dispatch(&mut self, command: Command) {
         match command {
             Command::InsertFrame { frame, reply } => {
@@ -828,6 +873,25 @@ impl Actor {
             Command::TokenTouch { id, last_used_at, reply } => {
                 self.run_sql(reply, move |conn| write_sql::touch_token(conn, id, last_used_at))
                     .await;
+            }
+            Command::TokenSetHmac { id, hmac, reply } => {
+                let hmac = zeroize::Zeroizing::new(hmac);
+                self.run_sql(reply, move |conn| write_sql::update_token_hmac(conn, id, &hmac))
+                    .await;
+            }
+            Command::AppendAudit { ts, actor, action, target, result, reply } => {
+                self.with_audit(reply, move |conn, key| {
+                    crate::audit::append_chained(
+                        conn,
+                        key,
+                        ts,
+                        actor,
+                        &action,
+                        target.as_deref(),
+                        &result,
+                    )
+                })
+                .await;
             }
             Command::RebuildSearch { reply } => {
                 self.run_sql(reply, write_sql::rebuild_fts).await;
@@ -1049,6 +1113,65 @@ impl Actor {
         }
     }
 
+    async fn with_audit<T, F>(&mut self, reply: Reply<T>, work: F)
+    where
+        T: Send + 'static,
+        F: FnOnce(&rusqlite::Connection, &DerivedKey) -> Result<T, StatementError> + Send + 'static,
+    {
+        if self.faults.borrow().is_some() {
+            let _ = reply.send(Err(DbError::Faulted));
+            return;
+        }
+        let Some(db) = self.db.take() else {
+            let _ = reply.send(Err(DbError::Faulted));
+            return;
+        };
+        let Some(audit) = self.audit.take() else {
+            self.db = Some(db);
+            let _ = reply.send(Err(DbError::Faulted));
+            return;
+        };
+        let inject = Arc::clone(&self.inject);
+        let joined = tokio::task::spawn_blocking(move || {
+            let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                if let Some(kind) = take_inject(&inject) {
+                    return Err(StatementError::Fatal(kind));
+                }
+                work(db.connection(), &audit)
+            }));
+            (db, audit, caught)
+        })
+        .await;
+        match joined {
+            Ok((db, audit, Ok(Ok(value)))) => {
+                self.db = Some(db);
+                self.audit = Some(audit);
+                let _ = reply.send(Ok(value));
+            }
+            Ok((db, audit, Ok(Err(StatementError::Fatal(kind))))) => {
+                self.db = Some(db);
+                self.audit = Some(audit);
+                self.enter_fault(kind);
+                let _ = reply.send(Err(DbError::Faulted));
+            }
+            Ok((db, audit, Ok(Err(StatementError::Db(err))))) => {
+                self.db = Some(db);
+                self.audit = Some(audit);
+                let _ = reply.send(Err(err));
+            }
+            Ok((db, audit, Err(_panic))) => {
+                self.db = Some(db);
+                self.audit = Some(audit);
+                self.enter_fault(FaultKind::Io);
+                let _ = reply.send(Err(DbError::Faulted));
+            }
+            Err(_join) => {
+                self.enter_fault(FaultKind::Io);
+                let _ = reply.send(Err(DbError::Faulted));
+            }
+        }
+    }
+
     async fn with_media<T, F>(&mut self, reply: Reply<T>, work: F)
     where
         T: Send + 'static,
@@ -1206,6 +1329,8 @@ fn reject(command: Command) {
         Command::TokenCreate { reply, .. } => fail(reply),
         Command::TokenRevoke { reply, .. } => fail(reply),
         Command::TokenTouch { reply, .. } => fail(reply),
+        Command::TokenSetHmac { reply, .. } => fail(reply),
+        Command::AppendAudit { reply, .. } => fail(reply),
         Command::RebuildSearch { reply } => fail(reply),
         Command::SegmentFor { reply, .. } => fail(reply),
         Command::OpenSegment { reply, .. } => fail(reply),
