@@ -19,6 +19,12 @@
 //! - A screen grab runs on `aftersight-sck` and returns within 2 seconds.
 //!   Three abandoned grabs in a row report `Degraded(CaptureWedge)`.
 //! - Excluded bundle ids are removed by `SCContentFilter` before pixels are copied.
+//! - Focus and title notifications wait 500 ms and become one window-focus trigger.
+//! - Idle triggers fire only while the last input was under 60 seconds ago.
+//! - Lock, machine sleep, and display sleep set the system flags and emit pause.
+//!   No capture trigger is queued while any of those holds is set.
+//! - Workspace notifications arrive on an operation queue and only set flags.
+//!   The engine runs on `aftersight-triggers`. A full queue drops the oldest trigger.
 //! - `unsafe` is paired with a `// SAFETY:` comment and a test.
 //!
 //! # Must never
@@ -26,6 +32,8 @@
 //! - Call `CGRequestScreenCaptureAccess` from the poll, from daemon startup, or
 //!   from a test that is not `#[ignore]`.
 //! - Read a password field, or capture an excluded app or a private window.
+//! - Install a `CGEventTap`, or read a window title, an accessibility value, or a
+//!   keystroke from the trigger callback.
 //! - Use `unsafe` without a `// SAFETY:` comment and a test.
 
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -36,6 +44,7 @@
 mod monitor;
 mod screen;
 mod source;
+mod trigger;
 
 #[cfg(target_os = "macos")]
 mod sck;
@@ -43,15 +52,25 @@ mod sck;
 #[cfg(target_os = "macos")]
 mod mac;
 
+#[cfg(target_os = "macos")]
+mod trigger_mac;
+
 pub use monitor::{PermissionEvent, PermissionMonitor, POLL_INTERVAL, RESTART_INTERVAL};
 pub use screen::{
     copy_packed_rgba, exclusion_ids, fit_longest_edge, select_monitors, AllowedMonitors,
     DisplayInfo, ScreenEngine, ScreenOptions, CAPTURE_TIMEOUT, WEDGE_LIMIT,
 };
 pub use source::{PermissionSnapshot, PermissionSource, ScriptPermissions};
+pub use trigger::{
+    Decision, Feed, SessionSignal, TriggerEngine, AWAY_AFTER, FOCUS_DEBOUNCE,
+    TRIGGER_QUEUE_CAPACITY,
+};
 
 #[cfg(target_os = "macos")]
 pub use sck::MacScreenSource;
+
+#[cfg(target_os = "macos")]
+pub use trigger_mac::MacTriggerSource;
 
 #[cfg(target_os = "macos")]
 pub use mac::{

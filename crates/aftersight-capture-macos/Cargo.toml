@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
-description = "macOS capture backend: ScreenCaptureKit, accessibility, Vision, and NSWorkspace."
+description = "macOS capture backend: ScreenCaptureKit, accessibility, Vision, NSWorkspace, and triggers."
 
 [lints]
 workspace = true
@@ -13,16 +13,17 @@ workspace = true
 [dependencies]
 aftersight-capture = { version = "0.1.0", path = "../aftersight-capture" }
 aftersight-core = { version = "0.1.0", path = "../aftersight-core" }
+futures-core = "0.3"
 tokio.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3.2", features = ["NSWorkspace"] }
-objc2-application-services = { version = "0.3.2", features = ["AXUIElement", "HIServices"] }
-objc2-core-foundation = { version = "0.3.2", features = ["CFData", "CFDictionary", "CFString", "CFNumber"] }
-objc2-core-graphics = { version = "0.3.2", features = ["CGDataProvider", "CGDirectDisplay", "CGImage", "CGWindow"] }
-objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSBundle", "NSURL", "NSString"] }
+objc2-app-kit = { version = "0.3.2", features = ["NSWorkspace", "NSRunningApplication", "libc"] }
+objc2-application-services = { version = "0.3.2", features = ["AXUIElement", "HIServices", "AXError", "libc"] }
+objc2-core-foundation = { version = "0.3.2", features = ["CFData", "CFDictionary", "CFString", "CFNumber", "CFRunLoop", "CFDate"] }
+objc2-core-graphics = { version = "0.3.2", features = ["CGDataProvider", "CGDirectDisplay", "CGImage", "CGWindow", "CGEventSource", "CGEventTypes", "CGDisplayConfiguration", "libc"] }
+objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSBundle", "NSURL", "NSString", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "block2"] }
 objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = ["SCScreenshotManager", "SCShareableContent", "SCStream", "block2", "libc", "objc2-core-foundation", "objc2-core-graphics", "std"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]

@@ -37,6 +37,7 @@ dependencies = [
  "aftersight-capture",
  "aftersight-core",
  "block2",
+ "futures-core",
  "objc2",
  "objc2-app-kit",
  "objc2-application-services",
