@@ -57,13 +57,13 @@ async fn listeners_enforce_auth_host_and_the_audit_chain() {
             tcp_enabled: true,
             tcp_port: 0,
         },
-        ApiDeps {
-            reader: db.reader().clone(),
-            writer: db.writer().clone(),
-            token_hmac_key: derive_key(&master, KeyClass::TokenHmac, b""),
-            clock: Arc::new(SystemClock),
-            health: health_rx,
-        },
+        ApiDeps::local(
+            db.reader().clone(),
+            db.writer().clone(),
+            derive_key(&master, KeyClass::TokenHmac, b""),
+            Arc::new(SystemClock),
+            health_rx,
+        ),
     )
     .await
     .expect("serve");

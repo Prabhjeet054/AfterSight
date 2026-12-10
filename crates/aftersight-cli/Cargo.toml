@@ -9,6 +9,12 @@ description = "The aftersight command-line client, including the MCP server."
 autobins = false
 default-run = "aftersight"
 
+[dependencies]
+aftersight-api = { path = "../aftersight-api" }
+aftersight-core = { path = "../aftersight-core" }
+clap = { version = "4", features = ["derive"] }
+tokio = { workspace = true }
+
 [lints]
 workspace = true
 

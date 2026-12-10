@@ -10,10 +10,10 @@ use axum::middleware::Next;
 use axum::response::Response;
 
 use crate::error::{
-    forbidden, misdirected, origin_rejected, payload_too_large, timed_out, too_many_requests,
-    unauthorized, unavailable, unsupported_media,
+    bad_request, forbidden, misdirected, origin_rejected, payload_too_large, timed_out,
+    too_many_requests, unauthorized, unavailable, unsupported_media,
 };
-use crate::route::{find_route, RouteSpec, BODY_LIMIT};
+use crate::route::{find_route, RouteId, RouteSpec, BODY_LIMIT};
 use crate::scope::Scope;
 use crate::state::AppState;
 use zeroize::Zeroize;
@@ -90,9 +90,25 @@ pub async fn authorize(
     mut request: Request,
     next: Next,
 ) -> Response {
+    if query_has_token(request.uri().query()) {
+        return bad_request();
+    }
     let spec = matched(&request);
-    let presented = authorization(&request);
-    let credential = presented.as_deref().and_then(bearer_header);
+    if local_admin_create(&request, spec) {
+        if state.limiter.check_key(&ANONYMOUS_RATE_KEY).is_err() {
+            return too_many_requests();
+        }
+        return next.run(request).await;
+    }
+    let header_token =
+        authorization(&request).and_then(|value| bearer_header(&value).map(ToOwned::to_owned));
+    let ws_token = if spec.is_some_and(|route| route.id == RouteId::Events) {
+        websocket_bearer(&request)
+    } else {
+        None
+    };
+    let owned = header_token.or(ws_token);
+    let credential = owned.as_deref();
     let parsed = credential.and_then(parse_token);
     if spec.is_some_and(|route| route.scope.is_none()) {
         if state.limiter.check_key(&ANONYMOUS_RATE_KEY).is_err() {
@@ -188,6 +204,42 @@ fn matched(request: &Request) -> Option<&'static RouteSpec> {
         .extensions()
         .get::<MatchedPath>()
         .and_then(|path| find_route(request.method(), path.as_str()))
+}
+
+fn local_admin_create(request: &Request, spec: Option<&RouteSpec>) -> bool {
+    spec.is_some_and(|route| route.id == RouteId::CreateToken)
+        && matches!(request.extensions().get::<Transport>(), Some(Transport::Unix))
+        && authorization(request).is_none()
+}
+
+fn query_has_token(query: Option<&str>) -> bool {
+    let Some(query) = query else {
+        return false;
+    };
+    query.split('&').any(|pair| {
+        let key = pair.split('=').next().unwrap_or("").trim();
+        key.eq_ignore_ascii_case("token")
+    })
+}
+
+/// A bearer offered as a websocket subprotocol. `aftersight` is the selected protocol.
+fn websocket_bearer(request: &Request) -> Option<String> {
+    let mut found = None;
+    for value in request.headers().get_all(header::SEC_WEBSOCKET_PROTOCOL) {
+        let Ok(text) = value.to_str() else {
+            continue;
+        };
+        for part in text.split(',') {
+            let part = part.trim().trim_matches('"');
+            if part.is_empty() || part == "aftersight" {
+                continue;
+            }
+            if parse_token(part).is_some() {
+                found = Some(part.to_owned());
+            }
+        }
+    }
+    found
 }
 
 fn authorization(request: &Request) -> Option<String> {

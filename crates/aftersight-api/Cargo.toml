@@ -13,7 +13,7 @@ aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-db = { path = "../aftersight-db" }
 aftersight-fs = { path = "../aftersight-fs" }
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
 governor = "0.8"
 hmac = "0.12"

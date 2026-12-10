@@ -338,7 +338,7 @@ Dependencies forbidden: `aftersight-api`, `aftersight-daemon`, `aftersight-cli`.
 
 ### aftersight-api
 
-Authenticated local HTTP API. See [ADR 0003](adr/0003-local-api-transport.md) and [ADR 0014](adr/0014-api-token-and-peer.md).
+Authenticated local HTTP API. See [ADR 0003](adr/0003-local-api-transport.md), [ADR 0014](adr/0014-api-token-and-peer.md), and [ADR 0015](adr/0015-phase0-routes.md).
 
 Public API sketch:
 
@@ -353,7 +353,9 @@ struct TokenSummary { id, name, scope, created_at, last_used_at } // no secret
 
 Default transport is a Unix socket at `runtime_dir/aftersight.sock`, mode `0600`, parent `0700`. The peer uid must match the daemon. Optional TCP binds `127.0.0.1` only and rejects a Host header other than `127.0.0.1:<port>` or `localhost:<port>`.
 
-Every route requires a scoped bearer token except `GET /v1/ping`, which returns `{"ok":true}` and no captured data. Scopes are `read`, `control`, and `admin`. Tokens are stored as HMAC-SHA256 under `token_hmac_key` and compared in constant time. Control and admin requests, frame image fetches, and MCP calls append to `audit_log` with an HMAC chain under `audit_key`.
+Every route requires a scoped bearer token except `GET /v1/ping`, which returns `{"ok":true}` and no captured data. On the Unix socket, `POST /v1/tokens` with no `Authorization` header is the local user: the peer uid was checked at accept. TCP still requires an admin bearer for that route. Scopes are `read`, `control`, and `admin`. Tokens are stored as HMAC-SHA256 under `token_hmac_key` and compared in constant time. Control and admin requests, frame image fetches, and MCP calls append to `audit_log` with an HMAC chain under `audit_key`.
+
+`GET /v1/search`, `/v1/timeline`, `/v1/frames/{id}`, and `/v1/apps` return scrubbed captured data labeled `untrusted`. `GET /v1/frames/{id}/image` decrypts one JPEG at a time per token. `GET /v1/events` is a websocket. The bearer is a `Sec-WebSocket-Protocol` value, and the server selects the protocol `aftersight`. A `token` query parameter is rejected. Event payloads are ids, times, and static reasons. `PATCH /v1/settings` refuses a weaker privacy, retention, or capture setting unless `confirm_weaken` is true, and that change is audited by field name. The daemon stores the desktop admin bearer in the secrets store. `aftersight token create` prints a new bearer once and does not write it to a file.
 
 Bodies are at most 64 KB. Request timeout is 10 s, search timeout 5 s, concurrency 32, per-token rate 20 rps with burst 40. Responses send `Cache-Control: no-store` and a CSP of `default-src 'none'`. Error JSON is `{code, message}` and contains no paths, SQL, or captured text. CORS is not permissive. A foreign `Origin` is rejected. Non-JSON content types on bodies are rejected.
 

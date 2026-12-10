@@ -33,8 +33,12 @@ mod boot;
 mod crash;
 #[cfg(feature = "test-keystore")]
 mod load;
+#[cfg(target_os = "macos")]
+mod local_api;
 mod panic;
 mod report;
+#[cfg(all(test, target_os = "macos"))]
+mod routes_e2e;
 mod shutdown;
 mod supervisor;
 

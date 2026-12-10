@@ -1,4 +1,4 @@
-//! Route handlers. Search, frames, and settings arrive in a later pass.
+//! Route handlers. Captured text is returned as data and labeled untrusted.
 
 use axum::extract::State;
 use axum::http::Request;
@@ -6,9 +6,13 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Serialize;
 
-use crate::error::{not_found, not_implemented};
+use crate::error::not_found;
+use crate::read_routes::{apps, events, frame, frame_image, search, timeline};
 use crate::route::{find_route, RouteId};
 use crate::state::AppState;
+use crate::write_routes::{
+    create_token, delete_token, forget, list_tokens, pause, read_settings, resume, update_settings,
+};
 
 /// `{"ok":true}` and nothing else.
 #[derive(Debug, Serialize)]
@@ -31,20 +35,20 @@ pub async fn dispatch(
     match spec.id {
         RouteId::Ping => Json(Ping { ok: true }).into_response(),
         RouteId::Health => health(&state),
-        RouteId::Search
-        | RouteId::Timeline
-        | RouteId::Frame
-        | RouteId::FrameImage
-        | RouteId::Apps
-        | RouteId::Events
-        | RouteId::Pause
-        | RouteId::Resume
-        | RouteId::Forget
-        | RouteId::ListTokens
-        | RouteId::CreateToken
-        | RouteId::DeleteToken
-        | RouteId::ReadSettings
-        | RouteId::UpdateSettings => not_implemented(),
+        RouteId::Search => search(state, request).await,
+        RouteId::Timeline => timeline(state, request).await,
+        RouteId::Frame => frame(state, request).await,
+        RouteId::FrameImage => frame_image(state, request).await,
+        RouteId::Apps => apps(state).await,
+        RouteId::Events => events(state, request).await,
+        RouteId::Pause => pause(state, request).await,
+        RouteId::Resume => resume(state, request).await,
+        RouteId::Forget => forget(state, request).await,
+        RouteId::ListTokens => list_tokens(state).await,
+        RouteId::CreateToken => create_token(state, request).await,
+        RouteId::DeleteToken => delete_token(state, request).await,
+        RouteId::ReadSettings => read_settings(state).await,
+        RouteId::UpdateSettings => update_settings(state, request).await,
     }
 }
 
@@ -81,7 +85,7 @@ fn health(state: &AppState) -> Response {
     .into_response()
 }
 
-fn health_state(state: aftersight_core::HealthState) -> &'static str {
+pub(crate) fn health_state(state: aftersight_core::HealthState) -> &'static str {
     use aftersight_core::HealthState;
     match state {
         HealthState::Stopped => "stopped",
@@ -93,7 +97,7 @@ fn health_state(state: aftersight_core::HealthState) -> &'static str {
     }
 }
 
-fn health_reason(reason: aftersight_core::HealthReason) -> &'static str {
+pub(crate) fn health_reason(reason: aftersight_core::HealthReason) -> &'static str {
     use aftersight_core::HealthReason;
     match reason {
         HealthReason::Stalled => "stalled",

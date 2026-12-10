@@ -30,17 +30,27 @@
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
 mod client;
+mod control;
 mod error;
+mod events;
 mod handlers;
+mod http_util;
 mod listen;
 mod middleware;
+mod read_routes;
 mod route;
 mod scope;
+mod settings_handle;
 mod state;
 mod token;
+mod write_routes;
 
-pub use client::{FrameMeta, SearchHit, SearchQuery, TokenSummary};
+pub use client::{
+    create_token_local, default_socket_path, FrameMeta, SearchHit, SearchQuery, TokenSummary,
+};
+pub use control::{CaptureControl, PauseGate, PauseStatus, MAX_PAUSE_MINUTES};
 pub use error::ErrorBody;
+pub use events::LiveEvent;
 pub use listen::{current_uid, peer_uid_allowed, serve, ApiConfig, RunningApi, SOCKET_NAME};
 pub use middleware::{require_loopback, Caller, Transport};
 pub use route::{
@@ -48,5 +58,6 @@ pub use route::{
     RATE_PER_SECOND, REQUEST_TIMEOUT, ROUTES, SEARCH_TIMEOUT,
 };
 pub use scope::Scope;
+pub use settings_handle::{SettingsHandle, SettingsStoreError};
 pub use state::{ApiDeps, AppState};
-pub use token::{issue_token, IssuedToken};
+pub use token::{issue_token, mac_matches, parse_token, token_hmac, IssuedToken};

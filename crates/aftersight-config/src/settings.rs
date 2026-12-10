@@ -258,6 +258,77 @@ impl Settings {
             .filter(|id| !self.privacy.excluded_bundle_ids.iter().any(|have| have == id))
             .collect()
     }
+
+    /// Fields where `next` captures more, retains data longer, or scrubs less.
+    ///
+    /// Adding an exclusion is not included. Removing one is. The names are static
+    /// labels for an audit row. They are not the setting values.
+    #[must_use]
+    pub fn weakening_fields(&self, next: &Self) -> Vec<&'static str> {
+        let mut fields = Vec::new();
+        if !self.capture.enabled && next.capture.enabled {
+            fields.push("capture.enabled");
+        }
+        if next.capture.idle_capture_interval_secs < self.capture.idle_capture_interval_secs {
+            fields.push("capture.idle_capture_interval_secs");
+        }
+        if next.capture.min_interval_ms < self.capture.min_interval_ms {
+            fields.push("capture.min_interval_ms");
+        }
+        if next.capture.max_frame_dimension > self.capture.max_frame_dimension {
+            fields.push("capture.max_frame_dimension");
+        }
+        if monitors_broadened(&self.capture.monitors, &next.capture.monitors) {
+            fields.push("capture.monitors");
+        }
+        if dropped_any(&self.privacy.excluded_bundle_ids, &next.privacy.excluded_bundle_ids) {
+            fields.push("privacy.excluded_bundle_ids");
+        }
+        if dropped_any(
+            &self.privacy.excluded_window_title_patterns,
+            &next.privacy.excluded_window_title_patterns,
+        ) {
+            fields.push("privacy.excluded_window_title_patterns");
+        }
+        if self.privacy.skip_private_browsing && !next.privacy.skip_private_browsing {
+            fields.push("privacy.skip_private_browsing");
+        }
+        if self.privacy.scrub_level == ScrubLevel::Strict
+            && next.privacy.scrub_level == ScrubLevel::Standard
+        {
+            fields.push("privacy.scrub_level");
+        }
+        if self.privacy.pause_on_screen_lock && !next.privacy.pause_on_screen_lock {
+            fields.push("privacy.pause_on_screen_lock");
+        }
+        if added_any(&self.privacy.ocr_preferred_bundle_ids, &next.privacy.ocr_preferred_bundle_ids)
+        {
+            fields.push("privacy.ocr_preferred_bundle_ids");
+        }
+        if next.retention.keep_days > self.retention.keep_days {
+            fields.push("retention.keep_days");
+        }
+        if next.retention.max_storage_gb > self.retention.max_storage_gb {
+            fields.push("retention.max_storage_gb");
+        }
+        fields
+    }
+}
+
+fn dropped_any(previous: &[String], next: &[String]) -> bool {
+    previous.iter().any(|item| !next.iter().any(|other| other == item))
+}
+
+fn added_any(previous: &[String], next: &[String]) -> bool {
+    next.iter().any(|item| !previous.iter().any(|other| other == item))
+}
+
+fn monitors_broadened(previous: &Monitors, next: &Monitors) -> bool {
+    match (previous, next) {
+        (Monitors::List(_), Monitors::All) => true,
+        (Monitors::List(previous), Monitors::List(next)) => added_any(previous, next),
+        (Monitors::All, _) => false,
+    }
 }
 
 impl Serialize for Monitors {
@@ -317,5 +388,22 @@ impl<'de> Deserialize<'de> for Monitors {
         }
 
         deserializer.deserialize_any(Visitor)
+    }
+}
+
+#[cfg(test)]
+mod weaken_tests {
+    use super::Settings;
+
+    #[test]
+    fn adding_an_exclusion_is_stricter_and_removing_one_is_not() {
+        let current = Settings::default();
+        let mut stricter = current.clone();
+        stricter.privacy.excluded_bundle_ids.push("com.example.extra".to_owned());
+        assert!(current.weakening_fields(&stricter).is_empty());
+
+        let mut weaker = current.clone();
+        weaker.privacy.excluded_bundle_ids.pop();
+        assert!(current.weakening_fields(&weaker).contains(&"privacy.excluded_bundle_ids"));
     }
 }

@@ -41,6 +41,7 @@
 #![warn(clippy::pedantic)]
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
+mod api_read;
 mod audit;
 mod error;
 mod guard;
@@ -55,6 +56,7 @@ mod store;
 mod write_sql;
 mod writer;
 
+pub use api_read::{AppCount, FrameDetail, ListedToken};
 pub use audit::{verify_audit_chain, AuditChainBreak};
 pub use error::{DbError, FaultKind, WriteError};
 pub use lifecycle::SEGMENT_MS;

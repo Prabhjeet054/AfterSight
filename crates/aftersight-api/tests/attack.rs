@@ -322,13 +322,13 @@ impl Lab {
                 tcp_enabled: true,
                 tcp_port,
             },
-            ApiDeps {
-                reader: db.reader().clone(),
-                writer: db.writer().clone(),
-                token_hmac_key: derive_key(&master, KeyClass::TokenHmac, b""),
-                clock: Arc::new(SystemClock),
-                health: health_rx,
-            },
+            ApiDeps::local(
+                db.reader().clone(),
+                db.writer().clone(),
+                derive_key(&master, KeyClass::TokenHmac, b""),
+                Arc::new(SystemClock),
+                health_rx,
+            ),
         )
         .await
         .expect("serve");

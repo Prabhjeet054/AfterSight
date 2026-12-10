@@ -22,9 +22,20 @@ pub fn json_error(status: StatusCode, code: &'static str, message: &'static str)
 
 /// `AS-API-400`. Route handlers use this when a body fails validation.
 #[must_use]
-#[allow(dead_code)]
 pub fn bad_request() -> Response {
-    json_error(StatusCode::BAD_REQUEST, "AS-API-400", "the request is invalid")
+    invalid("the request is invalid")
+}
+
+/// `AS-API-400` with a static message. The message must not contain request data.
+#[must_use]
+pub fn invalid(message: &'static str) -> Response {
+    json_error(StatusCode::BAD_REQUEST, "AS-API-400", message)
+}
+
+/// `AS-API-409`. Used when a settings change would weaken privacy.
+#[must_use]
+pub fn conflict(message: &'static str) -> Response {
+    json_error(StatusCode::CONFLICT, "AS-API-409", message)
 }
 
 /// `AS-API-401`. The same body is used for a missing, malformed, wrong, or revoked token.
@@ -48,7 +59,13 @@ pub fn origin_rejected() -> Response {
 /// `AS-API-404`.
 #[must_use]
 pub fn not_found() -> Response {
-    json_error(StatusCode::NOT_FOUND, "AS-API-404", "the route does not exist")
+    missing("the route does not exist")
+}
+
+/// `AS-API-404` with a static message.
+#[must_use]
+pub fn missing(message: &'static str) -> Response {
+    json_error(StatusCode::NOT_FOUND, "AS-API-404", message)
 }
 
 /// `AS-API-408`.
@@ -85,15 +102,25 @@ pub fn too_many_requests() -> Response {
     json_error(StatusCode::TOO_MANY_REQUESTS, "AS-API-429", "the request rate is too high")
 }
 
+/// `AS-API-429` when this token already has an image request in flight.
+#[must_use]
+pub fn image_busy() -> Response {
+    json_error(
+        StatusCode::TOO_MANY_REQUESTS,
+        "AS-API-429",
+        "an image request is already in progress",
+    )
+}
+
 /// `AS-API-500`.
 #[must_use]
-#[allow(dead_code)]
 pub fn internal() -> Response {
     json_error(StatusCode::INTERNAL_SERVER_ERROR, "AS-API-500", "the request failed")
 }
 
 /// `AS-API-501`.
 #[must_use]
+#[allow(dead_code)]
 pub fn not_implemented() -> Response {
     json_error(StatusCode::NOT_IMPLEMENTED, "AS-API-501", "this route is not available")
 }

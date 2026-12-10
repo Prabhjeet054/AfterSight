@@ -35,18 +35,17 @@ pub async fn run(paths: &AppPaths) -> Result<(), CoreError> {
     let settings = Settings::load(paths.config_dir(), &Env::from_process(), &Overrides::default())
         .map_err(|_| CoreError::config("settings could not be loaded"))?;
     let quality = u8::try_from(settings.capture.jpeg_quality).unwrap_or(70);
-    if !settings.capture.enabled {
-        let supervisor = Supervisor::new(CaptureState::Stopped(StopReason::Disabled), quality);
-        publish_health(supervisor.health(SystemClock.now_ms()));
-        return wait_for_stop().await;
-    }
     #[cfg(target_os = "macos")]
     {
-        capture(paths, &settings, quality).await
+        macos_run(paths, &settings, quality).await
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = quality;
+        if !settings.capture.enabled {
+            let supervisor = Supervisor::new(CaptureState::Stopped(StopReason::Disabled), quality);
+            publish_health(supervisor.health(SystemClock.now_ms()));
+            return wait_for_stop().await;
+        }
         Err(CoreError::config("capture runs on macOS"))
     }
 }
@@ -60,22 +59,33 @@ impl Drop for Clean<'_> {
 }
 
 #[cfg(target_os = "macos")]
-async fn open_database(
-    paths: &AppPaths,
-    clock: &SystemClock,
-) -> Result<
-    (aftersight_db::CaptureDb, aftersight_db::DbWriter, aftersight_core::SessionId, Arc<Metrics>),
-    CoreError,
-> {
+struct OpenedDb {
+    db: aftersight_db::CaptureDb,
+    writer: aftersight_db::DbWriter,
+    session: aftersight_core::SessionId,
+    metrics: Arc<Metrics>,
+    token_key: aftersight_crypto::DerivedKey,
+    secrets: aftersight_secrets::SecretStore,
+}
+
+#[cfg(target_os = "macos")]
+async fn open_database(paths: &AppPaths, clock: &SystemClock) -> Result<OpenedDb, CoreError> {
     use aftersight_crypto::{derive_key, KeyClass, KeyStore, MacKeychainStore};
     use aftersight_db::{CaptureDb, DirectoryMediaCleanup, WriterSecrets, DEFAULT_READER_COUNT};
+    use aftersight_secrets::{SecretStore, SECRETS_FILE_NAME};
 
     let master = MacKeychainStore::new().load_or_create_master()?;
     let db_key = derive_key(&master, KeyClass::Db, b"");
+    let token_key = derive_key(&master, KeyClass::TokenHmac, b"");
     let secrets = WriterSecrets {
         media_root: derive_key(&master, KeyClass::MediaRoot, b""),
         audit_key: derive_key(&master, KeyClass::Audit, b""),
     };
+    let secret_store = SecretStore::open(
+        &paths.data_dir().join(SECRETS_FILE_NAME),
+        &master,
+        Arc::new(SystemClock),
+    )?;
     drop(master);
     let metrics = Arc::new(Metrics::new());
     let db = CaptureDb::open(
@@ -97,11 +107,76 @@ async fn open_database(
         .start_session(clock.now_ms())
         .await
         .map_err(|_| CoreError::db("the capture session could not start"))?;
-    Ok((db, writer, session, metrics))
+    Ok(OpenedDb { db, writer, session, metrics, token_key, secrets: secret_store })
 }
 
 #[cfg(target_os = "macos")]
-async fn capture(paths: &AppPaths, settings: &Settings, quality: u8) -> Result<(), CoreError> {
+async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result<(), CoreError> {
+    use std::sync::Arc;
+
+    use aftersight_api::{serve, ApiConfig, ApiDeps, PauseGate, SettingsHandle};
+    use aftersight_capture::CaptureState;
+    use tokio::sync::broadcast;
+
+    use crate::local_api::ensure_desktop_admin;
+    use crate::report::subscribe_health;
+
+    let clock = SystemClock;
+    let OpenedDb { db, writer, session, metrics, token_key, secrets } =
+        open_database(paths, &clock).await?;
+    ensure_desktop_admin(&secrets, &writer, db.reader(), &token_key, &clock).await?;
+    drop(secrets);
+    let state = if settings.capture.enabled {
+        CaptureState::Running
+    } else {
+        CaptureState::Stopped(StopReason::Disabled)
+    };
+    let supervisor = Supervisor::new(state, quality);
+    publish_health(supervisor.health(clock.now_ms()));
+    let health = subscribe_health().ok_or(CoreError::api("health was not published"))?;
+    let gate = Arc::new(PauseGate::new());
+    let (events, _hold) = broadcast::channel(64);
+    let api = serve(
+        ApiConfig::from_settings(paths.runtime_dir().to_path_buf(), &settings.api)?,
+        ApiDeps {
+            reader: db.reader().clone(),
+            writer: writer.clone(),
+            token_hmac_key: token_key,
+            clock: Arc::new(SystemClock),
+            health,
+            control: Some(Arc::clone(&gate) as Arc<dyn aftersight_api::CaptureControl>),
+            events: events.clone(),
+            settings: SettingsHandle::persisted(settings.clone(), paths.config_dir().to_path_buf()),
+            media_dir: paths.media_dir().to_path_buf(),
+        },
+    )
+    .await?;
+    if !settings.capture.enabled {
+        let _ = wait_for_stop().await;
+        api.shutdown().await?;
+        let _ = writer.end_session(session, clock.now_ms(), Some("disabled")).await;
+        return Ok(());
+    }
+    let result = capture(paths, settings, quality, &writer, session, &metrics, gate, events).await;
+    if api.shutdown().await.is_err() {
+        tracing::error!("the api server could not stop");
+    }
+    drop(db);
+    result
+}
+
+#[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+async fn capture(
+    paths: &AppPaths,
+    settings: &Settings,
+    quality: u8,
+    writer: &aftersight_db::DbWriter,
+    session: aftersight_core::SessionId,
+    metrics: &Arc<Metrics>,
+    gate: Arc<aftersight_api::PauseGate>,
+    events: tokio::sync::broadcast::Sender<aftersight_api::LiveEvent>,
+) -> Result<(), CoreError> {
     use std::pin::pin;
 
     use aftersight_capture::{
@@ -116,8 +191,8 @@ async fn capture(paths: &AppPaths, settings: &Settings, quality: u8) -> Result<(
     use aftersight_fs::disk_free_bytes;
 
     let clock = SystemClock;
-    let (db, writer, session, metrics) = open_database(paths, &clock).await?;
-    let _keep_open = db;
+    let writer = writer.clone();
+    let metrics = Arc::clone(metrics);
 
     let allowed = match &settings.capture.monitors {
         Monitors::All => AllowedMonitors::All,
@@ -134,7 +209,10 @@ async fn capture(paths: &AppPaths, settings: &Settings, quality: u8) -> Result<(
     let source = Arc::new(MacTriggerSource::start(Duration::from_secs(u64::from(
         settings.capture.idle_capture_interval_secs,
     ))));
-    let system: Arc<dyn SystemState> = Arc::clone(&source) as Arc<dyn SystemState>;
+    let system: Arc<dyn SystemState> = Arc::new(crate::local_api::UserPause::new(
+        Arc::clone(&source) as Arc<dyn SystemState>,
+        Arc::clone(&gate),
+    ));
     let sink: Arc<dyn FrameSink> = Arc::new(DbWriterSink::new(writer.clone()));
     let sealer: Arc<dyn MediaSealer> =
         Arc::new(DbMediaSealer::new(writer.clone(), paths.media_dir()));
@@ -150,6 +228,7 @@ async fn capture(paths: &AppPaths, settings: &Settings, quality: u8) -> Result<(
         config.clone(),
         Arc::clone(&metrics),
     )));
+    let mut forward = forward_events(pipeline.subscribe(), events.clone());
     let mut supervisor = Supervisor::new(CaptureState::Running, quality);
     publish_health(supervisor.health(clock.now_ms()));
 
@@ -178,6 +257,7 @@ async fn capture(paths: &AppPaths, settings: &Settings, quality: u8) -> Result<(
                     metrics: metrics.snapshot(),
                 });
                 if apply(&pipeline, &source, &effects) {
+                    forward.abort();
                     pipeline = Arc::new(Pipeline::start(parts(
                         Arc::clone(&screen),
                         Arc::clone(&text),
@@ -188,6 +268,7 @@ async fn capture(paths: &AppPaths, settings: &Settings, quality: u8) -> Result<(
                         config.clone(),
                         Arc::clone(&metrics),
                     )));
+                    forward = forward_events(pipeline.subscribe(), events.clone());
                     reapply(&pipeline, &source, supervisor.adjustments());
                 }
                 publish_health(supervisor.health(now));
@@ -201,8 +282,27 @@ async fn capture(paths: &AppPaths, settings: &Settings, quality: u8) -> Result<(
         }
     }
 
+    forward.abort();
     shut_down(&pipeline, &source, &writer, session, clock.now_ms()).await;
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn forward_events(
+    mut incoming: tokio::sync::broadcast::Receiver<aftersight_capture::PipelineEvent>,
+    outgoing: tokio::sync::broadcast::Sender<aftersight_api::LiveEvent>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            match incoming.recv().await {
+                Ok(event) => {
+                    let _ = outgoing.send(crate::local_api::live_event(event));
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    })
 }
 
 #[cfg(target_os = "macos")]

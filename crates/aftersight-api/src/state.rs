@@ -1,15 +1,21 @@
 //! Shared server state. The token key stays in memory.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
+use aftersight_config::Settings;
 use aftersight_core::{Clock, HealthReport};
 use aftersight_crypto::DerivedKey;
 use aftersight_db::{DbReader, DbWriter};
 use governor::clock::DefaultClock;
 use governor::state::keyed::DefaultKeyedStateStore;
 use governor::RateLimiter;
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch, Semaphore};
 
+use crate::control::{CaptureControl, PauseGate};
+use crate::events::LiveEvent;
+use crate::settings_handle::SettingsHandle;
 use crate::token::TokenKey;
 
 /// Per-token rate limiter. The key is the token id, or `0` when there is no token.
@@ -27,6 +33,39 @@ pub struct ApiDeps {
     pub clock: Arc<dyn Clock>,
     /// Latest supervisor report. `GET /v1/health` returns a clone.
     pub health: watch::Receiver<HealthReport>,
+    /// User pause. `None` makes pause and resume fail closed.
+    pub control: Option<Arc<dyn CaptureControl>>,
+    /// Pipeline and state events. Payloads have no captured text.
+    pub events: broadcast::Sender<LiveEvent>,
+    /// Settings read and patched by the admin routes.
+    pub settings: SettingsHandle,
+    /// Root of encrypted frame files.
+    pub media_dir: PathBuf,
+}
+
+impl ApiDeps {
+    /// Fills pause, events, settings, and media with inert values.
+    #[must_use]
+    pub fn local(
+        reader: DbReader,
+        writer: DbWriter,
+        token_hmac_key: DerivedKey,
+        clock: Arc<dyn Clock>,
+        health: watch::Receiver<HealthReport>,
+    ) -> Self {
+        let (events, _receiver) = broadcast::channel(16);
+        Self {
+            reader,
+            writer,
+            token_hmac_key,
+            clock,
+            health,
+            control: Some(Arc::new(PauseGate::new())),
+            events,
+            settings: SettingsHandle::memory(Settings::default()),
+            media_dir: PathBuf::new(),
+        }
+    }
 }
 
 /// Cloned into the router.
@@ -44,6 +83,16 @@ pub struct AppState {
     pub health: watch::Receiver<HealthReport>,
     /// Rate limiter.
     pub limiter: Arc<Limiter>,
+    /// User pause.
+    pub control: Option<Arc<dyn CaptureControl>>,
+    /// Event fanout.
+    pub events: broadcast::Sender<LiveEvent>,
+    /// Settings.
+    pub settings: SettingsHandle,
+    /// Encrypted media root.
+    pub media_dir: PathBuf,
+    /// One in-flight image decrypt per token id.
+    pub image_slots: Arc<Mutex<HashMap<i64, Arc<Semaphore>>>>,
 }
 
 impl AppState {
@@ -57,6 +106,11 @@ impl AppState {
             clock: deps.clock,
             health: deps.health,
             limiter,
+            control: deps.control,
+            events: deps.events,
+            settings: deps.settings,
+            media_dir: deps.media_dir,
+            image_slots: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }

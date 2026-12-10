@@ -91,6 +91,24 @@ impl DbReader {
         .await
     }
 
+    /// One frame with its scrubbed text, or `None` when the id is absent.
+    pub async fn frame_detail(
+        &self,
+        id: aftersight_core::FrameId,
+    ) -> Result<Option<crate::api_read::FrameDetail>, DbError> {
+        self.read(move |conn| map_statement(crate::api_read::select_frame(conn, id))).await
+    }
+
+    /// Apps and their frame counts.
+    pub async fn app_counts(&self) -> Result<Vec<crate::api_read::AppCount>, DbError> {
+        self.read(|conn| map_statement(crate::api_read::select_apps(conn))).await
+    }
+
+    /// Active tokens. The query does not read `hmac_hash`.
+    pub async fn list_tokens(&self) -> Result<Vec<crate::api_read::ListedToken>, DbError> {
+        self.read(|conn| map_statement(crate::api_read::select_tokens(conn))).await
+    }
+
     /// Relative media paths stored on frame rows.
     pub async fn media_paths(&self) -> Result<Vec<String>, DbError> {
         self.read(|conn| {
@@ -101,6 +119,13 @@ impl DbReader {
         })
         .await
     }
+}
+
+fn map_statement<T>(result: Result<T, StatementError>) -> Result<T, DbError> {
+    result.map_err(|err| match err {
+        StatementError::Db(err) => err,
+        StatementError::Fatal(_) => DbError::Faulted,
+    })
 }
 
 fn list_media_paths(conn: &Connection) -> Result<Vec<String>, StatementError> {
