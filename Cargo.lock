@@ -37,7 +37,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "jsonschema",
- "rand 0.9.5",
+ "rand 0.10.4",
  "rustix",
  "serde",
  "serde_json",
@@ -146,7 +146,7 @@ dependencies = [
  "hkdf",
  "hmac",
  "proptest",
- "rand 0.9.5",
+ "rand 0.10.4",
  "security-framework-sys",
  "sha2",
  "tempfile",
@@ -228,7 +228,7 @@ dependencies = [
  "aftersight-core",
  "aftersight-crypto",
  "chacha20poly1305",
- "rand 0.9.5",
+ "rand 0.10.4",
  "rusqlite",
  "secrecy",
  "tempfile",
@@ -2142,6 +2142,7 @@ version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
 dependencies = [
+ "chacha20 0.10.2",
  "getrandom 0.4.3",
  "rand_core 0.10.1",
 ]
