@@ -21,7 +21,7 @@ aftersight-fs = { path = "../aftersight-fs" }
 aftersight-secrets = { path = "../aftersight-secrets" }
 secrecy = { workspace = true }
 futures-core = "0.3"
-rusqlite = { version = "0.37", optional = true, features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "0.43", optional = true, features = ["bundled-sqlcipher-vendored-openssl"] }
 tokio = { workspace = true }
 tracing = { workspace = true }
 zeroize = { workspace = true, optional = true }
