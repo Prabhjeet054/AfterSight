@@ -30,6 +30,7 @@ mod commands;
 mod doctor;
 mod exit;
 mod export;
+mod mcp;
 mod output;
 mod service;
 mod term;
@@ -76,7 +77,7 @@ async fn run(cli: Cli) -> Result<(), Failure> {
         Command::Search(args) => commands::search(args, json).await,
         Command::Token { action } => commands::token(action, json).await,
         Command::Doctor(args) => doctor::run(args, json).await,
-        Command::Mcp => commands::mcp(),
+        Command::Mcp => commands::mcp().await,
         Command::Export(args) => export::run(args, json).await,
     }
 }

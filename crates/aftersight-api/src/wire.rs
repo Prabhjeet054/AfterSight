@@ -462,6 +462,8 @@ pub struct SettingsPatch {
     pub api: Option<ApiPatch>,
     /// Desktop integration changes.
     pub ui: Option<UiPatch>,
+    /// MCP result limits. Removing an exclusion weakens privacy.
+    pub mcp: Option<McpPatch>,
 }
 
 /// Capture changes.
@@ -540,6 +542,15 @@ pub struct UiPatch {
     pub launch_at_login: Option<bool>,
     /// Show the menu bar icon. Must stay on while capture is enabled.
     pub show_menu_bar_indicator: Option<bool>,
+}
+
+/// MCP result limits.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpPatch {
+    /// Bundle ids removed from every MCP result. Replaces the list.
+    #[schema(max_items = 512)]
+    pub excluded_bundle_ids: Option<Vec<String>>,
 }
 
 /// `POST /v1/session`. The scope the CLI needs for one command.

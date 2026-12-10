@@ -303,6 +303,38 @@ impl LocalClient {
         self.json(Method::POST, "/v1/export".to_owned(), body, true).await
     }
 
+    /// `POST /v1/mcp/search`. Read scope exactly. Audited by the daemon.
+    pub async fn mcp_search(
+        &self,
+        request: &crate::McpSearchRequest,
+    ) -> Result<crate::McpSearchResult, ClientError> {
+        self.json(Method::POST, "/v1/mcp/search".to_owned(), to_body(request)?, true).await
+    }
+
+    /// `POST /v1/mcp/frame-text`. Read scope exactly. Audited by the daemon.
+    pub async fn mcp_frame_text(
+        &self,
+        request: &crate::McpFrameTextRequest,
+    ) -> Result<crate::McpFrameText, ClientError> {
+        self.json(Method::POST, "/v1/mcp/frame-text".to_owned(), to_body(request)?, true).await
+    }
+
+    /// `POST /v1/mcp/recent-activity`. Read scope exactly. Audited by the daemon.
+    pub async fn mcp_recent_activity(
+        &self,
+        request: &crate::McpActivityRequest,
+    ) -> Result<crate::McpActivity, ClientError> {
+        self.json(Method::POST, "/v1/mcp/recent-activity".to_owned(), to_body(request)?, true).await
+    }
+
+    /// `POST /v1/mcp/apps`. Read scope exactly. Audited by the daemon.
+    pub async fn mcp_apps(
+        &self,
+        request: &crate::McpAppsRequest,
+    ) -> Result<crate::McpApps, ClientError> {
+        self.json(Method::POST, "/v1/mcp/apps".to_owned(), to_body(request)?, true).await
+    }
+
     async fn json<T: DeserializeOwned>(
         &self,
         method: Method,

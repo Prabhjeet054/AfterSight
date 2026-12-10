@@ -50,6 +50,7 @@ async fn every_operation_matches_the_openapi_document() {
         }
     };
     let read = make("contract-read", "read").await;
+    let mcp_read = make("contract-mcp", "read").await;
     let read_sweep = make("contract-read-sweep", "read").await;
     let control = make("contract-control", "control").await;
     let control_sweep = make("contract-control-sweep", "control").await;
@@ -93,6 +94,146 @@ async fn every_operation_matches_the_openapi_document() {
     c.expect(socket, "POST", export, export, Some(&read), Some(range), 200).await;
     c.expect(socket, "POST", export, export, Some(&read), Some(r#"{"from":2,"to":1}"#), 400).await;
     c.expect(socket, "POST", export, export, Some(&read), Some(r#"{"from":1}"#), 400).await;
+
+    // MCP routes: read scope exactly, bounds on both sides, exclusions.
+    let mcp_search = "/v1/mcp/search";
+    let mcp_text = "/v1/mcp/frame-text";
+    let mcp_activity = "/v1/mcp/recent-activity";
+    let mcp_apps = "/v1/mcp/apps";
+    let now = SystemClock.now_ms();
+    let window = format!(r#""since":{},"until":{}"#, now - 60_000, now + 60_000);
+    let found = c
+        .expect(
+            socket,
+            "POST",
+            mcp_search,
+            mcp_search,
+            Some(&mcp_read),
+            Some(&format!(r#"{{"query":"alpha",{window},"limit":20}}"#)),
+            200,
+        )
+        .await;
+    assert_eq!(found.body_json()["hits"].as_array().expect("hits").len(), 2);
+    let q512 = format!(r#"{{"query":"{}","app":"{}"}}"#, "a".repeat(512), "b".repeat(256));
+    c.expect(socket, "POST", mcp_search, mcp_search, Some(&mcp_read), Some(&q512), 200).await;
+    for body in [
+        format!(r#"{{"query":"{}"}}"#, "a".repeat(513)),
+        r#"{"query":""}"#.to_owned(),
+        r#"{"query":"alpha","limit":0}"#.to_owned(),
+        format!(r#"{{"query":"alpha","app":"{}"}}"#, "b".repeat(257)),
+        format!(r#"{{"query":"alpha","since":{now},"until":{}}}"#, now - 1),
+        r#"{"query":"alpha","extra":1}"#.to_owned(),
+        String::new(),
+    ] {
+        c.expect(socket, "POST", mcp_search, mcp_search, Some(&mcp_read), Some(&body), 400).await;
+    }
+    // limit=1000 and a one-year window are clamped to 20 and to 30 days.
+    let year = 365 * 86_400_000_i64;
+    let clamped_body =
+        format!(r#"{{"query":"alpha","since":{},"until":{now},"limit":1000}}"#, now - year);
+    let clamped = c
+        .expect(socket, "POST", mcp_search, mcp_search, Some(&mcp_read), Some(&clamped_body), 200)
+        .await;
+    let clamped = clamped.body_json();
+    assert_eq!(clamped["window"]["since"], now - 30 * 86_400_000, "{clamped}");
+    assert_eq!(clamped["window"]["until"], now);
+    // A token above read is refused: the MCP process never holds one.
+    c.expect(
+        socket,
+        "POST",
+        mcp_search,
+        mcp_search,
+        Some(&admin),
+        Some(r#"{"query":"alpha"}"#),
+        403,
+    )
+    .await;
+    c.expect(
+        socket,
+        "POST",
+        mcp_search,
+        mcp_search,
+        Some(&control),
+        Some(r#"{"query":"alpha"}"#),
+        403,
+    )
+    .await;
+    c.expect(socket, "POST", mcp_search, mcp_search, None, Some(r#"{"query":"alpha"}"#), 401).await;
+    let text = c
+        .expect(
+            socket,
+            "POST",
+            mcp_text,
+            mcp_text,
+            Some(&mcp_read),
+            Some(r#"{"frame_id":42}"#),
+            200,
+        )
+        .await;
+    assert_eq!(text.body_json()["text"], "alpha new");
+    c.expect(
+        socket,
+        "POST",
+        mcp_text,
+        mcp_text,
+        Some(&mcp_read),
+        Some(r#"{"frame_id":9999}"#),
+        404,
+    )
+    .await;
+    c.expect(socket, "POST", mcp_text, mcp_text, Some(&mcp_read), Some(r#"{"frame_id":0}"#), 400)
+        .await;
+    for (body, status) in [
+        (r#"{"minutes":240,"include_titles":true}"#, 200),
+        (r#"{"minutes":1}"#, 200),
+        (r#"{"minutes":241}"#, 400),
+        (r#"{"minutes":0}"#, 400),
+    ] {
+        c.expect(socket, "POST", mcp_activity, mcp_activity, Some(&mcp_read), Some(body), status)
+            .await;
+    }
+    let apps_body = format!(r#"{{"since":{}}}"#, now - 30 * 86_400_000);
+    let listed =
+        c.expect(socket, "POST", mcp_apps, mcp_apps, Some(&mcp_read), Some(&apps_body), 200).await;
+    assert_eq!(listed.body_json()["apps"][0]["bundle_id"], "com.example.notes");
+    c.expect(socket, "POST", mcp_apps, mcp_apps, Some(&mcp_read), Some("{}"), 200).await;
+    let year_body = format!(r#"{{"since":{}}}"#, now - year);
+    let year_apps =
+        c.expect(socket, "POST", mcp_apps, mcp_apps, Some(&mcp_read), Some(&year_body), 200).await;
+    let year_apps = year_apps.body_json();
+    let span = year_apps["window"]["until"].as_i64().expect("until")
+        - year_apps["window"]["since"].as_i64().expect("since");
+    assert_eq!(span, 30 * 86_400_000, "clamped to 30 days: {year_apps}");
+    let future = format!(r#"{{"since":{}}}"#, now + 86_400_000);
+    c.expect(socket, "POST", mcp_apps, mcp_apps, Some(&mcp_read), Some(&future), 400).await;
+    // Excluding the app hides it everywhere; removing the exclusion weakens privacy.
+    let settings = "/v1/settings";
+    let defaults: Vec<&str> = aftersight_config::DEFAULT_MCP_EXCLUDED_BUNDLE_IDS.to_vec();
+    let mut stricter = defaults.clone();
+    stricter.push("com.example.notes");
+    let exclude = json!({ "mcp": { "excluded_bundle_ids": stricter } }).to_string();
+    c.expect(socket, "PATCH", settings, settings, Some(&admin), Some(&exclude), 200).await;
+    let hidden = c
+        .expect(
+            socket,
+            "POST",
+            mcp_search,
+            mcp_search,
+            Some(&mcp_read),
+            Some(r#"{"query":"alpha"}"#),
+            200,
+        )
+        .await;
+    assert_eq!(hidden.body_json()["hits"], json!([]));
+    c.expect(socket, "POST", mcp_text, mcp_text, Some(&mcp_read), Some(r#"{"frame_id":42}"#), 404)
+        .await;
+    let none = c.expect(socket, "POST", mcp_apps, mcp_apps, Some(&mcp_read), Some("{}"), 200).await;
+    assert_eq!(none.body_json()["apps"], json!([]));
+    let restore = json!({ "mcp": { "excluded_bundle_ids": defaults } }).to_string();
+    c.expect(socket, "PATCH", settings, settings, Some(&admin), Some(&restore), 409).await;
+    let confirmed =
+        json!({ "confirm_weaken": true, "mcp": { "excluded_bundle_ids": defaults } }).to_string();
+    c.expect(socket, "PATCH", settings, settings, Some(&admin), Some(&confirmed), 200).await;
 
     // Search: bounds on both sides, and one cursor round trip.
     let q_max = "a".repeat(MAX_QUERY);

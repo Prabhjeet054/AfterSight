@@ -49,6 +49,10 @@ pub async fn dispatch(
         RouteId::Session => crate::ops_routes::session(state, request).await,
         RouteId::Doctor => crate::ops_routes::doctor(state).await,
         RouteId::Export => crate::ops_routes::export(state, request).await,
+        RouteId::McpSearch => crate::mcp_routes::search(state, request).await,
+        RouteId::McpFrameText => crate::mcp_routes::frame_text(state, request).await,
+        RouteId::McpRecentActivity => crate::mcp_routes::recent_activity(state, request).await,
+        RouteId::McpApps => crate::mcp_routes::apps(state, request).await,
     }
 }
 

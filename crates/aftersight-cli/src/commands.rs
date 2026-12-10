@@ -4,7 +4,7 @@ use aftersight_api::{ForgetLast, ForgetRange, ForgetRequest, Scope, SearchQuery}
 
 use crate::auth;
 use crate::cli::{ForgetArgs, SearchArgs, TokenAction};
-use crate::exit::{Exit, Failure};
+use crate::exit::Failure;
 use crate::output::{self, JSON_VERSION};
 use crate::term::{clean, confirm};
 use crate::time::{format_age, format_utc, now_ms};
@@ -274,7 +274,6 @@ async fn list_tokens(json: bool) -> Result<(), Failure> {
     Ok(())
 }
 
-pub fn mcp() -> Result<(), Failure> {
-    Err(Failure::new(Exit::Error, "the MCP server is not part of this build")
-        .with_fix("Use `aftersight search --json` until `aftersight mcp` ships."))
+pub async fn mcp() -> Result<(), Failure> {
+    crate::mcp::serve().await
 }

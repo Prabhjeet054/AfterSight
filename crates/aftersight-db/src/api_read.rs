@@ -126,6 +126,108 @@ pub(crate) fn select_apps(conn: &Connection) -> Result<Vec<AppCount>, StatementE
     Ok(apps)
 }
 
+/// One app's frames inside a time window.
+#[derive(Debug)]
+pub struct AppActivity {
+    /// Bundle id.
+    pub bundle_id: String,
+    /// Display name.
+    pub name: String,
+    /// Frames in the window.
+    pub frames: i64,
+    /// Distinct wall-clock minutes with at least one frame.
+    pub active_minutes: i64,
+    /// Earliest frame in the window, Unix milliseconds.
+    pub first_ts: i64,
+    /// Latest frame in the window, Unix milliseconds.
+    pub last_ts: i64,
+}
+
+/// A distinct window title and the latest frame that carried it.
+pub struct RecentTitle {
+    /// The latest frame with this title.
+    pub frame_id: FrameId,
+    /// That frame's capture time.
+    pub ts: i64,
+    /// Scrubbed window title.
+    pub title: String,
+}
+
+impl std::fmt::Debug for RecentTitle {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RecentTitle")
+            .field("frame_id", &self.frame_id)
+            .field("ts", &self.ts)
+            .finish_non_exhaustive()
+    }
+}
+
+pub(crate) fn select_activity(
+    conn: &Connection,
+    from: i64,
+    to: i64,
+    limit: i64,
+) -> Result<Vec<AppActivity>, StatementError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT apps.bundle_id, apps.display_name, COUNT(frames.id),
+                    COUNT(DISTINCT frames.ts / 60000), MIN(frames.ts), MAX(frames.ts)
+             FROM frames
+             JOIN apps ON apps.id = frames.app_id
+             WHERE frames.ts >= ?1 AND frames.ts <= ?2
+             GROUP BY apps.id
+             ORDER BY MAX(frames.ts) DESC, apps.id
+             LIMIT ?3",
+        )
+        .map_err(|err| statement_error(&err))?;
+    let rows = stmt
+        .query_map(params![from, to, limit], |row| {
+            Ok(AppActivity {
+                bundle_id: row.get(0)?,
+                name: row.get(1)?,
+                frames: row.get(2)?,
+                active_minutes: row.get(3)?,
+                first_ts: row.get(4)?,
+                last_ts: row.get(5)?,
+            })
+        })
+        .map_err(|err| statement_error(&err))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|err| statement_error(&err))
+}
+
+pub(crate) fn select_recent_titles(
+    conn: &Connection,
+    bundle_id: &str,
+    from: i64,
+    to: i64,
+    limit: i64,
+) -> Result<Vec<RecentTitle>, StatementError> {
+    // A bare column beside MAX() comes from the row that holds the maximum.
+    let mut stmt = conn
+        .prepare(
+            "SELECT frames.id, MAX(frames.ts), frames.window_title
+             FROM frames
+             JOIN apps ON apps.id = frames.app_id
+             WHERE apps.bundle_id = ?1 AND frames.ts >= ?2 AND frames.ts <= ?3
+               AND frames.window_title IS NOT NULL AND frames.window_title <> ''
+             GROUP BY frames.window_title
+             ORDER BY MAX(frames.ts) DESC
+             LIMIT ?4",
+        )
+        .map_err(|err| statement_error(&err))?;
+    let rows = stmt
+        .query_map(params![bundle_id, from, to, limit], |row| {
+            Ok(RecentTitle {
+                frame_id: FrameId::from_raw(row.get(0)?),
+                ts: row.get(1)?,
+                title: row.get(2)?,
+            })
+        })
+        .map_err(|err| statement_error(&err))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|err| statement_error(&err))
+}
+
 pub(crate) fn select_tokens(conn: &Connection) -> Result<Vec<ListedToken>, StatementError> {
     let mut stmt = conn
         .prepare(

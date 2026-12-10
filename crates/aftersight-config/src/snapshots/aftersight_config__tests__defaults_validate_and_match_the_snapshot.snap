@@ -56,3 +56,14 @@ tcp_port = 47821
 [ui]
 launch_at_login = false
 show_menu_bar_indicator = true
+
+[mcp]
+excluded_bundle_ids = [
+    "com.apple.MobileSMS",
+    "net.whatsapp.WhatsApp",
+    "org.whispersystems.signal-desktop",
+    "ru.keepcoder.Telegram",
+    "com.tdesktop.Telegram",
+    "com.hnc.Discord",
+    "com.facebook.archon",
+]

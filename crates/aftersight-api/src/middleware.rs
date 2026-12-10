@@ -155,6 +155,9 @@ pub async fn authorize(
             if !caller.scope.permits(needed) {
                 return stamp(forbidden(), caller);
             }
+            if route.id.is_mcp() && caller.scope != Scope::Read {
+                return stamp(forbidden(), caller);
+            }
         }
     }
     request.extensions_mut().insert(caller);

@@ -31,6 +31,7 @@ zeroize = { workspace = true, optional = true }
 assert_cmd = "2"
 insta = { version = "1", features = ["json", "redactions", "filters"] }
 jpeg-encoder = "0.6"
+jsonschema = { version = "0.65", default-features = false }
 serde_json = { workspace = true }
 tempfile = "3"
 

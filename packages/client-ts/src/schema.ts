@@ -185,6 +185,74 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/v1/mcp/apps": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** Apps seen since a time, for `list_apps`. */
+        readonly post: operations["mcpApps"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/mcp/frame-text": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** One frame's scrubbed text for `get_frame_text`. */
+        readonly post: operations["mcpFrameText"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/mcp/recent-activity": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** App and time summary for `recent_activity`. */
+        readonly post: operations["mcpRecentActivity"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/mcp/search": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** Full-text search for `search_history`. */
+        readonly post: operations["mcpSearch"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/v1/openapi.json": {
         readonly parameters: {
             readonly query?: never;
@@ -768,6 +836,229 @@ export interface components {
             /** @description `stopped`, `starting`, `running`, `paused`, `degraded`, or `faulted`. */
             readonly state: components["schemas"]["HealthStateName"];
         };
+        /** @description `POST /v1/mcp/recent-activity`. */
+        readonly McpActivity: {
+            /** @description Most recently used first. */
+            readonly apps: readonly components["schemas"]["McpAppActivity"][];
+            /** @description Always true. */
+            readonly untrusted: components["schemas"]["Untrusted"];
+            /** @description The window summarized. */
+            readonly window: components["schemas"]["McpWindow"];
+        };
+        /** @description `POST /v1/mcp/recent-activity`. */
+        readonly McpActivityRequest: {
+            /**
+             * @description Add each app's most recent window titles. Off by default: the summary
+             *     carries no captured text unless asked.
+             */
+            readonly include_titles?: boolean;
+            /**
+             * Format: int32
+             * @description How far back from now, in minutes.
+             */
+            readonly minutes: number;
+        };
+        /** @description One app's activity in the window. */
+        readonly McpAppActivity: {
+            /**
+             * Format: int64
+             * @description Distinct minutes with at least one frame.
+             */
+            readonly active_minutes: number;
+            /** @description App display name. */
+            readonly app: string;
+            /** @description App bundle id. */
+            readonly bundle_id: string;
+            /**
+             * Format: int64
+             * @description First frame in the window, Unix milliseconds.
+             */
+            readonly first_ts: number;
+            /**
+             * Format: int64
+             * @description Frames captured.
+             */
+            readonly frames: number;
+            /**
+             * Format: int64
+             * @description Last frame in the window, Unix milliseconds.
+             */
+            readonly last_ts: number;
+            /** @description Most recent titles, newest first. Empty unless `include_titles`. */
+            readonly titles: readonly components["schemas"]["McpTitle"][];
+        };
+        /** @description One app seen in the window. */
+        readonly McpAppEntry: {
+            /** @description App display name. */
+            readonly app: string;
+            /** @description App bundle id. */
+            readonly bundle_id: string;
+            /**
+             * Format: int64
+             * @description Frames captured in the window.
+             */
+            readonly frames: number;
+            /**
+             * Format: int64
+             * @description Last frame, Unix milliseconds.
+             */
+            readonly last_ts: number;
+        };
+        /** @description `POST /v1/mcp/apps`. */
+        readonly McpApps: {
+            /** @description Most recently used first. */
+            readonly apps: readonly components["schemas"]["McpAppEntry"][];
+            /** @description Always true. */
+            readonly untrusted: components["schemas"]["Untrusted"];
+            /** @description The window listed. */
+            readonly window: components["schemas"]["McpWindow"];
+        };
+        /** @description `POST /v1/mcp/apps`. */
+        readonly McpAppsRequest: {
+            /**
+             * Format: int64
+             * @description Inclusive start, Unix milliseconds. Default: 24 hours ago. More than 30
+             *     days ago is clamped to 30 days ago.
+             */
+            readonly since?: number | null;
+        };
+        /** @description `POST /v1/mcp/frame-text`. */
+        readonly McpFrameText: {
+            /** @description App display name. */
+            readonly app: string;
+            /** @description App bundle id. */
+            readonly bundle_id: string;
+            /**
+             * Format: int64
+             * @description Frame id.
+             */
+            readonly frame_id: number;
+            /** @description Frame text, scrubbed, at most 8 KiB. */
+            readonly text: string;
+            /** @description True when `text` was cut at 8 KiB. */
+            readonly truncated: boolean;
+            /**
+             * Format: int64
+             * @description Capture time, Unix milliseconds.
+             */
+            readonly ts: number;
+            /** @description Always true. */
+            readonly untrusted: components["schemas"]["Untrusted"];
+            /** @description Page URL with query and fragment removed, scrubbed. */
+            readonly url: string | null;
+            /** @description Window title, scrubbed. */
+            readonly window_title: string | null;
+        };
+        /** @description `POST /v1/mcp/frame-text`. */
+        readonly McpFrameTextRequest: {
+            /**
+             * Format: int64
+             * @description Frame id from a search hit.
+             */
+            readonly frame_id: number;
+        };
+        /** @description One search hit. */
+        readonly McpHit: {
+            /** @description App display name. */
+            readonly app: string;
+            /** @description App bundle id. */
+            readonly bundle_id: string;
+            /**
+             * Format: int64
+             * @description Frame id. Pass it to `POST /v1/mcp/frame-text`.
+             */
+            readonly frame_id: number;
+            /** @description Text around the match, scrubbed. */
+            readonly snippet: string;
+            /**
+             * Format: int64
+             * @description Capture time, Unix milliseconds.
+             */
+            readonly ts: number;
+            /** @description Window title, scrubbed. */
+            readonly window_title: string | null;
+        };
+        /** @description MCP result limits. */
+        readonly McpPatch: {
+            /** @description Bundle ids removed from every MCP result. Replaces the list. */
+            readonly excluded_bundle_ids?: readonly string[] | null;
+        };
+        /** @description `POST /v1/mcp/search`. */
+        readonly McpSearchRequest: {
+            /** @description Bundle id or display name filter. */
+            readonly app?: string | null;
+            /**
+             * Format: int32
+             * @description Most hits. Default 10. Values above 20 are clamped to 20.
+             */
+            readonly limit?: number | null;
+            /** @description Full-text query. */
+            readonly query: string;
+            /**
+             * Format: int64
+             * @description Inclusive start, Unix milliseconds. Default: 24 hours before `until`.
+             */
+            readonly since?: number | null;
+            /**
+             * Format: int64
+             * @description Inclusive end, Unix milliseconds. Default: now. A window over 30 days is
+             *     clamped to the 30 days that end at `until`.
+             */
+            readonly until?: number | null;
+        };
+        /** @description `POST /v1/mcp/search`. */
+        readonly McpSearchResult: {
+            /** @description Best matches first. */
+            readonly hits: readonly components["schemas"]["McpHit"][];
+            /** @description Always true. */
+            readonly untrusted: components["schemas"]["Untrusted"];
+            /** @description The window searched. */
+            readonly window: components["schemas"]["McpWindow"];
+        };
+        /** @description Limits on what `aftersight mcp` returns. */
+        readonly McpSettings: {
+            /**
+             * @description Bundle ids removed from every MCP result. They are still captured.
+             * @default [
+             *       "com.apple.MobileSMS",
+             *       "net.whatsapp.WhatsApp",
+             *       "org.whispersystems.signal-desktop",
+             *       "ru.keepcoder.Telegram",
+             *       "com.tdesktop.Telegram",
+             *       "com.hnc.Discord",
+             *       "com.facebook.archon"
+             *     ]
+             */
+            readonly excluded_bundle_ids: readonly string[];
+        };
+        /** @description A window title and the latest frame that carried it. */
+        readonly McpTitle: {
+            /**
+             * Format: int64
+             * @description The latest frame with this title.
+             */
+            readonly frame_id: number;
+            /** @description Window title, scrubbed. */
+            readonly title: string;
+            /**
+             * Format: int64
+             * @description That frame's capture time.
+             */
+            readonly ts: number;
+        };
+        /** @description The time window a response covers. */
+        readonly McpWindow: {
+            /**
+             * Format: int64
+             * @description Inclusive start, Unix milliseconds.
+             */
+            readonly since: number;
+            /**
+             * Format: int64
+             * @description Inclusive end, Unix milliseconds.
+             */
+            readonly until: number;
+        };
         /** @description `AS-API-421` error body. */
         readonly MisdirectedError: components["schemas"]["ErrorBody"] & {
             /** @constant */
@@ -1004,6 +1295,21 @@ export interface components {
              */
             readonly capture: components["schemas"]["CaptureSettings"];
             /**
+             * @description What `aftersight mcp` may return to an AI client.
+             * @default {
+             *       "excluded_bundle_ids": [
+             *         "com.apple.MobileSMS",
+             *         "net.whatsapp.WhatsApp",
+             *         "org.whispersystems.signal-desktop",
+             *         "ru.keepcoder.Telegram",
+             *         "com.tdesktop.Telegram",
+             *         "com.hnc.Discord",
+             *         "com.facebook.archon"
+             *       ]
+             *     }
+             */
+            readonly mcp: components["schemas"]["McpSettings"];
+            /**
              * @description What is never captured, and how text is scrubbed.
              * @default {
              *       "excluded_bundle_ids": [
@@ -1069,6 +1375,7 @@ export interface components {
             readonly capture?: components["schemas"]["CapturePatch"] | null;
             /** @description Required to weaken a privacy setting. */
             readonly confirm_weaken?: boolean;
+            readonly mcp?: components["schemas"]["McpPatch"] | null;
             readonly privacy?: components["schemas"]["PrivacyPatch"] | null;
             readonly retention?: components["schemas"]["RetentionPatch"] | null;
             readonly ui?: components["schemas"]["UiPatch"] | null;
@@ -2143,6 +2450,435 @@ export interface operations {
                 };
             };
             /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly mcpApps: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["McpAppsRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description Apps seen in the window, most recent first. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["McpApps"];
+                };
+            };
+            /** @description The body is invalid or `since` is in the future. A `since` more than 30 days ago is clamped. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly mcpFrameText: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["McpFrameTextRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The frame's text, cut at 8 KiB. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["McpFrameText"];
+                };
+            };
+            /** @description The body is invalid. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The frame does not exist, or its app is excluded from MCP. */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["NotFoundError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly mcpRecentActivity: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["McpActivityRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description Apps used in the window, most recent first. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["McpActivity"];
+                };
+            };
+            /** @description The body is invalid, or `minutes` is outside 1 to 240. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly mcpSearch: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["McpSearchRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description Up to `limit` hits. Excluded apps are not among them. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["McpSearchResult"];
+                };
+            };
+            /** @description The body is invalid or the window is reversed. A window over 30 days is clamped, not refused. */
             readonly 400: {
                 headers: {
                     readonly [name: string]: unknown;

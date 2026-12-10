@@ -998,6 +998,477 @@
           }
         ]
       },
+      "McpActivity": {
+        "additionalProperties": false,
+        "description": "`POST /v1/mcp/recent-activity`.",
+        "properties": {
+          "apps": {
+            "description": "Most recently used first.",
+            "items": {
+              "$ref": "#/components/schemas/McpAppActivity"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "untrusted": {
+            "$ref": "#/components/schemas/Untrusted",
+            "description": "Always true."
+          },
+          "window": {
+            "$ref": "#/components/schemas/McpWindow",
+            "description": "The window summarized."
+          }
+        },
+        "required": [
+          "untrusted",
+          "window",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "McpActivityRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/mcp/recent-activity`.",
+        "properties": {
+          "include_titles": {
+            "description": "Add each app's most recent window titles. Off by default: the summary\ncarries no captured text unless asked.",
+            "type": "boolean"
+          },
+          "minutes": {
+            "description": "How far back from now, in minutes.",
+            "format": "int32",
+            "maximum": 240,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "minutes"
+        ],
+        "type": "object"
+      },
+      "McpAppActivity": {
+        "additionalProperties": false,
+        "description": "One app's activity in the window.",
+        "properties": {
+          "active_minutes": {
+            "description": "Distinct minutes with at least one frame.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "app": {
+            "description": "App display name.",
+            "type": "string"
+          },
+          "bundle_id": {
+            "description": "App bundle id.",
+            "type": "string"
+          },
+          "first_ts": {
+            "description": "First frame in the window, Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "frames": {
+            "description": "Frames captured.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_ts": {
+            "description": "Last frame in the window, Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "titles": {
+            "description": "Most recent titles, newest first. Empty unless `include_titles`.",
+            "items": {
+              "$ref": "#/components/schemas/McpTitle"
+            },
+            "maxItems": 5,
+            "type": "array"
+          }
+        },
+        "required": [
+          "app",
+          "bundle_id",
+          "frames",
+          "active_minutes",
+          "first_ts",
+          "last_ts",
+          "titles"
+        ],
+        "type": "object"
+      },
+      "McpAppEntry": {
+        "additionalProperties": false,
+        "description": "One app seen in the window.",
+        "properties": {
+          "app": {
+            "description": "App display name.",
+            "type": "string"
+          },
+          "bundle_id": {
+            "description": "App bundle id.",
+            "type": "string"
+          },
+          "frames": {
+            "description": "Frames captured in the window.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_ts": {
+            "description": "Last frame, Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app",
+          "bundle_id",
+          "frames",
+          "last_ts"
+        ],
+        "type": "object"
+      },
+      "McpApps": {
+        "additionalProperties": false,
+        "description": "`POST /v1/mcp/apps`.",
+        "properties": {
+          "apps": {
+            "description": "Most recently used first.",
+            "items": {
+              "$ref": "#/components/schemas/McpAppEntry"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "untrusted": {
+            "$ref": "#/components/schemas/Untrusted",
+            "description": "Always true."
+          },
+          "window": {
+            "$ref": "#/components/schemas/McpWindow",
+            "description": "The window listed."
+          }
+        },
+        "required": [
+          "untrusted",
+          "window",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "McpAppsRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/mcp/apps`.",
+        "properties": {
+          "since": {
+            "description": "Inclusive start, Unix milliseconds. Default: 24 hours ago. More than 30\ndays ago is clamped to 30 days ago.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "McpFrameText": {
+        "additionalProperties": false,
+        "description": "`POST /v1/mcp/frame-text`.",
+        "properties": {
+          "app": {
+            "description": "App display name.",
+            "type": "string"
+          },
+          "bundle_id": {
+            "description": "App bundle id.",
+            "type": "string"
+          },
+          "frame_id": {
+            "description": "Frame id.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "text": {
+            "description": "Frame text, scrubbed, at most 8 KiB.",
+            "maxLength": 8192,
+            "type": "string"
+          },
+          "truncated": {
+            "description": "True when `text` was cut at 8 KiB.",
+            "type": "boolean"
+          },
+          "ts": {
+            "description": "Capture time, Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "untrusted": {
+            "$ref": "#/components/schemas/Untrusted",
+            "description": "Always true."
+          },
+          "url": {
+            "description": "Page URL with query and fragment removed, scrubbed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "window_title": {
+            "description": "Window title, scrubbed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "untrusted",
+          "frame_id",
+          "ts",
+          "app",
+          "bundle_id",
+          "window_title",
+          "url",
+          "text",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "McpFrameTextRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/mcp/frame-text`.",
+        "properties": {
+          "frame_id": {
+            "description": "Frame id from a search hit.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "frame_id"
+        ],
+        "type": "object"
+      },
+      "McpHit": {
+        "additionalProperties": false,
+        "description": "One search hit.",
+        "properties": {
+          "app": {
+            "description": "App display name.",
+            "type": "string"
+          },
+          "bundle_id": {
+            "description": "App bundle id.",
+            "type": "string"
+          },
+          "frame_id": {
+            "description": "Frame id. Pass it to `POST /v1/mcp/frame-text`.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "snippet": {
+            "description": "Text around the match, scrubbed.",
+            "type": "string"
+          },
+          "ts": {
+            "description": "Capture time, Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "window_title": {
+            "description": "Window title, scrubbed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "frame_id",
+          "ts",
+          "app",
+          "bundle_id",
+          "window_title",
+          "snippet"
+        ],
+        "type": "object"
+      },
+      "McpPatch": {
+        "additionalProperties": false,
+        "description": "MCP result limits.",
+        "properties": {
+          "excluded_bundle_ids": {
+            "description": "Bundle ids removed from every MCP result. Replaces the list.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 512,
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "McpSearchRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/mcp/search`.",
+        "properties": {
+          "app": {
+            "description": "Bundle id or display name filter.",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "Most hits. Default 10. Values above 20 are clamped to 20.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "query": {
+            "description": "Full-text query.",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "since": {
+            "description": "Inclusive start, Unix milliseconds. Default: 24 hours before `until`.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "until": {
+            "description": "Inclusive end, Unix milliseconds. Default: now. A window over 30 days is\nclamped to the 30 days that end at `until`.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "McpSearchResult": {
+        "additionalProperties": false,
+        "description": "`POST /v1/mcp/search`.",
+        "properties": {
+          "hits": {
+            "description": "Best matches first.",
+            "items": {
+              "$ref": "#/components/schemas/McpHit"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "untrusted": {
+            "$ref": "#/components/schemas/Untrusted",
+            "description": "Always true."
+          },
+          "window": {
+            "$ref": "#/components/schemas/McpWindow",
+            "description": "The window searched."
+          }
+        },
+        "required": [
+          "untrusted",
+          "window",
+          "hits"
+        ],
+        "type": "object"
+      },
+      "McpSettings": {
+        "additionalProperties": false,
+        "description": "Limits on what `aftersight mcp` returns.",
+        "properties": {
+          "excluded_bundle_ids": {
+            "default": [
+              "com.apple.MobileSMS",
+              "net.whatsapp.WhatsApp",
+              "org.whispersystems.signal-desktop",
+              "ru.keepcoder.Telegram",
+              "com.tdesktop.Telegram",
+              "com.hnc.Discord",
+              "com.facebook.archon"
+            ],
+            "description": "Bundle ids removed from every MCP result. They are still captured.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 512,
+            "type": "array"
+          }
+        },
+        "required": [
+          "excluded_bundle_ids"
+        ],
+        "type": "object"
+      },
+      "McpTitle": {
+        "additionalProperties": false,
+        "description": "A window title and the latest frame that carried it.",
+        "properties": {
+          "frame_id": {
+            "description": "The latest frame with this title.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": {
+            "description": "Window title, scrubbed.",
+            "type": "string"
+          },
+          "ts": {
+            "description": "That frame's capture time.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "frame_id",
+          "ts",
+          "title"
+        ],
+        "type": "object"
+      },
+      "McpWindow": {
+        "additionalProperties": false,
+        "description": "The time window a response covers.",
+        "properties": {
+          "since": {
+            "description": "Inclusive start, Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "until": {
+            "description": "Inclusive end, Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "since",
+          "until"
+        ],
+        "type": "object"
+      },
       "MisdirectedError": {
         "allOf": [
           {
@@ -1522,6 +1993,21 @@
             },
             "description": "When and how frames are taken."
           },
+          "mcp": {
+            "$ref": "#/components/schemas/McpSettings",
+            "default": {
+              "excluded_bundle_ids": [
+                "com.apple.MobileSMS",
+                "net.whatsapp.WhatsApp",
+                "org.whispersystems.signal-desktop",
+                "ru.keepcoder.Telegram",
+                "com.tdesktop.Telegram",
+                "com.hnc.Discord",
+                "com.facebook.archon"
+              ]
+            },
+            "description": "What `aftersight mcp` may return to an AI client."
+          },
           "privacy": {
             "$ref": "#/components/schemas/PrivacySettings",
             "default": {
@@ -1581,6 +2067,7 @@
         "required": [
           "api",
           "capture",
+          "mcp",
           "privacy",
           "retention",
           "schema_version",
@@ -1617,6 +2104,17 @@
           "confirm_weaken": {
             "description": "Required to weaken a privacy setting.",
             "type": "boolean"
+          },
+          "mcp": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpPatch",
+                "description": "MCP result limits. Removing an exclusion weakens privacy."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "privacy": {
             "oneOf": [
@@ -3175,6 +3673,544 @@
         "tags": [
           "system"
         ],
+        "x-aftersight-scope": "read",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/mcp/apps": {
+      "post": {
+        "operationId": "mcpApps",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpAppsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpApps"
+                }
+              }
+            },
+            "description": "Apps seen in the window, most recent first."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The body is invalid or `since` is in the future. A `since` more than 30 days ago is clamped."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Apps seen since a time, for `list_apps`.",
+        "tags": [
+          "mcp"
+        ],
+        "x-aftersight-audit": "mcp.list_apps",
+        "x-aftersight-exact-scope": true,
+        "x-aftersight-scope": "read",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/mcp/frame-text": {
+      "post": {
+        "operationId": "mcpFrameText",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpFrameTextRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpFrameText"
+                }
+              }
+            },
+            "description": "The frame's text, cut at 8 KiB."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The body is invalid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "The frame does not exist, or its app is excluded from MCP."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "One frame's scrubbed text for `get_frame_text`.",
+        "tags": [
+          "mcp"
+        ],
+        "x-aftersight-audit": "mcp.get_frame_text",
+        "x-aftersight-exact-scope": true,
+        "x-aftersight-scope": "read",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/mcp/recent-activity": {
+      "post": {
+        "operationId": "mcpRecentActivity",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpActivityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpActivity"
+                }
+              }
+            },
+            "description": "Apps used in the window, most recent first."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The body is invalid, or `minutes` is outside 1 to 240."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "App and time summary for `recent_activity`.",
+        "tags": [
+          "mcp"
+        ],
+        "x-aftersight-audit": "mcp.recent_activity",
+        "x-aftersight-exact-scope": true,
+        "x-aftersight-scope": "read",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/mcp/search": {
+      "post": {
+        "operationId": "mcpSearch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpSearchResult"
+                }
+              }
+            },
+            "description": "Up to `limit` hits. Excluded apps are not among them."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The body is invalid or the window is reversed. A window over 30 days is clamped, not refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Full-text search for `search_history`.",
+        "tags": [
+          "mcp"
+        ],
+        "x-aftersight-audit": "mcp.search_history",
+        "x-aftersight-exact-scope": true,
         "x-aftersight-scope": "read",
         "x-aftersight-timeout-ms": 10000
       }

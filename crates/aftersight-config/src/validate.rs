@@ -112,6 +112,20 @@ impl Settings {
                 "a bundle id must not be empty",
             ));
         }
+        if self.mcp.excluded_bundle_ids.iter().any(String::is_empty) {
+            violations.push(Violation::new(
+                "mcp.excluded_bundle_ids",
+                "AS-CONFIG-023",
+                "a bundle id must not be empty",
+            ));
+        }
+        if self.mcp.excluded_bundle_ids.len() > crate::MAX_MCP_EXCLUDED_BUNDLE_IDS {
+            violations.push(Violation::new(
+                "mcp.excluded_bundle_ids",
+                "AS-CONFIG-024",
+                "at most 512 bundle ids",
+            ));
+        }
         if self.privacy.excluded_window_title_patterns.iter().any(String::is_empty) {
             violations.push(Violation::new(
                 "privacy.excluded_window_title_patterns",

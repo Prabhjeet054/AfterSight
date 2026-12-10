@@ -64,6 +64,27 @@ pub enum RouteId {
     Doctor,
     /// `POST /v1/export`.
     Export,
+    /// `POST /v1/mcp/search`.
+    McpSearch,
+    /// `POST /v1/mcp/frame-text`.
+    McpFrameText,
+    /// `POST /v1/mcp/recent-activity`.
+    McpRecentActivity,
+    /// `POST /v1/mcp/apps`.
+    McpApps,
+}
+
+impl RouteId {
+    /// The routes `aftersight mcp` calls. They accept only a read-scoped token,
+    /// so the process that serves an AI client never holds a bearer that can
+    /// change anything, and each handler writes its own `mcp.*` audit row.
+    #[must_use]
+    pub const fn is_mcp(self) -> bool {
+        matches!(
+            self,
+            Self::McpSearch | Self::McpFrameText | Self::McpRecentActivity | Self::McpApps
+        )
+    }
 }
 
 /// Scope, timeout, and audit action for one route.
@@ -241,6 +262,38 @@ pub const ROUTES: &[RouteSpec] = &[
         id: RouteId::Export,
         method: &Method::POST,
         path: "/v1/export",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    }, // MCP routes: read scope exactly, and the handler audits with the args hash.
+    RouteSpec {
+        id: RouteId::McpSearch,
+        method: &Method::POST,
+        path: "/v1/mcp/search",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::McpFrameText,
+        method: &Method::POST,
+        path: "/v1/mcp/frame-text",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::McpRecentActivity,
+        method: &Method::POST,
+        path: "/v1/mcp/recent-activity",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::McpApps,
+        method: &Method::POST,
+        path: "/v1/mcp/apps",
         scope: Some(Scope::Read),
         timeout: REQUEST_TIMEOUT,
         audit: None,

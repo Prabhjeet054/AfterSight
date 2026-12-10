@@ -58,6 +58,10 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         crate::ops_routes::session,
         crate::ops_routes::doctor,
         crate::ops_routes::export,
+        crate::mcp_routes::search,
+        crate::mcp_routes::frame_text,
+        crate::mcp_routes::recent_activity,
+        crate::mcp_routes::apps,
     ),
     components(schemas(crate::error::ErrorBody, ErrorCode, crate::events::LiveEvent, Scope)),
     tags(
@@ -140,6 +144,7 @@ const COMPLETE_IN_RESPONSES: &[&str] = &[
     "RetentionSettings",
     "ApiSettings",
     "UiSettings",
+    "McpSettings",
 ];
 
 fn finish(mut doc: Value) -> Value {
@@ -221,6 +226,10 @@ fn add_components(doc: &mut Value) {
     );
 }
 
+fn mcp_audit_action(id: RouteId) -> &'static str {
+    crate::mcp_routes::audit_action(id).unwrap_or_else(|| unreachable!("an MCP route"))
+}
+
 fn finish_operation(operation: &mut Map<String, Value>, spec: &RouteSpec) {
     let scope = spec.scope.map_or("none", Scope::as_str);
     operation.insert(SCOPE_EXTENSION.to_owned(), json!(scope));
@@ -231,6 +240,10 @@ fn finish_operation(operation: &mut Map<String, Value>, spec: &RouteSpec) {
     }
     if matches!(spec.id, RouteId::CreateToken | RouteId::Session) {
         operation.insert("x-aftersight-local-bootstrap".to_owned(), json!(true));
+    }
+    if spec.id.is_mcp() {
+        operation.insert("x-aftersight-exact-scope".to_owned(), json!(true));
+        operation.insert("x-aftersight-audit".to_owned(), json!(mcp_audit_action(spec.id)));
     }
     let security = match spec.scope {
         None => json!([]),

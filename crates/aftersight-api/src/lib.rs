@@ -36,6 +36,8 @@ mod events;
 mod handlers;
 mod http_util;
 mod listen;
+mod mcp_routes;
+mod mcp_wire;
 mod middleware;
 mod openapi;
 mod ops_routes;
@@ -58,6 +60,13 @@ pub use control::{CaptureControl, PauseGate, PauseStatus, MAX_PAUSE_MINUTES};
 pub use error::{ErrorBody, ErrorCode};
 pub use events::LiveEvent;
 pub use listen::{current_uid, peer_uid_allowed, serve, ApiConfig, RunningApi, SOCKET_NAME};
+pub use mcp_routes::audit_action as mcp_audit_action;
+pub use mcp_wire::{
+    McpActivity, McpActivityRequest, McpAppActivity, McpAppEntry, McpApps, McpAppsRequest,
+    McpFrameText, McpFrameTextRequest, McpHit, McpSearchRequest, McpSearchResult, McpTitle,
+    McpWindow, MCP_DEFAULT_LIMIT, MCP_DEFAULT_WINDOW_MS, MCP_MAX_APP, MCP_MAX_APPS, MCP_MAX_LIMIT,
+    MCP_MAX_MINUTES, MCP_MAX_QUERY, MCP_MAX_TEXT_BYTES, MCP_MAX_TITLES, MCP_MAX_WINDOW_MS,
+};
 pub use middleware::{require_loopback, Caller, Transport};
 pub use openapi::{
     document as openapi_document, document_bytes as openapi_document_bytes, operation_pointer,

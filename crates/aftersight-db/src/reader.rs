@@ -104,6 +104,33 @@ impl DbReader {
         self.read(|conn| map_statement(crate::api_read::select_apps(conn))).await
     }
 
+    /// Apps with frames in `from..=to`, most recently seen first, at most `limit`.
+    pub async fn app_activity(
+        &self,
+        from: i64,
+        to: i64,
+        limit: i64,
+    ) -> Result<Vec<crate::api_read::AppActivity>, DbError> {
+        self.read(move |conn| {
+            map_statement(crate::api_read::select_activity(conn, from, to, limit))
+        })
+        .await
+    }
+
+    /// Distinct window titles of one app in `from..=to`, newest first, at most `limit`.
+    pub async fn recent_titles(
+        &self,
+        bundle_id: String,
+        from: i64,
+        to: i64,
+        limit: i64,
+    ) -> Result<Vec<crate::api_read::RecentTitle>, DbError> {
+        self.read(move |conn| {
+            map_statement(crate::api_read::select_recent_titles(conn, &bundle_id, from, to, limit))
+        })
+        .await
+    }
+
     /// `PRAGMA quick_check` on a read connection. `Ok(true)` means `ok`.
     ///
     /// A failed check is `Ok(false)`, not an error, so callers can report it.

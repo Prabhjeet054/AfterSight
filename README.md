@@ -10,6 +10,14 @@ Audio, semantic search, Windows and Linux capture, a plugin runtime, and sync ar
 
 The Cargo workspace at the repository root holds twelve crates under `crates/`. `apps/desktop` is a placeholder. `packages/client-ts` is the TypeScript client of the local API, generated from its OpenAPI document; `just openapi` regenerates both.
 
+## Connect an AI assistant (MCP)
+
+```sh
+claude mcp add aftersight -- aftersight mcp
+```
+
+For Cursor, add `{"mcpServers":{"aftersight":{"command":"aftersight","args":["mcp"]}}}` to `~/.cursor/mcp.json`. The server is read-only and marks screen text as untrusted. See [docs/CLI.md](docs/CLI.md#mcp-server).
+
 ## Build
 
 Install the stable toolchain pinned in `rust-toolchain.toml` (Rust 1.100.0, with `rustfmt` and `clippy`). From the repository root:

@@ -115,6 +115,7 @@ Extra edges the rank rule would allow and this document still forbids:
 
 - `aftersight-api` does not depend on `aftersight-capture-macos`. The daemon is the only composition root that names the macOS backend.
 - `aftersight-db` does not depend on `aftersight-secrets`. The capture database and the credential database stay apart.
+- `aftersight-api` depends on `aftersight-scrub` only for the second scrub pass on MCP output.
 - `aftersight-core` does not depend on `aftersight-scrub`. Core defines a `Redactor` trait; scrub implements it.
 - `aftersight-secrets` and `aftersight-scrub` do not depend on each other.
 
@@ -361,6 +362,8 @@ Bodies are at most 64 KB. Request timeout is 10 s, search timeout 5 s, concurren
 
 Captured content returned to clients is data. The MCP server wraps it again as untrusted.
 
+`POST /v1/mcp/search`, `/v1/mcp/frame-text`, `/v1/mcp/recent-activity`, and `/v1/mcp/apps` serve `aftersight mcp`. They accept a read-scoped bearer and nothing else: control and admin get 403. Each applies the MCP bounds (limit clamped to 20, default window 24 h, window clamped to 30 days, 8 KiB of text, 240 minutes of activity), drops apps in `mcp.excluded_bundle_ids`, scrubs text, titles, and URLs again with `aftersight-scrub` at the current scrub level, and appends an `mcp.<tool>` audit row with an argument hash and a result count. A failed audit write fails the call. See [ADR 0017](adr/0017-mcp-server.md).
+
 The OpenAPI 3.1 document is built from the handlers with utoipa. Request and response bodies are typed structs in `wire.rs`, and handlers serialize those, so the schema and the wire format share one definition. A finishing pass adds what the route table and `ErrorCode` own: `x-aftersight-scope` and the bearer requirement on each operation, its audit action and deadline, and every error response it can return, each pointing at a per-code error schema. `GET /v1/openapi.json` (read scope) serves it. `packages/client-ts/openapi.json` is a committed copy written by `just openapi`, and a test fails when the copy is stale. `tests/contract.rs` calls every operation against a real server, probes bounds on both sides, and validates every response against the document with the `jsonschema` crate. An undocumented status or field fails the test.
 
 Dependencies allowed: ranks 0 through 6. The client types live in this crate.
@@ -381,7 +384,7 @@ Dependencies forbidden: `aftersight-cli`.
 
 The `aftersight` binary, including `aftersight mcp`. It talks to the daemon only over the Unix socket, through `LocalClient` in the API client module. Tokens are not accepted on argv. The bearer is `AFTERSIGHT_TOKEN` when that is set. Otherwise it is the CLI session the daemon returns to a same-uid peer from `POST /v1/session` (see [ADR 0016](adr/0016-cli-session-doctor-export.md)). Commands, `--json` shapes, and exit codes (0 ok, 1 error, 2 usage, 3 daemon unavailable, 4 permission) are documented in [CLI.md](CLI.md). The MCP server uses a read-scoped token and wraps every text result in `untrusted_screen_content`. It has no tool that writes, deletes, pauses, exports, or fetches images.
 
-Commands: `status`, `start`, `stop`, `restart`, `pause`, `resume`, `forget`, `search`, `token`, `doctor`, `mcp`, `export`. Export writes mode `0600`, warns that the output is unencrypted, and writes an audit row through `POST /v1/export` before it reads any frame. `doctor` combines local socket and directory checks with `GET /v1/doctor`. It is read-only unless `--repair`, and repair never deletes data. `start`, `stop`, and `restart` drive the launchd agent `com.aftersight.daemon`. `forget` asks for confirmation unless `--yes`. Captured text printed to a terminal has control characters replaced. `mcp` is not implemented in this build and exits 1.
+Commands: `status`, `start`, `stop`, `restart`, `pause`, `resume`, `forget`, `search`, `token`, `doctor`, `mcp`, `export`. Export writes mode `0600`, warns that the output is unencrypted, and writes an audit row through `POST /v1/export` before it reads any frame. `doctor` combines local socket and directory checks with `GET /v1/doctor`. It is read-only unless `--repair`, and repair never deletes data. `start`, `stop`, and `restart` drive the launchd agent `com.aftersight.daemon`. `forget` asks for confirmation unless `--yes`. Captured text printed to a terminal has control characters replaced. `mcp` serves the MCP tools on stdio. See [ADR 0017](adr/0017-mcp-server.md) and [CLI.md](CLI.md#mcp-server).
 
 Dependencies allowed: `aftersight-core`, and the client module of `aftersight-api`.
 

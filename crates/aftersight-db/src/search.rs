@@ -26,7 +26,7 @@ const APP_LOOKUP: &str =
     "SELECT id FROM apps WHERE bundle_id = ?1 OR display_name = ?1 ORDER BY id";
 
 const TIMELINE: &str = "
-SELECT frames.id, frames.ts, apps.display_name, frames.window_title,
+SELECT frames.id, frames.ts, apps.display_name, frames.window_title, apps.bundle_id,
        substr(COALESCE(frame_text.text, ''), 1, 500)
 FROM frames
 JOIN apps ON apps.id = frames.app_id
@@ -37,7 +37,7 @@ LIMIT ?3
 ";
 
 const TIMELINE_CURSOR: &str = "
-SELECT frames.id, frames.ts, apps.display_name, frames.window_title,
+SELECT frames.id, frames.ts, apps.display_name, frames.window_title, apps.bundle_id,
        substr(COALESCE(frame_text.text, ''), 1, 500)
 FROM frames
 JOIN apps ON apps.id = frames.app_id
@@ -49,7 +49,7 @@ LIMIT ?5
 ";
 
 const TIMELINE_APP: &str = "
-SELECT frames.id, frames.ts, apps.display_name, frames.window_title,
+SELECT frames.id, frames.ts, apps.display_name, frames.window_title, apps.bundle_id,
        substr(COALESCE(frame_text.text, ''), 1, 500)
 FROM frames
 JOIN apps ON apps.id = frames.app_id
@@ -60,7 +60,7 @@ LIMIT ?4
 ";
 
 const TIMELINE_APP_CURSOR: &str = "
-SELECT frames.id, frames.ts, apps.display_name, frames.window_title,
+SELECT frames.id, frames.ts, apps.display_name, frames.window_title, apps.bundle_id,
        substr(COALESCE(frame_text.text, ''), 1, 500)
 FROM frames
 JOIN apps ON apps.id = frames.app_id
@@ -72,7 +72,7 @@ LIMIT ?6
 ";
 
 const TIMELINE_APPS: &str = "
-SELECT frames.id, frames.ts, apps.display_name, frames.window_title,
+SELECT frames.id, frames.ts, apps.display_name, frames.window_title, apps.bundle_id,
        substr(COALESCE(frame_text.text, ''), 1, 500)
 FROM frames
 JOIN apps ON apps.id = frames.app_id
@@ -84,7 +84,7 @@ LIMIT ?4
 ";
 
 const TIMELINE_APPS_CURSOR: &str = "
-SELECT frames.id, frames.ts, apps.display_name, frames.window_title,
+SELECT frames.id, frames.ts, apps.display_name, frames.window_title, apps.bundle_id,
        substr(COALESCE(frame_text.text, ''), 1, 500)
 FROM frames
 JOIN apps ON apps.id = frames.app_id
@@ -97,7 +97,7 @@ LIMIT ?6
 ";
 
 const MATCH: &str = "
-SELECT frames.id, frames.ts, apps.display_name, frames.window_title,
+SELECT frames.id, frames.ts, apps.display_name, frames.window_title, apps.bundle_id,
        snippet(frame_text_fts, -1, '', '', '…', 32),
        bm25(frame_text_fts)
 FROM frame_text_fts
@@ -110,7 +110,7 @@ LIMIT ?4
 ";
 
 const MATCH_CURSOR: &str = "
-SELECT frames.id, frames.ts, apps.display_name, frames.window_title,
+SELECT frames.id, frames.ts, apps.display_name, frames.window_title, apps.bundle_id,
        snippet(frame_text_fts, -1, '', '', '…', 32),
        bm25(frame_text_fts)
 FROM frame_text_fts
@@ -124,7 +124,7 @@ LIMIT ?6
 ";
 
 const MATCH_APP: &str = "
-SELECT frames.id, frames.ts, apps.display_name, frames.window_title,
+SELECT frames.id, frames.ts, apps.display_name, frames.window_title, apps.bundle_id,
        snippet(frame_text_fts, -1, '', '', '…', 32),
        bm25(frame_text_fts)
 FROM frame_text_fts
@@ -138,7 +138,7 @@ LIMIT ?5
 ";
 
 const MATCH_APP_CURSOR: &str = "
-SELECT frames.id, frames.ts, apps.display_name, frames.window_title,
+SELECT frames.id, frames.ts, apps.display_name, frames.window_title, apps.bundle_id,
        snippet(frame_text_fts, -1, '', '', '…', 32),
        bm25(frame_text_fts)
 FROM frame_text_fts
@@ -153,7 +153,7 @@ LIMIT ?7
 ";
 
 const MATCH_APPS: &str = "
-SELECT frames.id, frames.ts, apps.display_name, frames.window_title,
+SELECT frames.id, frames.ts, apps.display_name, frames.window_title, apps.bundle_id,
        snippet(frame_text_fts, -1, '', '', '…', 32),
        bm25(frame_text_fts)
 FROM frame_text_fts
@@ -167,7 +167,7 @@ LIMIT ?5
 ";
 
 const MATCH_APPS_CURSOR: &str = "
-SELECT frames.id, frames.ts, apps.display_name, frames.window_title,
+SELECT frames.id, frames.ts, apps.display_name, frames.window_title, apps.bundle_id,
        snippet(frame_text_fts, -1, '', '', '…', 32),
        bm25(frame_text_fts)
 FROM frame_text_fts
@@ -210,6 +210,8 @@ pub struct SearchHit {
     pub ts: i64,
     /// App display name.
     pub app: String,
+    /// App bundle id.
+    pub bundle_id: String,
     /// Scrubbed window title.
     pub window_title: Option<String>,
     /// `snippet()` for a full-text hit, or the first 32 tokens of the text for a timeline hit.
@@ -518,11 +520,12 @@ fn query_timeline(
     let rows = stmt
         .query_map(args, |row| {
             let title: Option<String> = row.get(3)?;
-            let text: String = row.get(4)?;
+            let text: String = row.get(5)?;
             Ok(SearchHit {
                 frame_id: FrameId::from_raw(row.get(0)?),
                 ts: row.get(1)?,
                 app: row.get(2)?,
+                bundle_id: row.get(4)?,
                 window_title: title.filter(|value| !value.is_empty()),
                 snippet: preview(&text),
                 rank: 0.0,
@@ -545,9 +548,10 @@ fn query_match(
                 frame_id: FrameId::from_raw(row.get(0)?),
                 ts: row.get(1)?,
                 app: row.get(2)?,
+                bundle_id: row.get(4)?,
                 window_title: title.filter(|value| !value.is_empty()),
-                snippet: row.get(4)?,
-                rank: row.get(5)?,
+                snippet: row.get(5)?,
+                rank: row.get(6)?,
             })
         })
         .map_err(|err| statement_error(&err).into_db())?;

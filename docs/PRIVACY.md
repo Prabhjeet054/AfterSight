@@ -53,7 +53,7 @@ You can. Apps you run as yourself can, because they are you as far as the Mac is
 
 The menu bar icon stays visible while recording is on, so a recording session is not silent.
 
-If you connect an AI assistant with `aftersight mcp`, that assistant can search the text history you allow. Aftersight marks that text as untrusted screen content and does not give the assistant a way to delete, export, or fetch images. If the assistant is a cloud service, the text it asked for leaves the Mac under that service's control. That transfer is the assistant, not Aftersight.
+If you connect an AI assistant with `aftersight mcp`, that assistant can search the text history you allow. Messaging apps are left out of MCP results by default (`mcp.excluded_bundle_ids`), and each call is limited to 30 days and written to the audit log. Aftersight marks that text as untrusted screen content and does not give the assistant a way to delete, export, or fetch images. If the assistant is a cloud service, the text it asked for leaves the Mac under that service's control. That transfer is the assistant, not Aftersight.
 
 ## How to pause
 

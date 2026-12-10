@@ -44,6 +44,29 @@ fn default_ocr_preferred_bundle_ids() -> Vec<String> {
     DEFAULT_OCR_PREFERRED_BUNDLE_IDS.iter().map(|id| (*id).to_owned()).collect()
 }
 
+/// Bundle ids that `aftersight mcp` leaves out of every result.
+///
+/// Messaging apps hold other people's words, which is the content an AI client
+/// is most likely to be steered by. They are still captured and searchable in
+/// the app and the CLI. An empty list in the file turns this off. A missing key
+/// keeps this list.
+pub const DEFAULT_MCP_EXCLUDED_BUNDLE_IDS: &[&str] = &[
+    "com.apple.MobileSMS",
+    "net.whatsapp.WhatsApp",
+    "org.whispersystems.signal-desktop",
+    "ru.keepcoder.Telegram",
+    "com.tdesktop.Telegram",
+    "com.hnc.Discord",
+    "com.facebook.archon",
+];
+
+/// Most entries `mcp.excluded_bundle_ids` may hold.
+pub const MAX_MCP_EXCLUDED_BUNDLE_IDS: usize = 512;
+
+fn default_mcp_excluded_bundle_ids() -> Vec<String> {
+    DEFAULT_MCP_EXCLUDED_BUNDLE_IDS.iter().map(|id| (*id).to_owned()).collect()
+}
+
 const TOML_HEADER: &str = "\
 # Aftersight settings.
 # There is no setting that disables API authentication. Every route except
@@ -71,6 +94,8 @@ pub struct Settings {
     pub api: ApiSettings,
     /// Menu bar and login behavior.
     pub ui: UiSettings,
+    /// What `aftersight mcp` may return to an AI client.
+    pub mcp: McpSettings,
 }
 
 /// Capture timing, monitors, and JPEG bounds.
@@ -185,6 +210,30 @@ pub struct UiSettings {
     pub show_menu_bar_indicator: bool,
 }
 
+/// Limits on what `aftersight mcp` returns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct McpSettings {
+    /// Bundle ids removed from every MCP result. They are still captured.
+    #[cfg_attr(feature = "openapi", schema(max_items = 512))]
+    pub excluded_bundle_ids: Vec<String>,
+}
+
+impl Default for McpSettings {
+    fn default() -> Self {
+        Self { excluded_bundle_ids: default_mcp_excluded_bundle_ids() }
+    }
+}
+
+impl McpSettings {
+    /// True when `bundle_id` must not reach an MCP client.
+    #[must_use]
+    pub fn excludes(&self, bundle_id: &str) -> bool {
+        self.excluded_bundle_ids.iter().any(|id| id == bundle_id)
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -194,6 +243,7 @@ impl Default for Settings {
             retention: RetentionSettings::default(),
             api: ApiSettings::default(),
             ui: UiSettings::default(),
+            mcp: McpSettings::default(),
         }
     }
 }
@@ -301,6 +351,9 @@ impl Settings {
         }
         if dropped_any(&self.privacy.excluded_bundle_ids, &next.privacy.excluded_bundle_ids) {
             fields.push("privacy.excluded_bundle_ids");
+        }
+        if dropped_any(&self.mcp.excluded_bundle_ids, &next.mcp.excluded_bundle_ids) {
+            fields.push("mcp.excluded_bundle_ids");
         }
         if dropped_any(
             &self.privacy.excluded_window_title_patterns,
@@ -423,6 +476,12 @@ mod weaken_tests {
         let mut weaker = current.clone();
         weaker.privacy.excluded_bundle_ids.pop();
         assert!(current.weakening_fields(&weaker).contains(&"privacy.excluded_bundle_ids"));
+        let mut mcp_weaker = current.clone();
+        mcp_weaker.mcp.excluded_bundle_ids.pop();
+        assert_eq!(current.weakening_fields(&mcp_weaker), vec!["mcp.excluded_bundle_ids"]);
+        let mut mcp_stricter = current.clone();
+        mcp_stricter.mcp.excluded_bundle_ids.push("com.tinyspeck.slackmacgap".to_owned());
+        assert!(current.weakening_fields(&mcp_stricter).is_empty());
     }
 }
 

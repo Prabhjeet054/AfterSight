@@ -325,6 +325,9 @@ fn apply_patch(settings: &mut Settings, patch: &SettingsPatch) {
     if let Some(ui) = &patch.ui {
         apply_ui(&mut settings.ui, ui);
     }
+    if let Some(mcp) = &patch.mcp {
+        set(&mut settings.mcp.excluded_bundle_ids, mcp.excluded_bundle_ids.clone());
+    }
 }
 
 fn apply_capture(current: &mut CaptureSettings, patch: &CapturePatch) {
