@@ -33,7 +33,7 @@ mod boot;
 mod crash;
 #[cfg(feature = "test-keystore")]
 mod load;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", feature = "test-keystore"))]
 mod local_api;
 mod panic;
 mod report;
@@ -41,6 +41,8 @@ mod report;
 mod routes_e2e;
 mod shutdown;
 mod supervisor;
+#[cfg(feature = "test-keystore")]
+mod test_api;
 
 pub use boot::run;
 pub use crash::{
@@ -58,3 +60,5 @@ pub use supervisor::{
 
 #[cfg(feature = "test-keystore")]
 pub use load::{run_load_inspect, run_load_test};
+#[cfg(feature = "test-keystore")]
+pub use test_api::{print_audit, run_test_api, tamper_audit, SEED_BASE_TS};

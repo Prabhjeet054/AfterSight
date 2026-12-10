@@ -1,0 +1,10 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: stdout(&human)
+---
+Aftersight is running (healthy)
+  reasons:      none
+  last frame:   [time] ([age] ago)
+  disk free:    100.0 GiB
+  database:     ok
+  permissions:  screen recording granted, accessibility granted

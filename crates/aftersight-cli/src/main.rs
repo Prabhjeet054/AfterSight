@@ -2,124 +2,97 @@
 //!
 //! # Purpose
 //!
-//! Talk to the daemon over the Unix socket. `token create` asks the daemon for a
-//! bearer. The daemon accepts that request when the peer uid matches.
+//! Control and query the daemon over its Unix socket: status, start, stop,
+//! restart, pause, resume, forget, search, tokens, doctor, MCP, and export.
+//! Commands, `--json` shapes, and exit codes are documented in `docs/CLI.md`.
 //!
 //! # Invariants
 //!
-//! - The bearer is printed once, to stdout.
-//! - The socket path may come from `AFTERSIGHT_SOCKET`. A token may not.
+//! - The daemon is reached only through the Unix socket (`AFTERSIGHT_SOCKET`
+//!   or `<runtime dir>/aftersight.sock`), never TCP.
+//! - The bearer is `AFTERSIGHT_TOKEN`, or the CLI session the daemon returns to
+//!   a same-uid peer (ADR 0016). A token is never accepted on argv.
+//! - `token create` prints the bearer once, to stdout.
+//! - Captured text printed to a terminal has control characters replaced.
+//! - Exit codes: 0 ok, 1 error, 2 usage, 3 daemon unavailable, 4 permission.
 //!
 //! # Must never
 //!
 //! - Write a token to a file, an environment variable, argv, or a log line.
 //! - Read `secrets.db` or the keychain.
+//! - Delete data without an explicit confirmation (`forget`), or at all (`doctor --repair`).
 
 #![forbid(unsafe_code)]
 
-use std::path::PathBuf;
+mod auth;
+mod cli;
+mod commands;
+mod doctor;
+mod exit;
+mod export;
+mod output;
+mod service;
+mod term;
+mod time;
+
 use std::process::ExitCode;
 
-use aftersight_api::{create_token_local, default_socket_path};
-use clap::{Parser, Subcommand};
+use clap::Parser;
 
-#[derive(Debug, Parser)]
-#[command(name = "aftersight")]
-struct Cli {
-    #[command(subcommand)]
-    command: Command,
-}
+use crate::cli::{Cli, Command};
+use crate::exit::{Exit, Failure};
+use crate::service::Action;
 
-#[derive(Debug, Subcommand)]
-enum Command {
-    /// Create a bearer token. The secret is printed once.
-    Token {
-        #[command(subcommand)]
-        action: TokenAction,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-enum TokenAction {
-    /// Ask the daemon for a new token.
-    Create {
-        /// Label stored with the token. Not a secret.
-        #[arg(long)]
-        name: String,
-        /// `read`, `control`, or `admin`.
-        #[arg(long, value_parser = ["read", "control", "admin"])]
-        scope: String,
-    },
-}
-
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(err) => {
             let _ = err.print();
-            return ExitCode::from(2);
+            let code = if err.use_stderr() { Exit::Usage } else { Exit::Ok };
+            return ExitCode::from(code.code());
         }
     };
-    match create(cli).await {
-        Ok(token) => {
-            println!("{token}");
-            ExitCode::SUCCESS
-        }
-        Err(err) => {
-            eprintln!("{err}");
-            ExitCode::from(1)
+    let json = cli.json;
+    match run(cli).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => {
+            report(&failure, json);
+            ExitCode::from(failure.exit.code())
         }
     }
 }
 
-async fn create(cli: Cli) -> Result<String, aftersight_core::CoreError> {
-    let Command::Token { action: TokenAction::Create { name, scope } } = cli.command;
-    let socket = socket_path()?;
-    create_token_local(&socket, &name, &scope).await
-}
-
-fn socket_path() -> Result<PathBuf, aftersight_core::CoreError> {
-    match std::env::var_os("AFTERSIGHT_SOCKET") {
-        Some(path) if !path.is_empty() => Ok(PathBuf::from(path)),
-        _ => default_socket_path(),
+async fn run(cli: Cli) -> Result<(), Failure> {
+    let json = cli.json;
+    match cli.command {
+        Command::Status => commands::status(json).await,
+        Command::Start => service::run(Action::Start, json).await,
+        Command::Stop => service::run(Action::Stop, json).await,
+        Command::Restart => service::run(Action::Restart, json).await,
+        Command::Pause { minutes } => commands::pause(minutes, json).await,
+        Command::Resume => commands::resume(json).await,
+        Command::Forget(args) => commands::forget(args, json).await,
+        Command::Search(args) => commands::search(args, json).await,
+        Command::Token { action } => commands::token(action, json).await,
+        Command::Doctor(args) => doctor::run(args, json).await,
+        Command::Mcp => commands::mcp(),
+        Command::Export(args) => export::run(args, json).await,
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::Cli;
-    use clap::Parser;
-
-    #[test]
-    fn token_create_takes_a_name_and_a_scope_and_not_a_token() {
-        let cli = Cli::try_parse_from([
-            "aftersight",
-            "token",
-            "create",
-            "--name",
-            "agent",
-            "--scope",
-            "read",
-        ])
-        .expect("parse");
-        match cli.command {
-            super::Command::Token { action: super::TokenAction::Create { name, scope } } => {
-                assert_eq!(name, "agent");
-                assert_eq!(scope, "read");
-            }
+fn report(failure: &Failure, json: bool) {
+    if json {
+        if let Ok(line) = serde_json::to_string(&output::Error::from_failure(failure)) {
+            eprintln!("{line}");
+            return;
         }
-        assert!(Cli::try_parse_from([
-            "aftersight",
-            "token",
-            "create",
-            "--name",
-            "agent",
-            "--scope",
-            "read",
-            "--token",
-            "as_read_1_secret",
-        ])
-        .is_err());
+    }
+    match &failure.code {
+        Some(code) => eprintln!("error: {} ({code})", failure.message),
+        None => eprintln!("error: {}", failure.message),
+    }
+    if let Some(fix) = failure.fix {
+        eprintln!("  fix: {fix}");
     }
 }

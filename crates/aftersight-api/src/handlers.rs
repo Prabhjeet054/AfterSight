@@ -46,6 +46,9 @@ pub async fn dispatch(
         RouteId::ReadSettings => read_settings(state).await,
         RouteId::UpdateSettings => update_settings(state, request).await,
         RouteId::OpenApi => openapi_document(),
+        RouteId::Session => crate::ops_routes::session(state, request).await,
+        RouteId::Doctor => crate::ops_routes::doctor(state).await,
+        RouteId::Export => crate::ops_routes::export(state, request).await,
     }
 }
 
@@ -88,7 +91,7 @@ pub fn health(state: &AppState) -> Response {
             screen_recording: report.permissions.screen_recording,
             accessibility: report.permissions.accessibility,
         },
-        recovery: report.recovery,
+        recovery: report.recovery.map(str::to_owned),
         healthy: report.healthy(),
         metrics: HealthMetrics {
             frames_captured: metrics.frames_captured,

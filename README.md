@@ -18,7 +18,7 @@ Install the stable toolchain pinned in `rust-toolchain.toml` (Rust 1.100.0, with
 cargo build --workspace
 ```
 
-That produces the `aftersightd` and `aftersight` binaries. They do not do anything yet. The desktop app is not scaffolded; see `apps/desktop/README.md`.
+That produces the `aftersightd` daemon and the `aftersight` CLI. The CLI's commands, `--json` output, and exit codes are in [docs/CLI.md](docs/CLI.md). The desktop app is not scaffolded; see `apps/desktop/README.md`.
 
 ## Test
 

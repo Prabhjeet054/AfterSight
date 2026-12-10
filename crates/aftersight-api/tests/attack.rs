@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use aftersight_api::{
     current_uid, issue_token, peer_uid_allowed, require_loopback, serve, ApiConfig, ApiDeps,
-    IssuedToken, Scope, BODY_LIMIT, RATE_BURST, SOCKET_NAME,
+    IssuedToken, Scope, BODY_LIMIT, RATE_BURST, RATE_PER_SECOND, SOCKET_NAME,
 };
 use aftersight_config::Settings;
 use aftersight_core::{
@@ -37,22 +37,48 @@ const UNAUTHORIZED_BODY: &str = "{\"code\":\"AS-API-401\",\"message\":\"authenti
 
 #[tokio::test]
 async fn auth_failures_are_401_and_their_means_stay_within_five_percent() {
-    let (none, malformed, wrong, revoked) = tokio::join!(
-        time_auth(Class::None),
-        time_auth(Class::Malformed),
-        time_auth(Class::Wrong),
-        time_auth(Class::Revoked),
-    );
-    let means = [mean(&none), mean(&malformed), mean(&wrong), mean(&revoked)];
-    let gap = relative_gap(&means);
-    eprintln!(
-        "auth timing mean ms over {SAMPLES}: none={:.3} malformed={:.3} wrong={:.3} revoked={:.3} gap={:.2}%",
-        means[0] * 1_000.0,
-        means[1] * 1_000.0,
-        means[2] * 1_000.0,
-        means[3] * 1_000.0,
-        gap * 100.0,
-    );
+    // Four servers run at once to keep a batch near a minute under each
+    // server's rate limit. Every server serves every class in rotation, so a
+    // server that runs faster or slower than the others (its runtime threads,
+    // its place in the scheduler on a loaded runner) moves all four means
+    // alike instead of showing up as a difference between classes.
+    //
+    // One batch of 1000 samples a class carries a few percent of noise on a
+    // shared machine. A gap at or over the bound takes another batch, judged
+    // on everything collected: noise shrinks with more samples, a leak does not.
+    const MAX_BATCHES: usize = 3;
+    let mut by_class: [Vec<Duration>; 4] = Default::default();
+    let mut means = [0.0; 4];
+    let mut gap = f64::MAX;
+    for batch in 0..MAX_BATCHES {
+        let offset = batch * 4;
+        let per_server = tokio::join!(
+            time_auth(offset),
+            time_auth(offset + 1),
+            time_auth(offset + 2),
+            time_auth(offset + 3)
+        );
+        for server in [per_server.0, per_server.1, per_server.2, per_server.3] {
+            for (all, samples) in by_class.iter_mut().zip(server) {
+                all.extend(samples);
+            }
+        }
+        let [none, malformed, wrong, revoked] = &by_class;
+        means = [mean(none), mean(malformed), mean(wrong), mean(revoked)];
+        gap = relative_gap(&means);
+        eprintln!(
+            "auth timing trimmed mean ms over {} a class: none={:.3} malformed={:.3} wrong={:.3} revoked={:.3} gap={:.2}%",
+            by_class[0].len(),
+            means[0] * 1_000.0,
+            means[1] * 1_000.0,
+            means[2] * 1_000.0,
+            means[3] * 1_000.0,
+            gap * 100.0,
+        );
+        if gap < 0.05 {
+            break;
+        }
+    }
     assert!(gap < 0.05, "mean gap {gap:.4} is not under 5% ({means:?} seconds)");
 }
 
@@ -138,26 +164,34 @@ async fn a_65kb_body_is_413_and_the_burst_ends_in_429() {
     let mut first_429 = None;
     let mut succeeded = 0_usize;
     let mut limited = 0_usize;
+    let started = Instant::now();
     for index in 0..100 {
         let ping = lab.uds("GET /v1/ping HTTP/1.1\r\nConnection: close\r\n\r\n").await;
         match status(&ping) {
             429 => {
                 assert!(ping.contains("AS-API-429"), "{ping}");
-                first_429.get_or_insert(index);
+                first_429.get_or_insert((index, started.elapsed()));
                 limited += 1;
             }
             200 => succeeded += 1,
             other => panic!("unexpected status {other}: {ping}"),
         }
     }
-    let first_429 = first_429.expect("100 requests never returned 429");
+    let (first_429, elapsed) = first_429.expect("100 requests never returned 429");
+    // The bucket refills RATE_PER_SECOND tokens a second while the loop runs,
+    // so a slow machine legitimately serves a few more than the burst.
+    // Rounded up: a token that is part-way refilled may complete before the
+    // 429 is decided.
+    let refilled = usize::try_from(elapsed.as_millis() * u128::from(RATE_PER_SECOND) / 1000 + 1)
+        .expect("refill count");
+    let allowed = usize::try_from(RATE_BURST).expect("burst fits") + refilled;
     eprintln!(
-        "burst: {succeeded} of 100 succeeded, {limited} returned 429, first 429 at index {first_429} (burst {RATE_BURST})"
+        "burst: {succeeded} of 100 succeeded, {limited} returned 429, first 429 at index {first_429} after {elapsed:?} (burst {RATE_BURST}, allowed {allowed})"
     );
     assert!(succeeded + limited == 100);
     assert!(
-        first_429 <= usize::try_from(RATE_BURST).expect("burst fits"),
-        "429 arrived at index {first_429}, past the burst of {RATE_BURST}"
+        first_429 <= allowed,
+        "429 arrived at index {first_429} after {elapsed:?}, past the burst of {RATE_BURST} plus {refilled} refilled"
     );
     lab.shutdown().await;
 }
@@ -197,15 +231,68 @@ async fn tcp_cannot_be_configured_to_bind_every_interface() {
     assert!(require_loopback(v6_loop).is_err());
 
     let lab = Lab::open("loopback", 0).await;
+    let listening = listening_addresses(lab.port);
+    assert!(listening.contains(&format!("127.0.0.1:{}", lab.port)), "{listening:?}");
+    assert!(listening.iter().all(|addr| addr.starts_with("127.0.0.1:")), "{listening:?}");
+    lab.shutdown().await;
+}
+
+/// Every TCP socket listening on `port`, as the kernel reports it. A wildcard
+/// bind shows as `0.0.0.0:port` or `[::]:port`.
+#[cfg(target_os = "macos")]
+fn listening_addresses(port: u16) -> Vec<String> {
     let listed = std::process::Command::new("lsof")
-        .args(["-nP", &format!("-iTCP:{}", lab.port), "-sTCP:LISTEN"])
+        .args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-Fn"])
         .output()
         .expect("lsof");
-    let text = String::from_utf8_lossy(&listed.stdout);
-    assert!(text.contains(&format!("127.0.0.1:{}", lab.port)), "{text}");
-    assert!(!text.contains("0.0.0.0"), "{text}");
-    assert!(!text.contains("*."), "{text}");
-    lab.shutdown().await;
+    // `-Fn` prints one `n<address>` line per socket; `*` is the wildcard.
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix('n'))
+        .map(|addr| addr.replacen('*', "0.0.0.0", 1))
+        .collect()
+}
+
+/// Every TCP socket listening on `port`, read from `/proc/net/tcp{,6}` so the
+/// check needs no external tool. A wildcard bind shows as `0.0.0.0:port` or
+/// `[::]:port`.
+#[cfg(target_os = "linux")]
+fn listening_addresses(port: u16) -> Vec<String> {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    // The kernel prints each 32-bit word of the address as the number it reads
+    // from memory, so its native-endian bytes are the address bytes.
+    fn address(hex: &str) -> IpAddr {
+        let words: Vec<[u8; 4]> = hex
+            .as_bytes()
+            .chunks(8)
+            .map(|word| {
+                let word = std::str::from_utf8(word).expect("hex");
+                u32::from_str_radix(word, 16).expect("hex").to_ne_bytes()
+            })
+            .collect();
+        if let [one] = words.as_slice() {
+            IpAddr::V4(Ipv4Addr::from(*one))
+        } else {
+            let bytes: [u8; 16] = words.concat().try_into().expect("16 bytes");
+            IpAddr::V6(Ipv6Addr::from(bytes))
+        }
+    }
+
+    const LISTEN: &str = "0A";
+    let mut found = Vec::new();
+    for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        let Ok(text) = fs::read_to_string(table) else { continue };
+        for row in text.lines().skip(1) {
+            let fields: Vec<&str> = row.split_whitespace().collect();
+            let (Some(local), Some(state)) = (fields.get(1), fields.get(3)) else { continue };
+            let Some((host, port_hex)) = local.split_once(':') else { continue };
+            if *state == LISTEN && u16::from_str_radix(port_hex, 16) == Ok(port) {
+                found.push(SocketAddr::new(address(host), port).to_string());
+            }
+        }
+    }
+    found
 }
 
 #[tokio::test]
@@ -245,24 +332,46 @@ enum Class {
     Revoked,
 }
 
-async fn time_auth(class: Class) -> Vec<Duration> {
-    let lab = Lab::open(&format!("time-{class}"), 0).await;
-    let request = lab.attack_request(class);
-    for _ in 0..20 {
-        let warm = lab.uds(&request).await;
+const CLASSES: [Class; 4] = [Class::None, Class::Malformed, Class::Wrong, Class::Revoked];
+
+/// `SAMPLES` requests against one server, in rounds of one request per class.
+/// Each round uses the next of the 24 orders, so every class follows every
+/// other class equally often and none inherits another's warm caches.
+/// Returns the samples by class, in `CLASSES` order.
+async fn time_auth(offset: usize) -> [Vec<Duration>; 4] {
+    let lab = Lab::open(&format!("time-{offset}"), 0).await;
+    let requests = CLASSES.map(|class| lab.attack_request(class));
+    let orders = orders();
+    for index in 0..20 {
+        let warm = lab.uds(&requests[(index + offset) % CLASSES.len()]).await;
         assert_eq!(status(&warm), 401, "{warm}");
         tokio::time::sleep(PACE).await;
     }
-    let mut samples = Vec::with_capacity(SAMPLES);
-    for _ in 0..SAMPLES {
-        let (elapsed, body) = lab.uds_timed(&request).await;
-        assert_eq!(status(&body), 401, "{body}");
-        assert!(body.contains(UNAUTHORIZED_BODY), "{body}");
-        samples.push(elapsed);
-        tokio::time::sleep(PACE).await;
+    let mut samples: [Vec<Duration>; 4] = Default::default();
+    for round in 0..SAMPLES / CLASSES.len() {
+        for class in orders[(round + offset * 6) % orders.len()] {
+            let (elapsed, body) = lab.uds_timed(&requests[class]).await;
+            assert_eq!(status(&body), 401, "{body}");
+            assert!(body.contains(UNAUTHORIZED_BODY), "{body}");
+            samples[class].push(elapsed);
+            tokio::time::sleep(PACE).await;
+        }
     }
     lab.shutdown().await;
     samples
+}
+
+/// The 24 orders of four classes.
+fn orders() -> Vec<[usize; 4]> {
+    let mut all = Vec::with_capacity(24);
+    for a in 0..4 {
+        for b in (0..4).filter(|&b| b != a) {
+            for c in (0..4).filter(|&c| c != a && c != b) {
+                all.push([a, b, c, 6 - a - b - c]);
+            }
+        }
+    }
+    all
 }
 
 struct Lab {
@@ -451,8 +560,15 @@ fn headers_of(response: &str) -> &str {
     response.split("\r\n\r\n").next().unwrap_or(response)
 }
 
+/// Mean with the fastest and slowest 5% dropped. A leak moves a class's whole
+/// distribution, which this still shows; a few preemptions of several
+/// milliseconds on a busy machine are noise that a plain mean would carry.
 fn mean(samples: &[Duration]) -> f64 {
-    samples.iter().map(|sample| sample.as_secs_f64()).sum::<f64>() / samples.len() as f64
+    let mut sorted: Vec<f64> = samples.iter().map(Duration::as_secs_f64).collect();
+    sorted.sort_by(f64::total_cmp);
+    let trim = sorted.len() / 20;
+    let kept = &sorted[trim..sorted.len() - trim];
+    kept.iter().sum::<f64>() / kept.len() as f64
 }
 
 fn relative_gap(means: &[f64]) -> f64 {

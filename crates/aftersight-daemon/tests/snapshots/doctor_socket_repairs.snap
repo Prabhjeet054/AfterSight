@@ -1,0 +1,11 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: "value[\"repairs\"]"
+---
+[
+  {
+    "action": "[action]",
+    "id": "socket_mode",
+    "outcome": "applied"
+  }
+]

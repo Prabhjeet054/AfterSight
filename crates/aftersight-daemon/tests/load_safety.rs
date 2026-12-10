@@ -58,10 +58,15 @@ fn kill_dash_nine_restarts_and_the_orphan_sweep_reconciles_media() {
 
     let orphan = ctx.media_dir().join("orphan-planted.bin");
     fs::write(&orphan, b"orphan").expect("plant");
+    // What a kill between write and rename leaves. The kill above lands there
+    // only sometimes, so plant one every time.
+    let half_written = ctx.runtime().join("load-status.tmp.planted");
+    fs::write(&half_written, b"half").expect("plant tmp");
     let mut restarted = ctx.spawn("restart", &["--load-test"]);
     let swept = wait_swept(&ctx.swept(), "restart");
     assert!(swept >= 1, "swept {swept}");
     assert!(!orphan.exists(), "orphan remained");
+    assert!(!half_written.exists(), "a temporary file from the killed run remained");
     let _ = wait_persisted(&ctx.status(), "restart", 1);
     sigterm(&mut restarted);
 

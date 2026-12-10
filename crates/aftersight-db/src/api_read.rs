@@ -166,3 +166,18 @@ impl<T> OptionalRow<T> for Result<T, rusqlite::Error> {
         }
     }
 }
+
+/// `PRAGMA quick_check`. Every row must be `ok`.
+pub(crate) fn quick_check(conn: &Connection) -> Result<bool, StatementError> {
+    let mut stmt = conn.prepare("PRAGMA quick_check").map_err(|err| statement_error(&err))?;
+    let mut rows = stmt.query([]).map_err(|err| statement_error(&err))?;
+    let mut saw_ok = false;
+    while let Some(row) = rows.next().map_err(|err| statement_error(&err))? {
+        let value: String = row.get(0).map_err(|err| statement_error(&err))?;
+        if value != "ok" {
+            return Ok(false);
+        }
+        saw_ok = true;
+    }
+    Ok(saw_ok)
+}

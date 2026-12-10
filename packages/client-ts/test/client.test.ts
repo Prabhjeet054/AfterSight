@@ -141,6 +141,19 @@ describe("requests", () => {
     assert.equal(last().headers.authorization, undefined);
   });
 
+  test("the CLI session sends no token; doctor and export do", async () => {
+    reply = () => json(200, { scope: "read", token: TOKEN });
+    await client().cliSession("read");
+    assert.equal(last().headers.authorization, undefined);
+    assert.equal(last().body, '{"scope":"read"}');
+    reply = () => json(200, { checks: [] });
+    await client().doctor();
+    assert.equal(last().headers.authorization, `Bearer ${TOKEN}`);
+    reply = () => json(200, { audit_id: 7 });
+    assert.deepEqual(await client().startExport({ from: 0, to: 1 }), { audit_id: 7 });
+    assert.equal(last().body, '{"from":0,"to":1}');
+  });
+
   test("bodies are JSON with a JSON content type, including an empty resume", async () => {
     reply = () => json(200, { paused: true, until: null });
     await client().pauseCapture({ minutes: 5 });

@@ -4,6 +4,9 @@
 //! way out. They do not request Screen Recording. The screen backend is the
 //! in-memory mock, so a failed privacy check still cannot write a screenshot.
 
+// Drives the real macOS frameworks; there is nothing to run elsewhere.
+#![cfg(target_os = "macos")]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

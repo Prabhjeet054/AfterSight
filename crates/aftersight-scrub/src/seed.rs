@@ -79,6 +79,10 @@ fn word_index(word: &str) -> Option<u16> {
     u16::try_from(position).ok()
 }
 
+pub(crate) fn warm_up() {
+    let _ = wordlist();
+}
+
 fn wordlist() -> &'static [&'static str] {
     static WORDS: LazyLock<Vec<&str>> = LazyLock::new(|| {
         include_str!("../data/bip39-english.txt").lines().filter(|line| !line.is_empty()).collect()

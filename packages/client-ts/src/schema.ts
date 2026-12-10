@@ -53,6 +53,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/v1/doctor": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Checks that need the daemon's view: database, audit chain, settings, key,
+         *     disk, permissions, and capture. Read-only. Audited.
+         */
+        readonly get: operations["doctor"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/v1/events": {
         readonly parameters: {
             readonly query?: never;
@@ -70,6 +90,27 @@ export interface paths {
         readonly get: operations["events"];
         readonly put?: never;
         readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/export": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Records a decrypted export in the audit log before the CLI fetches frames.
+         * @description The row's target is the range. Each image fetched afterwards is audited as
+         *     `frames.image` as usual.
+         */
+        readonly post: operations["startExport"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -193,6 +234,29 @@ export interface paths {
         readonly get: operations["search"];
         readonly put?: never;
         readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/session": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Returns the CLI session bearer for a scope. Unix socket only. Audited.
+         * @description The daemon seals one bearer per scope in `secrets.db` at start. A same-uid
+         *     peer on the Unix socket may ask for one without a bearer; that is how the
+         *     CLI runs without `AFTERSIGHT_TOKEN` and without opening the keychain itself.
+         *     Over TCP the route is refused even with an admin bearer.
+         */
+        readonly post: operations["cliSession"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -404,6 +468,11 @@ export interface components {
              */
             readonly monitors: components["schemas"]["Monitors"];
         };
+        /**
+         * @description Outcome of one check.
+         * @enum {string}
+         */
+        readonly CheckStatus: "ok" | "warn" | "fail";
         /** @description `AS-API-409` error body. */
         readonly ConflictError: components["schemas"]["ErrorBody"] & {
             /** @constant */
@@ -430,6 +499,30 @@ export interface components {
             /** @description The bearer. Store it now: it cannot be read again. */
             readonly token: string;
         };
+        /**
+         * @description One check. Text is fixed wording plus numbers and field names; it never
+         *     contains captured content, paths, or secrets.
+         */
+        readonly DoctorCheck: {
+            /** @description What to do about it. `null` when the check passed. */
+            readonly fix: string | null;
+            /** @description Which check. */
+            readonly id: components["schemas"]["DoctorCheckId"];
+            /** @description Outcome. */
+            readonly status: components["schemas"]["CheckStatus"];
+            /** @description What was found. */
+            readonly summary: string;
+        };
+        /**
+         * @description One `aftersight doctor` check that needs the daemon's view.
+         * @enum {string}
+         */
+        readonly DoctorCheckId: "database" | "audit_chain" | "settings" | "keychain" | "disk" | "screen_recording" | "accessibility" | "capture";
+        /** @description `GET /v1/doctor`. */
+        readonly DoctorReport: {
+            /** @description Every check, in a fixed order. */
+            readonly checks: readonly components["schemas"]["DoctorCheck"][];
+        };
         /** @description Body of every error response. */
         readonly ErrorBody: {
             /** @description Stable code such as `AS-API-401`. */
@@ -443,6 +536,27 @@ export interface components {
          * @enum {string}
          */
         readonly ErrorCode: "AS-API-400" | "AS-API-401" | "AS-API-403" | "AS-API-404" | "AS-API-408" | "AS-API-409" | "AS-API-413" | "AS-API-415" | "AS-API-421" | "AS-API-429" | "AS-API-500" | "AS-API-501" | "AS-API-503";
+        /** @description `POST /v1/export`. Records the start of a decrypted export in the audit log. */
+        readonly ExportRequest: {
+            /**
+             * Format: int64
+             * @description Inclusive start, Unix milliseconds.
+             */
+            readonly from: number;
+            /**
+             * Format: int64
+             * @description Inclusive end, Unix milliseconds. Must not be before `from`.
+             */
+            readonly to: number;
+        };
+        /** @description `POST /v1/export`. */
+        readonly ExportStarted: {
+            /**
+             * Format: int64
+             * @description Id of the `export` audit row. Each frame image fetched afterwards adds its own row.
+             */
+            readonly audit_id: number;
+        };
         /** @description `AS-API-403` error body. */
         readonly ForbiddenError: components["schemas"]["ErrorBody"] & {
             /** @constant */
@@ -848,6 +962,18 @@ export interface components {
             readonly next: string | null;
             /** @description Always `true`. */
             readonly untrusted: components["schemas"]["Untrusted"];
+        };
+        /** @description `POST /v1/session`. The scope the CLI needs for one command. */
+        readonly SessionRequest: {
+            /** @description Scope of the stored CLI session to return. */
+            readonly scope: components["schemas"]["Scope"];
+        };
+        /** @description `POST /v1/session`. A CLI session bearer the daemon keeps sealed in `secrets.db`. */
+        readonly SessionToken: {
+            /** @description Scope of this bearer. */
+            readonly scope: components["schemas"]["Scope"];
+            /** @description The bearer. Keep it in memory for one command; do not store it. */
+            readonly token: string;
         };
         /**
          * @description The settings file at `<config_dir>/settings.toml`.
@@ -1341,6 +1467,107 @@ export interface operations {
             };
         };
     };
+    readonly doctor: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Every check, in a fixed order. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["DoctorReport"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
     readonly events: {
         readonly parameters: {
             readonly query?: never;
@@ -1361,6 +1588,111 @@ export interface operations {
                 content?: never;
             };
             /** @description Not a websocket upgrade, or `aftersight` was not offered. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly startExport: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ExportRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The export is recorded. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ExportStarted"];
+                };
+            };
+            /** @description The body is invalid, or `from` is after `to`. */
             readonly 400: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -2182,6 +2514,111 @@ export interface operations {
             };
         };
     };
+    readonly cliSession: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["SessionRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The stored session bearer for that scope. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SessionToken"];
+                };
+            };
+            /** @description The scope is not read, control, or admin. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The request did not arrive on the Unix socket. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The daemon has no session for that scope. Restart it to issue one. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
     readonly getSettings: {
         readonly parameters: {
             readonly query?: never;
@@ -2837,6 +3274,8 @@ type ReadonlyArray<T> = [
 ] extends [
     unknown[]
 ] ? Readonly<Exclude<T, undefined>> : Readonly<Exclude<T, undefined>[]>;
+export const checkStatusValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["CheckStatus"]> = ["ok", "warn", "fail"];
+export const doctorCheckIdValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["DoctorCheckId"]> = ["database", "audit_chain", "settings", "keychain", "disk", "screen_recording", "accessibility", "capture"];
 export const errorCodeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ErrorCode"]> = ["AS-API-400", "AS-API-401", "AS-API-403", "AS-API-404", "AS-API-408", "AS-API-409", "AS-API-413", "AS-API-415", "AS-API-421", "AS-API-429", "AS-API-500", "AS-API-501", "AS-API-503"];
 export const healthReasonNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthReasonName"]> = ["stalled", "disk_low", "disk_full", "db_fault", "crash_loop", "permission_revoked", "no_ax", "capture_wedge", "key_unavailable"];
 export const healthStateNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthStateName"]> = ["stopped", "starting", "running", "paused", "degraded", "faulted"];

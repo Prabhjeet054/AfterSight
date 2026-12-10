@@ -1,0 +1,280 @@
+//! `status`, `pause`, `resume`, `forget`, `search`, `token`, and `mcp`.
+
+use aftersight_api::{ForgetLast, ForgetRange, ForgetRequest, Scope, SearchQuery};
+
+use crate::auth;
+use crate::cli::{ForgetArgs, SearchArgs, TokenAction};
+use crate::exit::{Exit, Failure};
+use crate::output::{self, JSON_VERSION};
+use crate::term::{clean, confirm};
+use crate::time::{format_age, format_utc, now_ms};
+
+pub async fn status(json: bool) -> Result<(), Failure> {
+    let health = auth::client(Scope::Read).await?.health().await?;
+    let now = now_ms();
+    let status = output::Status {
+        version: JSON_VERSION,
+        state: health.state.as_str(),
+        healthy: health.healthy,
+        reasons: health.reasons.iter().map(|reason| reason.as_str()).collect(),
+        db_ok: health.db_ok,
+        last_frame_at: health.last_frame_persisted_at,
+        last_frame_age_ms: health.last_frame_persisted_at.map(|ts| (now - ts).max(0)),
+        disk_free_bytes: health.disk_free_bytes,
+        screen_recording: health.permissions.screen_recording,
+        accessibility: health.permissions.accessibility,
+        recovery: health.recovery,
+    };
+    if json {
+        return output::json(&status);
+    }
+    let verdict = if status.healthy { "healthy" } else { "not healthy" };
+    println!("Aftersight is {} ({verdict})", status.state);
+    let reasons =
+        if status.reasons.is_empty() { "none".to_owned() } else { status.reasons.join(", ") };
+    println!("  reasons:      {reasons}");
+    match (status.last_frame_at, status.last_frame_age_ms) {
+        (Some(ts), Some(age)) => {
+            println!("  last frame:   {} ({} ago)", format_utc(ts), format_age(age))
+        }
+        _ => println!("  last frame:   none yet"),
+    }
+    match status.disk_free_bytes {
+        Some(bytes) => println!("  disk free:    {}", format_bytes(bytes)),
+        None => println!("  disk free:    unknown"),
+    }
+    println!("  database:     {}", if status.db_ok { "ok" } else { "faulted" });
+    println!(
+        "  permissions:  screen recording {}, accessibility {}",
+        granted(status.screen_recording),
+        granted(status.accessibility)
+    );
+    if let Some(recovery) = &status.recovery {
+        println!("  recovery:     {}", clean(recovery, 128));
+    }
+    Ok(())
+}
+
+fn granted(yes: bool) -> &'static str {
+    if yes {
+        "granted"
+    } else {
+        "missing"
+    }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn format_bytes(bytes: u64) -> String {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    let value = bytes as f64;
+    if value >= GIB {
+        format!("{:.1} GiB", value / GIB)
+    } else {
+        format!("{:.0} MiB", value / MIB)
+    }
+}
+
+pub async fn pause(minutes: Option<u32>, json: bool) -> Result<(), Failure> {
+    let state = auth::client(Scope::Control).await?.pause(minutes).await?;
+    print_pause(&state, json)
+}
+
+pub async fn resume(json: bool) -> Result<(), Failure> {
+    let state = auth::client(Scope::Control).await?.resume().await?;
+    print_pause(&state, json)
+}
+
+fn print_pause(state: &aftersight_api::PauseState, json: bool) -> Result<(), Failure> {
+    if json {
+        return output::json(&output::Pause {
+            version: JSON_VERSION,
+            paused: state.paused,
+            until: state.until,
+        });
+    }
+    match (state.paused, state.until) {
+        (true, Some(until)) => println!("Capture is paused until {}.", format_utc(until)),
+        (true, None) => println!("Capture is paused until you run `aftersight resume`."),
+        (false, _) => println!("Capture is running."),
+    }
+    Ok(())
+}
+
+pub async fn forget(args: ForgetArgs, json: bool) -> Result<(), Failure> {
+    let (request, window) = match (args.last, args.from, args.to) {
+        (Some(minutes), _, _) => (
+            ForgetRequest::Last(ForgetLast { last_minutes: minutes }),
+            format!("the last {minutes} minute{}", if minutes == 1 { "" } else { "s" }),
+        ),
+        (None, Some(from), Some(to)) => {
+            if from > to {
+                return Err(Failure::usage("--from is after --to"));
+            }
+            (
+                ForgetRequest::Range(ForgetRange { from, to }),
+                format!("{} to {}", format_utc(from), format_utc(to)),
+            )
+        }
+        _ => return Err(Failure::usage("give --last, or --from and --to")),
+    };
+    let client = auth::client(Scope::Control).await?;
+    if !args.yes {
+        let question = format!(
+            "This permanently deletes every frame from {window}, with its text and image. It cannot be undone."
+        );
+        if !confirm(&question, "forget")? {
+            return Err(Failure::error("cancelled; nothing was deleted"));
+        }
+    }
+    let forgotten = client.forget(&request).await?;
+    if json {
+        return output::json(&output::Forget {
+            version: JSON_VERSION,
+            frames_removed: forgotten.frames_removed,
+        });
+    }
+    println!("Deleted {} frame(s) from {window}.", forgotten.frames_removed);
+    Ok(())
+}
+
+pub async fn search(args: SearchArgs, json: bool) -> Result<(), Failure> {
+    if args.query.trim().is_empty() {
+        return Err(Failure::usage("the search query is empty"));
+    }
+    let query = SearchQuery {
+        q: args.query,
+        from: args.since.map(|since| now_ms() - since),
+        to: None,
+        app: args.app,
+        limit: args.limit,
+        cursor: args.cursor,
+    };
+    let page = auth::client(Scope::Read).await?.search(&query).await?;
+    let hits: Vec<output::Hit> = page
+        .hits
+        .into_iter()
+        .map(|hit| output::Hit {
+            frame_id: hit.frame_id,
+            ts: hit.ts,
+            app: hit.app,
+            window_title: hit.window_title,
+            snippet: hit.snippet,
+        })
+        .collect();
+    if json {
+        return output::json(&output::Search {
+            version: JSON_VERSION,
+            untrusted: true,
+            hits,
+            next: page.next,
+        });
+    }
+    if hits.is_empty() {
+        println!("No matches.");
+        return Ok(());
+    }
+    for hit in &hits {
+        let title = hit
+            .window_title
+            .as_deref()
+            .map(|title| format!(" — {}", clean(title, 80)))
+            .unwrap_or_default();
+        println!("{}  #{}  {}{title}", format_utc(hit.ts), hit.frame_id, clean(&hit.app, 40));
+        println!("    {}", clean(&hit.snippet, 200));
+    }
+    if let Some(next) = &page.next {
+        println!("More results: add --cursor {}", clean(next, 600));
+    }
+    Ok(())
+}
+
+pub async fn token(action: TokenAction, json: bool) -> Result<(), Failure> {
+    match action {
+        TokenAction::Create { name, scope } => create_token(&name, &scope, json).await,
+        TokenAction::List => list_tokens(json).await,
+        TokenAction::Revoke { id } => {
+            let revoked = auth::client(Scope::Admin).await?.revoke_token(id).await?;
+            if json {
+                return output::json(&output::Revoked {
+                    version: JSON_VERSION,
+                    id,
+                    revoked: revoked.revoked,
+                });
+            }
+            println!("Token {id} is revoked.");
+            Ok(())
+        }
+    }
+}
+
+/// With `AFTERSIGHT_TOKEN` the request carries that bearer. Without it, the
+/// daemon's same-uid bootstrap applies: no bearer, Unix socket only.
+async fn create_token(name: &str, scope: &str, json: bool) -> Result<(), Failure> {
+    if !(1..=aftersight_api::MAX_TOKEN_NAME).contains(&name.len())
+        || name.chars().any(char::is_control)
+    {
+        return Err(Failure::usage("--name must be 1 to 64 characters with no control characters"));
+    }
+    let scope = Scope::parse(scope)
+        .ok_or_else(|| Failure::usage("--scope must be read, control, or admin"))?;
+    let base = auth::anonymous()?;
+    let client = match auth::env_token()? {
+        Some(token) => base.with_token(token),
+        None => base,
+    };
+    let created = client.create_token(name, scope).await?;
+    if json {
+        return output::json(&output::CreatedToken {
+            version: JSON_VERSION,
+            id: created.id,
+            name: created.name,
+            scope: created.scope.as_str(),
+            token: created.token,
+        });
+    }
+    // The bearer alone on stdout, once, so it can be piped into a secret store.
+    println!("{}", created.token);
+    eprintln!(
+        "Token {} ({}) created. It is shown once; store it now.",
+        created.id,
+        created.scope.as_str()
+    );
+    Ok(())
+}
+
+async fn list_tokens(json: bool) -> Result<(), Failure> {
+    let list = auth::client(Scope::Admin).await?.list_tokens().await?;
+    let tokens: Vec<output::Token> = list
+        .tokens
+        .into_iter()
+        .map(|token| output::Token {
+            id: token.id,
+            name: token.name,
+            scope: token.scope,
+            created_at: token.created_at,
+            last_used_at: token.last_used_at,
+        })
+        .collect();
+    if json {
+        return output::json(&output::Tokens { version: JSON_VERSION, tokens });
+    }
+    println!("{:>6}  {:<8}  {:<20}  {:<20}  NAME", "ID", "SCOPE", "CREATED", "LAST USED");
+    for token in &tokens {
+        let used = token.last_used_at.map_or_else(|| "never".to_owned(), format_utc);
+        println!(
+            "{:>6}  {:<8}  {:<20}  {:<20}  {}",
+            token.id,
+            clean(&token.scope, 8),
+            format_utc(token.created_at),
+            used,
+            clean(&token.name, 64)
+        );
+    }
+    Ok(())
+}
+
+pub fn mcp() -> Result<(), Failure> {
+    Err(Failure::new(Exit::Error, "the MCP server is not part of this build")
+        .with_fix("Use `aftersight search --json` until `aftersight mcp` ships."))
+}

@@ -1,0 +1,19 @@
+# gitleaks configuration: the default rules, plus an allowlist of the exact
+# fake secrets the test suites use on purpose. Literals only, never paths, so a
+# real secret pasted into a test file is still caught.
+title = "aftersight"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Deliberate test fixtures"
+regexTarget = "match"
+regexes = [
+  # RFC 6455 section 1.3 sample nonce ("the sample nonce") in WebSocket handshakes.
+  '''dGhlIHNhbXBsZSBub25jZQ==''',
+  # Scrubber and redactor inputs: fake keys that the tests assert are removed.
+  '''sk_live_abcdefghij''',
+  '''sk-live-1234567890abcdef''',
+  '''AKIAW3K7M2N4P5R6S7TV''',
+]

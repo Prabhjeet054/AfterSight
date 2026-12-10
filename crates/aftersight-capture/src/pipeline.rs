@@ -286,7 +286,7 @@ impl Pipeline {
         Ok(next)
     }
 
-    fn idle(&self) -> bool {
+    pub(crate) fn idle(&self) -> bool {
         let stats = self.shared.stats.snapshot();
         stats.balanced() && self.shared.stats.in_flight() == 0 && self.shared.triggers.is_empty()
     }
@@ -617,6 +617,9 @@ fn forward_text(shared: &Shared, job: TextJob, text_hash: u64, origin: TextOrigi
 }
 
 async fn scrub_stage(shared: Arc<Shared>) {
+    // The patterns compile on first use. Do it before the first job, outside
+    // its deadline, and off the runtime threads.
+    let _ = tokio::task::spawn_blocking(aftersight_scrub::warm_up).await;
     while let Some(job) = shared.scrubs.pop().await {
         let deadline = Instant::now() + shared.config.scrub_deadline;
         if Instant::now() >= deadline {

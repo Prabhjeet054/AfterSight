@@ -1,0 +1,44 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: list
+---
+{
+  "tokens": [
+    {
+      "created_at": "[ms]",
+      "id": 1,
+      "last_used_at": "[ms or null]",
+      "name": "desktop",
+      "scope": "admin"
+    },
+    {
+      "created_at": "[ms]",
+      "id": 2,
+      "last_used_at": "[ms or null]",
+      "name": "cli-session-read",
+      "scope": "read"
+    },
+    {
+      "created_at": "[ms]",
+      "id": 3,
+      "last_used_at": "[ms or null]",
+      "name": "cli-session-control",
+      "scope": "control"
+    },
+    {
+      "created_at": "[ms]",
+      "id": 4,
+      "last_used_at": "[ms or null]",
+      "name": "cli-session-admin",
+      "scope": "admin"
+    },
+    {
+      "created_at": "[ms]",
+      "id": 5,
+      "last_used_at": "[ms or null]",
+      "name": "e2e",
+      "scope": "read"
+    }
+  ],
+  "version": 1
+}

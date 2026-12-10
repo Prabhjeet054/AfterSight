@@ -18,6 +18,9 @@ pub struct KeyRotation {
 }
 
 impl KeyRotation {
+    // Only the stores construct it: the Keychain store on macOS, the in-memory
+    // store in tests.
+    #[cfg(any(target_os = "macos", test, feature = "test-keystore"))]
     pub(crate) fn new(previous: MasterKey, next: MasterKey) -> Self {
         Self { previous, next }
     }

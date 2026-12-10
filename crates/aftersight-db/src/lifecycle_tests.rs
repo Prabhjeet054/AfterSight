@@ -616,6 +616,17 @@ async fn insert_p99_during_a_hundred_thousand_row_retention() {
     let report = retain.await.expect("join").expect("retain");
     assert_eq!(report.frames_removed, 100_000);
     assert!(samples.len() >= 64, "retention finished before a live batch was measured");
+    // The mechanism behind the budget, independent of disk speed: the writer
+    // services a waiting insert between delete transactions, so one insert
+    // completes per batch. If retention ran batches back to back while an
+    // insert waited, there would be far fewer samples than batches.
+    let batches =
+        100_000_usize.div_ceil(usize::try_from(crate::write_sql::DELETE_BATCH).expect("batch"));
+    assert!(
+        samples.len() * 10 >= batches * 9,
+        "{} live inserts completed during {batches} delete batches; inserts waited behind several batches",
+        samples.len()
+    );
     let p99 = percentile(&samples, 99);
     let p50 = percentile(&samples, 50);
     let max = samples.iter().copied().max().unwrap_or_default();
@@ -627,7 +638,17 @@ async fn insert_p99_during_a_hundred_thousand_row_retention() {
         max.as_secs_f64() * 1_000.0,
         samples.iter().filter(|sample| **sample >= Duration::from_millis(5)).count()
     );
-    assert!(p99 < Duration::from_millis(50), "p99 {p99:?} with {seq} live frames");
+    // A coarse guard that holds on a loaded CI runner or a debug build: no
+    // insert waits for the whole retention job. The first sample may wait out
+    // the 250 ms idle batch timer before retention becomes the writer's work.
+    assert!(p99 < Duration::from_millis(250), "p99 {p99:?} with {seq} live frames");
+    assert!(max < Duration::from_secs(2), "max {max:?}: an insert waited for the retention job");
+    // The documented budget (docs/PERF_BUDGET.md) is wall-clock fsync time, so
+    // it is only meaningful on a quiet machine in a release build:
+    // `just perf-budget`.
+    if std::env::var_os("AFTERSIGHT_PERF_BUDGET").is_some() {
+        assert!(p99 < Duration::from_millis(50), "budget: p99 {p99:?} with {seq} live frames");
+    }
     assert!(audit_count(&db, "segment.shred").await >= 1);
 }
 

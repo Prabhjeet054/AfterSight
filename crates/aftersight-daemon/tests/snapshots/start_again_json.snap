@@ -1,0 +1,10 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: "ok_json(&run(&[\"start\", \"--json\"]))"
+---
+{
+  "action": "start",
+  "changed": false,
+  "running": true,
+  "version": 1
+}

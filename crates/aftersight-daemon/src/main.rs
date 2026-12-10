@@ -23,8 +23,9 @@
 compile_error!("the release daemon cannot be built with the in-memory test keystore");
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use aftersight_capture::{CaptureState, StopReason};
 use aftersight_core::{init_tracing, Clock, CoreError, SystemClock, TracingConfig};
@@ -33,8 +34,8 @@ use aftersight_daemon::{
     StartGate, Supervisor,
 };
 #[cfg(feature = "test-keystore")]
-use aftersight_daemon::{run_load_inspect, run_load_test};
-use aftersight_fs::AppPaths;
+use aftersight_daemon::{print_audit, run_load_inspect, run_load_test, run_test_api, tamper_audit};
+use aftersight_fs::{cleanup_stale_tmp, AppPaths};
 
 fn main() -> ExitCode {
     install_panic_hook();
@@ -69,11 +70,13 @@ fn run_process() -> Result<(), CoreError> {
     init_tracing(TracingConfig::new(paths.logs_dir()))?;
     let runtime = args.runtime_dir.clone().unwrap_or_else(|| paths.runtime_dir().to_path_buf());
     ensure_runtime(&runtime)?;
+    sweep_stale_tmp(&runtime);
     let gate = note_start(&runtime, SystemClock.now_ms())?;
     let runtime_for_stop = runtime.clone();
     let load_test = args.load_test;
     let load_inspect = args.load_inspect;
     let load_sweep = args.load_sweep;
+    let test_mode = args.test_mode;
     let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -87,12 +90,26 @@ fn run_process() -> Result<(), CoreError> {
                 note_clean_shutdown(&runtime_for_stop)?;
                 return Ok(());
             }
+            if let Some(mode) = test_mode {
+                return run_test_mode(&paths, mode).await;
+            }
             if load_test || load_inspect {
                 return run_load(&paths, load_inspect, load_sweep).await;
             }
             run(&paths).await
         });
     result
+}
+
+/// Removes `*.tmp.*` files that a crash left between write and rename.
+///
+/// Only this daemon writes in the runtime directory, and nothing in this
+/// process has started writing yet, so every temporary file there is left
+/// over. Best effort: a failure is logged and start continues.
+fn sweep_stale_tmp(runtime: &Path) {
+    if cleanup_stale_tmp(runtime, Duration::ZERO).is_err() {
+        tracing::warn!("stale temporary files in the runtime directory could not be removed");
+    }
 }
 
 async fn run_load(paths: &AppPaths, inspect: bool, sweep: bool) -> Result<(), CoreError> {
@@ -111,7 +128,33 @@ async fn run_load(paths: &AppPaths, inspect: bool, sweep: bool) -> Result<(), Co
     }
 }
 
+#[derive(Clone, Copy)]
+enum TestMode {
+    Api,
+    Audit,
+    TamperAudit,
+}
+
+async fn run_test_mode(paths: &AppPaths, mode: TestMode) -> Result<(), CoreError> {
+    #[cfg(feature = "test-keystore")]
+    {
+        let result = match mode {
+            TestMode::Api => return run_test_api(paths).await,
+            TestMode::Audit => print_audit(paths),
+            TestMode::TamperAudit => tamper_audit(paths),
+        };
+        note_clean_shutdown(paths.runtime_dir())?;
+        result
+    }
+    #[cfg(not(feature = "test-keystore"))]
+    {
+        let _ = (paths, mode);
+        Err(CoreError::config("the test daemon is not in this build"))
+    }
+}
+
 struct Args {
+    test_mode: Option<TestMode>,
     panic_on_start: bool,
     runtime_dir: Option<PathBuf>,
     data_root: Option<PathBuf>,
@@ -122,6 +165,7 @@ struct Args {
 
 fn parse_args() -> Result<Args, CoreError> {
     let mut parsed = Args {
+        test_mode: None,
         panic_on_start: false,
         runtime_dir: None,
         data_root: None,
@@ -151,6 +195,9 @@ fn parse_args() -> Result<Args, CoreError> {
             "--load-test" => parsed.load_test = true,
             "--load-inspect" => parsed.load_inspect = true,
             "--load-sweep" => parsed.load_sweep = true,
+            "--test-api" => parsed.test_mode = Some(TestMode::Api),
+            "--test-audit" => parsed.test_mode = Some(TestMode::Audit),
+            "--test-tamper-audit" => parsed.test_mode = Some(TestMode::TamperAudit),
             _ => return Err(CoreError::config("unknown argument")),
         }
     }

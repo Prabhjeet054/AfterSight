@@ -1,0 +1,11 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: found
+---
+{
+  "fix": "Correct the key or value named above in settings.toml in the Aftersight config directory (unknown keys are refused, not ignored), then run `aftersight doctor` again before restarting.",
+  "id": "settings",
+  "source": "daemon",
+  "status": "fail",
+  "summary": "settings.toml does not load (AS-CONFIG-001: unknown field `enabeld`, expected one of `enabled`, `idle_capture_interval_secs`, `min_interval_ms`, `monitors`, `jpeg_quality`, `max_frame_dimension`). The daemon keeps the settings it started with, but the next start will fail."
+}

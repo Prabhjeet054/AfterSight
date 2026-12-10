@@ -58,3 +58,11 @@ ci:
 # Typecheck and test the TypeScript client, and check its generated types are current.
 client-ts:
     cd packages/client-ts && npm ci && npm run check
+
+# CLI end-to-end suite against aftersightd --test-api. INSTA_UPDATE=always to rewrite snapshots.
+cli-e2e:
+    cargo test -p aftersight-daemon -p aftersight-cli --features aftersight-daemon/test-keystore --test cli_e2e
+
+# Wall-clock budgets from docs/PERF_BUDGET.md. Run on a quiet machine; not a CI gate.
+perf-budget:
+    AFTERSIGHT_PERF_BUDGET=1 cargo test --release -p aftersight-db --lib lifecycle_tests::insert_p99_during_a_hundred_thousand_row_retention -- --nocapture

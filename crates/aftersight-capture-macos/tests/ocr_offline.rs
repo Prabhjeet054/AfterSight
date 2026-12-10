@@ -3,6 +3,9 @@
 //! This binary installs the network sandbox, so it is not part of the library
 //! test process.
 
+// Drives the real macOS frameworks; there is nothing to run elsewhere.
+#![cfg(target_os = "macos")]
+
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 

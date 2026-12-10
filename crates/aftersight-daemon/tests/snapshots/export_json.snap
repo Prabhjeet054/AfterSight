@@ -1,0 +1,13 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: value
+---
+{
+  "audit_id": "[audit_id]",
+  "encrypted": false,
+  "frames": 3,
+  "images": 1,
+  "images_missing": 2,
+  "out": "[out]",
+  "version": 1
+}

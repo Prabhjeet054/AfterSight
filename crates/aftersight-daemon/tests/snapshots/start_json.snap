@@ -1,0 +1,10 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: started
+---
+{
+  "action": "start",
+  "changed": true,
+  "running": true,
+  "version": 1
+}

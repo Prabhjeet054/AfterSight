@@ -367,7 +367,7 @@ fn set<T>(slot: &mut T, value: Option<T>) {
     }
 }
 
-async fn json_required<T: serde::de::DeserializeOwned>(
+pub(crate) async fn json_required<T: serde::de::DeserializeOwned>(
     request: Request<Body>,
 ) -> Result<T, Response> {
     let bytes = axum::body::to_bytes(request.into_body(), crate::route::BODY_LIMIT)

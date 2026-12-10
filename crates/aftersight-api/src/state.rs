@@ -15,6 +15,7 @@ use tokio::sync::{broadcast, watch, Semaphore};
 
 use crate::control::{CaptureControl, PauseGate};
 use crate::events::LiveEvent;
+use crate::session::SessionBearers;
 use crate::settings_handle::SettingsHandle;
 use crate::token::TokenKey;
 
@@ -41,6 +42,8 @@ pub struct ApiDeps {
     pub settings: SettingsHandle,
     /// Root of encrypted frame files.
     pub media_dir: PathBuf,
+    /// CLI session bearers, from `secrets.db`. Empty makes `POST /v1/session` fail closed.
+    pub sessions: SessionBearers,
 }
 
 impl ApiDeps {
@@ -64,6 +67,7 @@ impl ApiDeps {
             events,
             settings: SettingsHandle::memory(Settings::default()),
             media_dir: PathBuf::new(),
+            sessions: SessionBearers::default(),
         }
     }
 }
@@ -93,6 +97,8 @@ pub struct AppState {
     pub media_dir: PathBuf,
     /// One in-flight image decrypt per token id.
     pub image_slots: Arc<Mutex<HashMap<i64, Arc<Semaphore>>>>,
+    /// CLI session bearers.
+    pub sessions: SessionBearers,
 }
 
 impl AppState {
@@ -111,6 +117,7 @@ impl AppState {
             settings: deps.settings,
             media_dir: deps.media_dir,
             image_slots: Arc::new(Mutex::new(HashMap::new())),
+            sessions: deps.sessions,
         }
     }
 }

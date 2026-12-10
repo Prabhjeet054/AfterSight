@@ -83,6 +83,26 @@ async fn quiet() {
     tokio::task::yield_now().await;
 }
 
+/// `settled()` for a frame that goes through OCR.
+///
+/// OCR runs on the pool's own threads, which tokio's paused clock does not
+/// track. `settled()` parks the runtime, and an idle runtime with a paused
+/// clock jumps to the next timer: the OCR deadline fires before the worker
+/// replies whenever that thread is scheduled late. Yielding keeps the runtime
+/// busy, so the clock only moves through `advance` and the worker replies in
+/// real time.
+async fn settled_after_ocr(pipeline: &Pipeline) {
+    let started = std::time::Instant::now();
+    while !pipeline.idle() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the pipeline did not settle: {}",
+            accounts(&pipeline.stats())
+        );
+        tokio::task::yield_now().await;
+    }
+}
+
 /// One coalesce window. Each push is yielded so the burst stays inside the
 /// 64-slot trigger queue and is folded, rather than dropped as `ChannelFull`.
 async fn one_window(pipeline: &Pipeline, count: u64, ts: &mut i64) {
@@ -339,7 +359,7 @@ async fn empty_accessibility_text_is_stored_as_ocr() {
     );
     rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
     quiet().await;
-    rig.pipeline.settled().await;
+    settled_after_ocr(&rig.pipeline).await;
     assert_eq!(sink.origins(), vec![TextOrigin::Ocr]);
     assert_eq!(crate::stored_text_source(TextOrigin::Ocr).as_str(), "ocr");
     assert_eq!(ocr.level(), Some(OcrLevel::Fast));
@@ -362,7 +382,7 @@ async fn ocr_preferred_runs_when_accessibility_has_text() {
     );
     rig.pipeline.push(Trigger::all(TriggerKind::Manual, 1));
     quiet().await;
-    rig.pipeline.settled().await;
+    settled_after_ocr(&rig.pipeline).await;
     assert_eq!(ocr.calls(), 1);
     assert_eq!(sink.origins(), vec![TextOrigin::Ocr]);
 }
@@ -380,7 +400,7 @@ async fn idle_trigger_uses_accurate_ocr() {
     );
     rig.pipeline.push(Trigger::all(TriggerKind::Idle, 1));
     quiet().await;
-    rig.pipeline.settled().await;
+    settled_after_ocr(&rig.pipeline).await;
     assert_eq!(ocr.level(), Some(OcrLevel::Accurate));
 }
 

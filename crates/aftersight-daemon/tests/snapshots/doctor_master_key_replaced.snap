@@ -1,0 +1,11 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: "check(&report, \"last_start\")"
+---
+{
+  "fix": "Restore the original com.aftersight.master item to the login keychain from a backup, then run `aftersight start`. Nothing was deleted; do not delete the data directory, it cannot be read without that key.",
+  "id": "last_start",
+  "source": "local",
+  "status": "fail",
+  "summary": "The last start failed: the master key in the keychain opens neither secrets.db nor the capture database, so the keychain item was replaced."
+}

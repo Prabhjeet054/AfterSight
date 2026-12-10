@@ -4,15 +4,18 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, SystemTime};
 
 use tempfile::tempdir;
 
+#[cfg(target_os = "macos")]
+use crate::TIME_MACHINE_EXCLUDE_XATTR;
 use crate::{
     atomic_write, cleanup_stale_tmp, disk_free_bytes, ensure_private_dir, secure_open_read,
-    AppPaths, AtomicWriter, TIME_MACHINE_EXCLUDE_XATTR,
+    AppPaths, AtomicWriter,
 };
 
 fn mode_bits(path: &Path) -> u32 {

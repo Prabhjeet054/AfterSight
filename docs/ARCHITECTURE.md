@@ -338,7 +338,7 @@ Dependencies forbidden: `aftersight-api`, `aftersight-daemon`, `aftersight-cli`.
 
 ### aftersight-api
 
-Authenticated local HTTP API. See [ADR 0003](adr/0003-local-api-transport.md), [ADR 0014](adr/0014-api-token-and-peer.md), and [ADR 0015](adr/0015-phase0-routes.md).
+Authenticated local HTTP API. See [ADR 0003](adr/0003-local-api-transport.md), [ADR 0014](adr/0014-api-token-and-peer.md), [ADR 0015](adr/0015-phase0-routes.md), and [ADR 0016](adr/0016-cli-session-doctor-export.md).
 
 Public API sketch:
 
@@ -379,9 +379,9 @@ Dependencies forbidden: `aftersight-cli`.
 
 ### aftersight-cli
 
-The `aftersight` binary, including `aftersight mcp`. It talks to the daemon only over the Unix socket. Tokens are not accepted on argv. The MCP server uses a read-scoped token and wraps every text result in `untrusted_screen_content`. It has no tool that writes, deletes, pauses, exports, or fetches images.
+The `aftersight` binary, including `aftersight mcp`. It talks to the daemon only over the Unix socket, through `LocalClient` in the API client module. Tokens are not accepted on argv. The bearer is `AFTERSIGHT_TOKEN` when that is set. Otherwise it is the CLI session the daemon returns to a same-uid peer from `POST /v1/session` (see [ADR 0016](adr/0016-cli-session-doctor-export.md)). Commands, `--json` shapes, and exit codes (0 ok, 1 error, 2 usage, 3 daemon unavailable, 4 permission) are documented in [CLI.md](CLI.md). The MCP server uses a read-scoped token and wraps every text result in `untrusted_screen_content`. It has no tool that writes, deletes, pauses, exports, or fetches images.
 
-Commands: `status`, `start`, `stop`, `restart`, `pause`, `resume`, `forget`, `search`, `token`, `doctor`, `mcp`, `export`. Export writes mode `0600`, warns that the output is unencrypted, and writes an audit row.
+Commands: `status`, `start`, `stop`, `restart`, `pause`, `resume`, `forget`, `search`, `token`, `doctor`, `mcp`, `export`. Export writes mode `0600`, warns that the output is unencrypted, and writes an audit row through `POST /v1/export` before it reads any frame. `doctor` combines local socket and directory checks with `GET /v1/doctor`. It is read-only unless `--repair`, and repair never deletes data. `start`, `stop`, and `restart` drive the launchd agent `com.aftersight.daemon`. `forget` asks for confirmation unless `--yes`. Captured text printed to a terminal has control characters replaced. `mcp` is not implemented in this build and exits 1.
 
 Dependencies allowed: `aftersight-core`, and the client module of `aftersight-api`.
 

@@ -25,6 +25,9 @@ allow = [
     "BSD-3-Clause",
     "ISC",
     "Unicode-DFS-2016",
+    # unicode-ident 1.0.27+ is `(MIT OR Apache-2.0) AND Unicode-3.0`, the
+    # successor of Unicode-DFS-2016. OSI approved and permissive.
+    "Unicode-3.0",
     "Zlib",
     "MPL-2.0",
     # jpeg-encoder 0.6 is `(MIT OR Apache-2.0) AND IJG`. IJG is the permissive
@@ -32,12 +35,13 @@ allow = [
     "IJG",
 ]
 
-# MIT-0 is MIT without the attribution clause. borrow-or-share reaches the
-# graph only as a dev-dependency (jsonschema -> fluent-uri) of the API contract
-# tests, so it is allowed for that crate alone.
+# sqlcipher-src (rusqlite 0.41+) declares the licenses of the C sources it
+# bundles: SQLite's public-domain blessing and libtomcrypt's WTFPL, beside MIT
+# and BSD-3-Clause for SQLCipher. Earlier libsqlite3-sys shipped the same
+# sources under an MIT declaration. Allowed for that crate alone.
 [[licenses.exceptions]]
-crate = "borrow-or-share"
-allow = ["MIT-0"]
+crate = "sqlcipher-src"
+allow = ["blessing", "WTFPL"]
 
 [licenses.private]
 ignore = true

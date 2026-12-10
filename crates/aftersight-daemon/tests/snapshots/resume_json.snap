@@ -1,0 +1,9 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: "ok_json(&daemon.run(&[\"resume\", \"--json\"]))"
+---
+{
+  "paused": false,
+  "until": null,
+  "version": 1
+}

@@ -1,0 +1,234 @@
+//! A test daemon for the CLI end-to-end suite: the real API, database, secrets
+//! store, sessions, and start-failure records, with no capture and no keychain.
+//!
+//! Compiled only with `test-keystore`, which a release build refuses. The
+//! master key is the mode-0600 file `load-master.key` in the temporary data
+//! directory, as in the load test.
+
+use std::io::Cursor;
+use std::path::Path;
+use std::sync::Arc;
+
+use aftersight_api::{serve, ApiConfig, ApiDeps, PauseGate, SettingsHandle};
+use aftersight_core::{
+    Clock, CoreError, FrameId, HealthObservation, HealthReport, HealthState, Metrics, Permissions,
+    SystemClock,
+};
+use aftersight_crypto::{derive_key, encrypt_to_file, KeyClass};
+use aftersight_db::{FrameWrite, TextSource};
+use aftersight_fs::AppPaths;
+use tokio::sync::{broadcast, watch};
+
+use crate::boot::{clear_start_failure, load_settings, open_stack, record_start_failure, OpenedDb};
+use crate::crash::note_clean_shutdown;
+use crate::load::{master_key, KEY_FILE};
+use crate::local_api::{ensure_cli_sessions, ensure_desktop_admin};
+use crate::shutdown::wait_for_stop;
+
+/// Capture time of the first seeded frame: 2025-12-06T05:46:40Z.
+pub const SEED_BASE_TS: i64 = 1_765_000_000_000;
+const SEED_IMAGE: &[u8] = b"\xFF\xD8test-daemon-jpeg\xFF\xD9";
+
+/// Serves the API until SIGTERM or SIGINT.
+///
+/// # Errors
+///
+/// [`CoreError`] when settings, the key file, the databases, or the socket fail.
+/// Each failure is recorded in `start-failure.json` first.
+pub async fn run_test_api(paths: &AppPaths) -> Result<(), CoreError> {
+    let clock = SystemClock;
+    let settings = load_settings(paths)?;
+    let master = master_key(&paths.data_dir().join(KEY_FILE))?;
+    let OpenedDb { db, writer, session, metrics: _, token_key, secrets } =
+        open_stack(paths, master, &clock).await?;
+    seed(&db, paths.media_dir()).await?;
+    ensure_desktop_admin(&secrets, &writer, db.reader(), &token_key, &clock).await?;
+    let sessions = ensure_cli_sessions(&secrets, &writer, db.reader(), &token_key, &clock).await?;
+    drop(secrets);
+    let (_health_tx, health) = watch::channel(health_report());
+    let (events, _hold) = broadcast::channel(16);
+    let gate = Arc::new(PauseGate::new());
+    let api = serve(
+        ApiConfig::from_settings(paths.runtime_dir().to_path_buf(), &settings.api)?,
+        ApiDeps {
+            reader: db.reader().clone(),
+            writer: writer.clone(),
+            token_hmac_key: token_key,
+            clock: Arc::new(SystemClock),
+            health,
+            control: Some(gate as Arc<dyn aftersight_api::CaptureControl>),
+            events,
+            settings: SettingsHandle::persisted(settings, paths.config_dir().to_path_buf()),
+            media_dir: paths.media_dir().to_path_buf(),
+            sessions,
+        },
+    )
+    .await
+    .inspect_err(|_| {
+        record_start_failure(paths.runtime_dir(), aftersight_api::StartFailureKind::Other, None);
+    })?;
+    clear_start_failure(paths.runtime_dir());
+    let stopped = wait_for_stop().await;
+    let _ = api.shutdown().await;
+    let _ = writer.end_session(session, clock.now_ms(), Some("sigterm")).await;
+    let _ = writer.flush_and_checkpoint().await;
+    drop(db);
+    note_clean_shutdown(paths.runtime_dir())?;
+    stopped
+}
+
+fn health_report() -> HealthReport {
+    HealthReport::from_observation(HealthObservation {
+        state: HealthState::Running,
+        reasons: Vec::new(),
+        last_frame_persisted_at: Some(SEED_BASE_TS + 120_000),
+        last_trigger_at: Some(SEED_BASE_TS + 120_000),
+        progress_stale: false,
+        metrics: Metrics::new().snapshot(),
+        disk_free_bytes: Some(100 * 1024 * 1024 * 1024),
+        db_ok: true,
+        permissions: Permissions { screen_recording: true, accessibility: true },
+        recovery: None,
+    })
+}
+
+/// Three frames, once: two with text, one with an image, one with a hostile title.
+async fn seed(db: &aftersight_db::CaptureDb, media: &Path) -> Result<(), CoreError> {
+    let fail = |_| CoreError::db("the test seed failed");
+    if !db.reader().app_counts().await.map_err(fail)?.is_empty() {
+        return Ok(());
+    }
+    let writer = db.writer();
+    let notes =
+        writer.upsert_app("com.apple.Notes", "Notes").await.map_err(|_| CoreError::db("seed"))?;
+    let term = writer
+        .upsert_app("com.apple.Terminal", "Terminal")
+        .await
+        .map_err(|_| CoreError::db("seed"))?;
+    let segment = writer.segment_for(SEED_BASE_TS).await.map_err(|_| CoreError::db("seed"))?;
+    let opened = writer.open_segment_key(SEED_BASE_TS).await.map_err(|_| CoreError::db("seed"))?;
+    let image_id = FrameId::from_raw(101);
+    let relative = format!("{}/{}.asm", segment.as_raw(), image_id.as_raw());
+    let path = media.join(&relative);
+    if let Some(parent) = path.parent() {
+        aftersight_fs::ensure_private_dir(parent)?;
+    }
+    encrypt_to_file(&opened.key, &opened.key_id, image_id, Cursor::new(SEED_IMAGE), &path)
+        .map_err(|_| CoreError::crypto("the test image could not be sealed"))?;
+    let frames = [
+        (
+            101,
+            0,
+            notes,
+            Some("Quarterly plan"),
+            Some(relative),
+            "alpha quarterly plan",
+            TextSource::Ax,
+        ),
+        (102, 60_000, notes, Some("Release notes"), None, "alpha release notes", TextSource::Ocr),
+        (
+            103,
+            120_000,
+            term,
+            Some("build \u{1b}[31mFAILED\u{7}"),
+            None,
+            "beta build log",
+            TextSource::Ax,
+        ),
+    ];
+    for (id, offset, app, title, media_path, text, source) in frames {
+        let write = FrameWrite {
+            id: Some(FrameId::from_raw(id)),
+            ts: SEED_BASE_TS + offset,
+            segment_id: segment,
+            monitor_id: 1,
+            app_id: app,
+            window_title: title.map(str::to_owned),
+            url: None,
+            media_path,
+            phash: None,
+            text_source: source,
+            redaction_count: 0,
+            text: text.to_owned(),
+        };
+        writer
+            .try_insert_frame(write)
+            .map_err(|_| CoreError::db("seed"))?
+            .await
+            .map_err(|_| CoreError::db("seed"))?
+            .map_err(|_| CoreError::db("seed"))?;
+    }
+    writer.flush_and_checkpoint().await.map_err(|_| CoreError::db("seed"))
+}
+
+/// Prints `id<TAB>action<TAB>target<TAB>result` for every audit row. Read-only.
+///
+/// # Errors
+///
+/// [`CoreError`] when the key file or the database cannot be read.
+pub fn print_audit(paths: &AppPaths) -> Result<(), CoreError> {
+    let conn = raw_connection(paths, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut stmt = conn
+        .prepare("SELECT id, action, COALESCE(target, ''), result FROM audit_log ORDER BY id")
+        .map_err(|_| CoreError::db("audit read"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(|_| CoreError::db("audit read"))?;
+    for row in rows {
+        let (id, action, target, result) = row.map_err(|_| CoreError::db("audit read"))?;
+        println!("{id}\t{action}\t{target}\t{result}");
+    }
+    Ok(())
+}
+
+/// Rewrites the `result` of the first audit row, which breaks the HMAC chain.
+/// The daemon must be stopped.
+///
+/// # Errors
+///
+/// [`CoreError`] when the key file or the database cannot be written.
+pub fn tamper_audit(paths: &AppPaths) -> Result<(), CoreError> {
+    let conn = raw_connection(paths, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let changed = conn
+        .execute(
+            "UPDATE audit_log SET result = 'forged' WHERE id = (SELECT MIN(id) FROM audit_log)",
+            [],
+        )
+        .map_err(|_| CoreError::db("audit tamper"))?;
+    if changed == 1 {
+        Ok(())
+    } else {
+        Err(CoreError::db("there was no audit row to tamper with"))
+    }
+}
+
+fn raw_connection(
+    paths: &AppPaths,
+    flags: rusqlite::OpenFlags,
+) -> Result<rusqlite::Connection, CoreError> {
+    let master = master_key(&paths.data_dir().join(KEY_FILE))?;
+    let key = derive_key(&master, KeyClass::Db, b"");
+    drop(master);
+    let conn = rusqlite::Connection::open_with_flags(paths.data_dir().join("capture.db"), flags)
+        .map_err(|_| CoreError::db("open"))?;
+    let pragma = key.with_key(|bytes| {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut hex = String::with_capacity(64);
+        for byte in bytes {
+            hex.push(char::from(HEX[usize::from(byte >> 4)]));
+            hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        }
+        zeroize::Zeroizing::new(format!("PRAGMA key = \"x'{hex}'\";"))
+    });
+    conn.execute_batch(&pragma).map_err(|_| CoreError::db("key"))?;
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get::<_, i64>(0))
+        .map_err(|_| CoreError::db("the database does not open with the test key"))?;
+    Ok(conn)
+}

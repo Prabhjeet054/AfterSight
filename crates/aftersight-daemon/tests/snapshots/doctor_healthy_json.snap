@@ -1,0 +1,88 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: report
+---
+{
+  "checks": [
+    {
+      "fix": null,
+      "id": "runtime_dir",
+      "source": "local",
+      "status": "ok",
+      "summary": "The runtime directory is 0700 and yours."
+    },
+    {
+      "fix": null,
+      "id": "socket",
+      "source": "local",
+      "status": "ok",
+      "summary": "The socket is 0600 and yours."
+    },
+    {
+      "fix": null,
+      "id": "daemon",
+      "source": "local",
+      "status": "ok",
+      "summary": "The daemon answers on its socket."
+    },
+    {
+      "fix": null,
+      "id": "database",
+      "source": "daemon",
+      "status": "ok",
+      "summary": "PRAGMA quick_check: ok."
+    },
+    {
+      "fix": null,
+      "id": "audit_chain",
+      "source": "daemon",
+      "status": "ok",
+      "summary": "Every audit row matches the chain."
+    },
+    {
+      "fix": null,
+      "id": "settings",
+      "source": "daemon",
+      "status": "ok",
+      "summary": "The settings in force are valid, and settings.toml loads."
+    },
+    {
+      "fix": null,
+      "id": "keychain",
+      "source": "daemon",
+      "status": "ok",
+      "summary": "The master key is available; no keychain fault was reported."
+    },
+    {
+      "fix": null,
+      "id": "disk",
+      "source": "daemon",
+      "status": "ok",
+      "summary": "100.0 GiB free."
+    },
+    {
+      "fix": null,
+      "id": "screen_recording",
+      "source": "daemon",
+      "status": "ok",
+      "summary": "Screen Recording is granted."
+    },
+    {
+      "fix": null,
+      "id": "accessibility",
+      "source": "daemon",
+      "status": "ok",
+      "summary": "Accessibility is granted."
+    },
+    {
+      "fix": null,
+      "id": "capture",
+      "source": "daemon",
+      "status": "ok",
+      "summary": "Capture is running."
+    }
+  ],
+  "ok": true,
+  "repairs": [],
+  "version": 1
+}

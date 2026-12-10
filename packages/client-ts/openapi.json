@@ -248,6 +248,15 @@
         ],
         "type": "object"
       },
+      "CheckStatus": {
+        "description": "Outcome of one check.",
+        "enum": [
+          "ok",
+          "warn",
+          "fail"
+        ],
+        "type": "string"
+      },
       "ConflictError": {
         "allOf": [
           {
@@ -320,6 +329,71 @@
         ],
         "type": "object"
       },
+      "DoctorCheck": {
+        "additionalProperties": false,
+        "description": "One check. Text is fixed wording plus numbers and field names; it never\ncontains captured content, paths, or secrets.",
+        "properties": {
+          "fix": {
+            "description": "What to do about it. `null` when the check passed.",
+            "maxLength": 512,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/DoctorCheckId",
+            "description": "Which check."
+          },
+          "status": {
+            "$ref": "#/components/schemas/CheckStatus",
+            "description": "Outcome."
+          },
+          "summary": {
+            "description": "What was found.",
+            "maxLength": 512,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "summary",
+          "fix"
+        ],
+        "type": "object"
+      },
+      "DoctorCheckId": {
+        "description": "One `aftersight doctor` check that needs the daemon's view.",
+        "enum": [
+          "database",
+          "audit_chain",
+          "settings",
+          "keychain",
+          "disk",
+          "screen_recording",
+          "accessibility",
+          "capture"
+        ],
+        "type": "string"
+      },
+      "DoctorReport": {
+        "additionalProperties": false,
+        "description": "`GET /v1/doctor`.",
+        "properties": {
+          "checks": {
+            "description": "Every check, in a fixed order.",
+            "items": {
+              "$ref": "#/components/schemas/DoctorCheck"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "checks"
+        ],
+        "type": "object"
+      },
       "ErrorBody": {
         "additionalProperties": false,
         "description": "Body of every error response.",
@@ -359,6 +433,43 @@
           "AS-API-503"
         ],
         "type": "string"
+      },
+      "ExportRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/export`. Records the start of a decrypted export in the audit log.",
+        "properties": {
+          "from": {
+            "description": "Inclusive start, Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "to": {
+            "description": "Inclusive end, Unix milliseconds. Must not be before `from`.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "ExportStarted": {
+        "additionalProperties": false,
+        "description": "`POST /v1/export`.",
+        "properties": {
+          "audit_id": {
+            "description": "Id of the `export` audit row. Each frame image fetched afterwards adds its own row.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "audit_id"
+        ],
+        "type": "object"
       },
       "ForbiddenError": {
         "allOf": [
@@ -1352,6 +1463,40 @@
         ],
         "type": "object"
       },
+      "SessionRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/session`. The scope the CLI needs for one command.",
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/Scope",
+            "description": "Scope of the stored CLI session to return."
+          }
+        },
+        "required": [
+          "scope"
+        ],
+        "type": "object"
+      },
+      "SessionToken": {
+        "additionalProperties": false,
+        "description": "`POST /v1/session`. A CLI session bearer the daemon keeps sealed in `secrets.db`.",
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/Scope",
+            "description": "Scope of this bearer."
+          },
+          "token": {
+            "description": "The bearer. Keep it in memory for one command; do not store it.",
+            "pattern": "^as_(read|control|admin)_[1-9][0-9]{0,18}_[A-Za-z0-9_-]{43}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "token"
+        ],
+        "type": "object"
+      },
       "Settings": {
         "additionalProperties": false,
         "description": "The settings file at `<config_dir>/settings.toml`.\n\nUnknown keys are errors. A typo such as `scrub_levle` must not be ignored,\nbecause the typed field would keep a quieter default and look intentional.",
@@ -2093,6 +2238,127 @@
         "x-aftersight-timeout-ms": 10000
       }
     },
+    "/v1/doctor": {
+      "get": {
+        "operationId": "doctor",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DoctorReport"
+                }
+              }
+            },
+            "description": "Every check, in a fixed order."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Checks that need the daemon's view: database, audit chain, settings, key,\ndisk, permissions, and capture. Read-only. Audited.",
+        "tags": [
+          "admin"
+        ],
+        "x-aftersight-audit": "doctor",
+        "x-aftersight-scope": "admin",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
     "/v1/events": {
       "get": {
         "description": "Offer the subprotocols `aftersight` and the bearer, in that order. The server\nselects `aftersight`; the bearer is never echoed. An `Authorization` header\nalso works. Each text frame is one `LiveEvent`, starting with the current\n`state`. Captured text is never sent.",
@@ -2216,6 +2482,137 @@
           }
         ],
         "summary": "Live pipeline and health events over a websocket.",
+        "tags": [
+          "read"
+        ],
+        "x-aftersight-scope": "read",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/export": {
+      "post": {
+        "description": "The row's target is the range. Each image fetched afterwards is audited as\n`frames.image` as usual.",
+        "operationId": "startExport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportStarted"
+                }
+              }
+            },
+            "description": "The export is recorded."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The body is invalid, or `from` is after `to`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Records a decrypted export in the audit log before the CLI fetches frames.",
         "tags": [
           "read"
         ],
@@ -3169,6 +3566,139 @@
         ],
         "x-aftersight-scope": "read",
         "x-aftersight-timeout-ms": 5000
+      }
+    },
+    "/v1/session": {
+      "post": {
+        "description": "The daemon seals one bearer per scope in `secrets.db` at start. A same-uid\npeer on the Unix socket may ask for one without a bearer; that is how the\nCLI runs without `AFTERSIGHT_TOKEN` and without opening the keychain itself.\nOver TCP the route is refused even with an admin bearer.",
+        "operationId": "cliSession",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionToken"
+                }
+              }
+            },
+            "description": "The stored session bearer for that scope."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The scope is not read, control, or admin."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The request did not arrive on the Unix socket."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The daemon has no session for that scope. Restart it to issue one."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Returns the CLI session bearer for a scope. Unix socket only. Audited.",
+        "tags": [
+          "admin"
+        ],
+        "x-aftersight-audit": "session.issue",
+        "x-aftersight-local-bootstrap": true,
+        "x-aftersight-scope": "admin",
+        "x-aftersight-timeout-ms": 10000
       }
     },
     "/v1/settings": {

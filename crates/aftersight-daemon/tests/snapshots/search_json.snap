@@ -1,0 +1,25 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: search
+---
+{
+  "hits": [
+    {
+      "app": "Notes",
+      "frame_id": 101,
+      "snippet": "alpha quarterly plan",
+      "ts": 1765000000000,
+      "window_title": "Quarterly plan"
+    },
+    {
+      "app": "Notes",
+      "frame_id": 102,
+      "snippet": "alpha release notes",
+      "ts": 1765000060000,
+      "window_title": "Release notes"
+    }
+  ],
+  "next": null,
+  "untrusted": true,
+  "version": 1
+}

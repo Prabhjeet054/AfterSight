@@ -1,5 +1,8 @@
 //! Renders fixture PNGs and measures on-device OCR accuracy.
 
+// Drives the real macOS frameworks; there is nothing to run elsewhere.
+#![cfg(target_os = "macos")]
+
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;

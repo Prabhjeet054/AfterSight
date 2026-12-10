@@ -1,0 +1,17 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: status
+---
+{
+  "accessibility": true,
+  "db_ok": true,
+  "disk_free_bytes": 107374182400,
+  "healthy": true,
+  "last_frame_age_ms": "[age_ms]",
+  "last_frame_at": 1765000120000,
+  "reasons": [],
+  "recovery": null,
+  "screen_recording": true,
+  "state": "running",
+  "version": 1
+}

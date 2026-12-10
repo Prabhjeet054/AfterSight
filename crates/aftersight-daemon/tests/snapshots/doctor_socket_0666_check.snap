@@ -1,0 +1,11 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: "check(&report, \"socket\")"
+---
+{
+  "fix": "Run `aftersight doctor --repair`, or `aftersight restart`.",
+  "id": "socket",
+  "source": "local",
+  "status": "fail",
+  "summary": "The socket has mode 0666, not 0600."
+}

@@ -3,7 +3,20 @@
 //! `create_token_local` does not read the secrets database or the keychain. The
 //! bearer it returns is for the caller to print once. This module does not log it.
 
+use std::path::PathBuf;
+use std::time::Duration;
+
+use http::Method;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
+
+use crate::scope::Scope;
+use crate::wire::{
+    CreatedToken, DoctorReport, ExportRequest, ExportStarted, ForgetRequest, Forgotten,
+    FrameResponse, Health, PauseRequest, PauseState, Ping, Revoked, SearchPage, SessionRequest,
+    SessionToken, TokenList,
+};
 
 /// A search the CLI sends. Captured text in the response is untrusted data.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -100,42 +113,375 @@ pub async fn create_token_local(
     name: &str,
     scope: &str,
 ) -> Result<String, aftersight_core::CoreError> {
-    if !(1..=64).contains(&name.len()) || !matches!(scope, "read" | "control" | "admin") {
+    if !(1..=64).contains(&name.len()) {
         return Err(aftersight_core::CoreError::api("the token request is invalid"));
     }
-    let body = serde_json::json!({ "name": name, "scope": scope }).to_string();
-    let request = format!(
-        "POST /v1/tokens HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let mut stream = tokio::net::UnixStream::connect(socket)
-        .await
-        .map_err(|_| aftersight_core::CoreError::io("the daemon socket is not available"))?;
-    tokio::io::AsyncWriteExt::write_all(&mut stream, request.as_bytes())
-        .await
-        .map_err(|_| aftersight_core::CoreError::io("the daemon socket is not available"))?;
-    let mut response = Vec::new();
-    tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut response)
-        .await
-        .map_err(|_| aftersight_core::CoreError::io("the daemon socket is not available"))?;
-    if response.len() > 8 * 1024 {
-        return Err(aftersight_core::CoreError::api("the daemon response was not a token"));
+    let Some(scope) = Scope::parse(scope) else {
+        return Err(aftersight_core::CoreError::api("the token request is invalid"));
+    };
+    match LocalClient::new(socket).create_token(name, scope).await {
+        Ok(created) => Ok(created.token),
+        Err(ClientError::Unavailable(_) | ClientError::Denied) => {
+            Err(aftersight_core::CoreError::io("the daemon socket is not available"))
+        }
+        Err(ClientError::Api { .. }) => {
+            Err(aftersight_core::CoreError::api("the daemon refused the token request"))
+        }
+        Err(ClientError::Protocol(_)) => {
+            Err(aftersight_core::CoreError::api("the daemon response was not a token"))
+        }
     }
-    let text = String::from_utf8(response)
-        .map_err(|_| aftersight_core::CoreError::api("the daemon response was not a token"))?;
-    let (head, payload) = text
-        .split_once("\r\n\r\n")
-        .ok_or(aftersight_core::CoreError::api("the daemon response was not a token"))?;
-    let status = head.lines().next().unwrap_or("");
-    if !status.starts_with("HTTP/1.1 200") && !status.starts_with("HTTP/1.0 200") {
-        return Err(aftersight_core::CoreError::api("the daemon refused the token request"));
+}
+
+/// Largest response [`LocalClient`] reads. A frame image is at most 20 MiB.
+pub const MAX_RESPONSE_BYTES: usize = 24 * 1024 * 1024;
+/// Client-side deadline for one request. The daemon's own is 5 to 10 s.
+pub const CLIENT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Why a [`LocalClient`] call failed. No variant carries the bearer.
+#[derive(Debug)]
+pub enum ClientError {
+    /// The socket is missing or refused, or the connection broke.
+    Unavailable(&'static str),
+    /// The socket exists but this user may not open it.
+    Denied,
+    /// The daemon answered with a documented `{code, message}` error.
+    Api {
+        /// HTTP status.
+        status: u16,
+        /// Stable code such as `AS-API-403`.
+        code: String,
+        /// The daemon's fixed sentence.
+        message: String,
+    },
+    /// The answer did not match the API contract.
+    Protocol(&'static str),
+}
+
+impl std::fmt::Display for ClientError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable(why) | Self::Protocol(why) => formatter.write_str(why),
+            Self::Denied => formatter.write_str("permission denied on the daemon socket"),
+            Self::Api { code, message, .. } => write!(formatter, "{message} ({code})"),
+        }
     }
-    let value: serde_json::Value = serde_json::from_str(payload)
-        .map_err(|_| aftersight_core::CoreError::api("the daemon response was not a token"))?;
-    value
-        .get("token")
-        .and_then(serde_json::Value::as_str)
-        .filter(|token| token.starts_with("as_"))
-        .map(str::to_owned)
-        .ok_or(aftersight_core::CoreError::api("the daemon response was not a token"))
+}
+
+impl std::error::Error for ClientError {}
+
+/// Typed calls over the daemon's Unix socket. One connection per call.
+///
+/// The bearer is held in memory, wiped on drop, sent only in `Authorization`,
+/// and left out of `Debug`.
+pub struct LocalClient {
+    socket: PathBuf,
+    token: Option<Zeroizing<String>>,
+}
+
+impl std::fmt::Debug for LocalClient {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LocalClient")
+            .field("socket", &self.socket)
+            .field("token", &self.token.as_ref().map(|_| "[redacted]"))
+            .finish()
+    }
+}
+
+enum Body {
+    None,
+    Json(Vec<u8>),
+}
+
+impl LocalClient {
+    /// A client with no bearer. Only ping, token create, and session work without one.
+    #[must_use]
+    pub fn new(socket: impl Into<PathBuf>) -> Self {
+        Self { socket: socket.into(), token: None }
+    }
+
+    /// Uses `token` as the bearer for every later call.
+    #[must_use]
+    pub fn with_token(mut self, token: String) -> Self {
+        self.token = Some(Zeroizing::new(token));
+        self
+    }
+
+    /// The socket this client talks to.
+    #[must_use]
+    pub fn socket(&self) -> &std::path::Path {
+        &self.socket
+    }
+
+    /// `GET /v1/ping`. Sends no bearer.
+    pub async fn ping(&self) -> Result<Ping, ClientError> {
+        self.json(Method::GET, "/v1/ping".to_owned(), Body::None, false).await
+    }
+
+    /// `GET /v1/health`.
+    pub async fn health(&self) -> Result<Health, ClientError> {
+        self.json(Method::GET, "/v1/health".to_owned(), Body::None, true).await
+    }
+
+    /// `GET /v1/search`. Hit text is captured data.
+    pub async fn search(&self, query: &SearchQuery) -> Result<SearchPage, ClientError> {
+        self.json(Method::GET, page_path("/v1/search", query, true), Body::None, true).await
+    }
+
+    /// `GET /v1/timeline`. `query.q` is ignored.
+    pub async fn timeline(&self, query: &SearchQuery) -> Result<SearchPage, ClientError> {
+        self.json(Method::GET, page_path("/v1/timeline", query, false), Body::None, true).await
+    }
+
+    /// `GET /v1/frames/{id}`.
+    pub async fn frame(&self, id: i64) -> Result<FrameResponse, ClientError> {
+        self.json(Method::GET, format!("/v1/frames/{id}"), Body::None, true).await
+    }
+
+    /// `GET /v1/frames/{id}/image`. JPEG bytes. Audited by the daemon.
+    pub async fn frame_image(&self, id: i64) -> Result<Vec<u8>, ClientError> {
+        let (headers, bytes) =
+            self.send(Method::GET, format!("/v1/frames/{id}/image"), Body::None, true).await?;
+        if media_type(&headers) != "image/jpeg" {
+            return Err(ClientError::Protocol("the daemon did not return a JPEG"));
+        }
+        Ok(bytes)
+    }
+
+    /// `POST /v1/capture/pause`.
+    pub async fn pause(&self, minutes: Option<u32>) -> Result<PauseState, ClientError> {
+        let body = to_body(&PauseRequest { minutes })?;
+        self.json(Method::POST, "/v1/capture/pause".to_owned(), body, true).await
+    }
+
+    /// `POST /v1/capture/resume`.
+    pub async fn resume(&self) -> Result<PauseState, ClientError> {
+        self.json(Method::POST, "/v1/capture/resume".to_owned(), Body::Json(b"{}".to_vec()), true)
+            .await
+    }
+
+    /// `POST /v1/forget`. Deletes frames permanently.
+    pub async fn forget(&self, request: &ForgetRequest) -> Result<Forgotten, ClientError> {
+        self.json(Method::POST, "/v1/forget".to_owned(), to_body(request)?, true).await
+    }
+
+    /// `GET /v1/tokens`.
+    pub async fn list_tokens(&self) -> Result<TokenList, ClientError> {
+        self.json(Method::GET, "/v1/tokens".to_owned(), Body::None, true).await
+    }
+
+    /// `POST /v1/tokens`. Without a bearer this is the same-uid bootstrap.
+    pub async fn create_token(
+        &self,
+        name: &str,
+        scope: Scope,
+    ) -> Result<CreatedToken, ClientError> {
+        let body = to_body(&serde_json::json!({ "name": name, "scope": scope }))?;
+        self.json(Method::POST, "/v1/tokens".to_owned(), body, self.token.is_some()).await
+    }
+
+    /// `DELETE /v1/tokens/{id}`.
+    pub async fn revoke_token(&self, id: i64) -> Result<Revoked, ClientError> {
+        self.json(Method::DELETE, format!("/v1/tokens/{id}"), Body::Json(Vec::new()), true).await
+    }
+
+    /// `POST /v1/session`. Sends no bearer: the peer uid is the credential.
+    pub async fn session(&self, scope: Scope) -> Result<SessionToken, ClientError> {
+        let body = to_body(&SessionRequest { scope })?;
+        self.json(Method::POST, "/v1/session".to_owned(), body, false).await
+    }
+
+    /// `GET /v1/doctor`.
+    pub async fn doctor(&self) -> Result<DoctorReport, ClientError> {
+        self.json(Method::GET, "/v1/doctor".to_owned(), Body::None, true).await
+    }
+
+    /// `POST /v1/export`. Records the export in the audit log.
+    pub async fn start_export(&self, from: i64, to: i64) -> Result<ExportStarted, ClientError> {
+        let body = to_body(&ExportRequest { from, to })?;
+        self.json(Method::POST, "/v1/export".to_owned(), body, true).await
+    }
+
+    async fn json<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: String,
+        body: Body,
+        auth: bool,
+    ) -> Result<T, ClientError> {
+        let (headers, bytes) = self.send(method, path, body, auth).await?;
+        if media_type(&headers) != "application/json" {
+            return Err(ClientError::Protocol("the daemon did not return JSON"));
+        }
+        serde_json::from_slice(&bytes)
+            .map_err(|_| ClientError::Protocol("the daemon response did not match the API"))
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: String,
+        body: Body,
+        auth: bool,
+    ) -> Result<(http::HeaderMap, Vec<u8>), ClientError> {
+        tokio::time::timeout(CLIENT_TIMEOUT, self.exchange(method, path, body, auth))
+            .await
+            .map_err(|_| ClientError::Unavailable("the daemon did not answer in time"))?
+    }
+
+    async fn exchange(
+        &self,
+        method: Method,
+        path: String,
+        body: Body,
+        auth: bool,
+    ) -> Result<(http::HeaderMap, Vec<u8>), ClientError> {
+        let stream = tokio::net::UnixStream::connect(&self.socket).await.map_err(|err| {
+            if err.kind() == std::io::ErrorKind::PermissionDenied {
+                ClientError::Denied
+            } else {
+                ClientError::Unavailable("the daemon socket is not available")
+            }
+        })?;
+        let (mut sender, connection) =
+            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
+                .await
+                .map_err(|_| ClientError::Unavailable("the daemon closed the connection"))?;
+        let driver = tokio::spawn(connection);
+        let mut builder = http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header(http::header::HOST, "localhost")
+            .header(http::header::ACCEPT, "application/json, image/jpeg");
+        if auth {
+            if let Some(token) = &self.token {
+                let mut value = http::HeaderValue::from_str(&format!("Bearer {}", token.as_str()))
+                    .map_err(|_| ClientError::Protocol("the token is not a valid header value"))?;
+                value.set_sensitive(true);
+                builder = builder.header(http::header::AUTHORIZATION, value);
+            }
+        }
+        let payload = match body {
+            Body::Json(bytes) => {
+                builder = builder.header(http::header::CONTENT_TYPE, "application/json");
+                bytes
+            }
+            Body::None => Vec::new(),
+        };
+        let request = builder
+            .body(http_body_util::Full::new(bytes::Bytes::from(payload)))
+            .map_err(|_| ClientError::Protocol("the request could not be built"))?;
+        let response = sender
+            .send_request(request)
+            .await
+            .map_err(|_| ClientError::Unavailable("the daemon closed the connection"))?;
+        let (parts, incoming) = response.into_parts();
+        let limited = http_body_util::Limited::new(incoming, MAX_RESPONSE_BYTES);
+        let collected = http_body_util::BodyExt::collect(limited)
+            .await
+            .map_err(|_| ClientError::Protocol("the daemon response was too large or cut short"))?
+            .to_bytes()
+            .to_vec();
+        driver.abort();
+        if parts.status.is_success() {
+            return Ok((parts.headers, collected));
+        }
+        Err(api_error(parts.status.as_u16(), &collected))
+    }
+}
+
+fn api_error(status: u16, body: &[u8]) -> ClientError {
+    #[derive(Deserialize)]
+    struct Wire {
+        code: String,
+        message: String,
+    }
+    match serde_json::from_slice::<Wire>(body) {
+        Ok(wire) if wire.code.starts_with("AS-API-") && wire.message.len() <= 256 => {
+            ClientError::Api { status, code: wire.code, message: wire.message }
+        }
+        _ => ClientError::Protocol("the daemon returned an error that did not match the API"),
+    }
+}
+
+fn to_body<T: Serialize>(value: &T) -> Result<Body, ClientError> {
+    serde_json::to_vec(value)
+        .map(Body::Json)
+        .map_err(|_| ClientError::Protocol("the request could not be encoded"))
+}
+
+fn media_type(headers: &http::HeaderMap) -> String {
+    headers
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map_or_else(String::new, |value| value.trim().to_ascii_lowercase())
+}
+
+fn page_path(base: &str, query: &SearchQuery, with_q: bool) -> String {
+    let mut pairs: Vec<(&str, String)> = Vec::new();
+    if with_q && !query.q.is_empty() {
+        pairs.push(("q", query.q.clone()));
+    }
+    if let Some(from) = query.from {
+        pairs.push(("from", from.to_string()));
+    }
+    if let Some(to) = query.to {
+        pairs.push(("to", to.to_string()));
+    }
+    if let Some(app) = &query.app {
+        pairs.push(("app", app.clone()));
+    }
+    pairs.push(("limit", query.limit.to_string()));
+    if let Some(cursor) = &query.cursor {
+        pairs.push(("cursor", cursor.clone()));
+    }
+    let encoded: Vec<String> =
+        pairs.into_iter().map(|(key, value)| format!("{key}={}", percent_encode(&value))).collect();
+    format!("{base}?{}", encoded.join("&"))
+}
+
+/// RFC 3986 unreserved characters pass; every other byte is `%XX`.
+fn percent_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            out.push('%');
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 0x0F)]));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{page_path, percent_encode, LocalClient, SearchQuery};
+
+    #[test]
+    fn queries_are_percent_encoded_and_debug_hides_the_bearer() {
+        assert_eq!(percent_encode("a b&c=d/é"), "a%20b%26c%3Dd%2F%C3%A9");
+        let query = SearchQuery {
+            q: "x y".to_owned(),
+            from: Some(1),
+            to: None,
+            app: Some("com.example".to_owned()),
+            limit: 20,
+            cursor: None,
+        };
+        assert_eq!(
+            page_path("/v1/search", &query, true),
+            "/v1/search?q=x%20y&from=1&app=com.example&limit=20"
+        );
+        assert_eq!(
+            page_path("/v1/timeline", &query, false),
+            "/v1/timeline?from=1&app=com.example&limit=20"
+        );
+        let client = LocalClient::new("/tmp/x.sock").with_token("as_admin_1_SECRET".to_owned());
+        assert!(!format!("{client:?}").contains("SECRET"));
+    }
 }

@@ -1,0 +1,11 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: "check(&report, \"last_start\")"
+---
+{
+  "fix": "Nothing was deleted. If capture.db came from another Mac or a backup, restore the keychain item com.aftersight.master that belongs to it. Otherwise move capture.db aside (keep it) and run `aftersight start` to begin a new database.",
+  "id": "last_start",
+  "source": "local",
+  "status": "fail",
+  "summary": "The last start failed: the capture database does not open with the key in the keychain. It was encrypted with a different key, or it is damaged."
+}

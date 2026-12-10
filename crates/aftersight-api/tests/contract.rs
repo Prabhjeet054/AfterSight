@@ -14,8 +14,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aftersight_api::{
-    create_token_local, openapi_document, operation_pointer, serve, ApiConfig, ApiDeps,
-    SettingsHandle, MAX_APP, MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY, MAX_TOKEN_NAME, ROUTES,
+    create_token_local, issue_token, openapi_document, operation_pointer, serve, ApiConfig,
+    ApiDeps, Scope, SessionBearers, SettingsHandle, MAX_APP, MAX_FORGET_MINUTES, MAX_LIMIT,
+    MAX_QUERY, MAX_TOKEN_NAME, ROUTES,
 };
 use aftersight_config::Settings;
 use aftersight_core::{
@@ -62,6 +63,36 @@ async fn every_operation_matches_the_openapi_document() {
         .expect(socket, "GET", "/v1/openapi.json", "/v1/openapi.json", Some(&read), None, 200)
         .await;
     assert_eq!(&served.body_json(), openapi_document(), "served document differs");
+
+    // CLI session: Unix socket, no bearer. Only a read session is loaded here.
+    let session = "/v1/session";
+    let issued =
+        c.expect(socket, "POST", session, session, None, Some(r#"{"scope":"read"}"#), 200).await;
+    let session_read = issued.body_json()["token"].as_str().expect("session token").to_owned();
+    c.expect(socket, "GET", "/v1/health", "/v1/health", Some(&session_read), None, 200).await;
+    c.expect(socket, "POST", session, session, None, Some(r#"{"scope":"admin"}"#), 503).await;
+    c.expect(socket, "POST", session, session, None, Some(r#"{"scope":"root"}"#), 400).await;
+    c.expect(socket, "POST", session, session, None, Some(r#"{"scope":"read","x":1}"#), 400).await;
+    let port = world.port;
+    c.expect_tcp(
+        port,
+        "POST",
+        session,
+        &format!("Host: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nAuthorization: Bearer {admin}"),
+        r#"{"scope":"read"}"#,
+        403,
+    )
+    .await;
+
+    // Doctor and export.
+    let report = c.expect(socket, "GET", "/v1/doctor", "/v1/doctor", Some(&admin), None, 200).await;
+    let checks = report.body_json()["checks"].as_array().expect("checks").len();
+    assert_eq!(checks, 8, "doctor runs every check");
+    let export = "/v1/export";
+    let range = r#"{"from":0,"to":9000000000000}"#;
+    c.expect(socket, "POST", export, export, Some(&read), Some(range), 200).await;
+    c.expect(socket, "POST", export, export, Some(&read), Some(r#"{"from":2,"to":1}"#), 400).await;
+    c.expect(socket, "POST", export, export, Some(&read), Some(r#"{"from":1}"#), 400).await;
 
     // Search: bounds on both sides, and one cursor round trip.
     let q_max = "a".repeat(MAX_QUERY);
@@ -768,6 +799,12 @@ impl World {
         );
         deps.settings = SettingsHandle::persisted(Settings::default(), root.join("config"));
         deps.media_dir = root.join("media");
+        let token_key = derive_key(&master, KeyClass::TokenHmac, b"");
+        let session =
+            issue_token(db.writer(), &token_key, &SystemClock, "cli-session-read", Scope::Read)
+                .await
+                .expect("session");
+        deps.sessions = SessionBearers::new([(Scope::Read, session.bearer().to_owned())]);
         let running = serve(
             ApiConfig {
                 runtime_dir: root.join("run"),

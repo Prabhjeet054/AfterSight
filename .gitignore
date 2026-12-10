@@ -12,6 +12,8 @@ node_modules/
 *.sqlite-wal
 *.sqlite-shm
 data/
+# Source data the build embeds (include_str!). Not captured data.
+!crates/aftersight-scrub/data/
 
 # Secrets and local environment
 .env*

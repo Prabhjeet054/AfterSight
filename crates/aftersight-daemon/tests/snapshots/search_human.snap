@@ -1,0 +1,6 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: text
+---
+2025-12-06T05:48:40Z  #103  Terminal — build ?[31mFAILED?
+    beta build log

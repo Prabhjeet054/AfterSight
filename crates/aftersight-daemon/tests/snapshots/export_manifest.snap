@@ -1,0 +1,16 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: manifest
+---
+{
+  "audit_id": "[audit_id]",
+  "encrypted": false,
+  "exported_at": "[ms]",
+  "frames": 3,
+  "from": 1764999960000,
+  "images": 1,
+  "images_missing": 2,
+  "to": 1765000200000,
+  "untrusted": true,
+  "version": 1
+}

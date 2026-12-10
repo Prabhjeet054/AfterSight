@@ -55,6 +55,9 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         crate::write_routes::delete_token,
         crate::write_routes::read_settings,
         crate::write_routes::update_settings,
+        crate::ops_routes::session,
+        crate::ops_routes::doctor,
+        crate::ops_routes::export,
     ),
     components(schemas(crate::error::ErrorBody, ErrorCode, crate::events::LiveEvent, Scope)),
     tags(
@@ -226,7 +229,7 @@ fn finish_operation(operation: &mut Map<String, Value>, spec: &RouteSpec) {
     if let Some(action) = spec.audit {
         operation.insert("x-aftersight-audit".to_owned(), json!(action));
     }
-    if spec.id == RouteId::CreateToken {
+    if matches!(spec.id, RouteId::CreateToken | RouteId::Session) {
         operation.insert("x-aftersight-local-bootstrap".to_owned(), json!(true));
     }
     let security = match spec.scope {

@@ -1,11 +1,14 @@
-//! Desktop token and the events the API websocket is allowed to see.
+//! Desktop token, CLI session tokens, and the events the API websocket is allowed to see.
 //!
 //! The bearer is stored in `secrets.db` under `desktop.admin`. It is not written
 //! to a plaintext file, an environment variable, or a log line.
 
 use std::sync::Arc;
 
-use aftersight_api::{parse_token, token_hmac, LiveEvent, PauseGate, Scope};
+use aftersight_api::{
+    parse_token, session_secret_name, session_token_name, token_hmac, LiveEvent, PauseGate, Scope,
+    SessionBearers,
+};
 use aftersight_capture::{
     DropReason, FaultReason, PipelineEvent, SkipReason, StageId, SystemState,
 };
@@ -31,51 +34,102 @@ pub async fn ensure_desktop_admin(
     key: &DerivedKey,
     clock: &dyn Clock,
 ) -> Result<(), CoreError> {
-    if desktop_token_ok(store, reader, key).await? {
-        return Ok(());
+    ensure_sealed(store, writer, reader, key, clock, DESKTOP_ADMIN, "desktop", Scope::Admin)
+        .await
+        .map(drop)
+}
+
+/// Seals one CLI session bearer per scope (ADR 0016) and returns them for the API.
+///
+/// Each is kept while valid and replaced when missing, revoked, or mismatched,
+/// so `aftersight token revoke` on a session token takes effect at the next start.
+///
+/// # Errors
+///
+/// [`CoreError`] when the secret store or the capture database cannot record a token.
+pub async fn ensure_cli_sessions(
+    store: &SecretStore,
+    writer: &DbWriter,
+    reader: &DbReader,
+    key: &DerivedKey,
+    clock: &dyn Clock,
+) -> Result<SessionBearers, CoreError> {
+    let mut bearers = Vec::with_capacity(3);
+    for scope in [Scope::Read, Scope::Control, Scope::Admin] {
+        let bearer = ensure_sealed(
+            store,
+            writer,
+            reader,
+            key,
+            clock,
+            session_secret_name(scope),
+            session_token_name(scope),
+            scope,
+        )
+        .await?;
+        bearers.push((scope, bearer));
     }
-    if let Some(secret) = store.get(DESKTOP_ADMIN)? {
+    Ok(SessionBearers::new(bearers))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn ensure_sealed(
+    store: &SecretStore,
+    writer: &DbWriter,
+    reader: &DbReader,
+    key: &DerivedKey,
+    clock: &dyn Clock,
+    secret_name: &str,
+    token_name: &str,
+    scope: Scope,
+) -> Result<String, CoreError> {
+    if let Some(bearer) = stored_token_ok(store, reader, key, secret_name, scope).await? {
+        return Ok(bearer);
+    }
+    if let Some(secret) = store.get(secret_name)? {
         if let Some(parsed) = parse_token(secret.expose_secret()) {
             let _ = writer.revoke_token(parsed.id, clock.now_ms()).await;
         }
     }
-    let issued = aftersight_api::issue_token(writer, key, clock, "desktop", Scope::Admin)
+    let issued = aftersight_api::issue_token(writer, key, clock, token_name, scope)
         .await
-        .map_err(|_| CoreError::db("the desktop token could not be created"))?;
-    let bearer = SecretString::from(issued.bearer().to_owned());
+        .map_err(|_| CoreError::db("a local token could not be created"))?;
+    let bearer = issued.bearer().to_owned();
     store
-        .put(DESKTOP_ADMIN, bearer)
-        .map_err(|_| CoreError::db("the desktop token could not be stored"))?;
-    Ok(())
+        .put(secret_name, SecretString::from(bearer.clone()))
+        .map_err(|_| CoreError::db("a local token could not be stored"))?;
+    Ok(bearer)
 }
 
-async fn desktop_token_ok(
+async fn stored_token_ok(
     store: &SecretStore,
     reader: &DbReader,
     key: &DerivedKey,
-) -> Result<bool, CoreError> {
-    let Some(secret) = store.get(DESKTOP_ADMIN)? else {
-        return Ok(false);
+    secret_name: &str,
+    scope: Scope,
+) -> Result<Option<String>, CoreError> {
+    let Some(secret) = store.get(secret_name)? else {
+        return Ok(None);
     };
     let bearer = secret.expose_secret();
     let Some(parsed) = parse_token(bearer) else {
-        return Ok(false);
+        return Ok(None);
     };
     let row = reader
         .api_token(parsed.id)
         .await
-        .map_err(|_| CoreError::db("the desktop token could not be read"))?;
+        .map_err(|_| CoreError::db("a local token could not be read"))?;
     let Some(row) = row else {
-        return Ok(false);
+        return Ok(None);
     };
-    if row.revoked_at.is_some() || aftersight_api::Scope::parse(&row.scope) != Some(Scope::Admin) {
-        return Ok(false);
+    if row.revoked_at.is_some() || Scope::parse(&row.scope) != Some(scope) {
+        return Ok(None);
     }
     let mut mac = token_hmac(key, bearer.as_bytes())
-        .map_err(|_| CoreError::crypto("the desktop token could not be checked"))?;
+        .map_err(|_| CoreError::crypto("a local token could not be checked"))?;
     let matches = aftersight_api::mac_matches(&mac, &row.hmac_hash);
     mac.zeroize();
-    Ok(matches)
+    Ok(matches.then(|| bearer.to_owned()))
 }
 
 /// User pause in front of the platform lock and sleep flags.
@@ -178,7 +232,7 @@ mod tests {
     use aftersight_secrets::{SecretStore, SECRETS_FILE_NAME};
     use secrecy::ExposeSecret;
 
-    use super::{ensure_desktop_admin, DESKTOP_ADMIN};
+    use super::{ensure_cli_sessions, ensure_desktop_admin, DESKTOP_ADMIN};
 
     #[tokio::test]
     async fn the_desktop_token_is_sealed_and_replaced_when_revoked() {
@@ -235,5 +289,56 @@ mod tests {
         assert!(!raw
             .windows(first.expose_secret().len())
             .any(|window| { window == first.expose_secret().as_bytes() }));
+    }
+
+    #[tokio::test]
+    async fn cli_sessions_are_one_per_scope_and_replaced_when_revoked() {
+        let dir = tempfile::tempdir().expect("temp");
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).expect("data");
+        let master = MasterKey::generate().expect("rng");
+        let clock = SystemClock;
+        let db_key = derive_key(&master, KeyClass::Db, b"");
+        let token_key = derive_key(&master, KeyClass::TokenHmac, b"");
+        let secrets = WriterSecrets {
+            media_root: derive_key(&master, KeyClass::MediaRoot, b""),
+            audit_key: derive_key(&master, KeyClass::Audit, b""),
+        };
+        let db = CaptureDb::open(
+            &data,
+            &db_key,
+            secrets,
+            Arc::new(NopMediaCleanup),
+            "0.1.0-test",
+            &clock,
+            Arc::new(Metrics::new()),
+            DEFAULT_READER_COUNT,
+        )
+        .expect("db");
+        let store = SecretStore::open(&data.join(SECRETS_FILE_NAME), &master, Arc::new(clock))
+            .expect("secrets");
+        let first = ensure_cli_sessions(&store, db.writer(), db.reader(), &token_key, &clock)
+            .await
+            .expect("create");
+        for scope in [
+            aftersight_api::Scope::Read,
+            aftersight_api::Scope::Control,
+            aftersight_api::Scope::Admin,
+        ] {
+            let bearer = first.get(scope).expect("bearer");
+            assert_eq!(aftersight_api::parse_token(bearer).expect("parse").scope, scope);
+        }
+        let again = ensure_cli_sessions(&store, db.writer(), db.reader(), &token_key, &clock)
+            .await
+            .expect("keep");
+        let read = first.get(aftersight_api::Scope::Read).expect("read").to_owned();
+        assert_eq!(again.get(aftersight_api::Scope::Read), Some(read.as_str()));
+        let parsed = aftersight_api::parse_token(&read).expect("parse");
+        db.writer().revoke_token(parsed.id, clock.now_ms()).await.expect("revoke");
+        let replaced = ensure_cli_sessions(&store, db.writer(), db.reader(), &token_key, &clock)
+            .await
+            .expect("replace");
+        assert_ne!(replaced.get(aftersight_api::Scope::Read), Some(read.as_str()));
+        assert!(!format!("{replaced:?}").contains("as_read_"));
     }
 }

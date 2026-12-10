@@ -94,7 +94,7 @@ pub async fn authorize(
         return bad_request();
     }
     let spec = matched(&request);
-    if local_admin_create(&request, spec) {
+    if local_bootstrap(&request, spec) {
         if state.limiter.check_key(&ANONYMOUS_RATE_KEY).is_err() {
             return too_many_requests();
         }
@@ -206,8 +206,9 @@ fn matched(request: &Request) -> Option<&'static RouteSpec> {
         .and_then(|path| find_route(request.method(), path.as_str()))
 }
 
-fn local_admin_create(request: &Request, spec: Option<&RouteSpec>) -> bool {
-    spec.is_some_and(|route| route.id == RouteId::CreateToken)
+/// Token create and CLI session: a same-uid peer on the Unix socket needs no bearer.
+fn local_bootstrap(request: &Request, spec: Option<&RouteSpec>) -> bool {
+    spec.is_some_and(|route| matches!(route.id, RouteId::CreateToken | RouteId::Session))
         && matches!(request.extensions().get::<Transport>(), Some(Transport::Unix))
         && authorization(request).is_none()
 }

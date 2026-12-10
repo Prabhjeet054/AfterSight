@@ -22,6 +22,8 @@ jobs:
       - name: Install the pinned Rust toolchain
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
+          # Keep in step with rust-toolchain.toml. The action requires it at this ref.
+          toolchain: 1.100.0
           components: rustfmt, clippy
 
       - name: Cache Cargo
@@ -47,7 +49,7 @@ jobs:
 
   rust-macos:
     name: rust (macos)
-    runs-on: macos-14
+    runs-on: macos-26
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -55,6 +57,8 @@ jobs:
       - name: Install the pinned Rust toolchain
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
+          # Keep in step with rust-toolchain.toml. The action requires it at this ref.
+          toolchain: 1.100.0
           components: rustfmt, clippy
 
       - name: Cache Cargo
@@ -74,6 +78,11 @@ jobs:
       - name: Test
         run: cargo nextest run --workspace
 
+      - name: CLI end-to-end against the test daemon
+        # test-keystore builds aftersightd --test-api (file key, no capture, no keychain).
+        # Snapshots in crates/aftersight-daemon/tests/snapshots are not updated in CI.
+        run: cargo nextest run -p aftersight-daemon -p aftersight-cli --features aftersight-daemon/test-keystore
+
       - name: macOS capture crate, non-permission tests
         # #[ignore] tests are the ones that need Screen Recording or Accessibility.
         run: cargo nextest run -p aftersight-capture-macos
@@ -92,6 +101,9 @@ jobs:
 
       - name: Install the pinned Rust toolchain
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          # Keep in step with rust-toolchain.toml. The action requires it at this ref.
+          toolchain: 1.100.0
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -200,6 +212,9 @@ jobs:
 
       - name: Install the pinned Rust toolchain
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          # Keep in step with rust-toolchain.toml. The action requires it at this ref.
+          toolchain: 1.100.0
 
       - name: Install cargo-cyclonedx
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2

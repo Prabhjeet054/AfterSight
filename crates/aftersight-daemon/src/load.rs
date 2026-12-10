@@ -29,7 +29,7 @@ use crate::crash::note_clean_shutdown;
 use crate::shutdown::{DRAIN_LIMIT, STOP_REASON_SIGNAL};
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-const KEY_FILE: &str = "load-master.key";
+pub(crate) const KEY_FILE: &str = "load-master.key";
 
 /// Pushes mock frames until SIGTERM or SIGINT, then drains, checkpoints, and
 /// ends the session with `sigterm`.
@@ -263,7 +263,7 @@ fn media_files(root: &Path) -> u64 {
     count
 }
 
-fn master_key(path: &Path) -> Result<MasterKey, CoreError> {
+pub(crate) fn master_key(path: &Path) -> Result<MasterKey, CoreError> {
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {
             return Err(CoreError::config("the load test key is a symlink"));

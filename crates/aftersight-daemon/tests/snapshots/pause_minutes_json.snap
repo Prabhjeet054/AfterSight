@@ -1,0 +1,9 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: paused
+---
+{
+  "paused": true,
+  "until": "[until]",
+  "version": 1
+}

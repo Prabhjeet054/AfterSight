@@ -56,7 +56,11 @@
 mod monitor;
 mod screen;
 mod source;
+// The walk and trigger logic is portable so its unit tests also run on Linux
+// CI. Only the macOS adapters (`text_mac`, `trigger_mac`) call it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod text;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod trigger;
 
 #[cfg(target_os = "macos")]

@@ -3,7 +3,9 @@
 use std::fmt;
 
 /// What a token is allowed to call.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, utoipa::ToSchema)]
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize, utoipa::ToSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Scope {
     /// Search, frames, timeline, health, and apps.

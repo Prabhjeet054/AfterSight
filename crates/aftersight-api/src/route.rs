@@ -58,6 +58,12 @@ pub enum RouteId {
     UpdateSettings,
     /// `GET /v1/openapi.json`.
     OpenApi,
+    /// `POST /v1/session`.
+    Session,
+    /// `GET /v1/doctor`.
+    Doctor,
+    /// `POST /v1/export`.
+    Export,
 }
 
 /// Scope, timeout, and audit action for one route.
@@ -210,6 +216,31 @@ pub const ROUTES: &[RouteSpec] = &[
         id: RouteId::OpenApi,
         method: &Method::GET,
         path: "/v1/openapi.json",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::Session,
+        method: &Method::POST,
+        path: "/v1/session",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("session.issue"),
+    },
+    RouteSpec {
+        id: RouteId::Doctor,
+        method: &Method::GET,
+        path: "/v1/doctor",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("doctor"),
+    },
+    // The handler writes the `export` audit row itself, so the row can carry the range.
+    RouteSpec {
+        id: RouteId::Export,
+        method: &Method::POST,
+        path: "/v1/export",
         scope: Some(Scope::Read),
         timeout: REQUEST_TIMEOUT,
         audit: None,

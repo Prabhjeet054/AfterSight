@@ -38,17 +38,21 @@ mod http_util;
 mod listen;
 mod middleware;
 mod openapi;
+mod ops_routes;
 mod read_routes;
 mod route;
 mod scope;
+mod session;
 mod settings_handle;
+mod start_failure;
 mod state;
 mod token;
 mod wire;
 mod write_routes;
 
 pub use client::{
-    create_token_local, default_socket_path, FrameMeta, SearchHit, SearchQuery, TokenSummary,
+    create_token_local, default_socket_path, ClientError, FrameMeta, LocalClient, SearchHit,
+    SearchQuery, TokenSummary, CLIENT_TIMEOUT, MAX_RESPONSE_BYTES,
 };
 pub use control::{CaptureControl, PauseGate, PauseStatus, MAX_PAUSE_MINUTES};
 pub use error::{ErrorBody, ErrorCode};
@@ -63,10 +67,18 @@ pub use route::{
     RATE_PER_SECOND, REQUEST_TIMEOUT, ROUTES, SEARCH_TIMEOUT,
 };
 pub use scope::Scope;
+pub use session::{session_secret_name, session_token_name, SessionBearers};
 pub use settings_handle::{SettingsHandle, SettingsStoreError};
+pub use start_failure::{
+    read_start_failure, StartFailure, StartFailureKind, MAX_START_DETAIL, START_FAILURE_FILE,
+};
 pub use state::{ApiDeps, AppState};
 pub use token::{issue_token, mac_matches, parse_token, token_hmac, IssuedToken};
 pub use wire::{
-    CreateTokenRequest, ForgetRequest, PauseRequest, ResumeRequest, SettingsPatch, MAX_APP,
-    MAX_CURSOR, MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY, MAX_TOKEN_NAME,
+    AppCount, AppList, CheckStatus, CreateTokenRequest, CreatedToken, DoctorCheck, DoctorCheckId,
+    DoctorReport, ExportRequest, ExportStarted, ForgetLast, ForgetRange, ForgetRequest, Forgotten,
+    Frame, FrameResponse, Health, HealthMetrics, HealthPermissions, HealthReasonName,
+    HealthStateName, PauseRequest, PauseState, Ping, ResumeRequest, Revoked, SearchPage,
+    SessionRequest, SessionToken, SettingsPatch, TokenList, Untrusted, MAX_APP, MAX_CURSOR,
+    MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY, MAX_TOKEN_NAME,
 };

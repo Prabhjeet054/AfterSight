@@ -1,0 +1,11 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: "check(&report, \"audit_chain\")"
+---
+{
+  "fix": "Keep the database as evidence. Doctor never rewrites the audit log.",
+  "id": "audit_chain",
+  "source": "daemon",
+  "status": "fail",
+  "summary": "Audit row 1 does not match the chain. The log may have been altered."
+}

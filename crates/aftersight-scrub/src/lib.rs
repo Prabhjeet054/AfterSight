@@ -55,6 +55,16 @@ pub use pem::PemDetector;
 pub use seed::SeedDetector;
 pub use url::scrub_url;
 
+/// Builds the compiled patterns and the BIP-39 word list now.
+///
+/// Both are built on first use, which in a debug build can take longer than a
+/// capture stage's deadline. Call it once at startup, off the async runtime, so
+/// the first frame is not the one that pays.
+pub fn warm_up() {
+    patterns::warm_up();
+    seed::warm_up();
+}
+
 /// Log redactor. String fields are scrubbed at [`ScrubLevel::Strict`].
 ///
 /// Install it with [`aftersight_core::TracingConfig::with_redactor`]. Denylisted

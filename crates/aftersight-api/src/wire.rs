@@ -44,6 +44,16 @@ impl Serialize for Untrusted {
     }
 }
 
+impl<'de> Deserialize<'de> for Untrusted {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if bool::deserialize(deserializer)? {
+            Ok(Self)
+        } else {
+            Err(serde::de::Error::custom("untrusted must be true"))
+        }
+    }
+}
+
 impl PartialSchema for Untrusted {
     fn schema() -> RefOr<Schema> {
         ObjectBuilder::new()
@@ -64,7 +74,7 @@ impl ToSchema for Untrusted {
 }
 
 /// `GET /v1/ping`.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Ping {
     /// Always `true`.
@@ -72,7 +82,7 @@ pub struct Ping {
 }
 
 /// Daemon state.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HealthStateName {
     /// Capture is not running.
@@ -118,7 +128,7 @@ impl From<HealthState> for HealthStateName {
 }
 
 /// Why health is not a plain running capture.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HealthReasonName {
     /// Triggers are arriving and frames are not being persisted.
@@ -176,7 +186,7 @@ impl From<HealthReason> for HealthReasonName {
 }
 
 /// `GET /v1/health`.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Health {
     /// Daemon state.
@@ -198,7 +208,7 @@ pub struct Health {
     pub permissions: HealthPermissions,
     /// Recovery command when the database is faulted.
     #[schema(required = true, max_length = 128)]
-    pub recovery: Option<&'static str>,
+    pub recovery: Option<String>,
     /// Running, database ok, and not stalled.
     pub healthy: bool,
     /// Process counters since start.
@@ -206,7 +216,7 @@ pub struct Health {
 }
 
 /// Screen Recording and Accessibility, as last sampled.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HealthPermissions {
     /// Screen Recording preflight passed.
@@ -216,7 +226,7 @@ pub struct HealthPermissions {
 }
 
 /// Process counters.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HealthMetrics {
     /// Frames grabbed.
@@ -237,7 +247,7 @@ pub struct HealthMetrics {
 }
 
 /// `GET /v1/search` and `GET /v1/timeline`.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchPage {
     /// Always `true`.
@@ -251,7 +261,7 @@ pub struct SearchPage {
 }
 
 /// `GET /v1/frames/{id}`.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FrameResponse {
     /// Always `true`.
@@ -261,7 +271,7 @@ pub struct FrameResponse {
 }
 
 /// One frame. Text fields are scrubbed captured data.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Frame {
     /// Frame id.
@@ -292,7 +302,7 @@ pub struct Frame {
 }
 
 /// `GET /v1/apps`.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AppList {
     /// Always `true`.
@@ -302,7 +312,7 @@ pub struct AppList {
 }
 
 /// One app and how many frames it has.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AppCount {
     /// Bundle id.
@@ -315,7 +325,7 @@ pub struct AppCount {
 }
 
 /// `POST /v1/capture/pause` and `POST /v1/capture/resume`.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PauseState {
     /// Capture is held.
@@ -326,7 +336,7 @@ pub struct PauseState {
 }
 
 /// `POST /v1/forget`.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Forgotten {
     /// Frames deleted, with their text and media.
@@ -334,7 +344,7 @@ pub struct Forgotten {
 }
 
 /// `GET /v1/tokens`.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TokenList {
     /// Every token that has not been revoked. Secrets are not included.
@@ -342,7 +352,7 @@ pub struct TokenList {
 }
 
 /// `POST /v1/tokens`. The bearer appears in this response and nowhere else.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreatedToken {
     /// Row id.
@@ -369,7 +379,7 @@ impl std::fmt::Debug for CreatedToken {
 }
 
 /// `DELETE /v1/tokens/{id}`.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Revoked {
     /// Always `true`.
@@ -377,7 +387,7 @@ pub struct Revoked {
 }
 
 /// `POST /v1/capture/pause`. An empty body pauses until resume.
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PauseRequest {
     /// Minutes to hold. Omit to hold until resume.
@@ -392,7 +402,7 @@ pub struct PauseRequest {
 pub struct ResumeRequest {}
 
 /// `POST /v1/forget`. Either the last N minutes or an inclusive range, not both.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
 #[serde(untagged)]
 pub enum ForgetRequest {
     /// Forget the last `last_minutes` minutes.
@@ -402,7 +412,7 @@ pub enum ForgetRequest {
 }
 
 /// Forget the last `last_minutes` minutes.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ForgetLast {
     /// Minutes back from now.
@@ -411,7 +421,7 @@ pub struct ForgetLast {
 }
 
 /// Forget frames with `from <= ts <= to`. `from` must not be after `to`.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ForgetRange {
     /// Inclusive start, Unix milliseconds.
@@ -530,6 +540,109 @@ pub struct UiPatch {
     pub launch_at_login: Option<bool>,
     /// Show the menu bar icon. Must stay on while capture is enabled.
     pub show_menu_bar_indicator: Option<bool>,
+}
+
+/// `POST /v1/session`. The scope the CLI needs for one command.
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionRequest {
+    /// Scope of the stored CLI session to return.
+    pub scope: Scope,
+}
+
+/// `POST /v1/session`. A CLI session bearer the daemon keeps sealed in `secrets.db`.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionToken {
+    /// Scope of this bearer.
+    pub scope: Scope,
+    /// The bearer. Keep it in memory for one command; do not store it.
+    #[schema(pattern = "^as_(read|control|admin)_[1-9][0-9]{0,18}_[A-Za-z0-9_-]{43}$")]
+    pub token: String,
+}
+
+impl std::fmt::Debug for SessionToken {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("SessionToken").field("scope", &self.scope).finish_non_exhaustive()
+    }
+}
+
+/// One `aftersight doctor` check that needs the daemon's view.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DoctorCheckId {
+    /// `PRAGMA quick_check` on the capture database, and the writer's fault flag.
+    Database,
+    /// The HMAC chain over `audit_log`.
+    AuditChain,
+    /// The settings in force pass validation.
+    Settings,
+    /// The master key was unwrapped from the login keychain.
+    Keychain,
+    /// Free space on the data volume.
+    Disk,
+    /// Screen Recording permission.
+    ScreenRecording,
+    /// Accessibility permission.
+    Accessibility,
+    /// The capture pipeline state.
+    Capture,
+}
+
+/// Outcome of one check.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStatus {
+    /// Nothing to do.
+    Ok,
+    /// Works, with reduced function.
+    Warn,
+    /// Broken. `fix` says what to do.
+    Fail,
+}
+
+/// One check. Text is fixed wording plus numbers and field names; it never
+/// contains captured content, paths, or secrets.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DoctorCheck {
+    /// Which check.
+    pub id: DoctorCheckId,
+    /// Outcome.
+    pub status: CheckStatus,
+    /// What was found.
+    #[schema(max_length = 512)]
+    pub summary: String,
+    /// What to do about it. `null` when the check passed.
+    #[schema(required = true, max_length = 512)]
+    pub fix: Option<String>,
+}
+
+/// `GET /v1/doctor`.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DoctorReport {
+    /// Every check, in a fixed order.
+    pub checks: Vec<DoctorCheck>,
+}
+
+/// `POST /v1/export`. Records the start of a decrypted export in the audit log.
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportRequest {
+    /// Inclusive start, Unix milliseconds.
+    pub from: i64,
+    /// Inclusive end, Unix milliseconds. Must not be before `from`.
+    pub to: i64,
+}
+
+/// `POST /v1/export`.
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportStarted {
+    /// Id of the `export` audit row. Each frame image fetched afterwards adds its own row.
+    #[schema(minimum = 1)]
+    pub audit_id: i64,
 }
 
 #[cfg(test)]

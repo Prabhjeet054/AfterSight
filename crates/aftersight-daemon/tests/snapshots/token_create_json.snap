@@ -1,0 +1,11 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: created
+---
+{
+  "id": 5,
+  "name": "e2e",
+  "scope": "read",
+  "token": "[token]",
+  "version": 1
+}

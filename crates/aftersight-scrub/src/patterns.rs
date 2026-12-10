@@ -45,6 +45,10 @@ pub(crate) fn pattern_spans(text: &str) -> Vec<Span> {
     spans
 }
 
+pub(crate) fn warm_up() {
+    let _ = compiled();
+}
+
 fn compiled() -> &'static Compiled {
     static COMPILED: LazyLock<Compiled> = LazyLock::new(|| {
         // These literals are fixed. `Regex::new` fails only if one of them is

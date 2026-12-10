@@ -104,6 +104,13 @@ impl DbReader {
         self.read(|conn| map_statement(crate::api_read::select_apps(conn))).await
     }
 
+    /// `PRAGMA quick_check` on a read connection. `Ok(true)` means `ok`.
+    ///
+    /// A failed check is `Ok(false)`, not an error, so callers can report it.
+    pub async fn quick_check(&self) -> Result<bool, DbError> {
+        self.read(|conn| map_statement(crate::api_read::quick_check(conn))).await
+    }
+
     /// Active tokens. The query does not read `hmac_hash`.
     pub async fn list_tokens(&self) -> Result<Vec<crate::api_read::ListedToken>, DbError> {
         self.read(|conn| map_statement(crate::api_read::select_tokens(conn))).await

@@ -28,6 +28,10 @@ export type TokenList = Json<"listTokens">;
 export type CreatedToken = Json<"createToken">;
 export type Revoked = Json<"revokeToken">;
 export type Settings = Json<"getSettings">;
+export type SessionToken = Json<"cliSession">;
+export type DoctorReport = Json<"doctor">;
+export type ExportStarted = Json<"startExport">;
+export type ExportRequest = Schemas["ExportRequest"];
 export type PauseRequest = Schemas["PauseRequest"];
 export type ForgetRequest = Schemas["ForgetRequest"];
 export type CreateTokenRequest = Schemas["CreateTokenRequest"];
@@ -61,7 +65,7 @@ interface Call {
   readonly path: string;
   readonly query?: Readonly<Record<string, string | number | undefined>>;
   readonly body?: unknown;
-  /** `false` only for ping, the one operation with no security requirement. */
+  /** `false` for ping (no security requirement) and the Unix-socket bootstrap of `cliSession`. */
   readonly auth?: boolean;
   readonly signal?: AbortSignal | undefined;
 }
@@ -178,6 +182,24 @@ export class AftersightClient {
   /** `PATCH /v1/settings`. Weakening privacy needs `confirm_weaken: true`. Needs `admin`. */
   async updateSettings(patch: SettingsPatch, options?: CallOptions): Promise<Settings> {
     return this.#json({ method: "PATCH", path: "/v1/settings", body: patch, signal: options?.signal });
+  }
+
+  /**
+   * `POST /v1/session`. Sends no token: the daemon returns its stored CLI
+   * session bearer to a same-uid peer on the Unix socket, and refuses TCP.
+   */
+  async cliSession(scope: Scope, options?: CallOptions): Promise<SessionToken> {
+    return this.#json({ method: "POST", path: "/v1/session", body: { scope }, auth: false, signal: options?.signal });
+  }
+
+  /** `GET /v1/doctor`. Read-only checks that need the daemon. Needs `admin`. */
+  async doctor(options?: CallOptions): Promise<DoctorReport> {
+    return this.#json({ method: "GET", path: "/v1/doctor", signal: options?.signal });
+  }
+
+  /** `POST /v1/export`. Records a decrypted export in the audit log. Needs `read`. */
+  async startExport(body: ExportRequest, options?: CallOptions): Promise<ExportStarted> {
+    return this.#json({ method: "POST", path: "/v1/export", body, signal: options?.signal });
   }
 
   /** `GET /v1/openapi.json`, the document this client was generated from. */

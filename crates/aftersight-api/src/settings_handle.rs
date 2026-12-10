@@ -34,6 +34,12 @@ impl SettingsHandle {
         Self { current: Arc::new(Mutex::new(settings)), dir: Some(Arc::new(dir)) }
     }
 
+    /// Directory holding `settings.toml`, when this handle persists.
+    #[must_use]
+    pub fn config_dir(&self) -> Option<&std::path::Path> {
+        self.dir.as_deref().map(PathBuf::as_path)
+    }
+
     /// A clone of the current settings.
     #[must_use]
     pub fn get(&self) -> Settings {
