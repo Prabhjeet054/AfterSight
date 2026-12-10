@@ -10,8 +10,8 @@ description = "Encrypted store for API credentials and other long-lived secrets.
 [dependencies]
 aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
-chacha20poly1305 = "0.11"
-rand = "0.10"
+chacha20poly1305 = "0.10"
+rand = "0.9"
 rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
 secrecy = { workspace = true }
 zeroize = "1"
