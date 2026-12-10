@@ -17,7 +17,7 @@ axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
 bytes = "1"
 governor = "0.8"
-hmac = "0.12"
+hmac = "0.13"
 http = "1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 http-body-util = "0.1"
