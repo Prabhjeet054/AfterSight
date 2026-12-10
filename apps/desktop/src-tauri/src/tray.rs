@@ -1,0 +1,302 @@
+//! The menu-bar icon: Recording, Paused, Degraded, or Faulted, with the reason,
+//! and Pause 15 min, Pause 1 h, Resume, Forget last 15 min, Open, and Quit.
+//!
+//! Health is polled from the daemon every few seconds and also sent to the
+//! webview as the `health` event. Forget is destructive, so the tray item opens
+//! the window at a confirmation dialog instead of deleting at once.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use aftersight_api::{Health, HealthReasonName, HealthStateName};
+use serde::Serialize;
+use tauri::image::Image;
+use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tauri::tray::{TrayIcon, TrayIconBuilder};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
+
+use crate::daemon::Daemon;
+
+/// How often the tray asks the daemon for health.
+pub const POLL: Duration = Duration::from_secs(5);
+/// Event the webview listens to for health changes.
+pub const HEALTH_EVENT: &str = "health";
+/// Event that asks the webview to show the Forget confirmation.
+pub const FORGET_EVENT: &str = "confirm-forget";
+
+const TRAY_ID: &str = "aftersight";
+
+/// What the icon shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrayState {
+    /// Frames are being captured.
+    Recording,
+    /// The user paused, or capture is off.
+    Paused,
+    /// Capture runs with a problem.
+    Degraded,
+    /// Capture stopped on an error, or the daemon is not reachable.
+    Faulted,
+}
+
+/// Tray status, also the payload of the `health` event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TrayStatus {
+    /// Icon state.
+    pub state: TrayState,
+    /// One line for the menu and tooltip.
+    pub reason: String,
+    /// True while a user pause is in effect.
+    pub paused: bool,
+    /// When the pause ends, Unix milliseconds, if it has an end.
+    pub paused_until: Option<i64>,
+}
+
+impl TrayStatus {
+    /// The status when the daemon does not answer.
+    #[must_use]
+    pub fn unreachable() -> Self {
+        Self {
+            state: TrayState::Faulted,
+            reason: "The Aftersight daemon is not running".to_owned(),
+            paused: false,
+            paused_until: None,
+        }
+    }
+
+    /// The status for a health answer.
+    #[must_use]
+    pub fn from_health(health: &Health) -> Self {
+        let paused = health.pause.paused;
+        let paused_until = health.pause.until;
+        let reason = health.reasons.first().map(|reason| reason_text(*reason));
+        let (state, reason) = match health.state {
+            HealthStateName::Faulted => {
+                (TrayState::Faulted, reason.unwrap_or("Capture stopped on an error"))
+            }
+            _ if paused => (TrayState::Paused, "Paused by you"),
+            HealthStateName::Degraded => {
+                (TrayState::Degraded, reason.unwrap_or("Capture is running with a problem"))
+            }
+            HealthStateName::Running => (TrayState::Recording, "Recording"),
+            HealthStateName::Starting => (TrayState::Recording, "Starting"),
+            HealthStateName::Paused => {
+                (TrayState::Paused, reason.unwrap_or("Paused: screen locked or asleep"))
+            }
+            HealthStateName::Stopped => (TrayState::Paused, reason.unwrap_or("Capture is off")),
+        };
+        Self { state, reason: reason.to_owned(), paused, paused_until }
+    }
+
+    fn title(&self) -> &'static str {
+        match self.state {
+            TrayState::Recording => "Recording",
+            TrayState::Paused => "Paused",
+            TrayState::Degraded => "Degraded",
+            TrayState::Faulted => "Faulted",
+        }
+    }
+}
+
+/// A sentence for each health reason. Never includes captured content.
+#[must_use]
+pub const fn reason_text(reason: HealthReasonName) -> &'static str {
+    match reason {
+        HealthReasonName::Stalled => "No frames recently",
+        HealthReasonName::DiskLow => "Disk space is low",
+        HealthReasonName::DiskFull => "The disk is full",
+        HealthReasonName::DbFault => "The database reported an error",
+        HealthReasonName::CrashLoop => "The daemon restarted too often",
+        HealthReasonName::PermissionRevoked => "Screen Recording permission was removed",
+        HealthReasonName::NoAx => "Accessibility is off; using text recognition",
+        HealthReasonName::CaptureWedge => "Screen capture stopped responding",
+        HealthReasonName::KeyUnavailable => "The encryption key is not available",
+    }
+}
+
+/// Menu item ids.
+mod item {
+    pub const STATUS: &str = "status";
+    pub const PAUSE_15: &str = "pause-15";
+    pub const PAUSE_60: &str = "pause-60";
+    pub const RESUME: &str = "resume";
+    pub const FORGET_15: &str = "forget-15";
+    pub const OPEN: &str = "open";
+    pub const QUIT: &str = "quit";
+}
+
+/// Handles to the parts of the tray that change.
+pub struct Tray<R: Runtime> {
+    icon: TrayIcon<R>,
+    status: MenuItem<R>,
+    resume: MenuItem<R>,
+    last: std::sync::Mutex<Option<TrayStatus>>,
+}
+
+/// Builds the tray and starts polling.
+///
+/// # Errors
+///
+/// When the menu or icon cannot be created.
+pub fn install<R: Runtime>(app: &AppHandle<R>, daemon: Arc<Daemon>) -> tauri::Result<()> {
+    let status = MenuItem::with_id(app, item::STATUS, "Starting…", false, None::<&str>)?;
+    let resume = MenuItem::with_id(app, item::RESUME, "Resume", false, None::<&str>)?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &status,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, item::PAUSE_15, "Pause 15 min", true, None::<&str>)?,
+            &MenuItem::with_id(app, item::PAUSE_60, "Pause 1 h", true, None::<&str>)?,
+            &resume,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, item::FORGET_15, "Forget last 15 min…", true, None::<&str>)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, item::OPEN, "Open Aftersight", true, None::<&str>)?,
+            &MenuItem::with_id(app, item::QUIT, "Quit (recording continues)", true, None::<&str>)?,
+        ],
+    )?;
+    let icon = TrayIconBuilder::with_id(TRAY_ID)
+        .icon_templated(icon_for(TrayState::Paused)?)
+        .tooltip("Aftersight")
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .on_menu_event(on_menu)
+        .build(app)?;
+    app.manage(Tray { icon, status, resume, last: std::sync::Mutex::new(None) });
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            refresh(&handle, &daemon).await;
+            tokio::time::sleep(POLL).await;
+        }
+    });
+    Ok(())
+}
+
+/// Asks the daemon for health now and updates the tray and the webview.
+pub async fn refresh<R: Runtime>(app: &AppHandle<R>, daemon: &Daemon) {
+    let status = match daemon.call(|client| async move { client.health().await }).await {
+        Ok(health) => TrayStatus::from_health(&health),
+        Err(_) => TrayStatus::unreachable(),
+    };
+    show(app, status);
+}
+
+fn show<R: Runtime>(app: &AppHandle<R>, status: TrayStatus) {
+    let Some(tray) = app.try_state::<Tray<R>>() else { return };
+    {
+        let mut last = tray.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if last.as_ref() == Some(&status) {
+            return;
+        }
+        *last = Some(status.clone());
+    }
+    let line = format!("{}: {}", status.title(), status.reason);
+    let _ = tray.status.set_text(&line);
+    let _ = tray.resume.set_enabled(status.paused);
+    let _ = tray.icon.set_tooltip(Some(format!("Aftersight. {line}")));
+    if let Ok(icon) = icon_for(status.state) {
+        let _ = tray.icon.set_icon_templated(Some(icon));
+    }
+    let _ = app.emit(HEALTH_EVENT, &status);
+}
+
+fn icon_for(state: TrayState) -> tauri::Result<Image<'static>> {
+    let bytes: &'static [u8] = match state {
+        TrayState::Recording => include_bytes!("../icons/tray-recording.png"),
+        TrayState::Paused => include_bytes!("../icons/tray-paused.png"),
+        TrayState::Degraded => include_bytes!("../icons/tray-degraded.png"),
+        TrayState::Faulted => include_bytes!("../icons/tray-faulted.png"),
+    };
+    Image::from_bytes(bytes)
+}
+
+fn on_menu<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
+    let daemon = Arc::clone(app.state::<Arc<Daemon>>().inner());
+    let handle = app.clone();
+    match event.id().as_ref() {
+        item::PAUSE_15 => pause(handle, daemon, Some(15)),
+        item::PAUSE_60 => pause(handle, daemon, Some(60)),
+        item::RESUME => {
+            tauri::async_runtime::spawn(async move {
+                let _ = daemon.call(|client| async move { client.resume().await }).await;
+                refresh(&handle, &daemon).await;
+            });
+        }
+        item::FORGET_15 => {
+            crate::window::show_main(app);
+            let _ = app.emit(FORGET_EVENT, 15_u32);
+        }
+        item::OPEN => crate::window::show_main(app),
+        item::QUIT => app.exit(0),
+        _ => {}
+    }
+}
+
+/// Pauses for `minutes` (or until resumed) and refreshes the tray.
+pub fn pause<R: Runtime>(app: AppHandle<R>, daemon: Arc<Daemon>, minutes: Option<u32>) {
+    tauri::async_runtime::spawn(async move {
+        let _ = daemon.call(|client| async move { client.pause(minutes).await }).await;
+        refresh(&app, &daemon).await;
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use aftersight_api::{Health, HealthReasonName};
+    use serde_json::json;
+
+    use super::{TrayState, TrayStatus};
+
+    fn health(state: &str, reasons: &[&str], paused: bool) -> Health {
+        serde_json::from_value(json!({
+            "state": state, "reasons": reasons, "last_frame_persisted_at": null,
+            "last_trigger_at": null, "disk_free_bytes": null, "db_ok": true,
+            "permissions": { "screen_recording": true, "accessibility": true },
+            "recovery": null, "healthy": true,
+            "pause": { "paused": paused, "until": if paused { json!(1) } else { json!(null) } },
+            "metrics": { "frames_captured": 0, "frames_skipped_same": 0,
+                "frames_dropped_backpressure": 0, "ocr_runs": 0, "scrub_hits": 0,
+                "db_write_errors": 0, "gate_skips": vec![0; 16] }
+        }))
+        .expect("health")
+    }
+
+    #[test]
+    fn each_health_maps_to_one_of_four_states_with_a_reason() {
+        let running = TrayStatus::from_health(&health("running", &[], false));
+        assert_eq!((running.state, running.reason.as_str()), (TrayState::Recording, "Recording"));
+        let paused = TrayStatus::from_health(&health("running", &[], true));
+        assert_eq!(paused.state, TrayState::Paused);
+        assert_eq!(paused.paused_until, Some(1));
+        let degraded = TrayStatus::from_health(&health("degraded", &["disk_low"], false));
+        assert_eq!(
+            (degraded.state, degraded.reason.as_str()),
+            (TrayState::Degraded, "Disk space is low")
+        );
+        let faulted = TrayStatus::from_health(&health("faulted", &["permission_revoked"], true));
+        assert_eq!(faulted.state, TrayState::Faulted, "a fault outranks a pause");
+        let off = TrayStatus::from_health(&health("stopped", &[], false));
+        assert_eq!((off.state, off.reason.as_str()), (TrayState::Paused, "Capture is off"));
+        assert_eq!(TrayStatus::unreachable().state, TrayState::Faulted);
+    }
+
+    #[test]
+    fn reason_sentences_cover_every_reason() {
+        for reason in [
+            HealthReasonName::Stalled,
+            HealthReasonName::DiskLow,
+            HealthReasonName::DiskFull,
+            HealthReasonName::DbFault,
+            HealthReasonName::CrashLoop,
+            HealthReasonName::PermissionRevoked,
+            HealthReasonName::NoAx,
+            HealthReasonName::CaptureWedge,
+            HealthReasonName::KeyUnavailable,
+        ] {
+            assert_ne!(super::reason_text(reason), "");
+        }
+    }
+}

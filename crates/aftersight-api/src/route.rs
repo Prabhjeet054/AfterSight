@@ -8,6 +8,8 @@ use crate::scope::Scope;
 
 /// How long a request may run.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// A test capture: grab, accessibility, OCR, scrub, encrypt, and store.
+pub const TEST_CAPTURE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Search is shorter than the general request timeout.
 pub const SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
 /// Maximum JSON body.
@@ -72,6 +74,12 @@ pub enum RouteId {
     McpRecentActivity,
     /// `POST /v1/mcp/apps`.
     McpApps,
+    /// `GET /v1/permissions`.
+    Permissions,
+    /// `POST /v1/permissions/request`.
+    RequestPermission,
+    /// `POST /v1/capture/test`.
+    TestCapture,
 }
 
 impl RouteId {
@@ -297,6 +305,30 @@ pub const ROUTES: &[RouteSpec] = &[
         scope: Some(Scope::Read),
         timeout: REQUEST_TIMEOUT,
         audit: None,
+    },
+    RouteSpec {
+        id: RouteId::Permissions,
+        method: &Method::GET,
+        path: "/v1/permissions",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::RequestPermission,
+        method: &Method::POST,
+        path: "/v1/permissions/request",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("permissions.request"),
+    },
+    RouteSpec {
+        id: RouteId::TestCapture,
+        method: &Method::POST,
+        path: "/v1/capture/test",
+        scope: Some(Scope::Admin),
+        timeout: TEST_CAPTURE_TIMEOUT,
+        audit: Some("capture.test"),
     },
 ];
 

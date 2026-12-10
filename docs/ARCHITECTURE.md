@@ -356,11 +356,13 @@ Default transport is a Unix socket at `runtime_dir/aftersight.sock`, mode `0600`
 
 Every route requires a scoped bearer token except `GET /v1/ping`, which returns `{"ok":true}` and no captured data. On the Unix socket, `POST /v1/tokens` with no `Authorization` header is the local user: the peer uid was checked at accept. TCP still requires an admin bearer for that route. Scopes are `read`, `control`, and `admin`. Tokens are stored as HMAC-SHA256 under `token_hmac_key` and compared in constant time. Control and admin requests, frame image fetches, and MCP calls append to `audit_log` with an HMAC chain under `audit_key`.
 
-`GET /v1/search`, `/v1/timeline`, `/v1/frames/{id}`, and `/v1/apps` return scrubbed captured data labeled `untrusted`. `GET /v1/frames/{id}/image` decrypts one JPEG at a time per token. `GET /v1/events` is a websocket. The bearer is a `Sec-WebSocket-Protocol` value, and the server selects the protocol `aftersight`. A `token` query parameter is rejected. Event payloads are ids, times, and static reasons. `PATCH /v1/settings` refuses a weaker privacy, retention, or capture setting unless `confirm_weaken` is true, and that change is audited by field name. The daemon stores the desktop admin bearer in the secrets store. `aftersight token create` prints a new bearer once and does not write it to a file.
+`GET /v1/search`, `/v1/timeline`, `/v1/frames/{id}`, and `/v1/apps` return scrubbed captured data labeled `untrusted`. `GET /v1/frames/{id}/image` decrypts one JPEG at a time per token. `GET /v1/events` is a websocket. The bearer is a `Sec-WebSocket-Protocol` value, and the server selects the protocol `aftersight`. A `token` query parameter is rejected. Event payloads are ids, times, and static reasons. `PATCH /v1/settings` refuses a weaker privacy, retention, or capture setting unless `confirm_weaken` is true, and that change is audited by field name. The daemon stores the desktop admin bearer in the secrets store and hands it to a same-uid peer that asks `POST /v1/session` with `client: "desktop"` ([ADR 0018](adr/0018-desktop-app.md)). `aftersight token create` prints a new bearer once and does not write it to a file.
 
 Bodies are at most 64 KB. Request timeout is 10 s, search timeout 5 s, concurrency 32, per-token rate 20 rps with burst 40. Responses send `Cache-Control: no-store` and a CSP of `default-src 'none'`. Error JSON is `{code, message}` and contains no paths, SQL, or captured text. CORS is not permissive. A foreign `Origin` is rejected. Non-JSON content types on bodies are rejected.
 
 Captured content returned to clients is data. The MCP server wraps it again as untrusted.
+
+`GET /v1/permissions`, `POST /v1/permissions/request`, and `POST /v1/capture/test` serve the desktop app's onboarding through an `Onboarding` trait the daemon implements: live permission state, a prompt shown by the daemon (the process macOS grants), and one test frame through the full privacy pipeline. `GET /v1/health` includes the user pause. See [ADR 0018](adr/0018-desktop-app.md).
 
 `POST /v1/mcp/search`, `/v1/mcp/frame-text`, `/v1/mcp/recent-activity`, and `/v1/mcp/apps` serve `aftersight mcp`. They accept a read-scoped bearer and nothing else: control and admin get 403. Each applies the MCP bounds (limit clamped to 20, default window 24 h, window clamped to 30 days, 8 KiB of text, 240 minutes of activity), drops apps in `mcp.excluded_bundle_ids`, scrubs text, titles, and URLs again with `aftersight-scrub` at the current scrub level, and appends an `mcp.<tool>` audit row with an argument hash and a result count. A failed audit write fails the call. See [ADR 0017](adr/0017-mcp-server.md).
 
@@ -374,7 +376,7 @@ Dependencies forbidden: `aftersight-capture-macos`, `aftersight-daemon`, `afters
 
 The `aftersightd` binary. It constructs the Keychain store, the databases, the macOS backends, the pipeline, the supervisor, and the API. It is the only crate that names `aftersight-capture-macos`.
 
-Public API sketch: process entry, plus `HealthReport` filled for `GET /v1/health`. The supervisor watches `last_frame_persisted_at` and `last_trigger_at`. Triggers arriving with nothing persisted for 120 s while `Running` mark `Degraded(Stalled)` and restart the pipeline once, with backoff. Below 5 GB free the daemon degrades (lower JPEG quality, idle captures off). Below 2 GB it enters `Faulted(DiskFull)` and stops. A database fault is `Faulted(DbFault)`. Three crashes within 10 minutes start the next process in `Stopped(CrashLoop)`. `SIGTERM` stops triggers, drains for at most 5 s, flushes the writer, checkpoints the WAL, and ends the session row.
+Public API sketch: process entry, plus `HealthReport` filled for `GET /v1/health`. On a first run (no `settings.toml`) it writes the defaults with capture off; the app turns capture on at the end of onboarding. It never captures the app's own bundle, `com.aftersight.app`. The supervisor watches `last_frame_persisted_at` and `last_trigger_at`. Triggers arriving with nothing persisted for 120 s while `Running` mark `Degraded(Stalled)` and restart the pipeline once, with backoff. Below 5 GB free the daemon degrades (lower JPEG quality, idle captures off). Below 2 GB it enters `Faulted(DiskFull)` and stops. A database fault is `Faulted(DbFault)`. Three crashes within 10 minutes start the next process in `Stopped(CrashLoop)`. `SIGTERM` stops triggers, drains for at most 5 s, flushes the writer, checkpoints the WAL, and ends the session row.
 
 Dependencies allowed: every workspace crate except `aftersight-cli`.
 
@@ -392,7 +394,28 @@ Dependencies forbidden: `aftersight-daemon`, `aftersight-db`, `aftersight-captur
 
 ## Desktop app and TypeScript client
 
-`apps/desktop` is Tauri 2. The webview loads no remote URLs, uses a strict CSP, and does not receive the shell, fs, http, or process plugins. IPC commands validate their inputs. Frame images use an `aftersight-frame://` protocol implemented in Rust. The webview never sees the API token or the master key. Captured text is rendered as text nodes.
+`apps/desktop` is Tauri 2 with React 18, TypeScript (strict), Vite, Tailwind, Radix UI primitives, and Zustand, built with bun. `src-tauri` is its own Cargo workspace and follows the CLI's dependency rule: `aftersight-core` and `aftersight-api` only.
+
+- The webview loads no remote URLs. The CSP has `script-src 'self'` and `style-src 'self'`, with no `unsafe-inline` or `unsafe-eval`.
+- The webview reaches the daemon only through the app's 20 commands. They are declared in the app manifest and granted by `capabilities/main.json`, with event listen and unlisten. No shell, fs, http, process, or global-shortcut plugin permission is granted.
+- Each command validates its input in Rust, then calls the daemon over the Unix socket with the `desktop.admin` bearer. The bearer is fetched from `POST /v1/session` and held in Rust memory only. The webview never sees it or the master key, and the app never opens the secrets store or the keychain.
+- Frame images use `aftersight-frame://localhost/<id>`, a Rust protocol handler that checks the id format, asks the daemon to decrypt that one frame, and sets `Cache-Control: no-store`.
+- External links are named, not passed as URLs.
+- Release builds have no devtools and no context menu.
+- Captured text is rendered as text nodes; a lint rule forbids HTML sinks.
+
+The app registers `aftersightd` as a login item with `SMAppService` from the plist in its bundle (`KeepAlive`, `ThrottleInterval` 30), so recording continues after the app quits. The menu-bar icon shows Recording, Paused, Degraded, or Faulted with a reason, and offers Pause 15 min, Pause 1 h, Resume, Forget last 15 min (with a confirmation), Open, and Quit. The global pause shortcut is the daemon setting `ui.pause_shortcut`, ⌥⌘P by default.
+
+First-run onboarding:
+
+1. Start the service.
+2. Explain what is and is never captured.
+3. Choose excluded apps, prefilled with the defaults.
+4. Explain, request, and verify Screen Recording, then Accessibility. Both prompts run in the daemon.
+5. Run one test capture, and show its image and its scrubbed text.
+6. Turn continuous capture on.
+
+See [ADR 0018](adr/0018-desktop-app.md).
 
 `packages/client-ts` is a Node and Bun client for the CLI's scripts, the MCP server, tests, and external tools. The webview does not use it: it talks to Rust over Tauri IPC and never holds a token. Types are generated from the committed `openapi.json` with openapi-typescript. The client requires a token at construction, sends it only in `Authorization`, and redacts it from `inspect`, `JSON.stringify`, and errors. It speaks HTTP over the Unix socket or `127.0.0.1`, maps each `AS-API-*` code to a typed error class, and treats response bodies as untrusted data. CI fails when the generated types differ from `openapi.json`.
 

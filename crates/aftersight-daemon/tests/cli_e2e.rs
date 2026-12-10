@@ -391,6 +391,7 @@ fn start_stop_restart_through_launchd() {
     let fake = daemon.root().join("fake-launchctl");
     let calls = daemon.root().join("launchctl.log");
     let pidfile = daemon.root().join("fake-launchd.pid");
+    let loaded = daemon.root().join("fake-launchd.loaded");
     fs::write(
         &fake,
         format!(
@@ -404,9 +405,11 @@ stop() {{
   fi
 }}
 case "$1" in
-  bootstrap) exit 0 ;;
-  bootout) stop; exit 0 ;;
+  bootstrap) touch '{loaded}'; exit 0 ;;
+  bootout) stop; rm -f '{loaded}'; exit 0 ;;
   kickstart)
+    # launchd answers 113 for a label it has not loaded.
+    [ -f '{loaded}' ] || exit 113
     [ "$2" = "-k" ] && stop
     [ -f '{pid}' ] && exit 0
     # launchd starts the agent with its own environment, not the caller's.
@@ -418,6 +421,7 @@ exit 1
 "#,
             calls = calls.display(),
             pid = pidfile.display(),
+            loaded = loaded.display(),
             home = daemon.home().display(),
             daemon = DAEMON,
             root = daemon.root().display(),
@@ -465,6 +469,14 @@ exit 1
     let missing = run(&["start"]);
     assert_eq!(code(&missing), 1);
     assert!(stderr(&missing).contains("launch agent is not installed"), "{}", stderr(&missing));
+
+    // Registered by the app through SMAppService: loaded in launchd, no plist
+    // file in ~/Library/LaunchAgents. Start kicks it without the file.
+    fs::write(&loaded, "").expect("loaded");
+    let registered = run(&["start"]);
+    assert_eq!(code(&registered), 0, "{}", stderr(&registered));
+    assert!(daemon.answers());
+    assert_eq!(stdout(&run(&["stop"])), "Aftersight stopped.\n");
 }
 
 // 2. Exit codes.
@@ -1460,4 +1472,85 @@ fn mcp_every_call_that_reaches_the_daemon_writes_one_audit_row() {
     assert_ne!(rows[0].2, rows[1].2);
     let report = doctor(&daemon, 0);
     assert_eq!(check(&report, "audit_chain")["status"], "ok", "{report}");
+}
+
+// The desktop app's path: the Rust side of the app uses `LocalClient` exactly
+// like this, with the desktop session bearer, never a stored token.
+
+#[test]
+fn the_desktop_app_onboards_through_its_session_without_a_stored_token() {
+    use aftersight_api::{
+        LocalClient, PermissionKind, PrivacyPatch, SettingsPatch, TestCaptureOutcome,
+        TestCaptureReason,
+    };
+
+    let daemon = Daemon::started();
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    runtime.block_on(async {
+        let session = LocalClient::new(daemon.socket()).desktop_session().await.expect("session");
+        assert!(session.token.starts_with("as_admin_"), "the desktop session is admin scope");
+        let client = LocalClient::new(daemon.socket()).with_token(session.token);
+
+        let grants = client.permissions().await.expect("grants");
+        assert!(!grants.screen_recording && !grants.accessibility);
+        let first = client.test_capture().await.expect("test");
+        assert_eq!(
+            (first.outcome, first.reason),
+            (TestCaptureOutcome::Skipped, Some(TestCaptureReason::NoScreenRecording))
+        );
+
+        let after = client.request_permission(PermissionKind::ScreenRecording).await.expect("ask");
+        assert!(after.screen_recording && !after.accessibility);
+        let stored = client.test_capture().await.expect("test");
+        assert_eq!(stored.outcome, TestCaptureOutcome::Stored);
+        let id = stored.frame_id.expect("frame id");
+        let frame = client.frame(id).await.expect("frame").frame;
+        assert_eq!(frame.text, "Test capture: the API key [REDACTED:APIKEY] was removed.");
+        assert_eq!(frame.redaction_count, 1);
+        let image = client.frame_image(id).await.expect("image");
+        assert_eq!(image, b"\xFF\xD8test-daemon-jpeg\xFF\xD9");
+
+        client.pause(Some(15)).await.expect("pause");
+        let health = client.health().await.expect("health");
+        assert!(health.pause.paused && health.pause.until.is_some(), "health reports the pause");
+        let paused = client.test_capture().await.expect("test");
+        assert_eq!(paused.reason, Some(TestCaptureReason::Paused));
+        client.resume().await.expect("resume");
+
+        let mut excluded = client.settings().await.expect("settings").privacy.excluded_bundle_ids;
+        excluded.push("com.apple.TextEdit".to_owned());
+        let patch = SettingsPatch {
+            privacy: Some(PrivacyPatch {
+                excluded_bundle_ids: Some(excluded),
+                ..PrivacyPatch::default()
+            }),
+            ..SettingsPatch::default()
+        };
+        client.update_settings(&patch).await.expect("adding an exclusion needs no confirmation");
+        let skipped = client.test_capture().await.expect("test");
+        assert_eq!(skipped.reason, Some(TestCaptureReason::Excluded));
+    });
+
+    let audit = daemon.audit();
+    let count = |action: &str| audit.iter().filter(|row| row.1 == action).count();
+    assert_eq!(count("capture.test"), 4, "{audit:?}");
+    assert_eq!(count("permissions.request"), 1, "{audit:?}");
+    for path in walk(daemon.root()) {
+        let bytes = fs::read(&path).unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains("as_admin_"), "a bearer was written to {}", path.display());
+    }
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(walk(&path));
+        } else if path.is_file() {
+            files.push(path);
+        }
+    }
+    files
 }

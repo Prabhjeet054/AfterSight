@@ -32,7 +32,7 @@ The daemon creates an admin token named `desktop` when `desktop.admin` is missin
 
 - Any process running as the same user can create a token. That matches the threat model of a mode `0600` socket. A second macOS user is rejected before HTTP.
 - A confirmed weaken is durable. The running capture pipeline keeps the settings it started with until the next start. Pause takes effect on the next gate check.
-- The desktop token is an admin bearer. The desktop app reads it from the secrets store. The CLI never does.
+- The desktop token is an admin bearer. The CLI never reads it. Superseded by [ADR 0018](0018-desktop-app.md): the desktop app does not open the secrets store either; it asks the daemon for the bearer over the socket.
 
 ## Alternatives
 

@@ -56,6 +56,7 @@ tcp_port = 47821
 [ui]
 launch_at_login = false
 show_menu_bar_indicator = true
+pause_shortcut = "Alt+Super+P"
 
 [mcp]
 excluded_bundle_ids = [

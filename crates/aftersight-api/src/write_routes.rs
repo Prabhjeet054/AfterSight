@@ -271,7 +271,7 @@ pub async fn update_settings(state: AppState, request: Request<Body>) -> Respons
     Json(state.settings.get()).into_response()
 }
 
-fn pause_state(status: crate::control::PauseStatus) -> PauseState {
+pub(crate) fn pause_state(status: crate::control::PauseStatus) -> PauseState {
     PauseState { paused: status.paused, until: status.until_ms }
 }
 
@@ -362,6 +362,7 @@ fn apply_api(current: &mut ApiSettings, patch: &ApiPatch) {
 fn apply_ui(current: &mut UiSettings, patch: &UiPatch) {
     set(&mut current.launch_at_login, patch.launch_at_login);
     set(&mut current.show_menu_bar_indicator, patch.show_menu_bar_indicator);
+    set(&mut current.pause_shortcut, patch.pause_shortcut.clone());
 }
 
 fn set<T>(slot: &mut T, value: Option<T>) {

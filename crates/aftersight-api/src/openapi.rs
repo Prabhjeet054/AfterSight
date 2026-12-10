@@ -62,6 +62,9 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         crate::mcp_routes::frame_text,
         crate::mcp_routes::recent_activity,
         crate::mcp_routes::apps,
+        crate::onboarding::permissions,
+        crate::onboarding::request_permission,
+        crate::onboarding::test_capture,
     ),
     components(schemas(crate::error::ErrorBody, ErrorCode, crate::events::LiveEvent, Scope)),
     tags(

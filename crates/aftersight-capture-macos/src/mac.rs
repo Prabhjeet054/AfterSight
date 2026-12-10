@@ -69,11 +69,26 @@ pub fn accessibility_trusted() -> bool {
     rx.recv_timeout(OS_DEADLINE).unwrap_or(false)
 }
 
+/// Shows the Accessibility prompt, which offers to open System Settings, and
+/// returns the trust state at the moment of the call.
+///
+/// Call this from the onboarding route only. The permission monitor and daemon
+/// startup use [`accessibility_trusted`], which forces the prompt off.
+#[must_use]
+pub fn prompt_accessibility() -> bool {
+    ask_accessibility(true)
+}
+
 fn query_accessibility() -> bool {
-    let value = CFBoolean::new(AX_PROMPT);
+    ask_accessibility(AX_PROMPT)
+}
+
+fn ask_accessibility(prompt: bool) -> bool {
+    let value = CFBoolean::new(prompt);
     // SAFETY: `kAXTrustedCheckOptionPrompt` is a process-lifetime framework
     // string. The dictionary retains that key and `value` for the call.
-    // `AX_PROMPT` is false, so this does not present UI. `options` is a live
+    // The poll passes `AX_PROMPT` (false), so it does not present UI; only
+    // `prompt_accessibility` passes true. `options` is a live
     // dictionary whose key and value are the types the function documents.
     unsafe {
         let key: &CFString = kAXTrustedCheckOptionPrompt;

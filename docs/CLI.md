@@ -33,7 +33,7 @@ The CLI never accepts a token as an argument.
 | Command | Notes |
 | --- | --- |
 | `status [--json]` | State, health, reasons, last frame time and age, disk, and permissions. |
-| `start`, `stop`, `restart` | Run `launchctl bootstrap`, `kickstart`, `bootout`, and `kickstart -k` on `gui/<uid>/com.aftersight.daemon`. Each waits up to 10 s for the daemon to answer or go quiet. Without `~/Library/LaunchAgents/com.aftersight.daemon.plist` they exit 1. |
+| `start`, `stop`, `restart` | Run `launchctl kickstart`, `bootstrap`, `bootout`, and `kickstart -k` on `gui/<uid>/com.aftersight.daemon`. `start` first kicks the agent if launchd has it loaded, which covers the app's login-item registration. Otherwise it loads `~/Library/LaunchAgents/com.aftersight.daemon.plist`, and exits 1 when that file is missing. Each waits up to 10 s for the daemon to answer or go quiet. `stop` lasts until the next login or start; to keep it from starting at login, stop the service in the app. |
 | `pause [--minutes N]`, `resume` | N is 1 to 10080. Without `--minutes`, capture stays paused until `resume`. |
 | `forget --last 15m` or `forget --from T --to T` | Deletes permanently. Asks you to type `forget`; `--yes` skips the prompt. With no terminal and no `--yes`, it exits 2 without deleting. `--last` is at most 24h, in whole minutes. |
 | `search "<query>" [--app ID] [--since 2h] [--limit 20] [--cursor C] [--json]` | `--limit` is 1 to 200. Text is captured screen content. |

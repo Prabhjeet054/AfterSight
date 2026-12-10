@@ -1,0 +1,34 @@
+//! Generates the app's permission set: one `allow-<command>` per command
+//! below, and nothing for commands not listed. `capabilities/main.json` grants
+//! them to the main window.
+
+const COMMANDS: &[&str] = &[
+    "get_status",
+    "search",
+    "timeline",
+    "get_frame",
+    "list_apps",
+    "pause",
+    "resume",
+    "forget_last",
+    "get_settings",
+    "set_excluded_apps",
+    "set_pause_shortcut",
+    "get_permissions",
+    "request_permission",
+    "run_test_capture",
+    "enable_capture",
+    "daemon_status",
+    "start_daemon",
+    "stop_daemon",
+    "open_login_items",
+    "open_link",
+];
+
+fn main() {
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    )
+    .expect("tauri build");
+}

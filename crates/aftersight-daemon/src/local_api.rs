@@ -22,7 +22,8 @@ use secrecy::{ExposeSecret, SecretString};
 /// Secret name for the desktop app's admin bearer.
 pub const DESKTOP_ADMIN: &str = "desktop.admin";
 
-/// Creates an admin token when the stored one is missing, revoked, or does not match.
+/// Creates an admin token when the stored one is missing, revoked, or does not
+/// match, and returns the bearer for [`aftersight_api::SessionBearers::with_desktop`].
 ///
 /// # Errors
 ///
@@ -33,10 +34,8 @@ pub async fn ensure_desktop_admin(
     reader: &DbReader,
     key: &DerivedKey,
     clock: &dyn Clock,
-) -> Result<(), CoreError> {
-    ensure_sealed(store, writer, reader, key, clock, DESKTOP_ADMIN, "desktop", Scope::Admin)
-        .await
-        .map(drop)
+) -> Result<String, CoreError> {
+    ensure_sealed(store, writer, reader, key, clock, DESKTOP_ADMIN, "desktop", Scope::Admin).await
 }
 
 /// Seals one CLI session bearer per scope (ADR 0016) and returns them for the API.

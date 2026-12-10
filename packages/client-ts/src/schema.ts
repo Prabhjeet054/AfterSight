@@ -53,6 +53,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/v1/capture/test": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Captures one frame now, through scrub, encryption, and storage, even while
+         *     continuous capture is off. Audited.
+         */
+        readonly post: operations["testCapture"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/v1/doctor": {
         readonly parameters: {
             readonly query?: never;
@@ -264,6 +284,40 @@ export interface paths {
         readonly get: operations["openApi"];
         readonly put?: never;
         readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/permissions": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** Screen Recording and Accessibility, sampled now. Never prompts. */
+        readonly get: operations["permissions"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/permissions/request": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** Shows the macOS prompt for one permission. Onboarding only. Audited. */
+        readonly post: operations["requestPermission"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -726,6 +780,8 @@ export interface components {
             readonly last_trigger_at: number | null;
             /** @description Process counters since start. */
             readonly metrics: components["schemas"]["HealthMetrics"];
+            /** @description The user pause, which `state` does not show: a held pipeline still reports `running`. */
+            readonly pause: components["schemas"]["PauseState"];
             /** @description Latest permission sample. */
             readonly permissions: components["schemas"]["HealthPermissions"];
             /** @description Why the state is degraded, faulted, or stopped. */
@@ -1099,6 +1155,23 @@ export interface components {
             /** @constant */
             readonly code?: "AS-API-413";
         };
+        /** @description `GET /v1/permissions`. Sampled when asked, with no prompt. */
+        readonly PermissionGrants: {
+            /** @description Accessibility is granted to the daemon. */
+            readonly accessibility: boolean;
+            /** @description Screen Recording is granted to the daemon. */
+            readonly screen_recording: boolean;
+        };
+        /**
+         * @description A system permission the daemon needs.
+         * @enum {string}
+         */
+        readonly PermissionKind: "screen_recording" | "accessibility";
+        /** @description `POST /v1/permissions/request`. */
+        readonly PermissionRequest: {
+            /** @description Which prompt to show. */
+            readonly kind: components["schemas"]["PermissionKind"];
+        };
         /** @description `GET /v1/ping`. */
         readonly Ping: {
             /** @description Always `true`. */
@@ -1254,9 +1327,20 @@ export interface components {
             /** @description Always `true`. */
             readonly untrusted: components["schemas"]["Untrusted"];
         };
-        /** @description `POST /v1/session`. The scope the CLI needs for one command. */
+        /**
+         * @description The local program a session bearer is for. Each has its own token row, so
+         *     the audit log tells them apart.
+         * @enum {string}
+         */
+        readonly SessionClient: "cli" | "desktop";
+        /**
+         * @description `POST /v1/session`. The scope the CLI needs for one command, or the
+         *     desktop app's bearer.
+         */
         readonly SessionRequest: {
-            /** @description Scope of the stored CLI session to return. */
+            /** @description Which local client is asking. Default `cli`. */
+            readonly client?: components["schemas"]["SessionClient"];
+            /** @description Scope of the stored session to return. `desktop` takes only `admin`. */
             readonly scope: components["schemas"]["Scope"];
         };
         /** @description `POST /v1/session`. A CLI session bearer the daemon keeps sealed in `secrets.db`. */
@@ -1359,6 +1443,7 @@ export interface components {
              * @description Menu bar and login behavior.
              * @default {
              *       "launch_at_login": false,
+             *       "pause_shortcut": "Alt+Super+P",
              *       "show_menu_bar_indicator": true
              *     }
              */
@@ -1380,6 +1465,28 @@ export interface components {
             readonly retention?: components["schemas"]["RetentionPatch"] | null;
             readonly ui?: components["schemas"]["UiPatch"] | null;
         };
+        /** @description `POST /v1/capture/test`. */
+        readonly TestCapture: {
+            /**
+             * Format: int64
+             * @description The stored frame when `outcome` is `stored`. Read it with
+             *     `GET /v1/frames/{id}` and `GET /v1/frames/{id}/image`.
+             */
+            readonly frame_id: number | null;
+            /** @description What happened. */
+            readonly outcome: components["schemas"]["TestCaptureOutcome"];
+            readonly reason: components["schemas"]["TestCaptureReason"] | null;
+        };
+        /**
+         * @description What a test capture did.
+         * @enum {string}
+         */
+        readonly TestCaptureOutcome: "stored" | "skipped" | "failed";
+        /**
+         * @description Why a test capture stored nothing. A fixed vocabulary: no captured text.
+         * @enum {string}
+         */
+        readonly TestCaptureReason: "no_screen_recording" | "paused" | "locked" | "excluded" | "private_window" | "secure_field" | "protected" | "secret" | "disk" | "busy" | "timeout" | "error";
         /** @description `AS-API-408` error body. */
         readonly TimeoutError: components["schemas"]["ErrorBody"] & {
             /** @constant */
@@ -1416,6 +1523,8 @@ export interface components {
         readonly UiPatch: {
             /** @description Start at login. */
             readonly launch_at_login?: boolean | null;
+            /** @description Pause shortcut such as `Alt+Super+P`, or empty to turn it off. */
+            readonly pause_shortcut?: string | null;
             /** @description Show the menu bar icon. Must stay on while capture is enabled. */
             readonly show_menu_bar_indicator?: boolean | null;
         };
@@ -1426,6 +1535,12 @@ export interface components {
              * @default false
              */
             readonly launch_at_login: boolean;
+            /**
+             * @description Global shortcut that toggles pause, such as `Alt+Super+P` (⌥⌘P). Empty
+             *     turns the shortcut off. See [`valid_shortcut`] for the grammar.
+             * @default Alt+Super+P
+             */
+            readonly pause_shortcut: string;
             /**
              * @description Show the menu bar icon. Must stay on while capture is enabled.
              * @default true
@@ -1764,6 +1879,112 @@ export interface operations {
                 };
             };
             /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly testCapture: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description Empty or `{}`. */
+        readonly requestBody?: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ResumeRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description What the capture did. A skip is not an error. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TestCapture"];
+                };
+            };
+            /** @description The body is not empty or `{}`. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description This daemon cannot capture. */
             readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -3062,6 +3283,212 @@ export interface operations {
             };
         };
     };
+    readonly permissions: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The grants as the daemon sees them now. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PermissionGrants"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description This daemon cannot check permissions. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly requestPermission: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PermissionRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The prompt was shown. The grants as they are now; the user may still be deciding. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PermissionGrants"];
+                };
+            };
+            /** @description The body is not `{"kind": "screen_recording" | "accessibility"}`. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description This daemon cannot show permission prompts. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
     readonly ping: {
         readonly parameters: {
             readonly query?: never;
@@ -3272,7 +3699,7 @@ export interface operations {
                     readonly "application/json": components["schemas"]["SessionToken"];
                 };
             };
-            /** @description The scope is not read, control, or admin. */
+            /** @description The scope is not read, control, or admin, or `client` is `desktop` with a scope other than admin. */
             readonly 400: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -4034,5 +4461,9 @@ export const liveEventOneOf5KindValues: ReadonlyArray<Extract<FlattenedDeepRequi
     kind: unknown;
 }>["kind"]> = ["state"];
 export const monitorsOneOf0Values: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Monitors"]> = ["all"];
+export const permissionKindValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["PermissionKind"]> = ["screen_recording", "accessibility"];
 export const scopeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Scope"]> = ["read", "control", "admin"];
 export const scrubLevelValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ScrubLevel"]> = ["strict", "standard"];
+export const sessionClientValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["SessionClient"]> = ["cli", "desktop"];
+export const testCaptureOutcomeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["TestCaptureOutcome"]> = ["stored", "skipped", "failed"];
+export const testCaptureReasonValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["TestCaptureReason"]> = ["no_screen_recording", "paused", "locked", "excluded", "private_window", "secure_field", "protected", "secret", "disk", "busy", "timeout", "error"];

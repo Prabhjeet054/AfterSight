@@ -237,7 +237,7 @@ These are product limits, not missing tickets.
 - **Likelihood:** Medium. Read tokens are the ones handed to agents.
 - **Mitigation:** Routes declare a scope. `read` can search and fetch. `control` can pause and forget. `admin` can mint tokens and change settings. The MCP token is read-only, and the MCP server exposes no write tool. HMAC comparison is constant-time. Revocation takes effect on the next request.
 - **Prompt:** 23, 24, 27
-- **Residual risk:** An admin token is allowed to do all of those things. Theft of the admin token is full control of the local API. The desktop app's admin token lives in the encrypted credential store.
+- **Residual risk:** An admin token is allowed to do all of those things. Theft of the admin token is full control of the local API. The desktop app's admin token lives in the encrypted credential store. The app obtains it from the daemon over the socket and keeps it in Rust memory only.
 
 ### T19. Settings override turns exclusions or authentication off
 
@@ -290,7 +290,7 @@ These are product limits, not missing tickets.
 - **Asset:** Text, and the webview
 - **Impact:** High if a title or OCR string can run script in the Tauri webview.
 - **Likelihood:** Medium. Screen text routinely contains `<` and URLs.
-- **Mitigation:** The UI renders captured strings as React text nodes. `react/no-danger` is an error. The CSP has no remote hosts and no `unsafe-eval`. The webview has no shell, fs, http, or process plugin. Frame URLs are parsed as ids by a Rust protocol handler.
+- **Mitigation:** The UI renders captured strings as React text nodes. A lint rule makes `dangerouslySetInnerHTML`, `innerHTML`, `outerHTML`, and `insertAdjacentHTML` errors. The CSP has no remote hosts and no `unsafe-eval`. The webview has no shell, fs, http, or process plugin. Frame URLs are parsed as ids by a Rust protocol handler.
 - **Prompt:** 28, 29
 - **Residual risk:** A later screen that injects HTML would bypass the text-node rule. The lint is what keeps that from landing quietly.
 

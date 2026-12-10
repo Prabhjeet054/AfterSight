@@ -9,10 +9,11 @@ use axum::Json;
 
 use crate::error::{forbidden, invalid, unavailable};
 use crate::middleware::{Caller, Transport};
+use crate::scope::Scope;
 use crate::state::AppState;
 use crate::wire::{
     CheckStatus, DoctorCheck, DoctorCheckId, DoctorReport, ExportRequest, ExportStarted,
-    SessionRequest, SessionToken,
+    SessionClient, SessionRequest, SessionToken,
 };
 use crate::write_routes::json_required;
 
@@ -30,7 +31,7 @@ use crate::write_routes::json_required;
     request_body = SessionRequest,
     responses(
         (status = 200, description = "The stored session bearer for that scope.", body = SessionToken),
-        (status = 400, description = "The scope is not read, control, or admin."),
+        (status = 400, description = "The scope is not read, control, or admin, or `client` is `desktop` with a scope other than admin."),
         (status = 403, description = "The request did not arrive on the Unix socket."),
         (status = 503, description = "The daemon has no session for that scope. Restart it to issue one."),
     ),
@@ -43,7 +44,12 @@ pub async fn session(state: AppState, request: Request<Body>) -> Response {
         Ok(body) => body,
         Err(response) => return response,
     };
-    match state.sessions.get(body.scope) {
+    let bearer = match body.client {
+        SessionClient::Cli => state.sessions.get(body.scope),
+        SessionClient::Desktop if body.scope == Scope::Admin => state.sessions.desktop(),
+        SessionClient::Desktop => return invalid("the desktop session is admin scope"),
+    };
+    match bearer {
         Some(token) => {
             Json(SessionToken { scope: body.scope, token: token.to_owned() }).into_response()
         }

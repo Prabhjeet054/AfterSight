@@ -8,15 +8,19 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::future::Future;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aftersight_api::{
     create_token_local, issue_token, openapi_document, operation_pointer, serve, ApiConfig,
-    ApiDeps, Scope, SessionBearers, SettingsHandle, MAX_APP, MAX_FORGET_MINUTES, MAX_LIMIT,
-    MAX_QUERY, MAX_TOKEN_NAME, ROUTES,
+    ApiDeps, Onboarding, PermissionGrants, PermissionKind, Scope, SessionBearers, SettingsHandle,
+    TestCapture, TestCaptureReason, MAX_APP, MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY,
+    MAX_TOKEN_NAME, ROUTES,
 };
 use aftersight_config::Settings;
 use aftersight_core::{
@@ -54,6 +58,7 @@ async fn every_operation_matches_the_openapi_document() {
     let read_sweep = make("contract-read-sweep", "read").await;
     let control = make("contract-control", "control").await;
     let control_sweep = make("contract-control-sweep", "control").await;
+    let onboard_admin = make("contract-onboarding", "admin").await;
 
     // System.
     let c = &mut contract;
@@ -74,6 +79,48 @@ async fn every_operation_matches_the_openapi_document() {
     c.expect(socket, "POST", session, session, None, Some(r#"{"scope":"admin"}"#), 503).await;
     c.expect(socket, "POST", session, session, None, Some(r#"{"scope":"root"}"#), 400).await;
     c.expect(socket, "POST", session, session, None, Some(r#"{"scope":"read","x":1}"#), 400).await;
+    // The desktop app's bearer: admin only, its own token row.
+    let desktop = r#"{"scope":"admin","client":"desktop"}"#;
+    let issued = c.expect(socket, "POST", session, session, None, Some(desktop), 200).await;
+    let desktop_bearer = issued.body_json()["token"].as_str().expect("desktop").to_owned();
+    assert!(desktop_bearer.starts_with("as_admin_"), "{desktop_bearer}");
+    let not_admin = r#"{"scope":"read","client":"desktop"}"#;
+    c.expect(socket, "POST", session, session, None, Some(not_admin), 400).await;
+    let unknown = r#"{"scope":"admin","client":"phone"}"#;
+    c.expect(socket, "POST", session, session, None, Some(unknown), 400).await;
+    c.expect(socket, "GET", "/v1/settings", "/v1/settings", Some(&desktop_bearer), None, 200).await;
+
+    // Onboarding: live grants (read), prompts and the test capture (admin, audited).
+    let grants = "/v1/permissions";
+    let before = c.expect(socket, "GET", grants, grants, Some(&read), None, 200).await;
+    assert_eq!(before.body_json(), json!({ "screen_recording": false, "accessibility": false }));
+    c.expect(socket, "GET", grants, grants, None, None, 401).await;
+    let prompt = "/v1/permissions/request";
+    let asked = c
+        .expect(
+            socket,
+            "POST",
+            prompt,
+            prompt,
+            Some(&onboard_admin),
+            Some(r#"{"kind":"accessibility"}"#),
+            200,
+        )
+        .await;
+    assert_eq!(asked.body_json(), json!({ "screen_recording": false, "accessibility": true }));
+    for body in [r#"{"kind":"camera"}"#, r#"{}"#, r#"{"kind":"accessibility","x":1}"#, ""] {
+        c.expect(socket, "POST", prompt, prompt, Some(&onboard_admin), Some(body), 400).await;
+    }
+    let ask_sr = r#"{"kind":"screen_recording"}"#;
+    c.expect(socket, "POST", prompt, prompt, Some(&control), Some(ask_sr), 403).await;
+    c.expect(socket, "POST", prompt, prompt, Some(&read), Some(ask_sr), 403).await;
+    let test = "/v1/capture/test";
+    let stored = c.expect(socket, "POST", test, test, Some(&onboard_admin), Some("{}"), 200).await;
+    assert_eq!(stored.body_json(), json!({ "outcome": "stored", "frame_id": 42, "reason": null }));
+    let skipped = c.expect(socket, "POST", test, test, Some(&onboard_admin), None, 200).await;
+    assert_eq!(skipped.body_json()["reason"], "excluded");
+    c.expect(socket, "POST", test, test, Some(&onboard_admin), Some(r#"{"x":1}"#), 400).await;
+    c.expect(socket, "POST", test, test, Some(&control), Some("{}"), 403).await;
     let port = world.port;
     c.expect_tcp(
         port,
@@ -945,7 +992,12 @@ impl World {
             issue_token(db.writer(), &token_key, &SystemClock, "cli-session-read", Scope::Read)
                 .await
                 .expect("session");
-        deps.sessions = SessionBearers::new([(Scope::Read, session.bearer().to_owned())]);
+        let desktop = issue_token(db.writer(), &token_key, &SystemClock, "desktop", Scope::Admin)
+            .await
+            .expect("desktop");
+        deps.sessions = SessionBearers::new([(Scope::Read, session.bearer().to_owned())])
+            .with_desktop(desktop.bearer().to_owned());
+        deps.onboarding = Some(Arc::new(FakeOnboarding::default()));
         let running = serve(
             ApiConfig {
                 runtime_dir: root.join("run"),
@@ -966,6 +1018,43 @@ impl World {
         self.running.shutdown().await.expect("shutdown");
         drop(self.db);
         let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Grants start off; a request grants that one. The first test capture stores
+/// the seeded frame 42, later ones report an excluded app.
+#[derive(Default)]
+struct FakeOnboarding {
+    grants: Mutex<(bool, bool)>,
+    captures: AtomicU32,
+}
+
+impl Onboarding for FakeOnboarding {
+    fn grants(&self) -> PermissionGrants {
+        let (screen_recording, accessibility) = *self.grants.lock().expect("grants");
+        PermissionGrants { screen_recording, accessibility }
+    }
+
+    fn request(&self, kind: PermissionKind) -> PermissionGrants {
+        {
+            let mut grants = self.grants.lock().expect("grants");
+            match kind {
+                PermissionKind::ScreenRecording => grants.0 = true,
+                PermissionKind::Accessibility => grants.1 = true,
+            }
+        }
+        self.grants()
+    }
+
+    fn test_capture(&self) -> Pin<Box<dyn Future<Output = TestCapture> + Send + '_>> {
+        let first = self.captures.fetch_add(1, Ordering::Relaxed) == 0;
+        Box::pin(async move {
+            if first {
+                TestCapture::stored(42)
+            } else {
+                TestCapture::skipped(TestCaptureReason::Excluded)
+            }
+        })
     }
 }
 

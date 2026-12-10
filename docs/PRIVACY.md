@@ -4,6 +4,12 @@ Aftersight keeps a history of what was on your Mac so you can search it later. I
 
 This page is the plain-language version of what Phase 0 does. The design detail is in the [architecture](ARCHITECTURE.md) and the [threat model](THREAT_MODEL.md).
 
+## When recording starts
+
+Nothing is recorded until you finish the first-run steps in the app. The background service starts with recording off. The app shows you what is captured and what is never captured, lets you choose excluded apps, and asks for Screen Recording and Accessibility, explaining each first. Then it takes one test capture and shows you the image and the text it kept, after secrets were removed. Recording starts only when you then choose Start recording.
+
+The service keeps running when you close or quit the app, and starts when you log in. Stop it from the app's settings.
+
 ## What is captured
 
 While recording is on, Aftersight takes a still image when something meaningful changes. That is an app switch, a window or browser-tab change, or a slow idle check while you are actively using the computer. It is not a video recording, and it does not log your keystrokes.
@@ -57,7 +63,7 @@ If you connect an AI assistant with `aftersight mcp`, that assistant can search 
 
 ## How to pause
 
-Use the menu bar, the app, or:
+Use the menu bar, the app, the shortcut ⌥⌘P (change it in the app's settings), or:
 
 ```bash
 aftersight pause --minutes 15

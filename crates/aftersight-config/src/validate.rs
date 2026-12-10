@@ -157,6 +157,13 @@ impl Settings {
             self.api.tcp_port,
             TCP_PORT_RANGE,
         );
+        if !crate::valid_shortcut(&self.ui.pause_shortcut) {
+            violations.push(Violation::new(
+                "ui.pause_shortcut",
+                "AS-CONFIG-025",
+                "the shortcut must be empty or like Alt+Super+P",
+            ));
+        }
         if self.capture.enabled && !self.ui.show_menu_bar_indicator {
             violations.push(Violation::new(
                 "ui.show_menu_bar_indicator",

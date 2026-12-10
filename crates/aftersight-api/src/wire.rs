@@ -211,6 +211,8 @@ pub struct Health {
     pub recovery: Option<String>,
     /// Running, database ok, and not stalled.
     pub healthy: bool,
+    /// The user pause, which `state` does not show: a held pipeline still reports `running`.
+    pub pause: PauseState,
     /// Process counters since start.
     pub metrics: HealthMetrics,
 }
@@ -446,7 +448,7 @@ pub struct CreateTokenRequest {
 ///
 /// A change that captures more, keeps data longer, or scrubs less returns
 /// `AS-API-409` unless `confirm_weaken` is `true`.
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SettingsPatch {
     /// Required to weaken a privacy setting.
@@ -467,7 +469,7 @@ pub struct SettingsPatch {
 }
 
 /// Capture changes.
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CapturePatch {
     /// When false, the daemon captures nothing.
@@ -489,7 +491,7 @@ pub struct CapturePatch {
 }
 
 /// Privacy changes. Lists replace the whole list.
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PrivacyPatch {
     /// Bundle ids that are never captured.
@@ -510,7 +512,7 @@ pub struct PrivacyPatch {
 }
 
 /// Retention changes.
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RetentionPatch {
     /// Days to keep a frame.
@@ -522,7 +524,7 @@ pub struct RetentionPatch {
 }
 
 /// API listener changes. They apply at the next daemon start.
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApiPatch {
     /// Listen on the Unix socket.
@@ -535,17 +537,20 @@ pub struct ApiPatch {
 }
 
 /// Desktop integration changes.
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UiPatch {
     /// Start at login.
     pub launch_at_login: Option<bool>,
     /// Show the menu bar icon. Must stay on while capture is enabled.
     pub show_menu_bar_indicator: Option<bool>,
+    /// Pause shortcut such as `Alt+Super+P`, or empty to turn it off.
+    #[schema(max_length = 32)]
+    pub pause_shortcut: Option<String>,
 }
 
 /// MCP result limits.
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct McpPatch {
     /// Bundle ids removed from every MCP result. Replaces the list.
@@ -553,12 +558,37 @@ pub struct McpPatch {
     pub excluded_bundle_ids: Option<Vec<String>>,
 }
 
-/// `POST /v1/session`. The scope the CLI needs for one command.
+/// `POST /v1/session`. The scope the CLI needs for one command, or the
+/// desktop app's bearer.
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SessionRequest {
-    /// Scope of the stored CLI session to return.
+    /// Scope of the stored session to return. `desktop` takes only `admin`.
     pub scope: Scope,
+    /// Which local client is asking. Default `cli`.
+    #[serde(default, skip_serializing_if = "SessionClient::is_cli")]
+    pub client: SessionClient,
+}
+
+/// The local program a session bearer is for. Each has its own token row, so
+/// the audit log tells them apart.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionClient {
+    /// The `aftersight` CLI and `aftersight mcp`.
+    #[default]
+    Cli,
+    /// The desktop app's Rust process. Its webview never receives the bearer.
+    Desktop,
+}
+
+impl SessionClient {
+    /// True for the default, which is left out of the JSON.
+    #[must_use]
+    #[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if takes `&T`.
+    pub const fn is_cli(&self) -> bool {
+        matches!(self, Self::Cli)
+    }
 }
 
 /// `POST /v1/session`. A CLI session bearer the daemon keeps sealed in `secrets.db`.

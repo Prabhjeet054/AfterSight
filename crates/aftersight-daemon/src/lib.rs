@@ -35,6 +35,8 @@ mod crash;
 mod load;
 #[cfg(any(target_os = "macos", feature = "test-keystore"))]
 mod local_api;
+#[cfg(target_os = "macos")]
+mod onboarding;
 mod panic;
 mod report;
 #[cfg(all(test, target_os = "macos"))]

@@ -10,7 +10,7 @@ use crate::read_routes::{apps, events, frame, frame_image, search, timeline};
 use crate::route::{find_route, RouteId};
 use crate::state::AppState;
 use crate::wire::{
-    Health, HealthMetrics, HealthPermissions, HealthReasonName, HealthStateName, Ping,
+    Health, HealthMetrics, HealthPermissions, HealthReasonName, HealthStateName, PauseState, Ping,
 };
 use crate::write_routes::{
     create_token, delete_token, forget, list_tokens, pause, read_settings, resume, update_settings,
@@ -53,6 +53,9 @@ pub async fn dispatch(
         RouteId::McpFrameText => crate::mcp_routes::frame_text(state, request).await,
         RouteId::McpRecentActivity => crate::mcp_routes::recent_activity(state, request).await,
         RouteId::McpApps => crate::mcp_routes::apps(state, request).await,
+        RouteId::Permissions => crate::onboarding::permissions(state).await,
+        RouteId::RequestPermission => crate::onboarding::request_permission(state, request).await,
+        RouteId::TestCapture => crate::onboarding::test_capture(state, request).await,
     }
 }
 
@@ -97,6 +100,12 @@ pub fn health(state: &AppState) -> Response {
         },
         recovery: report.recovery.map(str::to_owned),
         healthy: report.healthy(),
+        pause: state
+            .control
+            .as_ref()
+            .map_or(PauseState { paused: false, until: None }, |control| {
+                crate::write_routes::pause_state(control.status(state.clock.now_ms()))
+            }),
         metrics: HealthMetrics {
             frames_captured: metrics.frames_captured,
             frames_skipped_same: metrics.frames_skipped_same,

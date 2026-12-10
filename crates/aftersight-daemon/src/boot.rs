@@ -41,6 +41,7 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Capture is not started in that case.
 pub async fn run(paths: &AppPaths) -> Result<(), CoreError> {
     let _clean = Clean(paths.runtime_dir());
+    write_first_run_settings(paths)?;
     let settings = load_settings(paths)?;
     let quality = u8::try_from(settings.capture.jpeg_quality).unwrap_or(70);
     #[cfg(target_os = "macos")]
@@ -57,6 +58,34 @@ pub async fn run(paths: &AppPaths) -> Result<(), CoreError> {
         Err(CoreError::config("capture runs on macOS"))
     }
 }
+
+/// On a first run (no `settings.toml`), writes the defaults with capture off.
+///
+/// Capture starts only after the user has seen what is captured, granted the
+/// permissions, and confirmed a test capture in the app, which then turns
+/// `capture.enabled` on with `confirm_weaken`. A daemon that finds a settings
+/// file, including one the user wrote by hand, uses it unchanged.
+fn write_first_run_settings(paths: &AppPaths) -> Result<(), CoreError> {
+    let dir = paths.config_dir();
+    match std::fs::symlink_metadata(dir.join(SETTINGS_FILE)) {
+        Ok(_) => return Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(CoreError::config("settings could not be read")),
+    }
+    let mut settings = Settings::default();
+    settings.capture.enabled = false;
+    settings.save(dir).map_err(|_| {
+        record_start_failure(
+            paths.runtime_dir(),
+            aftersight_api::StartFailureKind::Settings,
+            Some("the first-run settings could not be written"),
+        );
+        CoreError::config("settings could not be written")
+    })
+}
+
+/// Name of the settings file under the config directory.
+const SETTINGS_FILE: &str = "settings.toml";
 
 struct Clean<'a>(&'a Path);
 
@@ -209,8 +238,10 @@ async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result
     let clock = SystemClock;
     let OpenedDb { db, writer, session, metrics, token_key, secrets } =
         open_database(paths, &clock).await?;
-    ensure_desktop_admin(&secrets, &writer, db.reader(), &token_key, &clock).await?;
-    let sessions = ensure_cli_sessions(&secrets, &writer, db.reader(), &token_key, &clock).await?;
+    let desktop = ensure_desktop_admin(&secrets, &writer, db.reader(), &token_key, &clock).await?;
+    let sessions = ensure_cli_sessions(&secrets, &writer, db.reader(), &token_key, &clock)
+        .await?
+        .with_desktop(desktop);
     drop(secrets);
     let state = if settings.capture.enabled {
         CaptureState::Running
@@ -222,6 +253,15 @@ async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result
     let health = subscribe_health().ok_or(CoreError::api("health was not published"))?;
     let gate = Arc::new(PauseGate::new());
     let (events, _hold) = broadcast::channel(64);
+    let settings_handle =
+        SettingsHandle::persisted(settings.clone(), paths.config_dir().to_path_buf());
+    let onboarding = Arc::new(crate::onboarding::MacOnboarding::new(
+        settings_handle.clone(),
+        writer.clone(),
+        paths.media_dir().to_path_buf(),
+        Arc::clone(&gate),
+        Arc::clone(&metrics),
+    ));
     let api = serve(
         ApiConfig::from_settings(paths.runtime_dir().to_path_buf(), &settings.api)?,
         ApiDeps {
@@ -232,9 +272,10 @@ async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result
             health,
             control: Some(Arc::clone(&gate) as Arc<dyn aftersight_api::CaptureControl>),
             events: events.clone(),
-            settings: SettingsHandle::persisted(settings.clone(), paths.config_dir().to_path_buf()),
+            settings: settings_handle,
             media_dir: paths.media_dir().to_path_buf(),
             sessions,
+            onboarding: Some(onboarding as Arc<dyn aftersight_api::Onboarding>),
         },
     )
     .await
@@ -292,6 +333,7 @@ async fn capture(
     let screen: Arc<dyn ScreenSource> = Arc::new(MacScreenSource::new(ScreenOptions {
         max_frame_dimension: settings.capture.max_frame_dimension,
         excluded_bundles: settings.privacy.excluded_bundle_ids.clone(),
+        own_bundles: vec![crate::onboarding::APP_BUNDLE_ID.to_owned()],
         allowed,
         ..ScreenOptions::default()
     }));
@@ -307,7 +349,9 @@ async fn capture(
     let sink: Arc<dyn FrameSink> = Arc::new(DbWriterSink::new(writer.clone()));
     let sealer: Arc<dyn MediaSealer> =
         Arc::new(DbMediaSealer::new(writer.clone(), paths.media_dir()));
-    let config = PipelineConfig::from_settings(settings);
+    let mut config = PipelineConfig::from_settings(settings);
+    // The app shows captured history; capturing it would copy history into itself.
+    config.excluded_bundles.push(crate::onboarding::APP_BUNDLE_ID.to_owned());
 
     let mut pipeline = Arc::new(Pipeline::start(parts(
         Arc::clone(&screen),
@@ -497,5 +541,35 @@ async fn shut_down(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aftersight_config::{Env, Overrides, Settings};
+    use aftersight_fs::AppPaths;
+
+    use super::{write_first_run_settings, SETTINGS_FILE};
+
+    #[test]
+    fn a_first_run_writes_settings_with_capture_off_and_never_overwrites() {
+        let temp = tempfile::tempdir().expect("temp");
+        let paths = AppPaths::from_root(temp.path()).expect("paths");
+        paths.prepare().expect("prepare");
+        write_first_run_settings(&paths).expect("first run");
+        let loaded = Settings::load(paths.config_dir(), &Env::empty(), &Overrides::default())
+            .expect("valid settings");
+        assert!(!loaded.capture.enabled, "capture waits for onboarding");
+        let mut defaults = Settings::default();
+        defaults.capture.enabled = false;
+        assert_eq!(loaded, defaults, "everything else is the default");
+
+        let file = paths.config_dir().join(SETTINGS_FILE);
+        let edited = std::fs::read_to_string(&file)
+            .expect("read")
+            .replace("enabled = false", "enabled = true");
+        std::fs::write(&file, &edited).expect("write");
+        write_first_run_settings(&paths).expect("second run");
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), edited, "left unchanged");
     }
 }

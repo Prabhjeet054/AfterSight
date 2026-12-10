@@ -9,8 +9,9 @@
 //!
 //! # Invariants
 //!
-//! - `request_screen_recording` is the only call that can show the Screen
-//!   Recording prompt, and nothing in this crate calls it during startup.
+//! - `request_screen_recording` and `prompt_accessibility` are the only calls
+//!   that can show a permission prompt. Nothing in this crate calls them; the
+//!   daemon calls them only from the onboarding route, never at startup.
 //! - Accessibility trust is read with the prompt forced off.
 //! - A permission change restarts the pipeline at most once every 30 seconds.
 //! - Accessibility trust and opening System Settings return within 2 seconds.
@@ -104,5 +105,5 @@ pub use ocr_mac::{deny_outbound_network, MacOcrEngine, OCR_MAX_EDGE};
 #[cfg(target_os = "macos")]
 pub use mac::{
     accessibility_trusted, open_accessibility_settings, preflight_screen_recording,
-    request_screen_recording, MacPermissions, ACCESSIBILITY_SETTINGS_URL,
+    prompt_accessibility, request_screen_recording, MacPermissions, ACCESSIBILITY_SETTINGS_URL,
 };

@@ -208,6 +208,59 @@ pub struct UiSettings {
     pub launch_at_login: bool,
     /// Show the menu bar icon. Must stay on while capture is enabled.
     pub show_menu_bar_indicator: bool,
+    /// Global shortcut that toggles pause, such as `Alt+Super+P` (⌥⌘P). Empty
+    /// turns the shortcut off. See [`valid_shortcut`] for the grammar.
+    #[cfg_attr(
+        feature = "openapi",
+        schema(
+            max_length = 32,
+            pattern = "^$|^(Ctrl\\+)?(Alt\\+)?(Shift\\+)?(Super\\+)?([A-Z0-9]|F[1-9]|F1[0-2])$"
+        )
+    )]
+    pub pause_shortcut: String,
+}
+
+/// The default pause shortcut: ⌥⌘P.
+pub const DEFAULT_PAUSE_SHORTCUT: &str = "Alt+Super+P";
+
+/// Modifiers a shortcut may use, in the only order it may name them.
+const SHORTCUT_MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Super"];
+
+/// True for `""` (off) or a canonical shortcut: modifiers from `Ctrl`, `Alt`,
+/// `Shift`, `Super`, each at most once and in that order, then one key `A`–`Z`,
+/// `0`–`9`, or `F1`–`F12`. At least one of `Ctrl`, `Alt`, or `Super` is required,
+/// so a bare letter or `Shift+letter` cannot swallow ordinary typing.
+#[must_use]
+pub fn valid_shortcut(shortcut: &str) -> bool {
+    if shortcut.is_empty() {
+        return true;
+    }
+    if shortcut.len() > 32 {
+        return false;
+    }
+    let mut parts: Vec<&str> = shortcut.split('+').collect();
+    let Some(key) = parts.pop() else {
+        return false;
+    };
+    let key_ok = match key.as_bytes() {
+        [byte] => byte.is_ascii_uppercase() || byte.is_ascii_digit(),
+        [b'F', rest @ ..] => std::str::from_utf8(rest)
+            .ok()
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| (1..=12).contains(&n) && !rest.starts_with(b"0")),
+        _ => false,
+    };
+    if !key_ok || parts.is_empty() {
+        return false;
+    }
+    let mut next = 0;
+    for part in &parts {
+        let Some(offset) = SHORTCUT_MODIFIERS[next..].iter().position(|m| m == part) else {
+            return false;
+        };
+        next += offset + 1;
+    }
+    parts.iter().any(|part| matches!(*part, "Ctrl" | "Alt" | "Super"))
 }
 
 /// Limits on what `aftersight mcp` returns.
@@ -291,7 +344,11 @@ impl Default for ApiSettings {
 
 impl Default for UiSettings {
     fn default() -> Self {
-        Self { launch_at_login: false, show_menu_bar_indicator: true }
+        Self {
+            launch_at_login: false,
+            show_menu_bar_indicator: true,
+            pause_shortcut: DEFAULT_PAUSE_SHORTCUT.to_owned(),
+        }
     }
 }
 

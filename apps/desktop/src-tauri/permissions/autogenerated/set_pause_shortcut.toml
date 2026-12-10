@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-pause-shortcut"
+description = "Enables the set_pause_shortcut command without any pre-configured scope."
+commands.allow = ["set_pause_shortcut"]
+
+[[permission]]
+identifier = "deny-set-pause-shortcut"
+description = "Denies the set_pause_shortcut command without any pre-configured scope."
+commands.deny = ["set_pause_shortcut"]

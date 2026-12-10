@@ -163,7 +163,7 @@ fn health() -> Value {
         "state": "running", "reasons": [], "last_frame_persisted_at": 1_765_359_000_000_i64,
         "last_trigger_at": null, "disk_free_bytes": 1_073_741_824_u64, "db_ok": true,
         "permissions": { "screen_recording": true, "accessibility": false },
-        "recovery": null, "healthy": true,
+        "recovery": null, "healthy": true, "pause": { "paused": false, "until": null },
         "metrics": { "frames_captured": 1, "frames_skipped_same": 0, "frames_dropped_backpressure": 0,
                      "ocr_runs": 0, "scrub_hits": 0, "db_write_errors": 0, "gate_skips": vec![0; 16] }
     })

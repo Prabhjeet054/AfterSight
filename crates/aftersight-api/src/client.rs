@@ -14,8 +14,8 @@ use zeroize::Zeroizing;
 use crate::scope::Scope;
 use crate::wire::{
     CreatedToken, DoctorReport, ExportRequest, ExportStarted, ForgetRequest, Forgotten,
-    FrameResponse, Health, PauseRequest, PauseState, Ping, Revoked, SearchPage, SessionRequest,
-    SessionToken, TokenList,
+    FrameResponse, Health, PauseRequest, PauseState, Ping, Revoked, SearchPage, SessionClient,
+    SessionRequest, SessionToken, TokenList,
 };
 
 /// A search the CLI sends. Captured text in the response is untrusted data.
@@ -288,8 +288,55 @@ impl LocalClient {
 
     /// `POST /v1/session`. Sends no bearer: the peer uid is the credential.
     pub async fn session(&self, scope: Scope) -> Result<SessionToken, ClientError> {
-        let body = to_body(&SessionRequest { scope })?;
+        let body = to_body(&SessionRequest { scope, client: SessionClient::Cli })?;
         self.json(Method::POST, "/v1/session".to_owned(), body, false).await
+    }
+
+    /// `POST /v1/session` with `client: desktop`. The desktop app's admin
+    /// bearer. Sends no bearer: the peer uid is the credential.
+    pub async fn desktop_session(&self) -> Result<SessionToken, ClientError> {
+        let body =
+            to_body(&SessionRequest { scope: Scope::Admin, client: SessionClient::Desktop })?;
+        self.json(Method::POST, "/v1/session".to_owned(), body, false).await
+    }
+
+    /// `GET /v1/apps`.
+    pub async fn apps(&self) -> Result<crate::wire::AppList, ClientError> {
+        self.json(Method::GET, "/v1/apps".to_owned(), Body::None, true).await
+    }
+
+    /// `GET /v1/settings`.
+    pub async fn settings(&self) -> Result<aftersight_config::Settings, ClientError> {
+        self.json(Method::GET, "/v1/settings".to_owned(), Body::None, true).await
+    }
+
+    /// `PATCH /v1/settings`. A weakening change needs `confirm_weaken`.
+    pub async fn update_settings(
+        &self,
+        patch: &crate::wire::SettingsPatch,
+    ) -> Result<aftersight_config::Settings, ClientError> {
+        self.json(Method::PATCH, "/v1/settings".to_owned(), to_body(patch)?, true).await
+    }
+
+    /// `GET /v1/permissions`.
+    pub async fn permissions(&self) -> Result<crate::PermissionGrants, ClientError> {
+        self.json(Method::GET, "/v1/permissions".to_owned(), Body::None, true).await
+    }
+
+    /// `POST /v1/permissions/request`. Shows a system prompt. Audited.
+    pub async fn request_permission(
+        &self,
+        kind: crate::PermissionKind,
+    ) -> Result<crate::PermissionGrants, ClientError> {
+        let body = to_body(&crate::PermissionRequest { kind })?;
+        self.json(Method::POST, "/v1/permissions/request".to_owned(), body, true).await
+    }
+
+    /// `POST /v1/capture/test`. Captures and stores one frame. Audited.
+    pub async fn test_capture(&self) -> Result<crate::TestCapture, ClientError> {
+        let body = Body::Json(b"{}".to_vec());
+        let limit = crate::route::TEST_CAPTURE_TIMEOUT + Duration::from_secs(5);
+        self.json_within(limit, Method::POST, "/v1/capture/test".to_owned(), body, true).await
     }
 
     /// `GET /v1/doctor`.
@@ -342,7 +389,20 @@ impl LocalClient {
         body: Body,
         auth: bool,
     ) -> Result<T, ClientError> {
-        let (headers, bytes) = self.send(method, path, body, auth).await?;
+        self.json_within(CLIENT_TIMEOUT, method, path, body, auth).await
+    }
+
+    async fn json_within<T: DeserializeOwned>(
+        &self,
+        limit: Duration,
+        method: Method,
+        path: String,
+        body: Body,
+        auth: bool,
+    ) -> Result<T, ClientError> {
+        let (headers, bytes) = tokio::time::timeout(limit, self.exchange(method, path, body, auth))
+            .await
+            .map_err(|_| ClientError::Unavailable("the daemon did not answer in time"))??;
         if media_type(&headers) != "application/json" {
             return Err(ClientError::Protocol("the daemon did not return JSON"));
         }

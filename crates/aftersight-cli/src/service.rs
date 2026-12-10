@@ -1,9 +1,15 @@
 //! `start`, `stop`, and `restart` through launchd.
 //!
-//! The launch agent is `com.aftersight.daemon` in the user's GUI domain, from
-//! `~/Library/LaunchAgents/com.aftersight.daemon.plist`. The installer writes
-//! that file; this module only loads, unloads, and kicks it. `launchctl` runs
-//! from its absolute path with fixed arguments, never through a shell.
+//! The launch agent is `com.aftersight.daemon` in the user's GUI domain. The
+//! desktop app registers it with `SMAppService` from the plist inside
+//! `Aftersight.app`; a manual install uses
+//! `~/Library/LaunchAgents/com.aftersight.daemon.plist`. Either way the label is
+//! the same, so this module kicks a loaded agent first and loads the plist file
+//! only when launchd does not know the label. `launchctl` runs from its
+//! absolute path with fixed arguments, never through a shell.
+//!
+//! `stop` boots the agent out until the next login or start. To keep it from
+//! starting at login, stop it in the app, which unregisters it.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -87,8 +93,12 @@ pub async fn run(action: Action, json: bool) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Loads the agent if needed, then starts it.
+/// Starts the agent: kicks it when launchd has it loaded (the app's
+/// `SMAppService` registration, or an earlier bootstrap), else loads the plist.
 pub fn start() -> Result<(), Failure> {
+    if launchctl(&["kickstart", &service_target()]).is_ok() {
+        return Ok(());
+    }
     let plist = plist_path()?;
     if !plist.is_file() {
         return Err(Failure::error("the Aftersight launch agent is not installed")
@@ -96,7 +106,7 @@ pub fn start() -> Result<(), Failure> {
     }
     let plist =
         plist.to_str().ok_or_else(|| Failure::error("the launch agent path is not UTF-8"))?;
-    // Already loaded is not an error here; kickstart below starts it either way.
+    // A race with another loader is not an error; kickstart below starts it.
     let _ = launchctl(&["bootstrap", &domain(), plist]);
     launchctl(&["kickstart", &service_target()])
 }

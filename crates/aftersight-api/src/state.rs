@@ -44,6 +44,8 @@ pub struct ApiDeps {
     pub media_dir: PathBuf,
     /// CLI session bearers, from `secrets.db`. Empty makes `POST /v1/session` fail closed.
     pub sessions: SessionBearers,
+    /// Permission prompts and the test capture. `None` makes those routes 503.
+    pub onboarding: Option<Arc<dyn crate::onboarding::Onboarding>>,
 }
 
 impl ApiDeps {
@@ -68,6 +70,7 @@ impl ApiDeps {
             settings: SettingsHandle::memory(Settings::default()),
             media_dir: PathBuf::new(),
             sessions: SessionBearers::default(),
+            onboarding: None,
         }
     }
 }
@@ -99,6 +102,8 @@ pub struct AppState {
     pub image_slots: Arc<Mutex<HashMap<i64, Arc<Semaphore>>>>,
     /// CLI session bearers.
     pub sessions: SessionBearers,
+    /// Permission prompts and the test capture.
+    pub onboarding: Option<Arc<dyn crate::onboarding::Onboarding>>,
 }
 
 impl AppState {
@@ -118,6 +123,7 @@ impl AppState {
             media_dir: deps.media_dir,
             image_slots: Arc::new(Mutex::new(HashMap::new())),
             sessions: deps.sessions,
+            onboarding: deps.onboarding,
         }
     }
 }

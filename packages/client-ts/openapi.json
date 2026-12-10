@@ -686,6 +686,10 @@
             "$ref": "#/components/schemas/HealthMetrics",
             "description": "Process counters since start."
           },
+          "pause": {
+            "$ref": "#/components/schemas/PauseState",
+            "description": "The user pause, which `state` does not show: a held pipeline still reports `running`."
+          },
           "permissions": {
             "$ref": "#/components/schemas/HealthPermissions",
             "description": "Latest permission sample."
@@ -720,6 +724,7 @@
           "permissions",
           "recovery",
           "healthy",
+          "pause",
           "metrics"
         ],
         "type": "object"
@@ -1593,6 +1598,47 @@
         ],
         "description": "`AS-API-413` error body."
       },
+      "PermissionGrants": {
+        "additionalProperties": false,
+        "description": "`GET /v1/permissions`. Sampled when asked, with no prompt.",
+        "properties": {
+          "accessibility": {
+            "description": "Accessibility is granted to the daemon.",
+            "type": "boolean"
+          },
+          "screen_recording": {
+            "description": "Screen Recording is granted to the daemon.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "screen_recording",
+          "accessibility"
+        ],
+        "type": "object"
+      },
+      "PermissionKind": {
+        "description": "A system permission the daemon needs.",
+        "enum": [
+          "screen_recording",
+          "accessibility"
+        ],
+        "type": "string"
+      },
+      "PermissionRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/permissions/request`.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/PermissionKind",
+            "description": "Which prompt to show."
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
       "Ping": {
         "additionalProperties": false,
         "description": "`GET /v1/ping`.",
@@ -1934,13 +1980,25 @@
         ],
         "type": "object"
       },
+      "SessionClient": {
+        "description": "The local program a session bearer is for. Each has its own token row, so\nthe audit log tells them apart.",
+        "enum": [
+          "cli",
+          "desktop"
+        ],
+        "type": "string"
+      },
       "SessionRequest": {
         "additionalProperties": false,
-        "description": "`POST /v1/session`. The scope the CLI needs for one command.",
+        "description": "`POST /v1/session`. The scope the CLI needs for one command, or the\ndesktop app's bearer.",
         "properties": {
+          "client": {
+            "$ref": "#/components/schemas/SessionClient",
+            "description": "Which local client is asking. Default `cli`."
+          },
           "scope": {
             "$ref": "#/components/schemas/Scope",
-            "description": "Scope of the stored CLI session to return."
+            "description": "Scope of the stored session to return. `desktop` takes only `admin`."
           }
         },
         "required": [
@@ -2059,6 +2117,7 @@
             "$ref": "#/components/schemas/UiSettings",
             "default": {
               "launch_at_login": false,
+              "pause_shortcut": "Alt+Super+P",
               "show_menu_bar_indicator": true
             },
             "description": "Menu bar and login behavior."
@@ -2152,6 +2211,69 @@
         },
         "type": "object"
       },
+      "TestCapture": {
+        "additionalProperties": false,
+        "description": "`POST /v1/capture/test`.",
+        "properties": {
+          "frame_id": {
+            "description": "The stored frame when `outcome` is `stored`. Read it with\n`GET /v1/frames/{id}` and `GET /v1/frames/{id}/image`.",
+            "format": "int64",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/TestCaptureOutcome",
+            "description": "What happened."
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TestCaptureReason",
+                "description": "Why nothing was stored, otherwise `null`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "outcome",
+          "frame_id",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "TestCaptureOutcome": {
+        "description": "What a test capture did.",
+        "enum": [
+          "stored",
+          "skipped",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "TestCaptureReason": {
+        "description": "Why a test capture stored nothing. A fixed vocabulary: no captured text.",
+        "enum": [
+          "no_screen_recording",
+          "paused",
+          "locked",
+          "excluded",
+          "private_window",
+          "secure_field",
+          "protected",
+          "secret",
+          "disk",
+          "busy",
+          "timeout",
+          "error"
+        ],
+        "type": "string"
+      },
       "TimeoutError": {
         "allOf": [
           {
@@ -2239,6 +2361,14 @@
               "null"
             ]
           },
+          "pause_shortcut": {
+            "description": "Pause shortcut such as `Alt+Super+P`, or empty to turn it off.",
+            "maxLength": 32,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "show_menu_bar_indicator": {
             "description": "Show the menu bar icon. Must stay on while capture is enabled.",
             "type": [
@@ -2258,6 +2388,13 @@
             "description": "Start Aftersight at login.",
             "type": "boolean"
           },
+          "pause_shortcut": {
+            "default": "Alt+Super+P",
+            "description": "Global shortcut that toggles pause, such as `Alt+Super+P` (⌥⌘P). Empty\nturns the shortcut off. See [`valid_shortcut`] for the grammar.",
+            "maxLength": 32,
+            "pattern": "^$|^(Ctrl\\+)?(Alt\\+)?(Shift\\+)?(Super\\+)?([A-Z0-9]|F[1-9]|F1[0-2])$",
+            "type": "string"
+          },
           "show_menu_bar_indicator": {
             "default": true,
             "description": "Show the menu bar icon. Must stay on while capture is enabled.",
@@ -2266,6 +2403,7 @@
         },
         "required": [
           "launch_at_login",
+          "pause_shortcut",
           "show_menu_bar_indicator"
         ],
         "type": "object"
@@ -2734,6 +2872,138 @@
         "x-aftersight-audit": "capture.resume",
         "x-aftersight-scope": "control",
         "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/capture/test": {
+      "post": {
+        "operationId": "testCapture",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeRequest"
+              }
+            }
+          },
+          "description": "Empty or `{}`.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestCapture"
+                }
+              }
+            },
+            "description": "What the capture did. A skip is not an error."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The body is not empty or `{}`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "This daemon cannot capture."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Captures one frame now, through scrub, encryption, and storage, even while\ncontinuous capture is off. Audited.",
+        "tags": [
+          "admin"
+        ],
+        "x-aftersight-audit": "capture.test",
+        "x-aftersight-scope": "admin",
+        "x-aftersight-timeout-ms": 20000
       }
     },
     "/v1/doctor": {
@@ -4335,6 +4605,257 @@
         "x-aftersight-timeout-ms": 10000
       }
     },
+    "/v1/permissions": {
+      "get": {
+        "operationId": "permissions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionGrants"
+                }
+              }
+            },
+            "description": "The grants as the daemon sees them now."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "This daemon cannot check permissions."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Screen Recording and Accessibility, sampled now. Never prompts.",
+        "tags": [
+          "read"
+        ],
+        "x-aftersight-scope": "read",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/permissions/request": {
+      "post": {
+        "operationId": "requestPermission",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PermissionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionGrants"
+                }
+              }
+            },
+            "description": "The prompt was shown. The grants as they are now; the user may still be deciding."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The body is not `{\"kind\": \"screen_recording\" | \"accessibility\"}`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "This daemon cannot show permission prompts."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Shows the macOS prompt for one permission. Onboarding only. Audited.",
+        "tags": [
+          "admin"
+        ],
+        "x-aftersight-audit": "permissions.request",
+        "x-aftersight-scope": "admin",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
     "/v1/ping": {
       "get": {
         "operationId": "ping",
@@ -4637,7 +5158,7 @@
                 }
               }
             },
-            "description": "The scope is not read, control, or admin."
+            "description": "The scope is not read, control, or admin, or `client` is `desktop` with a scope other than admin."
           },
           "401": {
             "content": {

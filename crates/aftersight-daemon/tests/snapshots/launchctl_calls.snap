@@ -2,10 +2,12 @@
 source: crates/aftersight-daemon/tests/cli_e2e.rs
 expression: log
 ---
+kickstart gui/<uid>/com.aftersight.daemon
 bootstrap gui/<uid> <home>/Library/LaunchAgents/com.aftersight.daemon.plist
 kickstart gui/<uid>/com.aftersight.daemon
 kickstart -k gui/<uid>/com.aftersight.daemon
 bootout gui/<uid>/com.aftersight.daemon
+kickstart gui/<uid>/com.aftersight.daemon
 bootstrap gui/<uid> <home>/Library/LaunchAgents/com.aftersight.daemon.plist
 kickstart gui/<uid>/com.aftersight.daemon
 kickstart -k gui/<uid>/com.aftersight.daemon

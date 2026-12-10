@@ -1,0 +1,33 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The main window may call the app's own commands and listen to its events. No shell, fs, http, or process plugin is granted, and no plugin command is exposed to the webview.",
+  "windows": [
+    "main"
+  ],
+  "local": true,
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-status",
+    "allow-search",
+    "allow-timeline",
+    "allow-get-frame",
+    "allow-list-apps",
+    "allow-pause",
+    "allow-resume",
+    "allow-forget-last",
+    "allow-get-settings",
+    "allow-set-excluded-apps",
+    "allow-set-pause-shortcut",
+    "allow-get-permissions",
+    "allow-request-permission",
+    "allow-run-test-capture",
+    "allow-enable-capture",
+    "allow-daemon-status",
+    "allow-start-daemon",
+    "allow-stop-daemon",
+    "allow-open-login-items",
+    "allow-open-link"
+  ]
+}

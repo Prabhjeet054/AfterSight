@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-frame"
+description = "Enables the get_frame command without any pre-configured scope."
+commands.allow = ["get_frame"]
+
+[[permission]]
+identifier = "deny-get-frame"
+description = "Denies the get_frame command without any pre-configured scope."
+commands.deny = ["get_frame"]

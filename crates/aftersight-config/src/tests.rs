@@ -350,3 +350,39 @@ fn temp_dir() -> PathBuf {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
     std::env::temp_dir().join(format!("aftersight-config-{}-{nanos}", std::process::id()))
 }
+
+#[test]
+fn pause_shortcuts_are_canonical_and_need_a_real_modifier() {
+    use crate::valid_shortcut;
+    for good in ["", "Alt+Super+P", "Ctrl+Alt+Shift+Super+F12", "Super+0", "Ctrl+F1", "Alt+Shift+Z"]
+    {
+        assert!(valid_shortcut(good), "{good}");
+    }
+    for bad in [
+        "P",
+        "Shift+P",
+        "Super+Alt+P",
+        "Alt+Alt+P",
+        "alt+super+p",
+        "Alt+Super+p",
+        "Alt+Super+F13",
+        "Alt+Super+F0",
+        "Alt+Super+F01",
+        "Alt+Super+",
+        "+P",
+        "Alt+Super+PP",
+        "Alt+Super+Space",
+        "Cmd+P",
+        "Alt+Super+P+",
+        "Alt++P",
+    ] {
+        assert!(!valid_shortcut(bad), "{bad}");
+    }
+    let mut settings = crate::Settings::default();
+    settings.ui.pause_shortcut = "Shift+P".to_owned();
+    assert!(
+        settings.validate().iter().any(|v| v.code == "AS-CONFIG-025"),
+        "{:?}",
+        settings.validate()
+    );
+}

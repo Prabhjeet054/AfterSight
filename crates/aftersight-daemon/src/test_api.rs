@@ -5,11 +5,17 @@
 //! master key is the mode-0600 file `load-master.key` in the temporary data
 //! directory, as in the load test.
 
+use std::future::Future;
 use std::io::Cursor;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use aftersight_api::{serve, ApiConfig, ApiDeps, PauseGate, SettingsHandle};
+use aftersight_api::{
+    serve, ApiConfig, ApiDeps, Onboarding, PauseGate, PermissionGrants, PermissionKind,
+    SettingsHandle, TestCapture, TestCaptureReason,
+};
 use aftersight_core::{
     Clock, CoreError, FrameId, HealthObservation, HealthReport, HealthState, Metrics, Permissions,
     SystemClock,
@@ -42,12 +48,24 @@ pub async fn run_test_api(paths: &AppPaths) -> Result<(), CoreError> {
     let OpenedDb { db, writer, session, metrics: _, token_key, secrets } =
         open_stack(paths, master, &clock).await?;
     seed(&db, paths.media_dir()).await?;
-    ensure_desktop_admin(&secrets, &writer, db.reader(), &token_key, &clock).await?;
-    let sessions = ensure_cli_sessions(&secrets, &writer, db.reader(), &token_key, &clock).await?;
+    let desktop = ensure_desktop_admin(&secrets, &writer, db.reader(), &token_key, &clock).await?;
+    let sessions = ensure_cli_sessions(&secrets, &writer, db.reader(), &token_key, &clock)
+        .await?
+        .with_desktop(desktop);
     drop(secrets);
     let (_health_tx, health) = watch::channel(health_report());
     let (events, _hold) = broadcast::channel(16);
     let gate = Arc::new(PauseGate::new());
+    let settings_handle =
+        SettingsHandle::persisted(settings.clone(), paths.config_dir().to_path_buf());
+    let onboarding = Arc::new(ScriptedOnboarding {
+        grants: Mutex::new(PermissionGrants { screen_recording: false, accessibility: false }),
+        writer: writer.clone(),
+        media: paths.media_dir().to_path_buf(),
+        gate: Arc::clone(&gate),
+        settings: settings_handle.clone(),
+        next_id: AtomicI64::new(TEST_CAPTURE_FIRST_ID),
+    });
     let api = serve(
         ApiConfig::from_settings(paths.runtime_dir().to_path_buf(), &settings.api)?,
         ApiDeps {
@@ -58,9 +76,10 @@ pub async fn run_test_api(paths: &AppPaths) -> Result<(), CoreError> {
             health,
             control: Some(gate as Arc<dyn aftersight_api::CaptureControl>),
             events,
-            settings: SettingsHandle::persisted(settings, paths.config_dir().to_path_buf()),
+            settings: settings_handle,
             media_dir: paths.media_dir().to_path_buf(),
             sessions,
+            onboarding: Some(onboarding as Arc<dyn Onboarding>),
         },
     )
     .await
@@ -75,6 +94,99 @@ pub async fn run_test_api(paths: &AppPaths) -> Result<(), CoreError> {
     drop(db);
     note_clean_shutdown(paths.runtime_dir())?;
     stopped
+}
+
+/// First frame id a test capture stores.
+pub const TEST_CAPTURE_FIRST_ID: i64 = 900;
+/// App of every test capture. Exclude it to see a test capture skipped.
+pub const TEST_CAPTURE_BUNDLE: &str = "com.apple.TextEdit";
+/// Text of every test capture, as the scrubber would leave it.
+pub const TEST_CAPTURE_TEXT: &str = "Test capture: the API key [REDACTED:APIKEY] was removed.";
+
+/// Permission prompts and test captures without macOS: each request grants the
+/// permission it asks for, and a test capture stores one fixed frame through
+/// the real writer and media sealer, or skips it the way the pipeline would.
+struct ScriptedOnboarding {
+    grants: Mutex<PermissionGrants>,
+    writer: aftersight_db::DbWriter,
+    media: PathBuf,
+    gate: Arc<PauseGate>,
+    settings: SettingsHandle,
+    next_id: AtomicI64,
+}
+
+impl ScriptedOnboarding {
+    async fn store(&self) -> Result<i64, CoreError> {
+        fn seed<E>(_: E) -> CoreError {
+            CoreError::db("test capture")
+        }
+        let ts = SystemClock.now_ms();
+        let id = FrameId::from_raw(self.next_id.fetch_add(1, Ordering::Relaxed));
+        let app = self.writer.upsert_app(TEST_CAPTURE_BUNDLE, "TextEdit").await.map_err(seed)?;
+        let segment = self.writer.segment_for(ts).await.map_err(seed)?;
+        let opened = self.writer.open_segment_key(ts).await.map_err(seed)?;
+        let relative = format!("{}/{}.asm", segment.as_raw(), id.as_raw());
+        let path = self.media.join(&relative);
+        if let Some(parent) = path.parent() {
+            aftersight_fs::ensure_private_dir(parent)?;
+        }
+        encrypt_to_file(&opened.key, &opened.key_id, id, Cursor::new(SEED_IMAGE), &path)
+            .map_err(|_| CoreError::crypto("the test image could not be sealed"))?;
+        let write = FrameWrite {
+            id: Some(id),
+            ts,
+            segment_id: segment,
+            monitor_id: 1,
+            app_id: app,
+            window_title: Some("Untitled".to_owned()),
+            url: None,
+            media_path: Some(relative),
+            phash: None,
+            text_source: TextSource::Ax,
+            redaction_count: 1,
+            text: TEST_CAPTURE_TEXT.to_owned(),
+        };
+        self.writer.try_insert_frame(write).map_err(seed)?.await.map_err(seed)?.map_err(seed)?;
+        Ok(id.as_raw())
+    }
+
+    fn current(&self) -> PermissionGrants {
+        *self.grants.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Onboarding for ScriptedOnboarding {
+    fn grants(&self) -> PermissionGrants {
+        self.current()
+    }
+
+    fn request(&self, kind: PermissionKind) -> PermissionGrants {
+        let mut grants = self.grants.lock().unwrap_or_else(PoisonError::into_inner);
+        match kind {
+            PermissionKind::ScreenRecording => grants.screen_recording = true,
+            PermissionKind::Accessibility => grants.accessibility = true,
+        }
+        *grants
+    }
+
+    fn test_capture(&self) -> Pin<Box<dyn Future<Output = TestCapture> + Send + '_>> {
+        Box::pin(async move {
+            if !self.current().screen_recording {
+                return TestCapture::skipped(TestCaptureReason::NoScreenRecording);
+            }
+            if self.gate.is_held(SystemClock.now_ms()) {
+                return TestCapture::skipped(TestCaptureReason::Paused);
+            }
+            let excluded = self.settings.get().privacy.excluded_bundle_ids;
+            if excluded.iter().any(|id| id == TEST_CAPTURE_BUNDLE) {
+                return TestCapture::skipped(TestCaptureReason::Excluded);
+            }
+            match self.store().await {
+                Ok(id) => TestCapture::stored(id),
+                Err(_) => TestCapture::failed(TestCaptureReason::Error),
+            }
+        })
+    }
 }
 
 fn health_report() -> HealthReport {

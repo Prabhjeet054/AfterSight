@@ -63,6 +63,10 @@ jobs:
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            . -> target
+            apps/desktop/src-tauri -> target
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
@@ -86,6 +90,18 @@ jobs:
       - name: macOS capture crate, non-permission tests
         # #[ignore] tests are the ones that need Screen Recording or Accessibility.
         run: cargo nextest run -p aftersight-capture-macos
+
+      - name: Desktop app (src-tauri), its own workspace
+        # Excluded from the root workspace: it needs the macOS webview. These
+        # checks need no built frontend; `tauri build` is a release step.
+        # The IPC tests run one case against a test daemon built here.
+        run: |
+          cargo build -p aftersight-daemon --features test-keystore --bin aftersightd
+          export AFTERSIGHT_TEST_DAEMON="$GITHUB_WORKSPACE/target/debug/aftersightd"
+          cd apps/desktop/src-tauri
+          cargo fmt -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo nextest run --locked
 
       - name: Crate headers
         run: bash scripts/check-headers.sh
@@ -116,6 +132,9 @@ jobs:
       - name: cargo-deny
         run: cargo deny check
 
+      - name: cargo-deny (desktop app, macOS targets)
+        run: cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml check
+
       - name: cargo-audit
         run: cargo audit
 
@@ -142,7 +161,7 @@ jobs:
           cargo geiger --workspace
           status=$?
           echo "---- unsafe items in crate sources ----"
-          grep -n -E 'unsafe' crates/*/src/*.rs || true
+          grep -n -E 'unsafe' crates/*/src/*.rs apps/desktop/src-tauri/src/*.rs || true
           exit "$status"
 
   frontend:
@@ -159,8 +178,10 @@ jobs:
       - name: Install bun
         if: hashFiles('apps/desktop/package.json') != ''
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
 
-      - name: Lint, typecheck, and test
+      - name: Lint, typecheck, test, and build
         if: hashFiles('apps/desktop/package.json') != ''
         working-directory: apps/desktop
         run: |
@@ -168,6 +189,7 @@ jobs:
           bun run lint
           bun run typecheck
           bun run test
+          bun run build
 
   client-ts:
     name: client-ts
