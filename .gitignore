@@ -25,3 +25,6 @@ data/
 # Editor rules and the local prompt pack
 .cursor/
 aftersight-phase0-cursor-prompts.md
+
+# TypeScript build output
+packages/client-ts/dist/

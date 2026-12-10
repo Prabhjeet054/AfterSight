@@ -23,15 +23,18 @@ pub struct SearchQuery {
 }
 
 /// One search hit. `window_title` and `snippet` are scrubbed captured text.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SearchHit {
     /// Frame id.
+    #[schema(minimum = 1)]
     pub frame_id: i64,
     /// Capture time, Unix milliseconds.
     pub ts: i64,
     /// App display name.
     pub app: String,
     /// Scrubbed window title.
+    #[schema(required = true)]
     pub window_title: Option<String>,
     /// Scrubbed snippet.
     pub snippet: String,
@@ -55,17 +58,22 @@ pub struct FrameMeta {
 }
 
 /// A token as listed. The bearer secret is not included.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TokenSummary {
     /// Row id.
+    #[schema(minimum = 1)]
     pub id: i64,
     /// Label.
+    #[schema(min_length = 1, max_length = 64)]
     pub name: String,
     /// `read`, `control`, or `admin`.
+    #[schema(value_type = crate::scope::Scope)]
     pub scope: String,
     /// When the token was created, Unix milliseconds.
     pub created_at: i64,
     /// Last successful use, Unix milliseconds.
+    #[schema(required = true)]
     pub last_used_at: Option<i64>,
 }
 

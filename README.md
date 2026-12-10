@@ -8,7 +8,7 @@ Phase 0 is a single-user macOS application. It delivers event-driven screen capt
 
 Audio, semantic search, Windows and Linux capture, a plugin runtime, and sync are later phases. The Phase 0 crates leave traits and key classes for those seams.
 
-The Cargo workspace at the repository root holds twelve crates under `crates/`. `apps/desktop` and `packages/client-ts` are placeholders.
+The Cargo workspace at the repository root holds twelve crates under `crates/`. `apps/desktop` is a placeholder. `packages/client-ts` is the TypeScript client of the local API, generated from its OpenAPI document; `just openapi` regenerates both.
 
 ## Build
 

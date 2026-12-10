@@ -37,22 +37,27 @@ mod handlers;
 mod http_util;
 mod listen;
 mod middleware;
+mod openapi;
 mod read_routes;
 mod route;
 mod scope;
 mod settings_handle;
 mod state;
 mod token;
+mod wire;
 mod write_routes;
 
 pub use client::{
     create_token_local, default_socket_path, FrameMeta, SearchHit, SearchQuery, TokenSummary,
 };
 pub use control::{CaptureControl, PauseGate, PauseStatus, MAX_PAUSE_MINUTES};
-pub use error::ErrorBody;
+pub use error::{ErrorBody, ErrorCode};
 pub use events::LiveEvent;
 pub use listen::{current_uid, peer_uid_allowed, serve, ApiConfig, RunningApi, SOCKET_NAME};
 pub use middleware::{require_loopback, Caller, Transport};
+pub use openapi::{
+    document as openapi_document, document_bytes as openapi_document_bytes, operation_pointer,
+};
 pub use route::{
     RouteId, RouteSpec, BODY_LIMIT, CONCURRENCY_LIMIT, HEADER_READ_TIMEOUT, RATE_BURST,
     RATE_PER_SECOND, REQUEST_TIMEOUT, ROUTES, SEARCH_TIMEOUT,
@@ -61,3 +66,7 @@ pub use scope::Scope;
 pub use settings_handle::{SettingsHandle, SettingsStoreError};
 pub use state::{ApiDeps, AppState};
 pub use token::{issue_token, mac_matches, parse_token, token_hmac, IssuedToken};
+pub use wire::{
+    CreateTokenRequest, ForgetRequest, PauseRequest, ResumeRequest, SettingsPatch, MAX_APP,
+    MAX_CURSOR, MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY, MAX_TOKEN_NAME,
+};

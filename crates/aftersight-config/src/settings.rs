@@ -55,9 +55,11 @@ const TOML_HEADER: &str = "\
 /// Unknown keys are errors. A typo such as `scrub_levle` must not be ignored,
 /// because the typed field would keep a quieter default and look intentional.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
     /// File shape this build writes. Only version 1 exists today.
+    #[cfg_attr(feature = "openapi", schema(minimum = 1))]
     pub schema_version: u32,
     /// When and how frames are taken.
     pub capture: CaptureSettings,
@@ -73,19 +75,24 @@ pub struct Settings {
 
 /// Capture timing, monitors, and JPEG bounds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct CaptureSettings {
     /// When false, the daemon captures nothing.
     pub enabled: bool,
     /// Seconds between captures while the user is idle.
+    #[cfg_attr(feature = "openapi", schema(minimum = 5, maximum = 600))]
     pub idle_capture_interval_secs: u32,
     /// Minimum milliseconds between captures while the user is active.
+    #[cfg_attr(feature = "openapi", schema(minimum = 1, maximum = 60_000))]
     pub min_interval_ms: u32,
     /// `"all"` or a list of monitor ids.
     pub monitors: Monitors,
     /// JPEG quality, 30 through 95.
+    #[cfg_attr(feature = "openapi", schema(minimum = 30, maximum = 95))]
     pub jpeg_quality: u32,
     /// Longest edge of a stored frame, in pixels.
+    #[cfg_attr(feature = "openapi", schema(minimum = 1, maximum = 16_384))]
     pub max_frame_dimension: u32,
 }
 
@@ -101,11 +108,14 @@ pub enum Monitors {
 
 /// Privacy gates. Environment and CLI overrides can add to these, not remove them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct PrivacySettings {
     /// macOS bundle ids that are never captured.
+    #[cfg_attr(feature = "openapi", schema(min_length = 1))]
     pub excluded_bundle_ids: Vec<String>,
     /// Glob patterns matched against window titles. A match skips the frame.
+    #[cfg_attr(feature = "openapi", schema(min_length = 1))]
     pub excluded_window_title_patterns: Vec<String>,
     /// Skip private and incognito browser windows.
     pub skip_private_browsing: bool,
@@ -115,11 +125,13 @@ pub struct PrivacySettings {
     pub pause_on_screen_lock: bool,
     /// Bundle ids that are recognized with OCR even when the accessibility tree has text.
     #[serde(default = "default_ocr_preferred_bundle_ids")]
+    #[cfg_attr(feature = "openapi", schema(min_length = 1))]
     pub ocr_preferred_bundle_ids: Vec<String>,
 }
 
 /// Scrubber strictness. `strict` is the default and the stronger choice.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum ScrubLevel {
     /// Drop every pattern the scrubber knows, including ambiguous ones.
@@ -131,11 +143,14 @@ pub enum ScrubLevel {
 
 /// How long captured data may occupy disk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct RetentionSettings {
     /// Days to keep a frame.
+    #[cfg_attr(feature = "openapi", schema(minimum = 1, maximum = 3_650))]
     pub keep_days: u32,
     /// Stop capture when the data directory exceeds this many gigabytes.
+    #[cfg_attr(feature = "openapi", schema(minimum = 1, maximum = 100_000))]
     pub max_storage_gb: u32,
 }
 
@@ -147,6 +162,7 @@ pub struct RetentionSettings {
 /// away from serving that data to any local process. The token check stays in
 /// the API crate and cannot be configured away.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct ApiSettings {
     /// Listen on the Unix socket under the data directory.
@@ -154,11 +170,13 @@ pub struct ApiSettings {
     /// Listen on `127.0.0.1` only. Off unless the operator turns it on in the file.
     pub tcp_enabled: bool,
     /// TCP port used when `tcp_enabled` is true. Still stored when TCP is off.
+    #[cfg_attr(feature = "openapi", schema(minimum = 1_024, maximum = 65_535))]
     pub tcp_port: u32,
 }
 
 /// Desktop integration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct UiSettings {
     /// Start Aftersight at login.
@@ -405,5 +423,72 @@ mod weaken_tests {
         let mut weaker = current.clone();
         weaker.privacy.excluded_bundle_ids.pop();
         assert!(current.weakening_fields(&weaker).contains(&"privacy.excluded_bundle_ids"));
+    }
+}
+
+/// `"all"` or a list of non-empty monitor ids, matching the hand-written serde above.
+#[cfg(feature = "openapi")]
+impl utoipa::PartialSchema for Monitors {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        use utoipa::openapi::schema::{ArrayBuilder, ObjectBuilder, OneOfBuilder, Type};
+        let all = ObjectBuilder::new()
+            .schema_type(Type::String)
+            .enum_values(Some(["all"]))
+            .description(Some("Every attached display."));
+        let id = ObjectBuilder::new().schema_type(Type::String).min_length(Some(1));
+        let list =
+            ArrayBuilder::new().items(id).description(Some("Only these display identifiers."));
+        OneOfBuilder::new()
+            .item(all)
+            .item(list)
+            .description(Some("Which displays to capture."))
+            .into()
+    }
+}
+
+#[cfg(feature = "openapi")]
+impl utoipa::ToSchema for Monitors {}
+
+#[cfg(all(test, feature = "openapi"))]
+mod schema_tests {
+    use std::ops::RangeInclusive;
+
+    use utoipa::openapi::schema::Schema;
+    use utoipa::openapi::RefOr;
+    use utoipa::PartialSchema;
+
+    use super::{ApiSettings, CaptureSettings, RetentionSettings};
+    use crate::validate::{
+        IDLE_CAPTURE_INTERVAL_RANGE, JPEG_QUALITY_RANGE, KEEP_DAYS_RANGE,
+        MAX_FRAME_DIMENSION_RANGE, MAX_STORAGE_GB_RANGE, MIN_INTERVAL_MS_RANGE, TCP_PORT_RANGE,
+    };
+
+    fn bounds(schema: RefOr<Schema>, field: &str) -> (f64, f64) {
+        let value = serde_json::to_value(schema).expect("schema");
+        let property = &value["properties"][field];
+        let read = |key: &str| property[key].as_f64().unwrap_or_else(|| panic!("{field}.{key}"));
+        (read("minimum"), read("maximum"))
+    }
+
+    fn range(range: &RangeInclusive<u32>) -> (f64, f64) {
+        (f64::from(*range.start()), f64::from(*range.end()))
+    }
+
+    #[test]
+    fn schema_bounds_match_the_validation_ranges() {
+        let capture = || CaptureSettings::schema();
+        assert_eq!(
+            bounds(capture(), "idle_capture_interval_secs"),
+            range(&IDLE_CAPTURE_INTERVAL_RANGE)
+        );
+        assert_eq!(bounds(capture(), "min_interval_ms"), range(&MIN_INTERVAL_MS_RANGE));
+        assert_eq!(bounds(capture(), "jpeg_quality"), range(&JPEG_QUALITY_RANGE));
+        assert_eq!(bounds(capture(), "max_frame_dimension"), range(&MAX_FRAME_DIMENSION_RANGE));
+        assert_eq!(bounds(RetentionSettings::schema(), "keep_days"), range(&KEEP_DAYS_RANGE));
+        assert_eq!(
+            bounds(RetentionSettings::schema(), "max_storage_gb"),
+            range(&MAX_STORAGE_GB_RANGE)
+        );
+        assert_eq!(bounds(ApiSettings::schema(), "tcp_port"), range(&TCP_PORT_RANGE));
     }
 }

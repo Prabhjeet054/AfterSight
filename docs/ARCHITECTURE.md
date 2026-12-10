@@ -361,6 +361,8 @@ Bodies are at most 64 KB. Request timeout is 10 s, search timeout 5 s, concurren
 
 Captured content returned to clients is data. The MCP server wraps it again as untrusted.
 
+The OpenAPI 3.1 document is built from the handlers with utoipa. Request and response bodies are typed structs in `wire.rs`, and handlers serialize those, so the schema and the wire format share one definition. A finishing pass adds what the route table and `ErrorCode` own: `x-aftersight-scope` and the bearer requirement on each operation, its audit action and deadline, and every error response it can return, each pointing at a per-code error schema. `GET /v1/openapi.json` (read scope) serves it. `packages/client-ts/openapi.json` is a committed copy written by `just openapi`, and a test fails when the copy is stale. `tests/contract.rs` calls every operation against a real server, probes bounds on both sides, and validates every response against the document with the `jsonschema` crate. An undocumented status or field fails the test.
+
 Dependencies allowed: ranks 0 through 6. The client types live in this crate.
 
 Dependencies forbidden: `aftersight-capture-macos`, `aftersight-daemon`, `aftersight-cli`.
@@ -389,7 +391,7 @@ Dependencies forbidden: `aftersight-daemon`, `aftersight-db`, `aftersight-captur
 
 `apps/desktop` is Tauri 2. The webview loads no remote URLs, uses a strict CSP, and does not receive the shell, fs, http, or process plugins. IPC commands validate their inputs. Frame images use an `aftersight-frame://` protocol implemented in Rust. The webview never sees the API token or the master key. Captured text is rendered as text nodes.
 
-`packages/client-ts` is generated from the OpenAPI document. It requires a token at construction and treats response bodies as untrusted data.
+`packages/client-ts` is a Node and Bun client for the CLI's scripts, the MCP server, tests, and external tools. The webview does not use it: it talks to Rust over Tauri IPC and never holds a token. Types are generated from the committed `openapi.json` with openapi-typescript. The client requires a token at construction, sends it only in `Authorization`, and redacts it from `inspect`, `JSON.stringify`, and errors. It speaks HTTP over the Unix socket or `127.0.0.1`, maps each `AS-API-*` code to a typed error class, and treats response bodies as untrusted data. CI fails when the generated types differ from `openapi.json`.
 
 ## Phase 0 boundaries
 

@@ -3,7 +3,8 @@
 use std::fmt;
 
 /// What a token is allowed to call.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum Scope {
     /// Search, frames, timeline, health, and apps.
     Read,
@@ -69,5 +70,9 @@ mod tests {
         assert!(!Scope::Control.permits(Scope::Admin));
         assert_eq!(Scope::parse("read"), Some(Scope::Read));
         assert_eq!(Scope::parse("write"), None);
+        for scope in [Scope::Read, Scope::Control, Scope::Admin] {
+            let wire = serde_json::to_value(scope).expect("scope");
+            assert_eq!(wire.as_str(), Some(scope.as_str()));
+        }
     }
 }

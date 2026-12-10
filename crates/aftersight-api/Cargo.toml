@@ -8,7 +8,7 @@ rust-version.workspace = true
 description = "Authenticated local API: Unix socket, optional loopback TCP, routes, and OpenAPI."
 
 [dependencies]
-aftersight-config = { path = "../aftersight-config" }
+aftersight-config = { path = "../aftersight-config", features = ["openapi"] }
 aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-db = { path = "../aftersight-db" }
@@ -30,9 +30,11 @@ tokio = { workspace = true }
 tower = { version = "0.5", features = ["limit"] }
 tower-http = { version = "0.6", features = ["limit"] }
 tracing = { workspace = true }
+utoipa = "6"
 zeroize = { workspace = true }
 
 [dev-dependencies]
+jsonschema = { version = "0.65", default-features = false }
 tempfile = "3"
 
 [lints]

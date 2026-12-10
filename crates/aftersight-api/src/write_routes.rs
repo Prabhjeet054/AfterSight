@@ -2,16 +2,13 @@
 #![allow(clippy::result_large_err)]
 
 use aftersight_config::{
-    ApiSettings, CaptureSettings, Monitors, PrivacySettings, RetentionSettings, ScrubLevel,
-    Settings, UiSettings,
+    ApiSettings, CaptureSettings, PrivacySettings, RetentionSettings, Settings, UiSettings,
 };
 use aftersight_db::{DbError, WriteError};
 use axum::body::Body;
 use axum::extract::Request;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use serde::Deserialize;
-use serde_json::json;
 
 use crate::client::TokenSummary;
 use crate::control::MAX_PAUSE_MINUTES;
@@ -22,12 +19,26 @@ use crate::scope::Scope;
 use crate::settings_handle::SettingsStoreError;
 use crate::state::AppState;
 use crate::token::issue_token;
+use crate::wire::{
+    ApiPatch, CapturePatch, CreateTokenRequest, CreatedToken, ForgetLast, ForgetRange,
+    ForgetRequest, Forgotten, PauseRequest, PauseState, PrivacyPatch, ResumeRequest,
+    RetentionPatch, Revoked, SettingsPatch, TokenList, UiPatch, MAX_FORGET_MINUTES, MAX_TOKEN_NAME,
+};
 
-const FORGET_MINUTES: std::ops::RangeInclusive<u32> = 1..=1_440;
-
-/// `POST /v1/capture/pause`.
+/// Holds capture, for `minutes` or until resume. Audited.
+#[utoipa::path(
+    post,
+    path = "/v1/capture/pause",
+    tag = "control",
+    operation_id = "pauseCapture",
+    request_body(content = Option<PauseRequest>, description = "Empty, `{}`, or `{\"minutes\": n}`."),
+    responses(
+        (status = 200, description = "The hold now in force.", body = PauseState),
+        (status = 400, description = "The body is not valid JSON, has unknown fields, or `minutes` is out of range."),
+    ),
+)]
 pub async fn pause(state: AppState, request: Request<Body>) -> Response {
-    let body: PauseBody = match json_or_empty(request).await {
+    let body: PauseRequest = match json_or_empty(request).await {
         Ok(body) => body,
         Err(response) => return response,
     };
@@ -41,12 +52,23 @@ pub async fn pause(state: AppState, request: Request<Body>) -> Response {
     };
     let now = state.clock.now_ms();
     control.pause(body.minutes, now);
-    Json(status_json(control.status(now))).into_response()
+    Json(pause_state(control.status(now))).into_response()
 }
 
-/// `POST /v1/capture/resume`.
+/// Clears a user hold. A locked screen stays paused. Audited.
+#[utoipa::path(
+    post,
+    path = "/v1/capture/resume",
+    tag = "control",
+    operation_id = "resumeCapture",
+    request_body(content = Option<ResumeRequest>, description = "Empty or `{}`."),
+    responses(
+        (status = 200, description = "The hold after resuming.", body = PauseState),
+        (status = 400, description = "The body is not empty or `{}`."),
+    ),
+)]
 pub async fn resume(state: AppState, request: Request<Body>) -> Response {
-    let _body: EmptyBody = match json_or_empty(request).await {
+    let _body: ResumeRequest = match json_or_empty(request).await {
         Ok(body) => body,
         Err(response) => return response,
     };
@@ -54,12 +76,24 @@ pub async fn resume(state: AppState, request: Request<Body>) -> Response {
         return unavailable();
     };
     control.resume();
-    Json(status_json(control.status(state.clock.now_ms()))).into_response()
+    Json(pause_state(control.status(state.clock.now_ms()))).into_response()
 }
 
-/// `POST /v1/forget`.
+/// Deletes frames, their text, and their media. Audited. This cannot be undone.
+#[utoipa::path(
+    post,
+    path = "/v1/forget",
+    tag = "control",
+    operation_id = "forget",
+    request_body = ForgetRequest,
+    responses(
+        (status = 200, description = "How many frames were deleted.", body = Forgotten),
+        (status = 400, description = "The body is missing, mixes both forms, or is out of range."),
+        (status = 404, description = "A frame changed while it was being deleted."),
+    ),
+)]
 pub async fn forget(state: AppState, request: Request<Body>) -> Response {
-    let body: ForgetBody = match json_required(request).await {
+    let body: ForgetRequest = match json_required(request).await {
         Ok(body) => body,
         Err(response) => return response,
     };
@@ -70,12 +104,19 @@ pub async fn forget(state: AppState, request: Request<Body>) -> Response {
         Err(response) => return response,
     };
     match outcome {
-        Ok(outcome) => Json(json!({ "frames_removed": outcome.frames_removed })).into_response(),
+        Ok(outcome) => Json(Forgotten { frames_removed: outcome.frames_removed }).into_response(),
         Err(err) => map_write(err),
     }
 }
 
-/// `GET /v1/tokens`.
+/// Tokens that have not been revoked. Secrets are never returned. Audited.
+#[utoipa::path(
+    get,
+    path = "/v1/tokens",
+    tag = "admin",
+    operation_id = "listTokens",
+    responses((status = 200, description = "Token summaries.", body = TokenList)),
+)]
 pub async fn list_tokens(state: AppState) -> Response {
     match state.reader.list_tokens().await {
         Ok(rows) => {
@@ -89,15 +130,30 @@ pub async fn list_tokens(state: AppState) -> Response {
                     last_used_at: row.last_used_at,
                 })
                 .collect();
-            Json(json!({ "tokens": tokens })).into_response()
+            Json(TokenList { tokens }).into_response()
         }
         Err(_err) => unavailable(),
     }
 }
 
-/// `POST /v1/tokens`. The bearer is in this response only.
+/// Issues a token. The bearer is in this response only. Audited.
+///
+/// On the Unix socket, a peer with the daemon's uid may call this without a
+/// bearer: that is how the first admin token is made. Over TCP it always
+/// requires an admin bearer.
+#[utoipa::path(
+    post,
+    path = "/v1/tokens",
+    tag = "admin",
+    operation_id = "createToken",
+    request_body = CreateTokenRequest,
+    responses(
+        (status = 200, description = "The new token, including its bearer.", body = CreatedToken),
+        (status = 400, description = "The name or scope is invalid."),
+    ),
+)]
 pub async fn create_token(state: AppState, request: Request<Body>) -> Response {
-    let body: CreateTokenBody = match json_required(request).await {
+    let body: CreateTokenRequest = match json_required(request).await {
         Ok(body) => body,
         Err(response) => return response,
     };
@@ -116,36 +172,67 @@ pub async fn create_token(state: AppState, request: Request<Body>) -> Response {
     )
     .await
     {
-        Ok(issued) => Json(json!({
-            "id": issued.id.as_raw(),
-            "name": body.name,
-            "scope": issued.scope.as_str(),
-            "token": issued.bearer(),
-        }))
+        Ok(issued) => Json(CreatedToken {
+            id: issued.id.as_raw(),
+            name: body.name,
+            scope: issued.scope,
+            token: issued.bearer().to_owned(),
+        })
         .into_response(),
         Err(_err) => unavailable(),
     }
 }
 
-/// `DELETE /v1/tokens/{id}`.
+/// Revokes a token. Its next request fails with `AS-API-401`. Audited.
+#[utoipa::path(
+    delete,
+    path = "/v1/tokens/{id}",
+    tag = "admin",
+    operation_id = "revokeToken",
+    params(("id" = i64, Path, minimum = 1, description = "Token id.")),
+    responses(
+        (status = 200, description = "The token is revoked.", body = Revoked),
+        (status = 400, description = "The id is not a positive integer."),
+        (status = 404, description = "The token was not found."),
+    ),
+)]
 pub async fn delete_token(state: AppState, request: Request<Body>) -> Response {
     let id = match path_token_id(request.uri().path()) {
         Ok(id) => id,
         Err(response) => return response,
     };
     match state.writer.revoke_token(id, state.clock.now_ms()).await {
-        Ok(()) => Json(json!({ "revoked": true })).into_response(),
+        Ok(()) => Json(Revoked { revoked: true }).into_response(),
         Err(WriteError::Db(DbError::Constraint)) => missing("the token was not found"),
         Err(_err) => unavailable(),
     }
 }
 
-/// `GET /v1/settings`.
+/// Current settings. Audited.
+#[utoipa::path(
+    get,
+    path = "/v1/settings",
+    tag = "admin",
+    operation_id = "getSettings",
+    responses((status = 200, description = "The settings in force.", body = Settings)),
+)]
 pub async fn read_settings(state: AppState) -> Response {
     Json(state.settings.get()).into_response()
 }
 
-/// `PATCH /v1/settings`. A weaker privacy value requires `confirm_weaken`.
+/// Changes settings. A weaker privacy value requires `confirm_weaken`. Audited.
+#[utoipa::path(
+    patch,
+    path = "/v1/settings",
+    tag = "admin",
+    operation_id = "updateSettings",
+    request_body = SettingsPatch,
+    responses(
+        (status = 200, description = "The settings after the change.", body = Settings),
+        (status = 400, description = "The patch is malformed or the result fails validation."),
+        (status = 409, description = "The change weakens privacy and `confirm_weaken` is not true."),
+    ),
+)]
 pub async fn update_settings(state: AppState, request: Request<Body>) -> Response {
     let caller = request.extensions().get::<Caller>().copied();
     let patch: SettingsPatch = match json_required(request).await {
@@ -184,30 +271,8 @@ pub async fn update_settings(state: AppState, request: Request<Body>) -> Respons
     Json(state.settings.get()).into_response()
 }
 
-fn status_json(status: crate::control::PauseStatus) -> serde_json::Value {
-    json!({ "paused": status.paused, "until": status.until_ms })
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PauseBody {
-    #[serde(default)]
-    minutes: Option<u32>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EmptyBody {}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ForgetBody {
-    #[serde(default)]
-    from: Option<i64>,
-    #[serde(default)]
-    to: Option<i64>,
-    #[serde(default)]
-    last_minutes: Option<u32>,
+fn pause_state(status: crate::control::PauseStatus) -> PauseState {
+    PauseState { paused: status.paused, until: status.until_ms }
 }
 
 enum ForgetForm {
@@ -215,30 +280,25 @@ enum ForgetForm {
     Range { from: i64, to: i64 },
 }
 
-fn forget_form(body: &ForgetBody) -> Result<ForgetForm, Response> {
-    match (body.last_minutes, body.from, body.to) {
-        (Some(minutes), None, None) => {
-            if FORGET_MINUTES.contains(&minutes) {
-                Ok(ForgetForm::Last { minutes })
+fn forget_form(body: &ForgetRequest) -> Result<ForgetForm, Response> {
+    match *body {
+        ForgetRequest::Last(ForgetLast { last_minutes }) => {
+            if (1..=MAX_FORGET_MINUTES).contains(&last_minutes) {
+                Ok(ForgetForm::Last { minutes: last_minutes })
             } else {
                 Err(invalid("the forget window is invalid"))
             }
         }
-        (None, Some(from), Some(to)) if from <= to => Ok(ForgetForm::Range { from, to }),
-        (None, Some(_), Some(_)) => Err(invalid("from is after to")),
-        _ => Err(bad_request()),
+        ForgetRequest::Range(ForgetRange { from, to }) if from <= to => {
+            Ok(ForgetForm::Range { from, to })
+        }
+        ForgetRequest::Range(_) => Err(invalid("from is after to")),
     }
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CreateTokenBody {
-    name: String,
-    scope: String,
-}
-
 fn valid_name(name: &str) -> bool {
-    (1..=64).contains(&name.len()) && name.chars().all(|ch| !ch.is_control() && ch != '\u{7f}')
+    (1..=MAX_TOKEN_NAME).contains(&name.len())
+        && name.chars().all(|ch| !ch.is_control() && ch != '\u{7f}')
 }
 
 fn map_write(err: WriteError) -> Response {
@@ -247,62 +307,6 @@ fn map_write(err: WriteError) -> Response {
         WriteError::Db(DbError::Constraint) => missing("the frame was not found"),
         _ => unavailable(),
     }
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SettingsPatch {
-    #[serde(default)]
-    confirm_weaken: bool,
-    capture: Option<CapturePatch>,
-    privacy: Option<PrivacyPatch>,
-    retention: Option<RetentionPatch>,
-    api: Option<ApiPatch>,
-    ui: Option<UiPatch>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CapturePatch {
-    enabled: Option<bool>,
-    idle_capture_interval_secs: Option<u32>,
-    min_interval_ms: Option<u32>,
-    monitors: Option<Monitors>,
-    jpeg_quality: Option<u32>,
-    max_frame_dimension: Option<u32>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PrivacyPatch {
-    excluded_bundle_ids: Option<Vec<String>>,
-    excluded_window_title_patterns: Option<Vec<String>>,
-    skip_private_browsing: Option<bool>,
-    scrub_level: Option<ScrubLevel>,
-    pause_on_screen_lock: Option<bool>,
-    ocr_preferred_bundle_ids: Option<Vec<String>>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RetentionPatch {
-    keep_days: Option<u32>,
-    max_storage_gb: Option<u32>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ApiPatch {
-    uds_enabled: Option<bool>,
-    tcp_enabled: Option<bool>,
-    tcp_port: Option<u32>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct UiPatch {
-    launch_at_login: Option<bool>,
-    show_menu_bar_indicator: Option<bool>,
 }
 
 fn apply_patch(settings: &mut Settings, patch: &SettingsPatch) {

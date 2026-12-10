@@ -157,6 +157,40 @@ jobs:
           bun run typecheck
           bun run test
 
+  client-ts:
+    name: client-ts
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/client-ts
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: packages/client-ts/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      # openapi.json staleness is checked by the Rust test
+      # `aftersight-api/tests/openapi_file.rs`. This checks the TypeScript side.
+      - name: Generated types match openapi.json
+        run: npm run check:generated
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
   sbom:
     name: sbom
     runs-on: ubuntu-latest

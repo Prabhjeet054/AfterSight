@@ -32,6 +32,13 @@ allow = [
     "IJG",
 ]
 
+# MIT-0 is MIT without the attribution clause. borrow-or-share reaches the
+# graph only as a dev-dependency (jsonschema -> fluent-uri) of the API contract
+# tests, so it is allowed for that crate alone.
+[[licenses.exceptions]]
+crate = "borrow-or-share"
+allow = ["MIT-0"]
+
 [licenses.private]
 ignore = true
 

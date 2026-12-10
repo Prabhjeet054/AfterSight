@@ -1,24 +1,20 @@
 //! Route handlers. Captured text is returned as data and labeled untrusted.
 
 use axum::extract::State;
-use axum::http::Request;
+use axum::http::{header, HeaderValue, Request};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use serde::Serialize;
 
 use crate::error::not_found;
 use crate::read_routes::{apps, events, frame, frame_image, search, timeline};
 use crate::route::{find_route, RouteId};
 use crate::state::AppState;
+use crate::wire::{
+    Health, HealthMetrics, HealthPermissions, HealthReasonName, HealthStateName, Ping,
+};
 use crate::write_routes::{
     create_token, delete_token, forget, list_tokens, pause, read_settings, resume, update_settings,
 };
-
-/// `{"ok":true}` and nothing else.
-#[derive(Debug, Serialize)]
-struct Ping {
-    ok: bool,
-}
 
 /// Dispatches a matched route.
 pub async fn dispatch(
@@ -33,7 +29,7 @@ pub async fn dispatch(
         return not_found();
     };
     match spec.id {
-        RouteId::Ping => Json(Ping { ok: true }).into_response(),
+        RouteId::Ping => ping(),
         RouteId::Health => health(&state),
         RouteId::Search => search(state, request).await,
         RouteId::Timeline => timeline(state, request).await,
@@ -49,6 +45,7 @@ pub async fn dispatch(
         RouteId::DeleteToken => delete_token(state, request).await,
         RouteId::ReadSettings => read_settings(state).await,
         RouteId::UpdateSettings => update_settings(state, request).await,
+        RouteId::OpenApi => openapi_document(),
     }
 }
 
@@ -57,57 +54,80 @@ pub async fn unknown() -> Response {
     not_found()
 }
 
-fn health(state: &AppState) -> Response {
+/// Liveness. The only route that takes no token. It returns nothing else.
+#[utoipa::path(
+    get,
+    path = "/v1/ping",
+    tag = "system",
+    operation_id = "ping",
+    responses((status = 200, description = "The daemon is listening.", body = Ping)),
+)]
+pub fn ping() -> Response {
+    Json(Ping { ok: true }).into_response()
+}
+
+/// Supervisor health and process counters.
+#[utoipa::path(
+    get,
+    path = "/v1/health",
+    tag = "system",
+    operation_id = "health",
+    responses((status = 200, description = "The latest supervisor report.", body = Health)),
+)]
+pub fn health(state: &AppState) -> Response {
     let report = state.health.borrow().clone();
-    Json(serde_json::json!({
-        "state": health_state(report.state),
-        "reasons": report.reasons.iter().copied().map(health_reason).collect::<Vec<_>>(),
-        "last_frame_persisted_at": report.last_frame_persisted_at,
-        "last_trigger_at": report.last_trigger_at,
-        "disk_free_bytes": report.disk_free_bytes,
-        "db_ok": report.db_ok,
-        "permissions": {
-            "screen_recording": report.permissions.screen_recording,
-            "accessibility": report.permissions.accessibility,
+    let metrics = &report.metrics;
+    Json(Health {
+        state: report.state.into(),
+        reasons: report.reasons.iter().copied().map(HealthReasonName::from).collect(),
+        last_frame_persisted_at: report.last_frame_persisted_at,
+        last_trigger_at: report.last_trigger_at,
+        disk_free_bytes: report.disk_free_bytes,
+        db_ok: report.db_ok,
+        permissions: HealthPermissions {
+            screen_recording: report.permissions.screen_recording,
+            accessibility: report.permissions.accessibility,
         },
-        "recovery": report.recovery,
-        "healthy": report.healthy(),
-        "metrics": {
-            "frames_captured": report.metrics.frames_captured,
-            "frames_skipped_same": report.metrics.frames_skipped_same,
-            "frames_dropped_backpressure": report.metrics.frames_dropped_backpressure,
-            "ocr_runs": report.metrics.ocr_runs,
-            "scrub_hits": report.metrics.scrub_hits,
-            "db_write_errors": report.metrics.db_write_errors,
-            "gate_skips": report.metrics.gate_skips,
+        recovery: report.recovery,
+        healthy: report.healthy(),
+        metrics: HealthMetrics {
+            frames_captured: metrics.frames_captured,
+            frames_skipped_same: metrics.frames_skipped_same,
+            frames_dropped_backpressure: metrics.frames_dropped_backpressure,
+            ocr_runs: metrics.ocr_runs,
+            scrub_hits: metrics.scrub_hits,
+            db_write_errors: metrics.db_write_errors,
+            gate_skips: metrics.gate_skips.to_vec(),
         },
-    }))
+    })
     .into_response()
 }
 
+/// This document. It is built once from the route handlers and cached.
+#[utoipa::path(
+    get,
+    path = "/v1/openapi.json",
+    tag = "system",
+    operation_id = "openApi",
+    responses((
+        status = 200,
+        description = "The OpenAPI 3.1 document for this daemon.",
+        content_type = "application/json",
+        body = Object,
+    )),
+)]
+pub fn openapi_document() -> Response {
+    let mut response = crate::openapi::document_bytes().into_response();
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response
+}
+
 pub(crate) fn health_state(state: aftersight_core::HealthState) -> &'static str {
-    use aftersight_core::HealthState;
-    match state {
-        HealthState::Stopped => "stopped",
-        HealthState::Starting => "starting",
-        HealthState::Running => "running",
-        HealthState::Paused => "paused",
-        HealthState::Degraded => "degraded",
-        HealthState::Faulted => "faulted",
-    }
+    HealthStateName::from(state).as_str()
 }
 
 pub(crate) fn health_reason(reason: aftersight_core::HealthReason) -> &'static str {
-    use aftersight_core::HealthReason;
-    match reason {
-        HealthReason::Stalled => "stalled",
-        HealthReason::DiskLow => "disk_low",
-        HealthReason::DiskFull => "disk_full",
-        HealthReason::DbFault => "db_fault",
-        HealthReason::CrashLoop => "crash_loop",
-        HealthReason::PermissionRevoked => "permission_revoked",
-        HealthReason::NoAx => "no_ax",
-        HealthReason::CaptureWedge => "capture_wedge",
-        HealthReason::KeyUnavailable => "key_unavailable",
-    }
+    HealthReasonName::from(reason).as_str()
 }

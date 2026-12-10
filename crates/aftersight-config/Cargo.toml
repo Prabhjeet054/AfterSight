@@ -11,10 +11,16 @@ description = "Typed settings, validation, and secure defaults."
 aftersight-core = { path = "../aftersight-core" }
 serde = { workspace = true }
 toml = "0.9"
+utoipa = { version = "6", default-features = false, features = ["macros"], optional = true }
+
+[features]
+# ToSchema for the settings types, for the local API's OpenAPI document.
+openapi = ["dep:utoipa"]
 
 [dev-dependencies]
 insta = "1"
 proptest = { workspace = true }
+serde_json.workspace = true
 
 [lints]
 workspace = true

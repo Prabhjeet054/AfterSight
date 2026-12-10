@@ -1,0 +1,844 @@
+//! Contract tests: every operation is called against a real server, and every
+//! response is checked against the `OpenAPI` document.
+//!
+//! For each response, the status must be documented for that operation, and a
+//! JSON body must validate against the documented schema (JSON Schema 2020-12,
+//! `jsonschema` crate). Bounds are probed on both sides. At the end, every
+//! operation must have returned its documented success status at least once.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use aftersight_api::{
+    create_token_local, openapi_document, operation_pointer, serve, ApiConfig, ApiDeps,
+    SettingsHandle, MAX_APP, MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY, MAX_TOKEN_NAME, ROUTES,
+};
+use aftersight_config::Settings;
+use aftersight_core::{
+    Clock, FrameId, HealthObservation, HealthReport, HealthState, Metrics, Permissions, SystemClock,
+};
+use aftersight_crypto::{derive_key, encrypt_to_file, KeyClass, MasterKey};
+use aftersight_db::{
+    CaptureDb, FrameWrite, NopMediaCleanup, TextSource, WriterSecrets, DEFAULT_READER_COUNT,
+};
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpStream, UnixStream};
+
+const IMAGE: &[u8] = b"jpeg-bytes-contract";
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::too_many_lines)]
+async fn every_operation_matches_the_openapi_document() {
+    let world = World::start().await;
+    let mut contract = Contract::new();
+    let socket = world.socket.as_path();
+
+    // Tokens. Separate tokens keep each phase inside the per-token rate limit.
+    let admin = create_token_local(socket, "contract-admin", "admin").await.expect("admin");
+    let make = |name: &'static str, scope: &'static str| {
+        let admin = admin.clone();
+        async move {
+            let body = json!({ "name": name, "scope": scope }).to_string();
+            let reply = call(socket, "POST", "/v1/tokens", Some(&admin), Some(&body)).await;
+            reply.body_json()["token"].as_str().expect("token").to_owned()
+        }
+    };
+    let read = make("contract-read", "read").await;
+    let read_sweep = make("contract-read-sweep", "read").await;
+    let control = make("contract-control", "control").await;
+    let control_sweep = make("contract-control-sweep", "control").await;
+
+    // System.
+    let c = &mut contract;
+    c.expect(socket, "GET", "/v1/ping", "/v1/ping", None, None, 200).await;
+    c.expect(socket, "GET", "/v1/health", "/v1/health", Some(&read), None, 200).await;
+    c.expect(socket, "GET", "/v1/health", "/v1/health?token=x", Some(&read), None, 400).await;
+    let served = c
+        .expect(socket, "GET", "/v1/openapi.json", "/v1/openapi.json", Some(&read), None, 200)
+        .await;
+    assert_eq!(&served.body_json(), openapi_document(), "served document differs");
+
+    // Search: bounds on both sides, and one cursor round trip.
+    let q_max = "a".repeat(MAX_QUERY);
+    let q_over = "a".repeat(MAX_QUERY + 1);
+    let app_max = "a".repeat(MAX_APP);
+    let app_over = "a".repeat(MAX_APP + 1);
+    let search = "/v1/search";
+    let first =
+        c.expect(socket, "GET", search, "/v1/search?q=alpha&limit=1", Some(&read), None, 200).await;
+    let next = first.body_json()["next"].as_str().expect("a second page").to_owned();
+    let page_two = format!("/v1/search?q=alpha&limit=1&cursor={next}");
+    c.expect(socket, "GET", search, &page_two, Some(&read), None, 200).await;
+    c.expect(
+        socket,
+        "GET",
+        search,
+        &format!("/v1/search?limit={MAX_LIMIT}"),
+        Some(&read),
+        None,
+        200,
+    )
+    .await;
+    c.expect(
+        socket,
+        "GET",
+        search,
+        &format!("/v1/search?limit={}", MAX_LIMIT + 1),
+        Some(&read),
+        None,
+        400,
+    )
+    .await;
+    c.expect(socket, "GET", search, "/v1/search?limit=0", Some(&read), None, 400).await;
+    c.expect(socket, "GET", search, &format!("/v1/search?q={q_max}"), Some(&read), None, 200).await;
+    c.expect(socket, "GET", search, &format!("/v1/search?q={q_over}"), Some(&read), None, 400)
+        .await;
+    c.expect(socket, "GET", search, &format!("/v1/search?app={app_max}"), Some(&read), None, 200)
+        .await;
+    c.expect(socket, "GET", search, &format!("/v1/search?app={app_over}"), Some(&read), None, 400)
+        .await;
+    c.expect(socket, "GET", search, "/v1/search?cursor=!!", Some(&read), None, 400).await;
+
+    // Timeline.
+    let timeline = "/v1/timeline";
+    let tl =
+        c.expect(socket, "GET", timeline, "/v1/timeline?limit=1", Some(&read), None, 200).await;
+    let tl_next = tl.body_json()["next"].as_str().expect("timeline cursor").to_owned();
+    c.expect(
+        socket,
+        "GET",
+        timeline,
+        &format!("/v1/timeline?limit=1&cursor={tl_next}"),
+        Some(&read),
+        None,
+        200,
+    )
+    .await;
+    c.expect(
+        socket,
+        "GET",
+        search,
+        &format!("/v1/search?cursor={tl_next}"),
+        Some(&read),
+        None,
+        400,
+    )
+    .await;
+    c.expect(socket, "GET", timeline, "/v1/timeline?from=20&to=10", Some(&read), None, 400).await;
+    c.expect(socket, "GET", timeline, "/v1/timeline?from=x", Some(&read), None, 400).await;
+
+    // Frames.
+    let frame = "/v1/frames/{id}";
+    let image = "/v1/frames/{id}/image";
+    c.expect(socket, "GET", frame, "/v1/frames/42", Some(&read), None, 200).await;
+    c.expect(socket, "GET", frame, "/v1/frames/0", Some(&read), None, 400).await;
+    c.expect(socket, "GET", frame, "/v1/frames/007", Some(&read), None, 400).await;
+    c.expect(socket, "GET", frame, "/v1/frames/999999", Some(&read), None, 404).await;
+    let jpeg = c.expect(socket, "GET", image, "/v1/frames/42/image", Some(&read), None, 200).await;
+    assert_eq!(jpeg.body, IMAGE);
+    c.expect(socket, "GET", image, "/v1/frames/43/image", Some(&read), None, 404).await;
+    c.expect(socket, "GET", image, "/v1/frames/-1/image", Some(&read), None, 400).await;
+
+    // Apps.
+    c.expect(socket, "GET", "/v1/apps", "/v1/apps", Some(&read), None, 200).await;
+
+    // Events: the first websocket message is a `state` LiveEvent.
+    let event = websocket_first_message(socket, &read).await;
+    c.record_upgrade("/v1/events");
+    c.validate_component("LiveEvent", &event, "first /v1/events message");
+    assert_eq!(event["kind"], "state");
+    c.expect(socket, "GET", "/v1/events", "/v1/events", Some(&read), None, 400).await;
+
+    // Control.
+    let pause = "/v1/capture/pause";
+    let resume = "/v1/capture/resume";
+    c.expect(socket, "POST", pause, pause, Some(&control), None, 200).await;
+    c.expect(socket, "POST", pause, pause, Some(&control), Some("{}"), 200).await;
+    c.expect(socket, "POST", pause, pause, Some(&control), Some(r#"{"minutes":1}"#), 200).await;
+    c.expect(socket, "POST", pause, pause, Some(&control), Some(r#"{"minutes":10080}"#), 200).await;
+    c.expect(socket, "POST", pause, pause, Some(&control), Some(r#"{"minutes":10081}"#), 400).await;
+    c.expect(socket, "POST", pause, pause, Some(&control), Some(r#"{"minutes":0}"#), 400).await;
+    c.expect(socket, "POST", pause, pause, Some(&control), Some("null"), 400).await;
+    c.expect(socket, "POST", pause, pause, Some(&control), Some(r#"{"hours":1}"#), 400).await;
+    c.expect(socket, "POST", resume, resume, Some(&control), None, 200).await;
+    c.expect(socket, "POST", resume, resume, Some(&control), Some(r#"{"now":true}"#), 400).await;
+
+    let forget = "/v1/forget";
+    let over = format!(r#"{{"last_minutes":{}}}"#, MAX_FORGET_MINUTES + 1);
+    c.expect(socket, "POST", forget, forget, Some(&control), Some(&over), 400).await;
+    c.expect(socket, "POST", forget, forget, Some(&control), Some(r#"{"last_minutes":0}"#), 400)
+        .await;
+    c.expect(socket, "POST", forget, forget, Some(&control), Some(r#"{"from":2,"to":1}"#), 400)
+        .await;
+    c.expect(
+        socket,
+        "POST",
+        forget,
+        forget,
+        Some(&control),
+        Some(r#"{"last_minutes":1,"from":1,"to":2}"#),
+        400,
+    )
+    .await;
+    c.expect(socket, "POST", forget, forget, Some(&control), None, 400).await;
+    let huge = format!(r#"{{"from":1,"to":2,"pad":"{}"}}"#, "x".repeat(70 * 1024));
+    c.expect(socket, "POST", forget, forget, Some(&control), Some(&huge), 413).await;
+    c.expect(socket, "POST", forget, forget, Some(&control), Some(r#"{"from":0,"to":1}"#), 200)
+        .await;
+
+    // Admin.
+    let tokens = "/v1/tokens";
+    let listed = c.expect(socket, "GET", tokens, tokens, Some(&admin), None, 200).await;
+    assert!(!listed.text().contains(&admin), "a listed token leaked its secret");
+    let name_max = json!({ "name": "n".repeat(MAX_TOKEN_NAME), "scope": "read" }).to_string();
+    let name_over = json!({ "name": "n".repeat(MAX_TOKEN_NAME + 1), "scope": "read" }).to_string();
+    let created =
+        c.expect(socket, "POST", tokens, tokens, Some(&admin), Some(&name_max), 200).await;
+    c.expect(socket, "POST", tokens, tokens, Some(&admin), Some(&name_over), 400).await;
+    c.expect(
+        socket,
+        "POST",
+        tokens,
+        tokens,
+        Some(&admin),
+        Some(r#"{"name":"","scope":"read"}"#),
+        400,
+    )
+    .await;
+    c.expect(
+        socket,
+        "POST",
+        tokens,
+        tokens,
+        Some(&admin),
+        Some(r#"{"name":"x","scope":"write"}"#),
+        400,
+    )
+    .await;
+    c.expect(
+        socket,
+        "POST",
+        tokens,
+        tokens,
+        Some(&admin),
+        Some("{\"name\":\"a\\u0007\",\"scope\":\"read\"}"),
+        400,
+    )
+    .await;
+
+    let revoke = "/v1/tokens/{id}";
+    let created_id = created.body_json()["id"].as_i64().expect("id");
+    c.expect(
+        socket,
+        "DELETE",
+        revoke,
+        &format!("/v1/tokens/{created_id}"),
+        Some(&admin),
+        None,
+        200,
+    )
+    .await;
+    c.expect(socket, "DELETE", revoke, "/v1/tokens/999999", Some(&admin), None, 404).await;
+    c.expect(socket, "DELETE", revoke, "/v1/tokens/abc", Some(&admin), None, 400).await;
+
+    let settings = "/v1/settings";
+    c.expect(socket, "GET", settings, settings, Some(&admin), None, 200).await;
+    let patch = |body: Value| body.to_string();
+    c.expect(
+        socket,
+        "PATCH",
+        settings,
+        settings,
+        Some(&admin),
+        Some(&patch(json!({ "capture": { "jpeg_quality": 95 } }))),
+        200,
+    )
+    .await;
+    c.expect(
+        socket,
+        "PATCH",
+        settings,
+        settings,
+        Some(&admin),
+        Some(&patch(json!({ "capture": { "jpeg_quality": 96 } }))),
+        400,
+    )
+    .await;
+    c.expect(
+        socket,
+        "PATCH",
+        settings,
+        settings,
+        Some(&admin),
+        Some(&patch(json!({ "capture": { "jpeg_quality": 29 } }))),
+        400,
+    )
+    .await;
+    c.expect(
+        socket,
+        "PATCH",
+        settings,
+        settings,
+        Some(&admin),
+        Some(&patch(json!({ "retention": { "keep_days": 3650 } }))),
+        409,
+    )
+    .await;
+    c.expect(
+        socket,
+        "PATCH",
+        settings,
+        settings,
+        Some(&admin),
+        Some(&patch(json!({ "confirm_weaken": true, "retention": { "keep_days": 3650 } }))),
+        200,
+    )
+    .await;
+    c.expect(
+        socket,
+        "PATCH",
+        settings,
+        settings,
+        Some(&admin),
+        Some(&patch(json!({ "capture": { "monitors": "all" } }))),
+        200,
+    )
+    .await;
+    c.expect(
+        socket,
+        "PATCH",
+        settings,
+        settings,
+        Some(&admin),
+        Some(&patch(json!({ "capture": { "monitors": ["1"] } }))),
+        200,
+    )
+    .await;
+    c.expect(
+        socket,
+        "PATCH",
+        settings,
+        settings,
+        Some(&admin),
+        Some(&patch(json!({ "capture": { "monitors": "some" } }))),
+        400,
+    )
+    .await;
+    c.expect(
+        socket,
+        "PATCH",
+        settings,
+        settings,
+        Some(&admin),
+        Some(&patch(json!({ "telemetry": true }))),
+        400,
+    )
+    .await;
+
+    // Scope sweep, driven by the route table: no token is 401 everywhere, and
+    // a token one scope too low is 403. This checks `x-aftersight-scope`.
+    for spec in ROUTES {
+        let Some(scope) = spec.scope else {
+            continue;
+        };
+        let path = spec.path.replace("{id}", "1");
+        let method = spec.method.as_str();
+        let body = (method != "GET").then_some("{}");
+        let bootstrap = operation_flag(spec, "x-aftersight-local-bootstrap");
+        if bootstrap {
+            // A same-uid peer on the Unix socket may create a token without a
+            // bearer. TCP still requires one.
+            let port = world.port;
+            let headers = format!("Host: 127.0.0.1:{port}\r\nContent-Type: application/json");
+            c.expect_tcp(port, method, spec.path, &headers, "{}", 401).await;
+        } else {
+            c.expect(socket, method, spec.path, &path, None, body, 401).await;
+        }
+        let lower = match scope.as_str() {
+            "control" => Some(&read_sweep),
+            "admin" => Some(&control_sweep),
+            _ => None,
+        };
+        if let Some(lower) = lower {
+            c.expect(socket, method, spec.path, &path, Some(lower), body, 403).await;
+        }
+    }
+
+    // TCP defenses.
+    let port = world.port;
+    c.expect_tcp(
+        port,
+        "GET",
+        "/v1/health",
+        &format!("Host: evil.example:{port}\r\nAuthorization: Bearer {read}"),
+        "",
+        421,
+    )
+    .await;
+    c.expect_tcp(port, "GET", "/v1/health", &format!("Host: 127.0.0.1:{port}\r\nOrigin: https://evil.example\r\nAuthorization: Bearer {read}"), "", 403).await;
+    c.expect_tcp(
+        port,
+        "POST",
+        "/v1/capture/pause",
+        &format!(
+            "Host: 127.0.0.1:{port}\r\nContent-Type: text/plain\r\nAuthorization: Bearer {control}"
+        ),
+        "{}",
+        415,
+    )
+    .await;
+    c.expect_tcp(
+        port,
+        "GET",
+        "/v1/health",
+        &format!("Host: localhost:{port}\r\nAuthorization: Bearer {read}"),
+        "",
+        200,
+    )
+    .await;
+
+    // Rate limit. Ping shares the anonymous bucket, so this is the last step.
+    let mut limited = false;
+    for _ in 0..80 {
+        let reply = call(socket, "GET", "/v1/ping", None, None).await;
+        c.check("GET", "/v1/ping", &reply);
+        if reply.status == 429 {
+            limited = true;
+            break;
+        }
+    }
+    assert!(limited, "the anonymous rate limit never tripped");
+
+    contract.assert_complete();
+    world.stop().await;
+}
+
+/// Checks responses against the document and records which ones were seen.
+struct Contract {
+    doc: &'static Value,
+    seen: BTreeSet<(String, u16)>,
+}
+
+impl Contract {
+    fn new() -> Self {
+        Self { doc: openapi_document(), seen: BTreeSet::new() }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn expect(
+        &mut self,
+        socket: &Path,
+        method: &str,
+        template: &str,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&str>,
+        status: u16,
+    ) -> Reply {
+        let reply = call(socket, method, path, token, body).await;
+        assert_eq!(reply.status, status, "{method} {path}: {}", reply.text());
+        self.check(method, template, &reply);
+        reply
+    }
+
+    async fn expect_tcp(
+        &mut self,
+        port: u16,
+        method: &str,
+        template: &str,
+        headers: &str,
+        body: &str,
+        status: u16,
+    ) -> Reply {
+        let request = format!(
+            "{method} {template} HTTP/1.1\r\n{headers}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("tcp");
+        let reply = exchange(&mut stream, &request).await;
+        assert_eq!(reply.status, status, "TCP {method} {template}: {}", reply.text());
+        self.check(method, template, &reply);
+        reply
+    }
+
+    /// The status is documented, and the body matches the documented schema.
+    fn check(&mut self, method: &str, template: &str, reply: &Reply) {
+        let pointer = pointer_for(method, template);
+        let operation = self
+            .doc
+            .pointer(&pointer)
+            .unwrap_or_else(|| panic!("{method} {template} is not in the document"));
+        let status = reply.status.to_string();
+        let response = operation["responses"].get(&status).unwrap_or_else(|| {
+            panic!("{method} {template} returned undocumented status {status}: {}", reply.text())
+        });
+        let content = response.get("content").and_then(Value::as_object);
+        match content {
+            None => assert!(reply.body.is_empty(), "{method} {template} {status} has a body"),
+            Some(content) => {
+                let media = reply
+                    .content_type()
+                    .unwrap_or_else(|| panic!("{method} {template} {status} has no content type"));
+                let documented = content.get(media).unwrap_or_else(|| {
+                    panic!("{method} {template} {status} returned undocumented {media}")
+                });
+                if media == "application/json" {
+                    let what = format!("{method} {template} {status}");
+                    self.validate(&documented["schema"], &reply.body_json(), &what);
+                } else {
+                    assert!(!reply.body.is_empty(), "{method} {template} {status} is empty");
+                }
+            }
+        }
+        self.seen.insert((pointer, reply.status));
+    }
+
+    fn record_upgrade(&mut self, template: &str) {
+        let pointer = pointer_for("GET", template);
+        assert!(self.doc.pointer(&format!("{pointer}/responses/101")).is_some());
+        self.seen.insert((pointer, 101));
+    }
+
+    fn validate_component(&self, name: &str, instance: &Value, what: &str) {
+        self.validate(&json!({ "$ref": format!("#/components/schemas/{name}") }), instance, what);
+    }
+
+    fn validate(&self, schema: &Value, instance: &Value, what: &str) {
+        // The document's components sit beside the schema, so `#/components/...`
+        // references resolve inside this one root and nothing is fetched.
+        let root = json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "components": self.doc["components"],
+            "allOf": [schema],
+        });
+        let validator = jsonschema::validator_for(&root)
+            .unwrap_or_else(|err| panic!("{what}: the schema does not compile: {err}"));
+        let errors: Vec<String> = validator
+            .iter_errors(instance)
+            .map(|err| format!("{err} at {}", err.instance_path()))
+            .collect();
+        assert!(
+            errors.is_empty(),
+            "{what} does not match its schema:\n{}\n{instance:#}",
+            errors.join("\n")
+        );
+    }
+
+    /// Every operation returned its documented success status at least once,
+    /// and the error statuses this test can provoke were each checked.
+    fn assert_complete(&self) {
+        // Count from the document, not the route table, so the total cannot
+        // shrink with ROUTES.
+        let mut covered = 0_usize;
+        let mut total = 0_usize;
+        let mut missing = Vec::new();
+        for (path, item) in self.doc["paths"].as_object().expect("paths") {
+            for (method, operation) in item.as_object().expect("path item") {
+                let Some(responses) = operation.get("responses").and_then(Value::as_object) else {
+                    continue;
+                };
+                total += 1;
+                let success = responses
+                    .keys()
+                    .filter_map(|status| status.parse::<u16>().ok())
+                    .find(|status| *status < 300)
+                    .expect("a success status");
+                let statuses: Vec<u16> = self
+                    .seen
+                    .iter()
+                    .filter(|(pointer, _)| *pointer == pointer_for(method, path))
+                    .map(|(_, status)| *status)
+                    .collect();
+                if statuses.contains(&success) {
+                    covered += 1;
+                } else {
+                    missing.push(format!("{} {path}", method.to_ascii_uppercase()));
+                }
+                println!(
+                    "  {:<7}{path:<26} statuses checked {statuses:?}",
+                    method.to_ascii_uppercase()
+                );
+            }
+        }
+        assert_eq!(total, ROUTES.len(), "the document and the route table disagree");
+        let percent = covered * 100 / total.max(1);
+        println!("operations covered: {covered}/{total} ({percent}%)");
+        assert!(missing.is_empty(), "never returned their success status: {missing:?}");
+        let statuses: BTreeSet<u16> = self.seen.iter().map(|(_, status)| *status).collect();
+        for status in [400, 401, 403, 404, 409, 413, 415, 421, 429] {
+            assert!(statuses.contains(&status), "no response with status {status} was checked");
+        }
+    }
+}
+
+fn operation_flag(spec: &aftersight_api::RouteSpec, extension: &str) -> bool {
+    openapi_document()
+        .pointer(&operation_pointer(spec))
+        .and_then(|operation| operation.get(extension))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn pointer_for(method: &str, template: &str) -> String {
+    let escaped = template.replace('~', "~0").replace('/', "~1");
+    format!("/paths/{escaped}/{}", method.to_ascii_lowercase())
+}
+
+struct Reply {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn parse(raw: &[u8]) -> Self {
+        let split = raw.windows(4).position(|window| window == b"\r\n\r\n").expect("headers");
+        let head = std::str::from_utf8(&raw[..split]).expect("ascii head");
+        let mut lines = head.split("\r\n");
+        let status = lines
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|code| code.parse().ok())
+            .expect("status");
+        let headers: Vec<(String, String)> = lines
+            .filter_map(|line| line.split_once(':'))
+            .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_owned()))
+            .collect();
+        let mut body = raw[split + 4..].to_vec();
+        if headers.iter().any(|(name, value)| name == "transfer-encoding" && value == "chunked") {
+            body = dechunk(&body);
+        }
+        Self { status, headers, body }
+    }
+
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
+    }
+
+    fn content_type(&self) -> Option<&str> {
+        self.header("content-type").map(|value| value.split(';').next().unwrap_or("").trim())
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    fn body_json(&self) -> Value {
+        serde_json::from_slice(&self.body)
+            .unwrap_or_else(|err| panic!("not JSON ({err}): {}", self.text()))
+    }
+}
+
+fn dechunk(mut raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let line_end = raw.windows(2).position(|window| window == b"\r\n").expect("chunk size");
+        let size_text = std::str::from_utf8(&raw[..line_end]).expect("hex");
+        let size = usize::from_str_radix(size_text.split(';').next().unwrap_or("").trim(), 16)
+            .expect("chunk size");
+        raw = &raw[line_end + 2..];
+        if size == 0 {
+            return out;
+        }
+        out.extend_from_slice(&raw[..size]);
+        raw = &raw[size + 2..];
+    }
+}
+
+async fn call(
+    socket: &Path,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: Option<&str>,
+) -> Reply {
+    let mut request = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\n");
+    if let Some(token) = token {
+        request.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    let body = body.unwrap_or("");
+    if !body.is_empty() || method != "GET" {
+        request.push_str("Content-Type: application/json\r\n");
+    }
+    request.push_str(&format!("Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()));
+    let mut stream = UnixStream::connect(socket).await.expect("uds");
+    exchange(&mut stream, &request).await
+}
+
+async fn exchange<S>(stream: &mut S, request: &str) -> Reply
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    // A rejected large body may close the socket before the write finishes.
+    let _ = stream.write_all(request.as_bytes()).await;
+    let mut raw = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut raw)).await;
+    Reply::parse(&raw)
+}
+
+/// Opens `/v1/events` with the bearer as a subprotocol and returns the first text frame.
+async fn websocket_first_message(socket: &Path, token: &str) -> Value {
+    let request = format!(
+        "GET /v1/events HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: aftersight, {token}\r\n\r\n"
+    );
+    let mut stream = UnixStream::connect(socket).await.expect("uds");
+    stream.write_all(request.as_bytes()).await.expect("write");
+    let mut raw = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let mut chunk = [0_u8; 4096];
+        let read = tokio::time::timeout_at(deadline, stream.read(&mut chunk))
+            .await
+            .expect("websocket timed out")
+            .expect("read");
+        assert!(read > 0, "the websocket closed early");
+        raw.extend_from_slice(&chunk[..read]);
+        let Some(split) = raw.windows(4).position(|window| window == b"\r\n\r\n") else {
+            continue;
+        };
+        let head = String::from_utf8_lossy(&raw[..split]).to_ascii_lowercase();
+        assert!(head.starts_with("http/1.1 101"), "{head}");
+        assert!(head.contains("sec-websocket-protocol: aftersight"), "{head}");
+        assert!(!head.contains(&token.to_ascii_lowercase()), "the bearer was echoed");
+        if let Some(payload) = text_frame(&raw[split + 4..]) {
+            return serde_json::from_slice(&payload).expect("event json");
+        }
+    }
+}
+
+/// One complete unmasked server text frame, if the buffer holds it.
+fn text_frame(frame: &[u8]) -> Option<Vec<u8>> {
+    let (&first, rest) = frame.split_first()?;
+    let (&second, rest) = rest.split_first()?;
+    assert_eq!(first, 0x81, "expected a final text frame");
+    let (len, rest) = match second & 0x7f {
+        126 => {
+            let bytes: [u8; 2] = rest.get(..2)?.try_into().ok()?;
+            (usize::from(u16::from_be_bytes(bytes)), &rest[2..])
+        }
+        127 => panic!("unexpectedly large event"),
+        len => (usize::from(len), rest),
+    };
+    rest.get(..len).map(<[u8]>::to_vec)
+}
+
+struct World {
+    root: PathBuf,
+    socket: PathBuf,
+    port: u16,
+    running: aftersight_api::RunningApi,
+    db: CaptureDb,
+}
+
+impl World {
+    async fn start() -> Self {
+        let root = PathBuf::from(format!("/tmp/as-ct-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for dir in ["data", "media", "config"] {
+            fs::create_dir_all(root.join(dir)).expect("dir");
+        }
+        let master = MasterKey::generate().expect("rng");
+        let secrets = WriterSecrets {
+            media_root: derive_key(&master, KeyClass::MediaRoot, b""),
+            audit_key: derive_key(&master, KeyClass::Audit, b""),
+        };
+        let db = CaptureDb::open(
+            &root.join("data"),
+            &derive_key(&master, KeyClass::Db, b""),
+            secrets,
+            Arc::new(NopMediaCleanup),
+            "0.1.0-contract",
+            &SystemClock,
+            Arc::new(Metrics::new()),
+            DEFAULT_READER_COUNT,
+        )
+        .expect("open");
+        seed(&db, &root.join("media"), SystemClock.now_ms()).await;
+        let mut deps = ApiDeps::local(
+            db.reader().clone(),
+            db.writer().clone(),
+            derive_key(&master, KeyClass::TokenHmac, b""),
+            Arc::new(SystemClock),
+            health(),
+        );
+        deps.settings = SettingsHandle::persisted(Settings::default(), root.join("config"));
+        deps.media_dir = root.join("media");
+        let running = serve(
+            ApiConfig {
+                runtime_dir: root.join("run"),
+                uds_enabled: true,
+                tcp_enabled: true,
+                tcp_port: 0,
+            },
+            deps,
+        )
+        .await
+        .expect("serve");
+        let socket = running.socket_path().expect("socket").to_path_buf();
+        let port = running.tcp_port().expect("port");
+        Self { root, socket, port, running, db }
+    }
+
+    async fn stop(self) {
+        self.running.shutdown().await.expect("shutdown");
+        drop(self.db);
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+async fn seed(db: &CaptureDb, media: &Path, now: i64) {
+    let app = db.writer().upsert_app("com.example.notes", "Notes").await.expect("app");
+    let segment = db.writer().segment_for(now).await.expect("segment");
+    let opened = db.writer().open_segment_key(now).await.expect("key");
+    let frame_id = FrameId::from_raw(42);
+    let relative = format!("{}/{}.asm", segment.as_raw(), frame_id.as_raw());
+    let path = media.join(&relative);
+    fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+    encrypt_to_file(&opened.key, &opened.key_id, frame_id, Cursor::new(IMAGE), &path)
+        .expect("seal");
+    let frames = [
+        (FrameId::from_raw(41), now - 1_000, Some("inbox"), None, "alpha old", TextSource::Ocr),
+        (frame_id, now, Some("note"), Some(relative), "alpha new", TextSource::Ax),
+        (FrameId::from_raw(43), now, None, Some("../outside.asm".to_owned()), "", TextSource::None),
+    ];
+    for (id, ts, title, media_path, text, source) in frames {
+        let write = FrameWrite {
+            id: Some(id),
+            ts,
+            segment_id: segment,
+            monitor_id: 1,
+            app_id: app,
+            window_title: title.map(str::to_owned),
+            url: Some("https://example.com/".to_owned()),
+            media_path,
+            phash: None,
+            text_source: source,
+            redaction_count: 0,
+            text: text.to_owned(),
+        };
+        db.writer().try_insert_frame(write).expect("queue").await.expect("reply").expect("insert");
+    }
+    db.writer().flush_and_checkpoint().await.expect("flush");
+}
+
+fn health() -> tokio::sync::watch::Receiver<HealthReport> {
+    let (_sender, receiver) =
+        tokio::sync::watch::channel(HealthReport::from_observation(HealthObservation {
+            state: HealthState::Running,
+            reasons: Vec::new(),
+            last_frame_persisted_at: Some(1),
+            last_trigger_at: None,
+            progress_stale: false,
+            metrics: Metrics::new().snapshot(),
+            disk_free_bytes: Some(1),
+            db_ok: true,
+            permissions: Permissions { screen_recording: true, accessibility: false },
+            recovery: None,
+        }));
+    receiver
+}

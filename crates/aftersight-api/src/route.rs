@@ -56,6 +56,8 @@ pub enum RouteId {
     ReadSettings,
     /// `PATCH /v1/settings`.
     UpdateSettings,
+    /// `GET /v1/openapi.json`.
+    OpenApi,
 }
 
 /// Scope, timeout, and audit action for one route.
@@ -203,6 +205,14 @@ pub const ROUTES: &[RouteSpec] = &[
         scope: Some(Scope::Admin),
         timeout: REQUEST_TIMEOUT,
         audit: Some("settings.update"),
+    },
+    RouteSpec {
+        id: RouteId::OpenApi,
+        method: &Method::GET,
+        path: "/v1/openapi.json",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
     },
 ];
 

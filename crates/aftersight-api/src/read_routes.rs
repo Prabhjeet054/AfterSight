@@ -18,7 +18,6 @@ use axum::Json;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::Deserialize;
-use serde_json::json;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::error::{bad_request, image_busy, internal, invalid, missing, timed_out, unavailable};
@@ -27,42 +26,104 @@ use crate::handlers::{health_reason, health_state};
 use crate::http_util::{path_frame_id, query_first, query_map};
 use crate::middleware::Caller;
 use crate::state::AppState;
+use crate::wire::{
+    AppCount, AppList, Frame, FrameResponse, SearchPage as PageBody, Untrusted, DEFAULT_LIMIT,
+    MAX_APP, MAX_CURSOR, MAX_LIMIT, MAX_QUERY,
+};
 
-const DEFAULT_LIMIT: i64 = 50;
-const MAX_LIMIT: i64 = 200;
-const MAX_QUERY: usize = 512;
-const MAX_APP: usize = 256;
-const MAX_CURSOR: usize = 512;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 
-/// `GET /v1/search`.
+/// Full-text search over scrubbed frame text.
+///
+/// Hits are ranked by relevance. `next` pages through the same query; a cursor
+/// from the timeline is rejected here.
+#[utoipa::path(
+    get,
+    path = "/v1/search",
+    tag = "read",
+    operation_id = "search",
+    params(
+        ("q" = Option<String>, Query, max_length = 512, description = "Query text. Empty matches every frame."),
+        ("from" = Option<i64>, Query, description = "Inclusive start, Unix milliseconds."),
+        ("to" = Option<i64>, Query, description = "Inclusive end, Unix milliseconds. Must not be before `from`."),
+        ("app" = Option<String>, Query, max_length = 256, description = "Bundle id filter."),
+        ("limit" = Option<i64>, Query, minimum = 1, maximum = 200, description = "Page size. Default 50."),
+        ("cursor" = Option<String>, Query, max_length = 512, description = "`next` from the previous page of this query."),
+    ),
+    responses(
+        (status = 200, description = "One page of hits.", body = PageBody),
+        (status = 400, description = "A parameter is out of range, or the cursor is not a search cursor."),
+    ),
+)]
 pub async fn search(state: AppState, request: Request<Body>) -> Response {
     page(&state, request, false).await
 }
 
-/// `GET /v1/timeline`.
+/// Frames in time order, newest first.
+#[utoipa::path(
+    get,
+    path = "/v1/timeline",
+    tag = "read",
+    operation_id = "timeline",
+    params(
+        ("from" = Option<i64>, Query, description = "Inclusive start, Unix milliseconds."),
+        ("to" = Option<i64>, Query, description = "Inclusive end, Unix milliseconds. Must not be before `from`."),
+        ("app" = Option<String>, Query, max_length = 256, description = "Bundle id filter."),
+        ("limit" = Option<i64>, Query, minimum = 1, maximum = 200, description = "Page size. Default 50."),
+        ("cursor" = Option<String>, Query, max_length = 512, description = "`next` from the previous timeline page."),
+    ),
+    responses(
+        (status = 200, description = "One page of frames.", body = PageBody),
+        (status = 400, description = "A parameter is out of range, or the cursor is not a timeline cursor."),
+    ),
+)]
 pub async fn timeline(state: AppState, request: Request<Body>) -> Response {
     page(&state, request, true).await
 }
 
-/// `GET /v1/frames/{id}`.
+/// One frame's metadata and scrubbed text.
+#[utoipa::path(
+    get,
+    path = "/v1/frames/{id}",
+    tag = "read",
+    operation_id = "getFrame",
+    params(("id" = i64, Path, minimum = 1, description = "Frame id.")),
+    responses(
+        (status = 200, description = "The frame.", body = FrameResponse),
+        (status = 400, description = "The id is not a positive integer."),
+        (status = 404, description = "The frame was not found."),
+    ),
+)]
 pub async fn frame(state: AppState, request: Request<Body>) -> Response {
     let id = match path_frame_id(request.uri().path()) {
         Ok(id) => id,
         Err(response) => return response,
     };
     match state.reader.frame_detail(id).await {
-        Ok(Some(detail)) => Json(json!({
-            "untrusted": true,
-            "frame": frame_json(&detail),
-        }))
-        .into_response(),
+        Ok(Some(detail)) => {
+            Json(FrameResponse { untrusted: Untrusted, frame: frame_body(&detail) }).into_response()
+        }
         Ok(None) => missing("the frame was not found"),
         Err(_err) => unavailable(),
     }
 }
 
-/// `GET /v1/frames/{id}/image`. One decrypt at a time per token.
+/// The decrypted JPEG for one frame. Audited. One request at a time per token.
+#[utoipa::path(
+    get,
+    path = "/v1/frames/{id}/image",
+    tag = "read",
+    operation_id = "getFrameImage",
+    params(("id" = i64, Path, minimum = 1, description = "Frame id.")),
+    responses(
+        (status = 200, description = "JPEG bytes, at most 20 MiB.", content_type = "image/jpeg", body = Vec<u8>),
+        (status = 400, description = "The id is not a positive integer."),
+        (status = 404, description = "The frame, or its image, was not found."),
+        (status = 413, description = "The stored image is larger than 20 MiB."),
+        (status = 429, description = "This token already has an image request in flight."),
+        (status = 500, description = "The image could not be decrypted."),
+    ),
+)]
 pub async fn frame_image(state: AppState, request: Request<Body>) -> Response {
     let Some(caller) = request.extensions().get::<Caller>().copied() else {
         return unavailable();
@@ -104,23 +165,51 @@ pub async fn frame_image(state: AppState, request: Request<Body>) -> Response {
     response
 }
 
-/// `GET /v1/apps`.
+/// Every app with stored frames, and how many.
+#[utoipa::path(
+    get,
+    path = "/v1/apps",
+    tag = "read",
+    operation_id = "listApps",
+    responses((status = 200, description = "Apps and frame counts.", body = AppList)),
+)]
 pub async fn apps(state: AppState) -> Response {
     match state.reader.app_counts().await {
-        Ok(apps) => Json(json!({
-            "untrusted": true,
-            "apps": apps.into_iter().map(|app| json!({
-                "bundle_id": app.bundle_id,
-                "name": app.name,
-                "frames": app.frames,
-            })).collect::<Vec<_>>(),
-        }))
+        Ok(apps) => Json(AppList {
+            untrusted: Untrusted,
+            apps: apps
+                .into_iter()
+                .map(|app| AppCount {
+                    bundle_id: app.bundle_id,
+                    name: app.name,
+                    frames: app.frames,
+                })
+                .collect(),
+        })
         .into_response(),
         Err(_err) => unavailable(),
     }
 }
 
-/// `GET /v1/events`. The token was taken from `Sec-WebSocket-Protocol`.
+/// Live pipeline and health events over a websocket.
+///
+/// Offer the subprotocols `aftersight` and the bearer, in that order. The server
+/// selects `aftersight`; the bearer is never echoed. An `Authorization` header
+/// also works. Each text frame is one `LiveEvent`, starting with the current
+/// `state`. Captured text is never sent.
+#[utoipa::path(
+    get,
+    path = "/v1/events",
+    tag = "read",
+    operation_id = "events",
+    params(
+        ("Sec-WebSocket-Protocol" = String, Header, description = "`aftersight, <bearer>`."),
+    ),
+    responses(
+        (status = 101, description = "Switched to the `aftersight` websocket protocol. Messages are `LiveEvent` JSON."),
+        (status = 400, description = "Not a websocket upgrade, or `aftersight` was not offered."),
+    ),
+)]
 pub async fn events(state: AppState, request: Request<Body>) -> Response {
     if !offers_aftersight(&request) {
         return invalid("the websocket protocol is not supported");
@@ -190,45 +279,45 @@ async fn page(state: &AppState, request: Request<Body>, timeline: bool) -> Respo
         timeout: Some(aftersight_db::SEARCH_TIMEOUT),
     };
     match state.reader.search(query).await {
-        Ok(page) => Json(page_json(&page)).into_response(),
+        Ok(page) => Json(page_body(&page)).into_response(),
         Err(DbError::Invalid) => bad_request(),
         Err(DbError::Timeout) => timed_out(),
         Err(_err) => unavailable(),
     }
 }
 
-fn page_json(page: &SearchPage) -> serde_json::Value {
-    json!({
-        "untrusted": true,
-        "hits": page.hits.iter().map(hit_json).collect::<Vec<_>>(),
-        "next": page.next.as_ref().map(encode_cursor),
-    })
+fn page_body(page: &SearchPage) -> PageBody {
+    PageBody {
+        untrusted: Untrusted,
+        hits: page.hits.iter().map(hit_body).collect(),
+        next: page.next.as_ref().map(encode_cursor),
+    }
 }
 
-fn hit_json(hit: &SearchHit) -> serde_json::Value {
-    json!({
-        "frame_id": hit.frame_id.as_raw(),
-        "ts": hit.ts,
-        "app": hit.app,
-        "window_title": hit.window_title,
-        "snippet": hit.snippet,
-        "rank": hit.rank,
-    })
+fn hit_body(hit: &SearchHit) -> crate::client::SearchHit {
+    crate::client::SearchHit {
+        frame_id: hit.frame_id.as_raw(),
+        ts: hit.ts,
+        app: hit.app.clone(),
+        window_title: hit.window_title.clone(),
+        snippet: hit.snippet.clone(),
+        rank: hit.rank,
+    }
 }
 
-fn frame_json(detail: &FrameDetail) -> serde_json::Value {
-    json!({
-        "id": detail.id.as_raw(),
-        "ts": detail.ts,
-        "app": detail.app,
-        "bundle_id": detail.bundle_id,
-        "window_title": detail.window_title,
-        "url": detail.url,
-        "text": detail.text,
-        "text_source": detail.text_source,
-        "redaction_count": detail.redaction_count,
-        "monitor_id": detail.monitor_id,
-    })
+fn frame_body(detail: &FrameDetail) -> Frame {
+    Frame {
+        id: detail.id.as_raw(),
+        ts: detail.ts,
+        app: detail.app.clone(),
+        bundle_id: detail.bundle_id.clone(),
+        window_title: detail.window_title.clone(),
+        url: detail.url.clone(),
+        text: detail.text.clone(),
+        text_source: detail.text_source.clone(),
+        redaction_count: detail.redaction_count,
+        monitor_id: detail.monitor_id,
+    }
 }
 
 fn optional_i64(pairs: &[(String, String)], name: &str) -> Result<Option<i64>, Response> {
@@ -299,10 +388,10 @@ fn decode_cursor(raw: &str, timeline: bool) -> Result<SearchCursor, Response> {
 fn encode_cursor(cursor: &SearchCursor) -> String {
     let value = match cursor {
         SearchCursor::Time { ts, frame_id } => {
-            json!({"k": "t", "ts": ts, "id": frame_id.as_raw()})
+            serde_json::json!({"k": "t", "ts": ts, "id": frame_id.as_raw()})
         }
         SearchCursor::Rank { rank, frame_id } => {
-            json!({"k": "r", "rank": format!("{:x}", rank.to_bits()), "id": frame_id.as_raw()})
+            serde_json::json!({"k": "r", "rank": format!("{:x}", rank.to_bits()), "id": frame_id.as_raw()})
         }
     };
     URL_SAFE_NO_PAD.encode(value.to_string().into_bytes())

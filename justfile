@@ -14,6 +14,11 @@ lint:
 test:
     cargo test --workspace --all-targets
 
+# Write the API's OpenAPI document and regenerate the TypeScript client types.
+openapi:
+    cargo run -q -p aftersight-api --example write_openapi
+    cd packages/client-ts && npm run generate
+
 # Check licenses, advisories, and banned crates (cargo-deny).
 deny:
     cargo deny check
@@ -49,3 +54,7 @@ ci:
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace --all-targets
     ./scripts/check-headers.sh
+
+# Typecheck and test the TypeScript client, and check its generated types are current.
+client-ts:
+    cd packages/client-ts && npm ci && npm run check
