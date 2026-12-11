@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-revoke-token"
+description = "Enables the revoke_token command without any pre-configured scope."
+commands.allow = ["revoke_token"]
+
+[[permission]]
+identifier = "deny-revoke-token"
+description = "Denies the revoke_token command without any pre-configured scope."
+commands.deny = ["revoke_token"]

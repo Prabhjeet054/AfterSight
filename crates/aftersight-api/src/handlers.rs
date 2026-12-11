@@ -56,6 +56,8 @@ pub async fn dispatch(
         RouteId::Permissions => crate::onboarding::permissions(state).await,
         RouteId::RequestPermission => crate::onboarding::request_permission(state, request).await,
         RouteId::TestCapture => crate::onboarding::test_capture(state, request).await,
+        RouteId::Storage => crate::data::storage(state).await,
+        RouteId::DeleteAllData => crate::data::delete_all(state, request).await,
     }
 }
 

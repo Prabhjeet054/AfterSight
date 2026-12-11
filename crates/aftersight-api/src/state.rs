@@ -46,6 +46,8 @@ pub struct ApiDeps {
     pub sessions: SessionBearers,
     /// Permission prompts and the test capture. `None` makes those routes 503.
     pub onboarding: Option<Arc<dyn crate::onboarding::Onboarding>>,
+    /// "Delete all data". `None` answers 503.
+    pub eraser: Option<Arc<dyn crate::data::DataEraser>>,
 }
 
 impl ApiDeps {
@@ -71,6 +73,7 @@ impl ApiDeps {
             media_dir: PathBuf::new(),
             sessions: SessionBearers::default(),
             onboarding: None,
+            eraser: None,
         }
     }
 }
@@ -104,6 +107,8 @@ pub struct AppState {
     pub sessions: SessionBearers,
     /// Permission prompts and the test capture.
     pub onboarding: Option<Arc<dyn crate::onboarding::Onboarding>>,
+    /// "Delete all data". `None` answers 503.
+    pub eraser: Option<Arc<dyn crate::data::DataEraser>>,
 }
 
 impl AppState {
@@ -124,6 +129,7 @@ impl AppState {
             image_slots: Arc::new(Mutex::new(HashMap::new())),
             sessions: deps.sessions,
             onboarding: deps.onboarding,
+            eraser: deps.eraser,
         }
     }
 }

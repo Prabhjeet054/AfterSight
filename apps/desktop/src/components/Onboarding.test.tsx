@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const invoke = mock((_command: string, _args?: unknown): Promise<unknown> => Promise.resolve(null));
-void mock.module("@tauri-apps/api/core", () => ({ invoke }));
+const invoke = vi.hoisted(() => vi.fn((_command: string, _args?: unknown): Promise<unknown> => Promise.resolve(null)));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => undefined) }));
 
 const { ExclusionsStep, TestStep } = await import("./Onboarding");
 const { useApp } = await import("../store");
@@ -47,7 +48,7 @@ test("the test capture shows the stored image and its scrubbed text as plain tex
     }
     return Promise.reject(new Error(`unexpected ${command}`));
   });
-  const done = mock(() => undefined);
+  const done = vi.fn(() => undefined);
   const { container } = render(<TestStep onDone={done} />);
   fireEvent.click(screen.getByText("Capture once"));
   await screen.findByText("Stored text (1 redacted)");
@@ -90,7 +91,7 @@ test("removing a default exclusion asks before the daemon accepts it", async () 
       pause_shortcut: "Alt+Super+P",
     });
   });
-  const done = mock(() => undefined);
+  const done = vi.fn(() => undefined);
   render(<ExclusionsStep onDone={done} />);
   fireEvent.click(screen.getByLabelText("com.1password.1password"));
   fireEvent.click(screen.getByText("Save and continue"));

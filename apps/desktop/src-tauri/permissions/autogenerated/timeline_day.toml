@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-timeline-day"
+description = "Enables the timeline_day command without any pre-configured scope."
+commands.allow = ["timeline_day"]
+
+[[permission]]
+identifier = "deny-timeline-day"
+description = "Denies the timeline_day command without any pre-configured scope."
+commands.deny = ["timeline_day"]

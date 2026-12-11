@@ -1,7 +1,8 @@
-import { beforeEach, expect, mock, test } from "bun:test";
+import { beforeEach, expect, test, vi } from "vitest";
 
-const invoke = mock((_command: string, _args?: unknown): Promise<unknown> => Promise.resolve(null));
-void mock.module("@tauri-apps/api/core", () => ({ invoke }));
+const invoke = vi.hoisted(() => vi.fn((_command: string, _args?: unknown): Promise<unknown> => Promise.resolve(null)));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => undefined) }));
 
 const { CommandError, frameImageUrl, ipc } = await import("./ipc");
 

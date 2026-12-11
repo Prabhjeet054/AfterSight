@@ -19,6 +19,7 @@
 #![warn(clippy::pedantic)]
 #![allow(clippy::missing_errors_doc, clippy::needless_pass_by_value)]
 
+pub mod apps;
 pub mod commands;
 pub mod daemon;
 pub mod error;
@@ -59,6 +60,16 @@ pub const COMMANDS: &[&str] = &[
     "stop_daemon",
     "open_login_items",
     "open_link",
+    "get_health",
+    "timeline_day",
+    "forget_range",
+    "get_storage",
+    "list_tokens",
+    "revoke_token",
+    "get_privacy",
+    "update_privacy",
+    "app_catalog",
+    "delete_all_data",
 ];
 
 /// The app without its OS integrations: the frame protocol, the daemon
@@ -89,6 +100,16 @@ pub fn builder<R: Runtime>(base: tauri::Builder<R>, daemon: Arc<Daemon>) -> taur
             commands::stop_daemon,
             commands::open_login_items,
             commands::open_link,
+            commands::get_health,
+            commands::timeline_day,
+            commands::forget_range,
+            commands::get_storage,
+            commands::list_tokens,
+            commands::revoke_token,
+            commands::get_privacy,
+            commands::update_privacy,
+            commands::app_catalog,
+            commands::delete_all_data,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

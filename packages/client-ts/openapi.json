@@ -329,6 +329,45 @@
         ],
         "type": "object"
       },
+      "DeleteAllRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/data/delete-all`.",
+        "properties": {
+          "confirm": {
+            "description": "Must be exactly `delete all data`.",
+            "pattern": "^delete all data$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm"
+        ],
+        "type": "object"
+      },
+      "DeletedAll": {
+        "additionalProperties": false,
+        "description": "What `POST /v1/data/delete-all` did before the daemon exits.",
+        "properties": {
+          "files_removed": {
+            "description": "The data and log folders were removed. False means some file stayed\nbehind; it is unreadable ciphertext.",
+            "type": "boolean"
+          },
+          "key_destroyed": {
+            "description": "The master key is gone, so nothing captured can be decrypted again.",
+            "type": "boolean"
+          },
+          "restarting": {
+            "description": "The daemon exits after this answer; launchd starts it fresh.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key_destroyed",
+          "files_removed",
+          "restarting"
+        ],
+        "type": "object"
+      },
       "DoctorCheck": {
         "additionalProperties": false,
         "description": "One check. Text is fixed wording plus numbers and field names; it never\ncontains captured content, paths, or secrets.",
@@ -2211,6 +2250,51 @@
         },
         "type": "object"
       },
+      "Storage": {
+        "additionalProperties": false,
+        "description": "`GET /v1/storage`.",
+        "properties": {
+          "cap_bytes": {
+            "description": "`retention.max_storage_gb` in bytes (a gigabyte is 10^9 bytes).",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disk_free_bytes": {
+            "description": "Free bytes on the volume, when the system reports it.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "media_bytes": {
+            "description": "The part of `used_bytes` that is sealed frame images.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "partial": {
+            "description": "True when the walk stopped at its entry limit; `used_bytes` is then a floor.",
+            "type": "boolean"
+          },
+          "used_bytes": {
+            "description": "Bytes in regular files under the data folder: database, write-ahead\nlog, sealed frames, and the credential store.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used_bytes",
+          "media_bytes",
+          "cap_bytes",
+          "disk_free_bytes",
+          "partial"
+        ],
+        "type": "object"
+      },
       "TestCapture": {
         "additionalProperties": false,
         "description": "`POST /v1/capture/test`.",
@@ -3004,6 +3088,136 @@
         "x-aftersight-audit": "capture.test",
         "x-aftersight-scope": "admin",
         "x-aftersight-timeout-ms": 20000
+      }
+    },
+    "/v1/data/delete-all": {
+      "post": {
+        "operationId": "deleteAllData",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteAllRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedAll"
+                }
+              }
+            },
+            "description": "The key is destroyed. The daemon exits next and starts fresh with capture off."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The body is not `{\"confirm\": \"delete all data\"}`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The key could not be destroyed, or this daemon cannot erase. Nothing was deleted."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Destroys the master key and every captured byte, then restarts the daemon.",
+        "tags": [
+          "admin"
+        ],
+        "x-aftersight-scope": "admin",
+        "x-aftersight-timeout-ms": 10000
       }
     },
     "/v1/doctor": {
@@ -5515,6 +5729,126 @@
         ],
         "x-aftersight-audit": "settings.update",
         "x-aftersight-scope": "admin",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/storage": {
+      "get": {
+        "operationId": "storage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Storage"
+                }
+              }
+            },
+            "description": "Usage of the data folder and the cap."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The data folder could not be measured."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Data folder usage against the storage cap.",
+        "tags": [
+          "read"
+        ],
+        "x-aftersight-scope": "read",
         "x-aftersight-timeout-ms": 10000
       }
     },

@@ -1,8 +1,102 @@
 @import "tailwindcss";
 
+/* Semantic colors. Components use these names (bg-surface, text-muted, …),
+   never raw palette colors, so light and dark follow the system setting.
+   Text pairs meet WCAG AA (4.5:1) in both schemes. */
+@theme inline {
+  --color-canvas: var(--as-canvas);
+  --color-surface: var(--as-surface);
+  --color-raised: var(--as-raised);
+  --color-control: var(--as-control);
+  --color-control-hover: var(--as-control-hover);
+  --color-line: var(--as-line);
+  --color-line-strong: var(--as-line-strong);
+  --color-fg: var(--as-fg);
+  --color-fg-soft: var(--as-fg-soft);
+  --color-muted: var(--as-muted);
+  --color-faint: var(--as-faint);
+  --color-accent: var(--as-accent);
+  --color-accent-hover: var(--as-accent-hover);
+  --color-on-accent: var(--as-on-accent);
+  --color-danger: var(--as-danger);
+  --color-danger-hover: var(--as-danger-hover);
+  --color-on-danger: #ffffff;
+  --color-warn: var(--as-warn);
+  --color-ok: var(--as-ok);
+  --color-danger-tint: var(--as-danger-tint);
+  --color-warn-tint: var(--as-warn-tint);
+  --color-ok-tint: var(--as-ok-tint);
+  --color-danger-fg: var(--as-danger-fg);
+  --color-warn-fg: var(--as-warn-fg);
+  --color-ok-fg: var(--as-ok-fg);
+  --color-mark: var(--as-mark);
+  --color-mark-fg: var(--as-mark-fg);
+  --color-scrim: var(--as-scrim);
+}
+
 :root {
   color-scheme: dark;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --as-canvas: #020617;
+  --as-surface: #0f172a;
+  --as-raised: #1e293b;
+  --as-control: #334155;
+  --as-control-hover: #475569;
+  --as-line: #1e293b;
+  --as-line-strong: #475569;
+  --as-fg: #f1f5f9;
+  --as-fg-soft: #cbd5e1;
+  --as-muted: #94a3b8;
+  --as-faint: #8696ab;
+  --as-accent: #2dd4bf;
+  --as-accent-hover: #5eead4;
+  --as-on-accent: #042f2e;
+  --as-danger: #e11d48;
+  --as-danger-hover: #f43f5e;
+  --as-warn: #fbbf24;
+  --as-ok: #2dd4bf;
+  --as-danger-tint: rgb(76 5 25 / 0.5);
+  --as-warn-tint: rgb(69 26 3 / 0.5);
+  --as-ok-tint: rgb(4 47 46 / 0.5);
+  --as-danger-fg: #ffe4e6;
+  --as-warn-fg: #fef3c7;
+  --as-ok-fg: #ccfbf1;
+  --as-mark: #fde047;
+  --as-mark-fg: #1c1917;
+  --as-scrim: rgb(0 0 0 / 0.65);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --as-canvas: #f8fafc;
+    --as-surface: #ffffff;
+    --as-raised: #f1f5f9;
+    --as-control: #e2e8f0;
+    --as-control-hover: #cbd5e1;
+    --as-line: #e2e8f0;
+    --as-line-strong: #94a3b8;
+    --as-fg: #0f172a;
+    --as-fg-soft: #334155;
+    --as-muted: #475569;
+    --as-faint: #5b6779;
+    --as-accent: #0f766e;
+    --as-accent-hover: #115e59;
+    --as-on-accent: #ffffff;
+    --as-danger: #be123c;
+    --as-danger-hover: #9f1239;
+    --as-warn: #b45309;
+    --as-ok: #0f766e;
+    --as-danger-tint: #fff1f2;
+    --as-warn-tint: #fffbeb;
+    --as-ok-tint: #f0fdfa;
+    --as-danger-fg: #881337;
+    --as-warn-fg: #78350f;
+    --as-ok-fg: #134e4a;
+    --as-mark: #fef08a;
+    --as-mark-fg: #1c1917;
+    --as-scrim: rgb(15 23 42 / 0.45);
+  }
 }
 
 html,
@@ -13,8 +107,8 @@ body,
 
 body {
   margin: 0;
-  background: var(--color-slate-950);
-  color: var(--color-slate-100);
+  background: var(--as-canvas);
+  color: var(--as-fg);
   -webkit-user-select: none;
   user-select: none;
 }
@@ -22,7 +116,24 @@ body {
 /* Captured text can be selected and copied; the app chrome cannot. */
 pre,
 input,
-[role="search"] {
+textarea,
+[role="search"],
+[data-selectable] {
   -webkit-user-select: text;
   user-select: text;
+}
+
+mark {
+  background: var(--as-mark);
+  color: var(--as-mark-fg);
+  border-radius: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
 }

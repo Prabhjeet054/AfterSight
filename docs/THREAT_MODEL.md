@@ -360,6 +360,17 @@ These are product limits, not missing tickets.
 - **Prompt:** 07, 08, 11
 - **Residual risk:** Root that can read the daemon's address space, or unlock the login keychain, obtains the master key. Phase 0 does not try to hide memory from root.
 
+### T30. "Delete all data" leaves readable data, or runs by accident
+
+- **STRIDE:** Information disclosure; denial of service
+- **Actor:** The user, a crash during the erase, or a caller with an admin token
+- **Asset:** All captured history, settings, and tokens
+- **Impact:** High. A partial erase that leaves the key leaves readable history; an erase nobody meant destroys it.
+- **Likelihood:** Low
+- **Mitigation:** `POST /v1/data/delete-all` needs an admin token and the exact body `{"confirm":"delete all data"}`, and the app asks twice, the second time for the typed phrase. The audit row is written first; a failed write erases nothing. The master key is destroyed before any file is removed, so an interrupted removal leaves only ciphertext with no key. A failed key destroy removes nothing and answers 503. See [ADR 0019](adr/0019-phase0-screens-storage-delete-all.md).
+- **Prompt:** 31
+- **Residual risk:** Copies made before the erase are not touched. The data folder is excluded from Time Machine, but a full-disk backup taken earlier can hold both the folder and the Keychain item, and an export the user made is plaintext.
+
 ## Required scenarios
 
 These are the four reviews that must stay easy to find. Each is a threat above, not a separate control.

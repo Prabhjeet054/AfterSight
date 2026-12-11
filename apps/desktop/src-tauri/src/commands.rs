@@ -9,11 +9,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aftersight_api::{
-    AppList, CapturePatch, ForgetLast, ForgetRequest, Forgotten, FrameResponse, PauseState,
-    PermissionGrants, PermissionKind, PrivacyPatch, SearchPage, SettingsPatch, TestCapture,
-    UiPatch, DEFAULT_EXCLUDED_BUNDLE_IDS,
+    AppList, CapturePatch, DeletedAll, ForgetLast, ForgetRange, ForgetRequest, Forgotten,
+    FrameResponse, Health, McpPatch, PauseState, PermissionGrants, PermissionKind, PrivacyPatch,
+    RetentionPatch, Revoked, ScrubLevel, SearchPage, SearchQuery, SettingsPatch, Storage,
+    TestCapture, TokenList, UiPatch, DEFAULT_EXCLUDED_BUNDLE_IDS, DEFAULT_MCP_EXCLUDED_BUNDLE_IDS,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime, State};
 
 use crate::daemon::Daemon;
@@ -319,4 +320,308 @@ async fn wait_for_daemon(daemon: &Daemon) {
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
+}
+
+/// Full health: state, reasons, permissions, pause, and metrics.
+#[tauri::command]
+pub async fn get_health(daemon: Shared<'_>) -> Result<Health, CommandError> {
+    daemon.call(|client| async move { client.health().await }).await
+}
+
+/// Most frames one day index returns.
+pub const DAY_CAP: usize = 20_000;
+/// Longest window title kept in a day index row.
+const DAY_TITLE: usize = 160;
+/// How often a rate-limited page is retried before the index gives up.
+const PAGE_RETRIES: u32 = 50;
+
+/// One frame in a day index: enough to draw the scrubber and the filmstrip.
+#[derive(Debug, Clone, Serialize)]
+pub struct DayFrame {
+    /// Frame id.
+    pub id: i64,
+    /// Capture time, Unix milliseconds.
+    pub ts: i64,
+    /// App display name.
+    pub app: String,
+    /// Window title, shortened.
+    pub title: Option<String>,
+}
+
+/// Every frame in a window, oldest first.
+#[derive(Debug, Clone, Serialize)]
+pub struct DayIndex {
+    /// Frames, oldest first.
+    pub frames: Vec<DayFrame>,
+    /// True when the window held more than [`DAY_CAP`] frames; the newest are kept.
+    pub truncated: bool,
+}
+
+/// All frames between `from` and `to` (at most 26 h), paged through the
+/// timeline 200 at a time. Rate-limit answers are waited out.
+#[tauri::command]
+pub async fn timeline_day(
+    daemon: Shared<'_>,
+    from: i64,
+    to: i64,
+) -> Result<DayIndex, CommandError> {
+    let (from, to) = validate::day_window(from, to)?;
+    let mut frames = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut retries = 0;
+    let truncated = loop {
+        let query = SearchQuery {
+            q: String::new(),
+            from: Some(from),
+            to: Some(to),
+            app: None,
+            limit: 200,
+            cursor: cursor.clone(),
+        };
+        let page = match daemon
+            .call(|client| {
+                let query = query.clone();
+                async move { client.timeline(&query).await }
+            })
+            .await
+        {
+            Err(error) if error.code == "busy" && retries < PAGE_RETRIES => {
+                retries += 1;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+            other => other?,
+        };
+        frames.extend(page.hits.into_iter().map(|hit| DayFrame {
+            id: hit.frame_id,
+            ts: hit.ts,
+            app: hit.app,
+            title: hit.window_title.map(|title| title.chars().take(DAY_TITLE).collect()),
+        }));
+        if frames.len() >= DAY_CAP {
+            frames.truncate(DAY_CAP);
+            break true;
+        }
+        match page.next {
+            Some(next) => cursor = Some(next),
+            None => break false,
+        }
+    };
+    frames.reverse();
+    Ok(DayIndex { frames, truncated })
+}
+
+/// Deletes the frames between `from` and `to` (at most 24 h). The frame
+/// viewer's "Forget this minute" passes one minute.
+#[tauri::command]
+pub async fn forget_range(
+    daemon: Shared<'_>,
+    from: i64,
+    to: i64,
+) -> Result<Forgotten, CommandError> {
+    let (from, to) = validate::forget_range(from, to)?;
+    daemon
+        .call(|client| async move {
+            client.forget(&ForgetRequest::Range(ForgetRange { from, to })).await
+        })
+        .await
+}
+
+/// Data folder usage against the cap.
+#[tauri::command]
+pub async fn get_storage(daemon: Shared<'_>) -> Result<Storage, CommandError> {
+    daemon.call(|client| async move { client.storage().await }).await
+}
+
+/// Token names the app will not revoke: its own session and the CLI's. The
+/// daemon replaces them only at its next start, so revoking one would lock
+/// that client out until then.
+#[must_use]
+pub fn protected_token(name: &str) -> bool {
+    name == "desktop" || name.starts_with("cli-session")
+}
+
+/// API tokens: name, scope, and times. Never a secret.
+#[tauri::command]
+pub async fn list_tokens(daemon: Shared<'_>) -> Result<TokenList, CommandError> {
+    daemon.call(|client| async move { client.list_tokens().await }).await
+}
+
+/// Revokes one token. The app's and the CLI's session tokens are refused.
+#[tauri::command]
+pub async fn revoke_token(daemon: Shared<'_>, id: i64) -> Result<Revoked, CommandError> {
+    let id = validate::token_id(id)?;
+    let tokens = daemon.call(|client| async move { client.list_tokens().await }).await?;
+    let Some(token) = tokens.tokens.iter().find(|token| token.id == id) else {
+        return Err(CommandError { code: "not_found", message: "no such token".to_owned() });
+    };
+    if protected_token(&token.name) {
+        return Err(CommandError::invalid(
+            "this is the app's or the CLI's own session token; it cannot be revoked here",
+        ));
+    }
+    daemon.call(|client| async move { client.revoke_token(id).await }).await
+}
+
+/// The privacy and retention settings the Privacy screen edits.
+#[derive(Debug, Serialize)]
+pub struct PrivacySettings {
+    /// Apps never captured.
+    pub excluded_bundle_ids: Vec<String>,
+    /// The shipped exclusion list.
+    pub default_excluded_bundle_ids: Vec<String>,
+    /// Window-title globs that skip a frame.
+    pub excluded_window_title_patterns: Vec<String>,
+    /// `strict` or `standard`.
+    pub scrub_level: ScrubLevel,
+    /// Skip private browser windows.
+    pub skip_private_browsing: bool,
+    /// Days of history kept.
+    pub keep_days: u32,
+    /// Storage cap in GB.
+    pub max_storage_gb: u32,
+    /// Apps whose frames MCP never returns.
+    pub mcp_excluded_bundle_ids: Vec<String>,
+    /// The shipped MCP exclusion list.
+    pub default_mcp_excluded_bundle_ids: Vec<String>,
+}
+
+/// Privacy, retention, and MCP settings.
+#[tauri::command]
+pub async fn get_privacy(daemon: Shared<'_>) -> Result<PrivacySettings, CommandError> {
+    let settings = daemon.call(|client| async move { client.settings().await }).await?;
+    Ok(PrivacySettings {
+        excluded_bundle_ids: settings.privacy.excluded_bundle_ids,
+        default_excluded_bundle_ids: owned(DEFAULT_EXCLUDED_BUNDLE_IDS),
+        excluded_window_title_patterns: settings.privacy.excluded_window_title_patterns,
+        scrub_level: settings.privacy.scrub_level,
+        skip_private_browsing: settings.privacy.skip_private_browsing,
+        keep_days: settings.retention.keep_days,
+        max_storage_gb: settings.retention.max_storage_gb,
+        mcp_excluded_bundle_ids: settings.mcp.excluded_bundle_ids,
+        default_mcp_excluded_bundle_ids: owned(DEFAULT_MCP_EXCLUDED_BUNDLE_IDS),
+    })
+}
+
+fn owned(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|id| (*id).to_owned()).collect()
+}
+
+/// A change to privacy, retention, or MCP settings. Absent fields stay.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrivacyUpdate {
+    /// Replaces the exclusion list.
+    pub excluded_bundle_ids: Option<Vec<String>>,
+    /// Replaces the window-title patterns.
+    pub excluded_window_title_patterns: Option<Vec<String>>,
+    /// `strict` or `standard`.
+    pub scrub_level: Option<ScrubLevel>,
+    /// Skip private browser windows.
+    pub skip_private_browsing: Option<bool>,
+    /// Days of history kept.
+    pub keep_days: Option<u32>,
+    /// Storage cap in GB.
+    pub max_storage_gb: Option<u32>,
+    /// Replaces the MCP exclusion list.
+    pub mcp_excluded_bundle_ids: Option<Vec<String>>,
+}
+
+/// Checks an update and turns it into the daemon's patch.
+///
+/// # Errors
+///
+/// [`CommandError::invalid`] for the first value out of bounds.
+pub fn privacy_patch(
+    update: PrivacyUpdate,
+    confirm_weaken: bool,
+) -> Result<SettingsPatch, CommandError> {
+    let PrivacyUpdate {
+        excluded_bundle_ids,
+        excluded_window_title_patterns,
+        scrub_level,
+        skip_private_browsing,
+        keep_days,
+        max_storage_gb,
+        mcp_excluded_bundle_ids,
+    } = update;
+    let privacy = PrivacyPatch {
+        excluded_bundle_ids: excluded_bundle_ids.map(validate::excluded_apps).transpose()?,
+        excluded_window_title_patterns: excluded_window_title_patterns
+            .map(validate::title_patterns)
+            .transpose()?,
+        skip_private_browsing,
+        scrub_level,
+        ..PrivacyPatch::default()
+    };
+    let retention = RetentionPatch {
+        keep_days: keep_days.map(validate::keep_days).transpose()?,
+        max_storage_gb: max_storage_gb.map(validate::storage_cap).transpose()?,
+    };
+    let mcp = McpPatch {
+        excluded_bundle_ids: mcp_excluded_bundle_ids.map(validate::excluded_apps).transpose()?,
+    };
+    let any_privacy = privacy.excluded_bundle_ids.is_some()
+        || privacy.excluded_window_title_patterns.is_some()
+        || privacy.skip_private_browsing.is_some()
+        || privacy.scrub_level.is_some();
+    let any_retention = retention.keep_days.is_some() || retention.max_storage_gb.is_some();
+    if !any_privacy && !any_retention && mcp.excluded_bundle_ids.is_none() {
+        return Err(CommandError::invalid("nothing to change"));
+    }
+    Ok(SettingsPatch {
+        confirm_weaken,
+        privacy: any_privacy.then_some(privacy),
+        retention: any_retention.then_some(retention),
+        mcp: mcp.excluded_bundle_ids.is_some().then_some(mcp),
+        ..SettingsPatch::default()
+    })
+}
+
+/// Applies a privacy change. A weaker setting answers `needs_confirmation`
+/// unless the user confirmed it in the UI.
+#[tauri::command]
+pub async fn update_privacy(
+    daemon: Shared<'_>,
+    update: PrivacyUpdate,
+    confirm_weaken: bool,
+) -> Result<PrivacySettings, CommandError> {
+    let patch = Arc::new(privacy_patch(update, confirm_weaken)?);
+    daemon
+        .call(|client| {
+            let patch = Arc::clone(&patch);
+            async move { client.update_settings(&patch).await }
+        })
+        .await?;
+    get_privacy(daemon).await
+}
+
+/// Running and installed apps for the exclusion pickers.
+#[tauri::command]
+pub async fn app_catalog() -> Result<Vec<crate::apps::CatalogApp>, CommandError> {
+    tauri::async_runtime::spawn_blocking(crate::apps::catalog)
+        .await
+        .map_err(|_| CommandError::service("the app list could not be read"))
+}
+
+/// Destroys the master key and every captured byte. The UI asks twice and
+/// sends the typed phrase. The daemon restarts with capture off.
+#[tauri::command]
+pub async fn delete_all_data<R: Runtime>(
+    app: AppHandle<R>,
+    daemon: Shared<'_>,
+    confirm: String,
+) -> Result<DeletedAll, CommandError> {
+    validate::delete_phrase(&confirm)?;
+    let done = daemon
+        .call(|client| {
+            let confirm = confirm.clone();
+            async move { client.delete_all_data(&confirm).await }
+        })
+        .await?;
+    // The secrets store went with everything else; the next call asks the
+    // restarted daemon for a new bearer.
+    daemon.forget_bearer().await;
+    crate::tray::refresh(&app, &daemon).await;
+    Ok(done)
 }

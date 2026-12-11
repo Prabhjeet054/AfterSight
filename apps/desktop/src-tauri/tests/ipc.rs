@@ -159,6 +159,62 @@ fn negative_and_reversed_ranges_are_rejected() {
 }
 
 #[test]
+fn new_screen_commands_validate_before_the_daemon() {
+    let (_app, main) = app(&missing_socket());
+    let day = 24 * 60 * 60 * 1_000_i64;
+    let cases = [
+        ("timeline_day", json!({ "from": -1, "to": 5 })),
+        ("timeline_day", json!({ "from": 10, "to": 9 })),
+        ("timeline_day", json!({ "from": 0, "to": 2 * day })),
+        ("forget_range", json!({ "from": 0, "to": day + 1 })),
+        ("forget_range", json!({ "from": 5, "to": 4 })),
+        ("revoke_token", json!({ "id": 0 })),
+        ("delete_all_data", json!({ "confirm": "delete all" })),
+        ("delete_all_data", json!({ "confirm": "DELETE ALL DATA" })),
+        ("update_privacy", json!({ "update": {}, "confirmWeaken": false })),
+        ("update_privacy", json!({ "update": { "keep_days": 0 }, "confirmWeaken": false })),
+        (
+            "update_privacy",
+            json!({ "update": { "max_storage_gb": 100_001 }, "confirmWeaken": false }),
+        ),
+        (
+            "update_privacy",
+            json!({ "update": { "excluded_window_title_patterns": ["x".repeat(257)] }, "confirmWeaken": false }),
+        ),
+        (
+            "update_privacy",
+            json!({ "update": { "excluded_window_title_patterns": ["a\u{7}b"] }, "confirmWeaken": false }),
+        ),
+        (
+            "update_privacy",
+            json!({ "update": { "mcp_excluded_bundle_ids": ["bad id"] }, "confirmWeaken": false }),
+        ),
+    ];
+    for (cmd, body) in cases {
+        let result = call(&main, cmd, body.clone());
+        assert_eq!(code(&result), "invalid_input", "{cmd} {body}: {result:?}");
+    }
+    for (cmd, body) in [
+        ("update_privacy", json!({ "update": { "scrub_level": "off" }, "confirmWeaken": false })),
+        ("update_privacy", json!({ "update": { "unknown": 1 }, "confirmWeaken": false })),
+        ("timeline_day", json!({ "from": "today", "to": 1 })),
+    ] {
+        let result = call(&main, cmd, body.clone());
+        assert!(refused_by_decoding(&result), "{cmd} {body}: {result:?}");
+    }
+    assert_eq!(
+        code(&call(&main, "timeline_day", json!({ "from": 0, "to": day }))),
+        "daemon_unavailable"
+    );
+    assert_eq!(
+        code(&call(&main, "forget_range", json!({ "from": 60_000, "to": 119_999 }))),
+        "daemon_unavailable"
+    );
+    let apps = call(&main, "app_catalog", json!({})).expect("catalog needs no daemon");
+    assert!(apps.as_array().is_some_and(|apps| !apps.is_empty()));
+}
+
+#[test]
 fn only_granted_commands_from_the_main_window_and_local_origin_run() {
     let (app, main) = app(&missing_socket());
     // Plugin commands the capability does not grant, and unknown commands.
@@ -263,6 +319,13 @@ fn no_command_response_carries_a_bearer() {
         ("pause", json!({ "minutes": 15 })),
         ("resume", json!({})),
         ("daemon_status", json!({})),
+        ("get_health", json!({})),
+        ("timeline_day", json!({ "from": 1_764_990_000_000_i64, "to": 1_765_050_000_000_i64 })),
+        ("get_storage", json!({})),
+        ("list_tokens", json!({})),
+        ("get_privacy", json!({})),
+        ("update_privacy", json!({ "update": { "keep_days": 30 }, "confirmWeaken": false })),
+        ("forget_range", json!({ "from": 1_765_000_000_000_i64, "to": 1_765_000_059_999_i64 })),
         ("forget_last", json!({ "minutes": 1 })),
     ];
     let mut seen = String::new();
@@ -272,6 +335,17 @@ fn no_command_response_carries_a_bearer() {
         seen.push_str(&value.to_string());
     }
     assert!(seen.contains("alpha quarterly plan"), "the calls reached the seeded daemon");
+    assert!(seen.contains("\"name\":\"desktop\""), "the token list was returned, by name only");
+
+    // The app's own token cannot be revoked from the app.
+    let tokens = call(&main, "list_tokens", json!({})).expect("tokens");
+    let desktop = tokens["tokens"]
+        .as_array()
+        .and_then(|list| list.iter().find(|token| token["name"] == "desktop"))
+        .and_then(|token| token["id"].as_i64())
+        .expect("desktop token");
+    let refused = call(&main, "revoke_token", json!({ "id": desktop }));
+    assert_eq!(code(&refused), "invalid_input", "{refused:?}");
     assert!(seen.contains("\"outcome\":\"stored\""), "the test capture stored a frame");
     for marker in ["as_admin_", "as_read_", "as_control_", "\"token\"", "Bearer"] {
         assert!(!seen.contains(marker), "a response contains {marker}");

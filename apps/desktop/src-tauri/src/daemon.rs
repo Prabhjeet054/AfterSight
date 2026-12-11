@@ -65,7 +65,8 @@ impl Daemon {
         Ok(LocalClient::new(&self.socket).with_token(bearer))
     }
 
-    async fn forget_bearer(&self) {
+    /// Drops the bearer, so the next call asks the daemon for a new one.
+    pub async fn forget_bearer(&self) {
         *self.bearer.lock().await = None;
     }
 }

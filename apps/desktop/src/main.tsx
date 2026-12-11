@@ -12,12 +12,23 @@ if (import.meta.env.PROD) {
   });
 }
 
-const root = document.getElementById("root");
-if (root === null) {
-  throw new Error("missing #root");
+async function boot(): Promise<void> {
+  // Browser-mock mode: fixture data instead of the Tauri commands. Vite
+  // replaces the condition at build time, so a normal build drops this branch
+  // and the mock module with it (scripts/check-release.sh checks dist/).
+  if (import.meta.env.VITE_MOCK === "1") {
+    const { installMock } = await import("./mock/backend");
+    await installMock();
+  }
+  const root = document.getElementById("root");
+  if (root === null) {
+    throw new Error("missing #root");
+  }
+  createRoot(root).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
 }
-createRoot(root).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+
+void boot();

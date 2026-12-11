@@ -332,6 +332,19 @@ impl LocalClient {
         self.json(Method::POST, "/v1/permissions/request".to_owned(), body, true).await
     }
 
+    /// `GET /v1/storage`. Data folder usage against the storage cap.
+    pub async fn storage(&self) -> Result<crate::Storage, ClientError> {
+        self.json(Method::GET, "/v1/storage".to_owned(), Body::None, true).await
+    }
+
+    /// `POST /v1/data/delete-all`. Destroys the master key and every captured
+    /// byte; the daemon then restarts with capture off. `confirm` must be
+    /// [`crate::DELETE_ALL_PHRASE`].
+    pub async fn delete_all_data(&self, confirm: &str) -> Result<crate::DeletedAll, ClientError> {
+        let body = to_body(&crate::DeleteAllRequest { confirm: confirm.to_owned() })?;
+        self.json(Method::POST, "/v1/data/delete-all".to_owned(), body, true).await
+    }
+
     /// `POST /v1/capture/test`. Captures and stores one frame. Audited.
     pub async fn test_capture(&self) -> Result<crate::TestCapture, ClientError> {
         let body = Body::Json(b"{}".to_vec());

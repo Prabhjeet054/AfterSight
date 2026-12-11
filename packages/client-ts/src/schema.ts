@@ -73,6 +73,23 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/v1/data/delete-all": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** Destroys the master key and every captured byte, then restarts the daemon. */
+        readonly post: operations["deleteAllData"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/v1/doctor": {
         readonly parameters: {
             readonly query?: never;
@@ -403,6 +420,23 @@ export interface paths {
         readonly patch: operations["updateSettings"];
         readonly trace?: never;
     };
+    readonly "/v1/storage": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** Data folder usage against the storage cap. */
+        readonly get: operations["storage"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/v1/timeline": {
         readonly parameters: {
             readonly query?: never;
@@ -620,6 +654,23 @@ export interface components {
             readonly scope: components["schemas"]["Scope"];
             /** @description The bearer. Store it now: it cannot be read again. */
             readonly token: string;
+        };
+        /** @description `POST /v1/data/delete-all`. */
+        readonly DeleteAllRequest: {
+            /** @description Must be exactly `delete all data`. */
+            readonly confirm: string;
+        };
+        /** @description What `POST /v1/data/delete-all` did before the daemon exits. */
+        readonly DeletedAll: {
+            /**
+             * @description The data and log folders were removed. False means some file stayed
+             *     behind; it is unreadable ciphertext.
+             */
+            readonly files_removed: boolean;
+            /** @description The master key is gone, so nothing captured can be decrypted again. */
+            readonly key_destroyed: boolean;
+            /** @description The daemon exits after this answer; launchd starts it fresh. */
+            readonly restarting: boolean;
         };
         /**
          * @description One check. Text is fixed wording plus numbers and field names; it never
@@ -1465,6 +1516,32 @@ export interface components {
             readonly retention?: components["schemas"]["RetentionPatch"] | null;
             readonly ui?: components["schemas"]["UiPatch"] | null;
         };
+        /** @description `GET /v1/storage`. */
+        readonly Storage: {
+            /**
+             * Format: int64
+             * @description `retention.max_storage_gb` in bytes (a gigabyte is 10^9 bytes).
+             */
+            readonly cap_bytes: number;
+            /**
+             * Format: int64
+             * @description Free bytes on the volume, when the system reports it.
+             */
+            readonly disk_free_bytes: number | null;
+            /**
+             * Format: int64
+             * @description The part of `used_bytes` that is sealed frame images.
+             */
+            readonly media_bytes: number;
+            /** @description True when the walk stopped at its entry limit; `used_bytes` is then a floor. */
+            readonly partial: boolean;
+            /**
+             * Format: int64
+             * @description Bytes in regular files under the data folder: database, write-ahead
+             *     log, sealed frames, and the credential store.
+             */
+            readonly used_bytes: number;
+        };
         /** @description `POST /v1/capture/test`. */
         readonly TestCapture: {
             /**
@@ -1985,6 +2062,111 @@ export interface operations {
                 };
             };
             /** @description This daemon cannot capture. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly deleteAllData: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["DeleteAllRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The key is destroyed. The daemon exits next and starts fresh with capture off. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["DeletedAll"];
+                };
+            };
+            /** @description The body is not `{"confirm": "delete all data"}`. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The key could not be destroyed, or this daemon cannot erase. Nothing was deleted. */
             readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -3987,6 +4169,107 @@ export interface operations {
                 };
             };
             /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly storage: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Usage of the data folder and the cap. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Storage"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The data folder could not be measured. */
             readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;

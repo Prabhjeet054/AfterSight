@@ -1,14 +1,78 @@
-// The window after onboarding: status and pause controls, search, settings.
+// The window after onboarding: a sidebar, the recording status with pause
+// controls, the current screen, and app-wide keyboard shortcuts.
 
-import * as Tabs from "@radix-ui/react-tabs";
+import { useEffect, type ReactNode } from "react";
 
-import { minutesLeft } from "../lib/format";
+import { minutesLeft, shortcutLabel } from "../lib/format";
 import { ipc } from "../lib/ipc";
-import { describe, useApp } from "../store";
+import { describe, useApp, VIEWS, type View } from "../store";
+import { CommandPalette, HelpDialog } from "./CommandPalette";
 import { ForgetDialog } from "./ForgetDialog";
-import { SearchPanel } from "./SearchPanel";
+import { FrameViewer } from "./FrameViewer";
+import { PrivacyScreen } from "./PrivacyScreen";
+import { SearchScreen } from "./SearchScreen";
 import { SettingsPanel } from "./SettingsPanel";
-import { Button, Notice, StatusDot } from "./ui";
+import { StatusScreen } from "./StatusScreen";
+import { TimelineScreen } from "./TimelineScreen";
+import { Button, Kbd, Notice, StatusDot } from "./ui";
+
+const SCREENS: Readonly<Record<View, () => ReactNode>> = {
+  timeline: () => <TimelineScreen />,
+  search: () => <SearchScreen />,
+  privacy: () => <PrivacyScreen />,
+  status: () => <StatusScreen />,
+  settings: () => <SettingsPanel />,
+};
+
+/** True when a key press belongs to a text field, not to the app. */
+export function typingIn(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+}
+
+/** App-wide shortcuts: ⌘K, ⌘1–5, "/", "?". */
+export function useGlobalKeys(): void {
+  const setView = useApp((state) => state.setView);
+  const setPalette = useApp((state) => state.setPalette);
+  const setHelp = useApp((state) => state.setHelp);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const { paletteOpen, frameId, helpOpen, forgetMinutes } = useApp.getState();
+      if (event.metaKey && !event.altKey && !event.ctrlKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPalette(!paletteOpen);
+        return;
+      }
+      const modal = paletteOpen || frameId !== null || helpOpen || forgetMinutes !== null;
+      if (event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
+        const view = VIEWS.find((entry) => entry.key === event.key);
+        if (view !== undefined && !modal) {
+          event.preventDefault();
+          setView(view.id);
+        }
+        return;
+      }
+      if (modal || typingIn(event.target) || event.ctrlKey || event.altKey || event.metaKey) {
+        return;
+      }
+      if (event.key === "/") {
+        event.preventDefault();
+        setView("search");
+        // Already on Search: the box exists, so focus it now.
+        document.getElementById("search-input")?.focus();
+      } else if (event.key === "?") {
+        event.preventDefault();
+        setHelp(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [setView, setPalette, setHelp]);
+}
 
 export function MainView() {
   const status = useApp((state) => state.status);
@@ -16,6 +80,11 @@ export function MainView() {
   const error = useApp((state) => state.error);
   const setError = useApp((state) => state.setError);
   const askForget = useApp((state) => state.askForget);
+  const view = useApp((state) => state.view);
+  const setView = useApp((state) => state.setView);
+  const setPalette = useApp((state) => state.setPalette);
+  const shortcut = useApp((state) => state.settings?.pause_shortcut ?? "");
+  useGlobalKeys();
 
   const act = async (action: () => Promise<unknown>) => {
     setError(null);
@@ -30,59 +99,82 @@ export function MainView() {
   const left = status === null ? null : minutesLeft(status.paused_until);
 
   return (
-    <div className="flex h-full flex-col">
-      <header className="flex items-center gap-3 border-b border-slate-800 px-5 py-3">
-        {status !== null && <StatusDot state={status.state} />}
-        <div className="flex-1">
-          <p className="text-sm font-medium capitalize text-slate-100">{status?.state ?? "…"}</p>
-          <p className="text-xs text-slate-400">
-            {status?.reason}
-            {status?.paused === true && left !== null && ` · ${left} min left`}
+    <div className="flex h-full">
+      <nav aria-label="Sections" className="flex w-48 shrink-0 flex-col gap-1 border-r border-line bg-surface p-3">
+        <p className="px-2 pb-2 text-sm font-semibold text-fg">Aftersight</p>
+        {VIEWS.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            aria-current={view === entry.id ? "page" : undefined}
+            aria-keyshortcuts={`Meta+${entry.key}`}
+            onClick={() => {
+              setView(entry.id);
+            }}
+            className={`flex items-center justify-between rounded-md px-2 py-1.5 text-left text-sm focus-visible:outline-2 focus-visible:outline-accent ${
+              view === entry.id ? "bg-raised font-medium text-fg" : "text-fg-soft hover:bg-raised"
+            }`}
+          >
+            {entry.label}
+            <span className="text-[11px] text-faint">⌘{entry.key}</span>
+          </button>
+        ))}
+        <div className="mt-auto flex flex-col gap-2 px-2 text-xs text-faint">
+          <button
+            type="button"
+            onClick={() => {
+              setPalette(true);
+            }}
+            className="flex items-center justify-between rounded-md border border-line px-2 py-1.5 text-left text-muted hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            Search & commands <Kbd>⌘K</Kbd>
+          </button>
+          <p>
+            Press <Kbd>?</Kbd> for shortcuts
           </p>
         </div>
-        {status?.paused === true ? (
-          <Button variant="primary" onClick={() => void act(ipc.resume)}>
-            Resume
+      </nav>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex items-center gap-3 border-b border-line px-5 py-3">
+          {status !== null && <StatusDot state={status.state} />}
+          <div className="min-w-0 flex-1" role="status" aria-live="polite">
+            <p className="text-sm font-medium capitalize text-fg">{status?.state ?? "…"}</p>
+            <p className="truncate text-xs text-muted">
+              {status?.reason}
+              {status?.paused === true && left !== null && ` · ${left} min left`}
+            </p>
+          </div>
+          {status?.paused === true ? (
+            <Button variant="primary" onClick={() => void act(ipc.resume)}>
+              Resume
+            </Button>
+          ) : (
+            <>
+              <Button onClick={() => void act(() => ipc.pause(15))} title={`Toggle anywhere with ${shortcutLabel(shortcut)}`}>
+                Pause 15 min
+              </Button>
+              <Button onClick={() => void act(() => ipc.pause(60))}>Pause 1 h</Button>
+            </>
+          )}
+          <Button
+            variant="ghost"
+            onClick={() => {
+              askForget(15);
+            }}
+          >
+            Forget…
           </Button>
-        ) : (
-          <>
-            <Button onClick={() => void act(() => ipc.pause(15))}>Pause 15 min</Button>
-            <Button onClick={() => void act(() => ipc.pause(60))}>Pause 1 h</Button>
-          </>
+        </header>
+        {error !== null && (
+          <div className="px-5 pt-3">
+            <Notice tone="error">{error}</Notice>
+          </div>
         )}
-        <Button
-          variant="ghost"
-          onClick={() => {
-            askForget(15);
-          }}
-        >
-          Forget…
-        </Button>
-      </header>
-      {error !== null && (
-        <div className="px-5 pt-3">
-          <Notice tone="error">{error}</Notice>
-        </div>
-      )}
-      <Tabs.Root defaultValue="search" className="flex min-h-0 flex-1 flex-col">
-        <Tabs.List aria-label="Sections" className="flex gap-1 border-b border-slate-800 px-5">
-          {(["search", "settings"] as const).map((tab) => (
-            <Tabs.Trigger
-              key={tab}
-              value={tab}
-              className="border-b-2 border-transparent px-3 py-2 text-sm capitalize text-slate-400 data-[state=active]:border-teal-400 data-[state=active]:text-slate-100"
-            >
-              {tab}
-            </Tabs.Trigger>
-          ))}
-        </Tabs.List>
-        <Tabs.Content value="search" className="min-h-0 flex-1 overflow-y-auto">
-          <SearchPanel />
-        </Tabs.Content>
-        <Tabs.Content value="settings" className="min-h-0 flex-1 overflow-y-auto">
-          <SettingsPanel />
-        </Tabs.Content>
-      </Tabs.Root>
+        <main className="min-h-0 flex-1 overflow-y-auto">{SCREENS[view]()}</main>
+      </div>
+      <FrameViewer />
+      <CommandPalette />
+      <HelpDialog />
       <ForgetDialog />
     </div>
   );

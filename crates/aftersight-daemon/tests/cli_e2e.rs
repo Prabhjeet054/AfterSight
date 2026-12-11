@@ -1554,3 +1554,47 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     }
     files
 }
+
+#[test]
+fn delete_all_data_destroys_the_key_removes_everything_and_exits() {
+    use aftersight_api::{ClientError, LocalClient, DELETE_ALL_PHRASE};
+
+    let mut daemon = Daemon::started();
+    let key = daemon.data_dir().join("load-master.key");
+    assert!(key.is_file(), "the test key exists before");
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    runtime.block_on(async {
+        let session = LocalClient::new(daemon.socket()).desktop_session().await.expect("session");
+        let client = LocalClient::new(daemon.socket()).with_token(session.token);
+        let used = client.storage().await.expect("storage");
+        assert!(used.used_bytes > 0 && used.media_bytes > 0, "{used:?}");
+        let refused = client.delete_all_data("delete everything").await;
+        assert!(matches!(refused, Err(ClientError::Api { status: 400, .. })), "{refused:?}");
+        assert!(key.is_file(), "a wrong phrase deletes nothing");
+        let done = client.delete_all_data(DELETE_ALL_PHRASE).await.expect("erase");
+        assert!(done.key_destroyed && done.files_removed && done.restarting);
+    });
+    let child = daemon.child.as_mut().expect("child");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("wait") {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "the daemon did not exit after erasing");
+        thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success(), "{status}");
+    assert!(!key.exists(), "the master key is gone");
+    assert!(!daemon.data_dir().exists(), "the data folder is gone");
+    assert!(!daemon.root().join("Library/Logs/Aftersight").exists(), "the logs are gone");
+
+    // launchd would start it again with a new key. (The test daemon seeds its
+    // fixtures on every start, so history is not checked here.)
+    daemon.start();
+    assert!(key.is_file(), "a new key is created");
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    runtime.block_on(async {
+        let session = LocalClient::new(daemon.socket()).desktop_session().await.expect("session");
+        LocalClient::new(daemon.socket()).with_token(session.token).health().await.expect("health");
+    });
+}

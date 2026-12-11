@@ -31,6 +31,7 @@
 
 mod client;
 mod control;
+mod data;
 mod error;
 mod events;
 mod handlers;
@@ -56,13 +57,18 @@ mod write_routes;
 /// The settings document `GET /v1/settings` returns, and the shortcut rule the
 /// daemon applies, for clients of this API.
 pub use aftersight_config::{
-    valid_shortcut, Settings, DEFAULT_EXCLUDED_BUNDLE_IDS, DEFAULT_PAUSE_SHORTCUT,
+    valid_shortcut, ScrubLevel, Settings, DEFAULT_EXCLUDED_BUNDLE_IDS,
+    DEFAULT_MCP_EXCLUDED_BUNDLE_IDS, DEFAULT_PAUSE_SHORTCUT,
 };
 pub use client::{
     create_token_local, default_socket_path, ClientError, FrameMeta, LocalClient, SearchHit,
     SearchQuery, TokenSummary, CLIENT_TIMEOUT, MAX_RESPONSE_BYTES,
 };
 pub use control::{CaptureControl, PauseGate, PauseStatus, MAX_PAUSE_MINUTES};
+pub use data::{
+    measure as measure_storage, DataEraser, DeleteAllRequest, DeletedAll, EraseError, Storage,
+    DELETE_ALL_PHRASE,
+};
 pub use error::{ErrorBody, ErrorCode};
 pub use events::LiveEvent;
 pub use listen::{current_uid, peer_uid_allowed, serve, ApiConfig, RunningApi, SOCKET_NAME};
@@ -97,8 +103,8 @@ pub use wire::{
     AppCount, AppList, CapturePatch, CheckStatus, CreateTokenRequest, CreatedToken, DoctorCheck,
     DoctorCheckId, DoctorReport, ExportRequest, ExportStarted, ForgetLast, ForgetRange,
     ForgetRequest, Forgotten, Frame, FrameResponse, Health, HealthMetrics, HealthPermissions,
-    HealthReasonName, HealthStateName, PauseRequest, PauseState, Ping, PrivacyPatch, ResumeRequest,
-    Revoked, SearchPage, SessionClient, SessionRequest, SessionToken, SettingsPatch, TokenList,
-    UiPatch, Untrusted, MAX_APP, MAX_CURSOR, MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY,
-    MAX_TOKEN_NAME,
+    HealthReasonName, HealthStateName, McpPatch, PauseRequest, PauseState, Ping, PrivacyPatch,
+    ResumeRequest, RetentionPatch, Revoked, SearchPage, SessionClient, SessionRequest,
+    SessionToken, SettingsPatch, TokenList, UiPatch, Untrusted, MAX_APP, MAX_CURSOR,
+    MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY, MAX_TOKEN_NAME,
 };

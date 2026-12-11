@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "vitest";
 
 import { minutesLeft, shortcutFromKey, shortcutLabel, testCaptureMessage } from "./format";
 import type { TestCaptureReason } from "./ipc";

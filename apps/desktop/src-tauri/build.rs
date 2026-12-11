@@ -23,6 +23,16 @@ const COMMANDS: &[&str] = &[
     "stop_daemon",
     "open_login_items",
     "open_link",
+    "get_health",
+    "timeline_day",
+    "forget_range",
+    "get_storage",
+    "list_tokens",
+    "revoke_token",
+    "get_privacy",
+    "update_privacy",
+    "app_catalog",
+    "delete_all_data",
 ];
 
 fn main() {

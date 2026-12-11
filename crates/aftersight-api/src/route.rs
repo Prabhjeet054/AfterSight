@@ -80,6 +80,10 @@ pub enum RouteId {
     RequestPermission,
     /// `POST /v1/capture/test`.
     TestCapture,
+    /// `GET /v1/storage`
+    Storage,
+    /// `POST /v1/data/delete-all`
+    DeleteAllData,
 }
 
 impl RouteId {
@@ -329,6 +333,24 @@ pub const ROUTES: &[RouteSpec] = &[
         scope: Some(Scope::Admin),
         timeout: TEST_CAPTURE_TIMEOUT,
         audit: Some("capture.test"),
+    },
+    RouteSpec {
+        id: RouteId::Storage,
+        method: &Method::GET,
+        path: "/v1/storage",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::DeleteAllData,
+        method: &Method::POST,
+        path: "/v1/data/delete-all",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        // The handler writes `data.delete_all` itself, before the erase:
+        // afterwards there is no log to write to.
+        audit: None,
     },
 ];
 

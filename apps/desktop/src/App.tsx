@@ -1,9 +1,8 @@
 // Chooses onboarding or the main view, and follows the tray's events.
 
-import { listen } from "@tauri-apps/api/event";
 import { useEffect } from "react";
 
-import type { Status } from "./lib/ipc";
+import { onEvent, type Status } from "./lib/ipc";
 import { MainView } from "./components/MainView";
 import { Onboarding } from "./components/Onboarding";
 import { describe, useApp } from "./store";
@@ -22,12 +21,12 @@ export function App() {
   }, [load, setError]);
 
   useEffect(() => {
-    const health = listen<Status>("health", (event) => {
-      setStatus(event.payload);
+    const health = onEvent("health", (payload) => {
+      setStatus(payload as Status);
     });
-    const forget = listen<number>("confirm-forget", (event) => {
-      if (Number.isInteger(event.payload) && event.payload > 0 && event.payload <= 1_440) {
-        askForget(event.payload);
+    const forget = onEvent("confirm-forget", (payload) => {
+      if (typeof payload === "number" && Number.isInteger(payload) && payload > 0 && payload <= 1_440) {
+        askForget(payload);
       }
     });
     return () => {
@@ -41,7 +40,7 @@ export function App() {
   }, [setStatus, askForget]);
 
   if (screen === "loading") {
-    return <p className="p-8 text-slate-400">Connecting to Aftersight…</p>;
+    return <p className="p-8 text-muted">Connecting to Aftersight…</p>;
   }
   return screen === "onboarding" ? <Onboarding /> : <MainView />;
 }

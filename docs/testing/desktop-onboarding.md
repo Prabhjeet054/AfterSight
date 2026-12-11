@@ -13,6 +13,19 @@ Manual checklist for the desktop app on macOS, plus the automated checks that co
 | `aftersight-frame://` refuses traversal, non-numeric ids, ports, userinfo | `src-tauri/src/frames.rs` tests | `cargo test` |
 | Release binary has no devtools code; `dist/` has no token, web storage, or remote host | `apps/desktop/scripts/check-release.sh` | `bunx tauri build --bundles app && bash scripts/check-release.sh` |
 | Frontend: no HTML sinks, no web storage, no remote URLs; captured text renders inert | `apps/desktop/src/**/*.test.ts(x)` | `bun run test` |
+| Phase 0 screens against the mock daemon: frame viewer renders hostile text inert, prev/next, forget a minute, 250 ms search debounce and Enter, ⌘K, delete-all double confirmation, weaken confirmation, protected tokens, 10k-frame timeline slider | `apps/desktop/src/components/screens.test.tsx` | `bun run test` |
+| Search debounce (exactly 250 ms, no duplicate request), app and date filters, bad-range and oversized-query refusal, keyboard selection | `apps/desktop/src/components/search.test.tsx` | `bun run test` |
+| Redaction chips: label, tooltip, unknown kinds, highlighting leaves HTML as text | `apps/desktop/src/components/redaction-chips.test.tsx` | `bun run test` |
+| Settings forms: retention bounds block Save and Enter, weaken confirmation, title-pattern and bundle-id validation, shortcut needs a modifier | `apps/desktop/src/components/settings-forms.test.tsx` | `bun run test` |
+| Browser flows against the mock build: search, frame-viewer navigation and focus return, forget needs confirmation, delete-all needs two confirmations and the exact phrase | `apps/desktop/e2e/flows.spec.ts` | `bun run e2e` |
+| XSS: `<img src=x onerror=alert(1)>`, `<script>`, and `javascript:` URLs in frame text, title, and URL render as text; a dialog listener and an `alert` canary see nothing | `apps/desktop/e2e/xss.spec.ts` | `bun run e2e` |
+| axe-core on 11 screens and dialogs, light and dark: no serious or critical violations | `apps/desktop/e2e/a11y.spec.ts` | `bun run e2e` |
+| 10,000-frame day: filmstrip scroll, keyboard scrub, and mouse drag above 50 fps | `apps/desktop/e2e/timeline.spec.ts` | `bun run e2e` |
+| `react/no-danger`, `react/no-danger-with-children`, `react/jsx-no-script-url` are errors and fire | `apps/desktop/src/security.test.ts` | `bun run test` |
+| Bands, nearest frame, and app counts for 10,000 frames stay under 50 ms | `apps/desktop/src/lib/timeline.test.ts` | `bun run test` |
+| New commands refuse bad input before the daemon (day window, forget range, token id, phrase, privacy values) | `tests/ipc.rs::new_screen_commands_validate_before_the_daemon` | `cd apps/desktop/src-tauri && cargo test` |
+| Storage and delete-all routes (phrase, scopes) | `crates/aftersight-api/tests/contract.rs` | `cargo test -p aftersight-api --test contract` |
+| Delete-all destroys the key, removes the folders, exits, restarts fresh | `cli_e2e.rs::delete_all_data_destroys_the_key_removes_everything_and_exits` | `cargo test -p aftersight-daemon --features test-keystore --test cli_e2e` |
 | The desktop path end to end (session, permissions, test capture, pause, exclusion) | `crates/aftersight-daemon/tests/cli_e2e.rs::the_desktop_app_onboards_through_its_session_without_a_stored_token` | `cargo test -p aftersight-daemon --features test-keystore --test cli_e2e` |
 
 ## Manual checklist

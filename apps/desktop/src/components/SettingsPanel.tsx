@@ -1,4 +1,5 @@
-// Settings: excluded apps, the pause shortcut, and the background service.
+// Settings: the pause shortcut and the background service. Exclusions and
+// everything else about what is kept live on the Privacy screen.
 
 import * as Separator from "@radix-ui/react-separator";
 import { useEffect, useState, type KeyboardEvent } from "react";
@@ -6,7 +7,6 @@ import { useEffect, useState, type KeyboardEvent } from "react";
 import { shortcutFromKey, shortcutLabel } from "../lib/format";
 import { ipc, type DaemonStatus } from "../lib/ipc";
 import { describe, useApp } from "../store";
-import { ExclusionsStep } from "./Onboarding";
 import { Button, Notice } from "./ui";
 
 const SERVICE_TEXT: Readonly<Record<DaemonStatus["service"], string>> = {
@@ -17,29 +17,16 @@ const SERVICE_TEXT: Readonly<Record<DaemonStatus["service"], string>> = {
 };
 
 export function SettingsPanel() {
-  const [saved, setSaved] = useState(0);
   return (
-    <div className="flex max-w-2xl flex-col gap-6 p-5">
-      <section className="flex flex-col gap-3" aria-labelledby="exclusions">
-        <h2 id="exclusions" className="font-medium text-slate-100">
-          Excluded apps
-        </h2>
-        <ExclusionsStep
-          key={saved}
-          saveLabel="Save exclusions"
-          onDone={() => {
-            setSaved((count) => count + 1);
-          }}
-        />
-      </section>
-      <Separator.Root className="h-px bg-slate-800" />
+    <div className="mx-auto flex max-w-3xl flex-col gap-6 p-5">
+      <h1 className="text-lg font-semibold text-fg">Settings</h1>
       <ShortcutSetting />
-      <Separator.Root className="h-px bg-slate-800" />
+      <Separator.Root className="h-px bg-line" />
       <ServiceSetting />
-      <Separator.Root className="h-px bg-slate-800" />
-      <section className="flex gap-2">
+      <Separator.Root className="h-px bg-line" />
+      <section className="flex gap-2" aria-label="About">
         <Button variant="ghost" onClick={() => void ipc.openLink("privacy_policy")}>
-          Privacy
+          Privacy policy
         </Button>
         <Button variant="ghost" onClick={() => void ipc.openLink("project")}>
           About Aftersight
@@ -82,10 +69,10 @@ function ShortcutSetting() {
 
   return (
     <section className="flex flex-col gap-3" aria-labelledby="shortcut">
-      <h2 id="shortcut" className="font-medium text-slate-100">
+      <h2 id="shortcut" className="font-medium text-fg">
         Pause shortcut
       </h2>
-      <p className="text-sm text-slate-400">
+      <p className="text-sm text-muted">
         Toggles pause from any app. Use Control, Option, or Command with a letter, digit, or F1–F12.
       </p>
       <div className="flex items-center gap-2">
@@ -142,10 +129,10 @@ function ServiceSetting() {
 
   return (
     <section className="flex flex-col gap-3" aria-labelledby="service">
-      <h2 id="service" className="font-medium text-slate-100">
+      <h2 id="service" className="font-medium text-fg">
         Background service
       </h2>
-      <p className="text-sm text-slate-400">
+      <p className="text-sm text-muted">
         {status === null ? "Checking…" : SERVICE_TEXT[status.service]}
         {status !== null && (status.reachable ? " Running." : " Not running.")}
       </p>

@@ -79,7 +79,7 @@ Deletion is real only when both the encrypted files and, for a full wipe, the ke
 - Forget the last 5, 15, or 60 minutes from the menu bar or the app, or run `aftersight forget --last 15m`. The command asks you to confirm.
 - Forget a specific minute from the frame viewer, or a range with `aftersight forget --from <time> --to <time>`.
 - History older than 30 days is removed automatically. You can change the number of days. If the folder grows past the storage cap (20 GB by default), the oldest hours are removed first.
-- Delete all data in the app's privacy settings. The app asks twice. This destroys the master key, which makes every encrypted screenshot and the database unreadable, and then removes the files.
+- Delete all data in the app's Privacy screen. The app asks twice; the second time you type `delete all data`. Aftersight first destroys the master key in the Keychain, which makes every encrypted screenshot and the database unreadable at once. It then removes the data and log folders, including settings, tokens, and the audit log, and restarts with recording off. If removing a file fails, what is left is ciphertext with no key.
 
 Removing the app does not remove the folder. To delete history after the app is gone, delete `~/Library/Application Support/Aftersight`, delete `~/Library/Logs/Aftersight`, and delete the Keychain item `com.aftersight.master`.
 

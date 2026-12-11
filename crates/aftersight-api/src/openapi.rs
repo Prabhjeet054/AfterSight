@@ -65,6 +65,8 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         crate::onboarding::permissions,
         crate::onboarding::request_permission,
         crate::onboarding::test_capture,
+        crate::data::storage,
+        crate::data::delete_all,
     ),
     components(schemas(crate::error::ErrorBody, ErrorCode, crate::events::LiveEvent, Scope)),
     tags(

@@ -57,16 +57,16 @@ export function Onboarding({ initial }: { readonly initial?: Step }) {
   return (
     <main className="mx-auto flex h-full max-w-2xl flex-col gap-6 px-8 py-10">
       <header className="flex flex-col gap-2">
-        <p className="text-xs uppercase tracking-wider text-slate-400">
+        <p className="text-xs uppercase tracking-wider text-muted">
           Step {index + 1} of {STEPS.length}
         </p>
-        <h1 className="text-2xl font-semibold text-slate-50">{TITLES[step]}</h1>
+        <h1 className="text-2xl font-semibold text-fg">{TITLES[step]}</h1>
         <ol className="flex gap-1" aria-label="Progress">
           {STEPS.map((name, position) => (
             <li
               key={name}
               aria-current={name === step ? "step" : undefined}
-              className={`h-1 flex-1 rounded ${position <= index ? "bg-teal-400" : "bg-slate-700"}`}
+              className={`h-1 flex-1 rounded ${position <= index ? "bg-accent" : "bg-control"}`}
             />
           ))}
         </ol>
@@ -113,11 +113,11 @@ function ServiceStep({ onDone }: { readonly onDone: () => void }) {
 
   return (
     <>
-      <p className="text-slate-300">
+      <p className="text-fg-soft">
         Aftersight records in a small background service, aftersightd. It keeps running when this
         window is closed, and starts when you log in. You can stop it from Settings at any time.
       </p>
-      <p className="text-slate-300">
+      <p className="text-fg-soft">
         Starting it does not start recording. Recording begins only at the last step.
       </p>
       {message !== null && <Notice tone="warn">{message}</Notice>}
@@ -134,26 +134,26 @@ function ServiceStep({ onDone }: { readonly onDone: () => void }) {
 function PrivacyStep({ onDone }: { readonly onDone: () => void }) {
   return (
     <>
-      <p className="text-slate-300">{STORED}</p>
+      <p className="text-fg-soft">{STORED}</p>
       <div className="grid gap-4 md:grid-cols-2">
-        <div className="rounded-lg border border-slate-700 p-4">
-          <h2 className="mb-2 font-medium text-slate-100">What is captured</h2>
-          <ul className="list-disc space-y-1 pl-5 text-sm text-slate-300">
+        <div className="rounded-lg border border-line-strong p-4">
+          <h2 className="mb-2 font-medium text-fg">What is captured</h2>
+          <ul className="list-disc space-y-1 pl-5 text-sm text-fg-soft">
             {CAPTURED.map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>
         </div>
-        <div className="rounded-lg border border-teal-700/60 p-4">
-          <h2 className="mb-2 font-medium text-slate-100">What is never captured</h2>
-          <ul className="list-disc space-y-1 pl-5 text-sm text-slate-300">
+        <div className="rounded-lg border border-ok/50 p-4">
+          <h2 className="mb-2 font-medium text-fg">What is never captured</h2>
+          <ul className="list-disc space-y-1 pl-5 text-sm text-fg-soft">
             {NEVER_CAPTURED.map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>
         </div>
       </div>
-      <p className="text-sm text-slate-300">{SCRUBBED}</p>
+      <p className="text-sm text-fg-soft">{SCRUBBED}</p>
       <Notice tone="warn">{LIMITATION}</Notice>
       <div className="flex gap-2">
         <Button variant="primary" onClick={onDone}>
@@ -240,11 +240,11 @@ export function ExclusionsStep({
 
   return (
     <>
-      <p className="text-slate-300">
+      <p className="text-fg-soft">
         Nothing is captured while one of these apps is in front. Password managers and System
         Settings are on the list already. Add any app you never want recorded.
       </p>
-      <ul className="max-h-72 space-y-1 overflow-y-auto rounded-lg border border-slate-700 p-3">
+      <ul className="max-h-72 space-y-1 overflow-y-auto rounded-lg border border-line-strong p-3">
         {known.map((id) => (
           <li key={id} className="flex items-center gap-3">
             <Checkbox.Root
@@ -253,11 +253,11 @@ export function ExclusionsStep({
               onCheckedChange={(state) => {
                 toggle(id, state === true);
               }}
-              className="flex size-4 items-center justify-center rounded border border-slate-500 data-[state=checked]:border-teal-400 data-[state=checked]:bg-teal-500"
+              className="flex size-4 items-center justify-center rounded border border-line-strong data-[state=checked]:border-accent data-[state=checked]:bg-accent"
             >
-              <Checkbox.Indicator className="text-[10px] font-bold text-slate-950">✓</Checkbox.Indicator>
+              <Checkbox.Indicator className="text-[10px] font-bold text-on-accent">✓</Checkbox.Indicator>
             </Checkbox.Root>
-            <label htmlFor={`exclude-${id}`} className="font-mono text-sm text-slate-200">
+            <label htmlFor={`exclude-${id}`} className="font-mono text-sm text-fg">
               {id}
             </label>
           </li>
@@ -277,7 +277,7 @@ export function ExclusionsStep({
           onChange={(event) => {
             setDraft(event.target.value);
           }}
-          className="flex-1 rounded-md border border-slate-600 bg-slate-900 px-3 py-1.5 font-mono text-sm text-slate-100"
+          className="flex-1 rounded-md border border-line-strong bg-surface px-3 py-1.5 font-mono text-sm text-fg"
         />
         <Button type="submit">Add</Button>
       </form>
@@ -289,16 +289,16 @@ export function ExclusionsStep({
       </div>
       <AlertDialog.Root open={confirming} onOpenChange={setConfirming}>
         <AlertDialog.Portal>
-          <AlertDialog.Overlay className="fixed inset-0 bg-black/60" />
-          <AlertDialog.Content className="fixed left-1/2 top-1/2 w-[28rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-slate-600 bg-slate-900 p-5">
-            <AlertDialog.Title className="text-lg font-semibold text-slate-50">
+          <AlertDialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
+          <AlertDialog.Content className="fixed z-50 left-1/2 top-1/2 w-[28rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-5">
+            <AlertDialog.Title className="text-lg font-semibold text-fg">
               Record these apps?
             </AlertDialog.Title>
-            <AlertDialog.Description className="text-sm text-slate-300">
+            <AlertDialog.Description className="text-sm text-fg-soft">
               You removed {removed.length === 1 ? "an app" : `${removed.length} apps`} from the
               exclusion list. Their windows will be captured and searchable.
             </AlertDialog.Description>
-            <ul className="font-mono text-xs text-slate-300">
+            <ul className="font-mono text-xs text-fg-soft">
               {removed.map((id) => (
                 <li key={id}>{id}</li>
               ))}
@@ -391,9 +391,9 @@ export function PermissionStep({
 
   return (
     <>
-      <h2 className="font-medium text-slate-100">Why</h2>
-      <p className="text-slate-300">{copy.why}</p>
-      <p className="text-sm text-slate-400">{copy.how}</p>
+      <h2 className="font-medium text-fg">Why</h2>
+      <p className="text-fg-soft">{copy.why}</p>
+      <p className="text-sm text-muted">{copy.how}</p>
       {granted ? (
         <Notice tone="ok">Allowed. Verified with the background service.</Notice>
       ) : (
@@ -449,7 +449,7 @@ export function TestStep({ onDone }: { readonly onDone: () => void }) {
 
   return (
     <>
-      <p className="text-slate-300">
+      <p className="text-fg-soft">
         This window hides for a moment while Aftersight captures whatever app is in front, using
         the same rules as normal recording. You will see exactly what was stored: the image and its
         text after secrets were removed.
@@ -459,20 +459,20 @@ export function TestStep({ onDone }: { readonly onDone: () => void }) {
         <Notice tone="warn">{testCaptureMessage(result.reason)}</Notice>
       )}
       {frame !== null && (
-        <div className="space-y-3 rounded-lg border border-slate-700 p-3">
-          <p className="text-sm text-slate-400">
+        <div className="space-y-3 rounded-lg border border-line-strong p-3">
+          <p className="text-sm text-muted">
             {frame.app}
             {frame.window_title !== null && ` — ${frame.window_title}`}
           </p>
           <img
             src={frameImageUrl(frame.id)}
             alt={`The test capture of ${frame.app}`}
-            className="max-h-64 w-full rounded border border-slate-700 object-contain"
+            className="max-h-64 w-full rounded border border-line-strong object-contain"
           />
-          <h2 className="text-sm font-medium text-slate-100">
+          <h2 className="text-sm font-medium text-fg">
             Stored text ({frame.redaction_count} redacted)
           </h2>
-          <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-slate-950 p-3 text-xs text-slate-300">
+          <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-canvas p-3 text-xs text-fg-soft">
             {frame.text === "" ? "(no text)" : frame.text}
           </pre>
         </div>
@@ -510,17 +510,17 @@ function EnableStep() {
 
   return (
     <>
-      <p className="text-slate-300">
+      <p className="text-fg-soft">
         Aftersight will now record in the background. The menu bar icon shows whether it is
         recording, paused, or has a problem.
       </p>
-      <ul className="list-disc space-y-1 pl-5 text-sm text-slate-300">
+      <ul className="list-disc space-y-1 pl-5 text-sm text-fg-soft">
         <li>
           Pause from the menu bar
           {settings !== null && settings.pause_shortcut !== "" && (
             <>
               , or press{" "}
-              <kbd className="rounded bg-slate-800 px-1">{shortcutLabel(settings.pause_shortcut)}</kbd>
+              <kbd className="rounded bg-raised px-1">{shortcutLabel(settings.pause_shortcut)}</kbd>
             </>
           )}
           .

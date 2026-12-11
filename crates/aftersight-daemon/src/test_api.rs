@@ -74,12 +74,23 @@ pub async fn run_test_api(paths: &AppPaths) -> Result<(), CoreError> {
             token_hmac_key: token_key,
             clock: Arc::new(SystemClock),
             health,
-            control: Some(gate as Arc<dyn aftersight_api::CaptureControl>),
+            control: Some(Arc::clone(&gate) as Arc<dyn aftersight_api::CaptureControl>),
             events,
             settings: settings_handle,
             media_dir: paths.media_dir().to_path_buf(),
             sessions,
             onboarding: Some(onboarding as Arc<dyn Onboarding>),
+            eraser: Some(Arc::new(crate::erase::Eraser::new(
+                paths.clone(),
+                Arc::clone(&gate),
+                Box::new({
+                    let key = paths.data_dir().join(KEY_FILE);
+                    move || {
+                        std::fs::remove_file(&key)
+                            .map_err(|_| CoreError::crypto("the test key could not be removed"))
+                    }
+                }),
+            ))),
         },
     )
     .await

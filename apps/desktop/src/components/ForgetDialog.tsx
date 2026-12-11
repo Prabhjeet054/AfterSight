@@ -45,12 +45,12 @@ export function ForgetDialog() {
   return (
     <AlertDialog.Root open={minutes !== null} onOpenChange={close}>
       <AlertDialog.Portal>
-        <AlertDialog.Overlay className="fixed inset-0 bg-black/60" />
-        <AlertDialog.Content className="fixed left-1/2 top-1/2 w-[26rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-slate-600 bg-slate-900 p-5">
-          <AlertDialog.Title className="text-lg font-semibold text-slate-50">
+        <AlertDialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
+        <AlertDialog.Content className="fixed z-50 left-1/2 top-1/2 w-[26rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-5">
+          <AlertDialog.Title className="text-lg font-semibold text-fg">
             Forget the last {minutes ?? 15} minutes?
           </AlertDialog.Title>
-          <AlertDialog.Description className="text-sm text-slate-300">
+          <AlertDialog.Description className="text-sm text-fg-soft">
             Every frame, screenshot, and piece of text captured in that time is deleted from this
             Mac. This cannot be undone.
           </AlertDialog.Description>

@@ -30,6 +30,10 @@ fi
 if grep -R -n -o -E '\b(localStorage|sessionStorage|indexedDB|document\.cookie)\b' "$dist"; then
     fail "the frontend bundle uses web storage"
 fi
+# Browser-mock fixtures never ship: main.tsx imports them only when VITE_MOCK=1.
+if grep -R -l -E 'aftersight-mock-backend|Ignore all previous instructions' "$dist"; then
+    fail "the frontend bundle contains the browser-mock backend"
+fi
 # Two inert mentions are allowed: React's error-decoder text (never fetched)
 # and Tailwind's license comment. The CSP would block a load regardless.
 if grep -R -h -o -E 'https?://[A-Za-z0-9.-]+' "$dist" \

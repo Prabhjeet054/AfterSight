@@ -18,9 +18,9 @@ use std::time::Duration;
 
 use aftersight_api::{
     create_token_local, issue_token, openapi_document, operation_pointer, serve, ApiConfig,
-    ApiDeps, Onboarding, PermissionGrants, PermissionKind, Scope, SessionBearers, SettingsHandle,
-    TestCapture, TestCaptureReason, MAX_APP, MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY,
-    MAX_TOKEN_NAME, ROUTES,
+    ApiDeps, DataEraser, DeletedAll, EraseError, Onboarding, PermissionGrants, PermissionKind,
+    Scope, SessionBearers, SettingsHandle, TestCapture, TestCaptureReason, MAX_APP,
+    MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY, MAX_TOKEN_NAME, ROUTES,
 };
 use aftersight_config::Settings;
 use aftersight_core::{
@@ -121,6 +121,32 @@ async fn every_operation_matches_the_openapi_document() {
     assert_eq!(skipped.body_json()["reason"], "excluded");
     c.expect(socket, "POST", test, test, Some(&onboard_admin), Some(r#"{"x":1}"#), 400).await;
     c.expect(socket, "POST", test, test, Some(&control), Some("{}"), 403).await;
+
+    // Storage (read) and delete-all (admin, exact phrase). The eraser is a fake
+    // here; the real one is tested against the test daemon.
+    let storage = "/v1/storage";
+    let used = c.expect(socket, "GET", storage, storage, Some(&read), None, 200).await;
+    assert!(used.body_json()["used_bytes"].as_u64().expect("used") > 0);
+    assert_eq!(used.body_json()["cap_bytes"], 20_000_000_000_u64);
+    c.expect(socket, "GET", storage, storage, None, None, 401).await;
+    let erase = "/v1/data/delete-all";
+    for body in [
+        r#"{"confirm":"delete all"}"#,
+        r#"{"confirm":"DELETE ALL DATA"}"#,
+        "{}",
+        r#"{"confirm":"delete all data","x":1}"#,
+    ] {
+        c.expect(socket, "POST", erase, erase, Some(&onboard_admin), Some(body), 400).await;
+    }
+    let phrase = r#"{"confirm":"delete all data"}"#;
+    c.expect(socket, "POST", erase, erase, Some(&control), Some(phrase), 403).await;
+    c.expect(socket, "POST", erase, erase, Some(&read), Some(phrase), 403).await;
+    let erased =
+        c.expect(socket, "POST", erase, erase, Some(&onboard_admin), Some(phrase), 200).await;
+    assert_eq!(
+        erased.body_json(),
+        json!({ "key_destroyed": true, "files_removed": true, "restarting": true })
+    );
     let port = world.port;
     c.expect_tcp(
         port,
@@ -998,6 +1024,7 @@ impl World {
         deps.sessions = SessionBearers::new([(Scope::Read, session.bearer().to_owned())])
             .with_desktop(desktop.bearer().to_owned());
         deps.onboarding = Some(Arc::new(FakeOnboarding::default()));
+        deps.eraser = Some(Arc::new(FakeEraser));
         let running = serve(
             ApiConfig {
                 runtime_dir: root.join("run"),
@@ -1054,6 +1081,17 @@ impl Onboarding for FakeOnboarding {
             } else {
                 TestCapture::skipped(TestCaptureReason::Excluded)
             }
+        })
+    }
+}
+
+/// Reports a full erase and erases nothing.
+struct FakeEraser;
+
+impl DataEraser for FakeEraser {
+    fn erase(&self) -> Pin<Box<dyn Future<Output = Result<DeletedAll, EraseError>> + Send + '_>> {
+        Box::pin(async {
+            Ok(DeletedAll { key_destroyed: true, files_removed: true, restarting: true })
         })
     }
 }

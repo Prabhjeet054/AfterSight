@@ -1,8 +1,12 @@
 // The only path from the UI to the daemon: the app's own Tauri commands.
 // Each wrapper matches a command in src-tauri/src/commands.rs. Bearer tokens
 // never reach this side; the Rust process holds them.
+//
+// The backend is swappable so the UI runs in a plain browser against fixture
+// data (`VITE_MOCK=1`, see src/mock) and in component tests.
 
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 export type TrayState = "recording" | "paused" | "degraded" | "faulted";
 
@@ -146,9 +150,39 @@ function isErrorShape(value: unknown): value is { code: ErrorCode; message: stri
   );
 }
 
+/** What the UI needs from its host: commands, events, and frame image URLs. */
+export interface Backend {
+  invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
+  listen: (event: string, handler: (payload: unknown) => void) => Promise<() => void>;
+  frameUrl: (id: number) => string;
+}
+
+const tauri: Backend = {
+  invoke: (command, args) => invoke(command, args),
+  listen: (event, handler) =>
+    listen<unknown>(event, (message) => {
+      handler(message.payload);
+    }),
+  frameUrl: (id) => `aftersight-frame://localhost/${id}`,
+};
+
+let backend: Backend = tauri;
+
+/** Replaces the backend and returns the previous one: mock mode and tests only. */
+export function setBackend(next: Backend): Backend {
+  const previous = backend;
+  backend = next;
+  return previous;
+}
+
+/** Subscribes to an app event; resolves to the unsubscribe function. */
+export function onEvent(event: "health" | "confirm-forget", handler: (payload: unknown) => void) {
+  return backend.listen(event, handler);
+}
+
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
-    return await invoke<T>(command, args);
+    return (await backend.invoke(command, args)) as T;
   } catch (error: unknown) {
     if (isErrorShape(error)) {
       throw new CommandError(error.code, error.message);
@@ -181,6 +215,18 @@ export const ipc = {
   stopDaemon: () => call<DaemonStatus>("stop_daemon"),
   openLoginItems: () => call<null>("open_login_items"),
   openLink: (link: Link) => call<null>("open_link", { link }),
+  health: () => call<Health>("get_health"),
+  timelineDay: (from: number, to: number) => call<DayIndex>("timeline_day", { from, to }),
+  forgetRange: (from: number, to: number) =>
+    call<{ frames_removed: number }>("forget_range", { from, to }),
+  storage: () => call<Storage>("get_storage"),
+  tokens: () => call<TokenList>("list_tokens"),
+  revokeToken: (id: number) => call<{ revoked: boolean }>("revoke_token", { id }),
+  privacy: () => call<PrivacySettings>("get_privacy"),
+  updatePrivacy: (update: PrivacyUpdate, confirmWeaken: boolean) =>
+    call<PrivacySettings>("update_privacy", { update, confirmWeaken }),
+  appCatalog: () => call<readonly CatalogApp[]>("app_catalog"),
+  deleteAllData: (confirm: string) => call<DeletedAll>("delete_all_data", { confirm }),
 } as const;
 
 /** URL of a frame image, served by the app's `aftersight-frame` protocol. */
@@ -188,5 +234,116 @@ export function frameImageUrl(id: number): string {
   if (!Number.isSafeInteger(id) || id <= 0) {
     throw new CommandError("invalid_input", "The frame id must be a positive integer.");
   }
-  return `aftersight-frame://localhost/${id}`;
+  return backend.frameUrl(id);
 }
+
+export type HealthState = "stopped" | "starting" | "running" | "paused" | "degraded" | "faulted";
+
+export type HealthReason =
+  | "stalled"
+  | "disk_low"
+  | "disk_full"
+  | "db_fault"
+  | "crash_loop"
+  | "permission_revoked"
+  | "no_ax"
+  | "capture_wedge"
+  | "key_unavailable";
+
+export interface Health {
+  readonly state: HealthState;
+  readonly reasons: readonly HealthReason[];
+  readonly last_frame_persisted_at: number | null;
+  readonly last_trigger_at: number | null;
+  readonly disk_free_bytes: number | null;
+  readonly db_ok: boolean;
+  readonly permissions: PermissionGrants;
+  readonly recovery: string | null;
+  readonly healthy: boolean;
+  readonly pause: PauseState;
+  readonly metrics: {
+    readonly frames_captured: number;
+    readonly frames_skipped_same: number;
+    readonly frames_dropped_backpressure: number;
+    readonly ocr_runs: number;
+    readonly scrub_hits: number;
+    readonly db_write_errors: number;
+    /** Indexed by skip reason; see SKIP_REASONS in lib/status.ts. */
+    readonly gate_skips: readonly number[];
+  };
+}
+
+/** One frame of a day index: enough for the scrubber and the filmstrip. */
+export interface DayFrame {
+  readonly id: number;
+  readonly ts: number;
+  readonly app: string;
+  readonly title: string | null;
+}
+
+export interface DayIndex {
+  /** Oldest first. */
+  readonly frames: readonly DayFrame[];
+  /** More than 20,000 frames: the newest were kept. */
+  readonly truncated: boolean;
+}
+
+export interface Storage {
+  readonly used_bytes: number;
+  readonly media_bytes: number;
+  readonly cap_bytes: number;
+  readonly disk_free_bytes: number | null;
+  readonly partial: boolean;
+}
+
+export interface TokenSummary {
+  readonly id: number;
+  readonly name: string;
+  readonly scope: string;
+  readonly created_at: number;
+  readonly last_used_at: number | null;
+}
+
+export interface TokenList {
+  readonly tokens: readonly TokenSummary[];
+}
+
+export type ScrubLevel = "strict" | "standard";
+
+export interface PrivacySettings {
+  readonly excluded_bundle_ids: readonly string[];
+  readonly default_excluded_bundle_ids: readonly string[];
+  readonly excluded_window_title_patterns: readonly string[];
+  readonly scrub_level: ScrubLevel;
+  readonly skip_private_browsing: boolean;
+  readonly keep_days: number;
+  readonly max_storage_gb: number;
+  readonly mcp_excluded_bundle_ids: readonly string[];
+  readonly default_mcp_excluded_bundle_ids: readonly string[];
+}
+
+export interface PrivacyUpdate {
+  readonly excluded_bundle_ids?: readonly string[];
+  readonly excluded_window_title_patterns?: readonly string[];
+  readonly scrub_level?: ScrubLevel;
+  readonly skip_private_browsing?: boolean;
+  readonly keep_days?: number;
+  readonly max_storage_gb?: number;
+  readonly mcp_excluded_bundle_ids?: readonly string[];
+}
+
+export interface CatalogApp {
+  readonly bundle_id: string;
+  readonly name: string;
+  readonly running: boolean;
+  readonly installed: boolean;
+}
+
+export interface DeletedAll {
+  readonly key_destroyed: boolean;
+  readonly files_removed: boolean;
+  readonly restarting: boolean;
+}
+
+/** The phrase "Delete all data" asks the user to type. */
+export const DELETE_ALL_PHRASE = "delete all data";

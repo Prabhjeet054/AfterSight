@@ -28,6 +28,16 @@
     "allow-start-daemon",
     "allow-stop-daemon",
     "allow-open-login-items",
-    "allow-open-link"
+    "allow-open-link",
+    "allow-get-health",
+    "allow-timeline-day",
+    "allow-forget-range",
+    "allow-get-storage",
+    "allow-list-tokens",
+    "allow-revoke-token",
+    "allow-get-privacy",
+    "allow-update-privacy",
+    "allow-app-catalog",
+    "allow-delete-all-data"
   ]
 }

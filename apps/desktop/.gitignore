@@ -3,3 +3,6 @@ dist/
 src-tauri/target/
 src-tauri/gen/schemas/
 src-tauri/binaries/
+dist-mock/
+playwright-report/
+test-results/

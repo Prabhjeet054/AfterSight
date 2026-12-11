@@ -177,6 +177,129 @@ pub fn shortcut(text: String) -> Result<String, CommandError> {
     }
 }
 
+/// Longest window a day index may cover: a day plus a daylight-saving hour,
+/// with an hour of margin.
+pub const MAX_DAY_SPAN_MS: i64 = 26 * 60 * 60 * 1_000;
+/// Longest range "Forget" may cover in one call.
+pub const MAX_FORGET_SPAN_MS: i64 = 24 * 60 * 60 * 1_000;
+/// Most window-title patterns.
+pub const MAX_TITLE_PATTERNS: usize = 256;
+/// Longest window-title pattern.
+pub const MAX_TITLE_PATTERN: usize = 256;
+
+/// A day window for the timeline index: non-negative, ordered, at most 26 h.
+///
+/// # Errors
+///
+/// [`CommandError::invalid`] otherwise.
+pub fn day_window(from: i64, to: i64) -> Result<(i64, i64), CommandError> {
+    if from < 0 || to < 0 {
+        return Err(CommandError::invalid("a time bound is negative"));
+    }
+    if from > to {
+        return Err(CommandError::invalid("the start is after the end"));
+    }
+    if to - from > MAX_DAY_SPAN_MS {
+        return Err(CommandError::invalid("a timeline window is at most one day"));
+    }
+    Ok((from, to))
+}
+
+/// A range to forget: non-negative, ordered, at most 24 h.
+///
+/// # Errors
+///
+/// [`CommandError::invalid`] otherwise.
+pub fn forget_range(from: i64, to: i64) -> Result<(i64, i64), CommandError> {
+    if from < 0 || to < 0 {
+        return Err(CommandError::invalid("a time bound is negative"));
+    }
+    if from > to {
+        return Err(CommandError::invalid("the start is after the end"));
+    }
+    if to - from > MAX_FORGET_SPAN_MS {
+        return Err(CommandError::invalid("forget covers at most 24 hours at a time"));
+    }
+    Ok((from, to))
+}
+
+/// A token id: positive.
+///
+/// # Errors
+///
+/// [`CommandError::invalid`] for zero or a negative id.
+pub fn token_id(id: i64) -> Result<i64, CommandError> {
+    if id > 0 {
+        Ok(id)
+    } else {
+        Err(CommandError::invalid("the token id must be positive"))
+    }
+}
+
+/// Window-title patterns: at most 256 distinct patterns of 1 to 256
+/// characters, no control characters.
+///
+/// # Errors
+///
+/// [`CommandError::invalid`] for the first pattern that fails.
+pub fn title_patterns(patterns: Vec<String>) -> Result<Vec<String>, CommandError> {
+    if patterns.len() > MAX_TITLE_PATTERNS {
+        return Err(CommandError::invalid("there are too many window-title patterns"));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for pattern in &patterns {
+        let chars = pattern.chars().count();
+        if chars == 0 || chars > MAX_TITLE_PATTERN || has_control(pattern) {
+            return Err(CommandError::invalid(
+                "a window-title pattern is empty, too long, or has control characters",
+            ));
+        }
+        if !seen.insert(pattern.as_str()) {
+            return Err(CommandError::invalid("a window-title pattern is listed twice"));
+        }
+    }
+    Ok(patterns)
+}
+
+/// Days to keep: 1 to 3650.
+///
+/// # Errors
+///
+/// [`CommandError::invalid`] outside that range.
+pub fn keep_days(days: u32) -> Result<u32, CommandError> {
+    if (1..=3_650).contains(&days) {
+        Ok(days)
+    } else {
+        Err(CommandError::invalid("history is kept 1 to 3650 days"))
+    }
+}
+
+/// Storage cap: 1 to 100000 GB.
+///
+/// # Errors
+///
+/// [`CommandError::invalid`] outside that range.
+pub fn storage_cap(gigabytes: u32) -> Result<u32, CommandError> {
+    if (1..=100_000).contains(&gigabytes) {
+        Ok(gigabytes)
+    } else {
+        Err(CommandError::invalid("the storage cap is 1 to 100000 GB"))
+    }
+}
+
+/// The "Delete all data" phrase, exactly.
+///
+/// # Errors
+///
+/// [`CommandError::invalid`] for anything else.
+pub fn delete_phrase(phrase: &str) -> Result<(), CommandError> {
+    if phrase == aftersight_api::DELETE_ALL_PHRASE {
+        Ok(())
+    } else {
+        Err(CommandError::invalid("type `delete all data` to confirm"))
+    }
+}
+
 fn bundle_chars(text: &str) -> bool {
     text.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
 }
@@ -270,6 +393,37 @@ mod tests {
         assert!(excluded_apps(vec!["a".into(), "a".into()]).is_err());
         assert!(excluded_apps((0..513).map(|i| format!("a{i}")).collect()).is_err());
         assert!(excluded_apps(Vec::new()).is_ok());
+    }
+
+    #[test]
+    fn day_and_forget_windows_are_bounded() {
+        use super::{day_window, forget_range, MAX_DAY_SPAN_MS, MAX_FORGET_SPAN_MS};
+        assert!(day_window(0, MAX_DAY_SPAN_MS).is_ok());
+        assert!(day_window(0, MAX_DAY_SPAN_MS + 1).is_err());
+        assert!(day_window(-1, 5).is_err());
+        assert!(day_window(5, 4).is_err());
+        assert!(forget_range(60_000, 119_999).is_ok());
+        assert!(forget_range(0, MAX_FORGET_SPAN_MS + 1).is_err());
+        assert!(forget_range(2, 1).is_err());
+    }
+
+    #[test]
+    fn privacy_values_are_bounded() {
+        use super::{delete_phrase, keep_days, storage_cap, title_patterns, token_id};
+        assert!(title_patterns(vec!["*Private*".into(), "Bank — *".into()]).is_ok());
+        assert!(title_patterns(vec![String::new()]).is_err());
+        assert!(title_patterns(vec!["a\nb".into()]).is_err());
+        assert!(title_patterns(vec!["x".repeat(257)]).is_err());
+        assert!(title_patterns(vec!["a".into(), "a".into()]).is_err());
+        assert!(title_patterns((0..257).map(|i| format!("p{i}")).collect()).is_err());
+        assert!(keep_days(0).is_err() && keep_days(3_651).is_err() && keep_days(30).is_ok());
+        assert!(
+            storage_cap(0).is_err() && storage_cap(100_001).is_err() && storage_cap(20).is_ok()
+        );
+        assert!(token_id(0).is_err() && token_id(3).is_ok());
+        assert!(delete_phrase("delete all data").is_ok());
+        assert!(delete_phrase("Delete all data").is_err());
+        assert!(delete_phrase("delete all data ").is_err());
     }
 
     #[test]
