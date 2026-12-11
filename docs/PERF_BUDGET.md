@@ -1,6 +1,6 @@
 # Performance budget
 
-Phase 0 targets for an M1 or M2 MacBook Air on power, default settings, release build of `aftersightd`. Nothing here has been measured yet. Prompt 30's `scripts/bench/phase0.sh` records a 60-minute scripted workload and fails if a top-line number regresses by more than 15%. Stage numbers are filled in by the prompt that lands the bench.
+Phase 0 targets for an M1 or M2 MacBook Air on power, default settings, release build of `aftersightd`. The top line has not been measured yet: the 60-minute bench below exists but has not been run on reference hardware. Stage numbers come from the prompts that own each stage.
 
 ## Defaults the storage number assumes
 
@@ -63,6 +63,20 @@ The 50 ms p99 is enforced by `just perf-budget` (a release build with `AFTERSIGH
 `InsertFrame` during retention was measured in the release unit test on this Apple Silicon machine: 100,000 frames in one segment older than 30 days, then 787 live inserts submitted one at a time while that retention ran. p99 was 27.1 ms, median 20.0 ms, max 252.6 ms. The max is a single sample from before the retention job was the active writer work. The same test in a debug build was 39.5 ms p99. Deletes run 128 rows at a time, and while that job is active the writer flushes a frame batch after 5 ms instead of 250 ms, so a capture insert waits for at most one of those transactions.
 
 The accessibility median across 10 common apps was not recorded. On this Apple Silicon machine the debug test binary could not change the front app: it stayed the editor (`com.todesktop.230313mzl4w4u92`) on a fullscreen space, and the other apps' windows were off that space, so their `AXWindows` lists were empty. Walking the editor's application element (it has no document window in the accessibility tree while the agent is attached) reached the caller deadline with 0 text nodes. Finder's desktop scroll area, visible to accessibility while Finder is not front, returned 14 text nodes and stopped at a 2 s probe deadline with `truncated` set. The 300 ms deadline is unchanged.
+
+## The 60-minute bench
+
+`scripts/bench/phase0.sh` (`just bench-phase0`) drives the desktop with AppleScript for 60 minutes in blocks of 8 active and 4 idle minutes. Active minutes switch between TextEdit, Safari (local pages), Terminal, and Finder every 15–40 seconds, page through each, and type now and then. Every 3 minutes a probe types a fresh word into TextEdit, switches away and back, and times how long until `aftersight search` finds it. Idle minutes send no input.
+
+It records `aftersightd` CPU time and RSS every 2 seconds, the data folder's size every minute, the probe latencies, and `aftersight status --json` at the start and end, whose `pipeline` object gives triggers, persisted, skipped and dropped by reason, and `unresolved`. `scripts/bench/phase0_report.py` turns that into `report.md` and `results.json` and fails when:
+
+- a top-line row misses its target here (the numbers are mirrored in `scripts/bench/budget.json`; change both together);
+- any frame is left without an outcome at the end, a probe is never searchable within 30 s, or the database reports a write error;
+- a metric is more than 15% worse than `docs/perf/phase0-baseline.json` **and** worse by more than its noise floor (0.5 CPU points, 10 MB, 0.25 s, 0.05 GB), so a 0.4% → 0.5% idle CPU change is not a regression.
+
+CPU is CPU-time delta over wall time, as a percentage of one core, split by phase. Storage per day extrapolates the run's growth to 8 hours. Run it on a quiet machine with a release daemon (the script refuses a debug build and warns above a load average of half the core count, and the report records load). Record a baseline with `--update-baseline` once a run passes; it is refused for a failing run.
+
+`--dry-run` checks the preconditions without driving anything. The report's unit tests run without a daemon: `python3 -m unittest scripts/bench/test_phase0_report.py`.
 
 ## How to read a miss
 

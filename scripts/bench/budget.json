@@ -1,0 +1,23 @@
+{
+  "_comment": "Top-line budgets from docs/PERF_BUDGET.md. Change both together, with a reason in PERF_BUDGET.md.",
+  "budgets": {
+    "cpu_idle_avg_pct": 3.0,
+    "cpu_active_avg_pct": 8.0,
+    "rss_max_mb": 300.0,
+    "latency_p95_s": 5.0,
+    "storage_per_8h_gb": 1.5,
+    "unresolved_at_end": 0
+  },
+  "regression": {
+    "tolerance": 0.15,
+    "_comment": "A metric regresses when it is more than 15% above the baseline AND more than its noise floor above it.",
+    "noise_floor": {
+      "cpu_idle_avg_pct": 0.5,
+      "cpu_active_avg_pct": 0.5,
+      "cpu_p95_pct": 1.0,
+      "rss_max_mb": 10.0,
+      "latency_p95_s": 0.25,
+      "storage_per_8h_gb": 0.05
+    }
+  }
+}

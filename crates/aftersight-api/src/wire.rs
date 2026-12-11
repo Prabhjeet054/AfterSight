@@ -215,6 +215,80 @@ pub struct Health {
     pub pause: PauseState,
     /// Process counters since start.
     pub metrics: HealthMetrics,
+    /// Pipeline outcomes since start, summed across pipeline restarts.
+    pub pipeline: HealthPipeline,
+}
+
+/// Every trigger and extra monitor ends persisted, skipped, or dropped, each
+/// with a reason. `unresolved` is in flight or lost without one; it is zero
+/// once capture is idle.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HealthPipeline {
+    /// Triggers accepted.
+    pub triggers: u64,
+    /// Triggers folded into an earlier one in the same burst.
+    pub coalesced_away: u64,
+    /// Monitor grabs beyond the first monitor of a trigger.
+    pub fanout: u64,
+    /// Frames stored.
+    pub persisted: u64,
+    /// Intentional skips by reason.
+    pub skipped: PipelineSkips,
+    /// Losses by reason.
+    pub dropped: PipelineDrops,
+    /// `triggers + fanout` minus every outcome above.
+    pub unresolved: u64,
+    /// Pipeline restarts since the daemon started.
+    pub restarts: u64,
+}
+
+/// Skips by reason.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PipelineSkips {
+    /// Skipped: `unchanged`.
+    pub unchanged: u64,
+    /// Skipped: `paused`.
+    pub paused: u64,
+    /// Skipped: `locked`.
+    pub locked: u64,
+    /// Skipped: `sleeping`.
+    pub sleeping: u64,
+    /// Skipped: `excluded`.
+    pub excluded: u64,
+    /// Skipped: `private_window`.
+    pub private_window: u64,
+    /// Skipped: `secure_field`.
+    pub secure_field: u64,
+    /// Skipped: `rate_limited`.
+    pub rate_limited: u64,
+    /// Skipped: `disk`.
+    pub disk: u64,
+    /// Skipped: `faulted`.
+    pub faulted: u64,
+    /// Skipped: `disabled`.
+    pub disabled: u64,
+    /// Skipped: `secret`.
+    pub secret: u64,
+    /// Skipped: `protected`.
+    pub protected: u64,
+}
+
+/// Drops by reason.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PipelineDrops {
+    /// Dropped: `stage_timeout`.
+    pub stage_timeout: u64,
+    /// Dropped: `backpressure`.
+    pub backpressure: u64,
+    /// Dropped: `channel_full`.
+    pub channel_full: u64,
+    /// Dropped: `fault`.
+    pub fault: u64,
+    /// Dropped: `rejected`.
+    pub rejected: u64,
 }
 
 /// Screen Recording and Accessibility, as last sampled.

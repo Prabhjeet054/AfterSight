@@ -16,6 +16,7 @@
 //! - Unsafe code is confined to the `SMAppService` calls in [`service`].
 
 #![deny(unsafe_code)]
+#![deny(clippy::undocumented_unsafe_blocks)]
 #![warn(clippy::pedantic)]
 #![allow(clippy::missing_errors_doc, clippy::needless_pass_by_value)]
 
@@ -28,6 +29,7 @@ pub mod links;
 pub mod service;
 pub mod shortcut;
 pub mod tray;
+pub mod update;
 pub mod validate;
 pub mod window;
 
@@ -70,6 +72,8 @@ pub const COMMANDS: &[&str] = &[
     "update_privacy",
     "app_catalog",
     "delete_all_data",
+    "check_for_update",
+    "install_update",
 ];
 
 /// The app without its OS integrations: the frame protocol, the daemon
@@ -79,6 +83,7 @@ pub const COMMANDS: &[&str] = &[
 pub fn builder<R: Runtime>(base: tauri::Builder<R>, daemon: Arc<Daemon>) -> tauri::Builder<R> {
     base.register_asynchronous_uri_scheme_protocol(frames::SCHEME, frames::handle)
         .manage(daemon)
+        .manage(update::PendingUpdate::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
             commands::search,
@@ -110,6 +115,8 @@ pub fn builder<R: Runtime>(base: tauri::Builder<R>, daemon: Arc<Daemon>) -> taur
             commands::update_privacy,
             commands::app_catalog,
             commands::delete_all_data,
+            update::check_for_update,
+            update::install_update,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -131,6 +138,8 @@ pub fn run() {
     let socket = aftersight_api::default_socket_path().expect("the daemon socket path");
     let daemon = Arc::new(Daemon::new(socket));
     builder(tauri::Builder::default(), Arc::clone(&daemon))
+        // Rust-side only: no `updater:*` permission reaches the webview.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(shortcut::on_shortcut)
@@ -202,6 +211,8 @@ mod tests {
                 "process:",
                 "dialog:",
                 "opener:",
+                // The updater runs from Rust only, behind `install_update`.
+                "updater:",
                 "core:webview:allow-internal-toggle-devtools",
             ] {
                 assert!(!text.contains(denied), "{} grants {denied}", path.display());
@@ -215,9 +226,33 @@ mod tests {
             "the release config must not change app or security settings"
         );
         let config = json(include_str!("../tauri.conf.json"));
-        assert!(config
-            .get("plugins")
-            .is_none_or(|plugins| plugins.as_object().is_some_and(serde_json::Map::is_empty)));
+        let plugins = config["plugins"].as_object().expect("plugins");
+        assert_eq!(
+            plugins.keys().collect::<Vec<_>>(),
+            ["updater"],
+            "only the updater is configured"
+        );
+    }
+
+    #[test]
+    fn the_updater_is_https_signed_version_bound_and_never_downgrades() {
+        let config = json(include_str!("../tauri.conf.json"));
+        let updater = config["plugins"]["updater"].as_object().expect("updater");
+        let mut keys: Vec<&str> = updater.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        // No `dangerous*` flag, no `allowDowngrades`, nothing else.
+        assert_eq!(keys, ["endpoints", "pubkey", "requireSignedVersion"]);
+        assert_eq!(updater["requireSignedVersion"], true);
+        assert_eq!(updater["endpoints"], serde_json::json!([crate::update::ENDPOINT]));
+        assert!(crate::update::ENDPOINT.starts_with("https://github.com/"));
+        let pubkey = updater["pubkey"].as_str().expect("pubkey");
+        assert!(
+            pubkey == crate::update::PUBKEY_PLACEHOLDER || pubkey.len() > 100,
+            "the pubkey is the placeholder or a minisign public key in base64"
+        );
+        // The bundle does not make the plugin's own artifacts: the release
+        // script signs the notarized app (scripts/release/updater-artifacts.sh).
+        assert!(config["bundle"].get("createUpdaterArtifacts").is_none_or(|v| v == false));
     }
 
     #[test]
@@ -226,14 +261,21 @@ mod tests {
         let lib = include_str!("lib.rs");
         for command in COMMANDS {
             assert!(build.contains(&format!("\"{command}\",")), "{command} not in build.rs");
-            assert!(lib.contains(&format!("commands::{command},")), "{command} not handled");
+            assert!(
+                lib.contains(&format!("commands::{command},"))
+                    || lib.contains(&format!("update::{command},")),
+                "{command} not handled"
+            );
         }
         assert_eq!(build.matches("\",\n").count(), COMMANDS.len(), "build.rs lists extra commands");
         let start = lib.find("generate_handler![").expect("handler list");
         let handlers = &lib[start..start + lib[start..].find("])").expect("end of list")];
         let listed: Vec<&str> = handlers
             .lines()
-            .filter_map(|line| line.trim().strip_prefix("commands::"))
+            .filter_map(|line| {
+                let line = line.trim();
+                line.strip_prefix("commands::").or_else(|| line.strip_prefix("update::"))
+            })
             .map(|name| name.trim_end_matches(','))
             .collect();
         assert_eq!(listed, COMMANDS, "handler list order or contents differ");

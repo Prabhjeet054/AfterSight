@@ -733,6 +733,10 @@
             "$ref": "#/components/schemas/HealthPermissions",
             "description": "Latest permission sample."
           },
+          "pipeline": {
+            "$ref": "#/components/schemas/HealthPipeline",
+            "description": "Pipeline outcomes since start, summed across pipeline restarts."
+          },
           "reasons": {
             "description": "Why the state is degraded, faulted, or stopped.",
             "items": {
@@ -764,7 +768,8 @@
           "recovery",
           "healthy",
           "pause",
-          "metrics"
+          "metrics",
+          "pipeline"
         ],
         "type": "object"
       },
@@ -847,6 +852,67 @@
         "required": [
           "screen_recording",
           "accessibility"
+        ],
+        "type": "object"
+      },
+      "HealthPipeline": {
+        "additionalProperties": false,
+        "description": "Every trigger and extra monitor ends persisted, skipped, or dropped, each\nwith a reason. `unresolved` is in flight or lost without one; it is zero\nonce capture is idle.",
+        "properties": {
+          "coalesced_away": {
+            "description": "Triggers folded into an earlier one in the same burst.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "dropped": {
+            "$ref": "#/components/schemas/PipelineDrops",
+            "description": "Losses by reason."
+          },
+          "fanout": {
+            "description": "Monitor grabs beyond the first monitor of a trigger.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "persisted": {
+            "description": "Frames stored.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "restarts": {
+            "description": "Pipeline restarts since the daemon started.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skipped": {
+            "$ref": "#/components/schemas/PipelineSkips",
+            "description": "Intentional skips by reason."
+          },
+          "triggers": {
+            "description": "Triggers accepted.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unresolved": {
+            "description": "`triggers + fanout` minus every outcome above.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "triggers",
+          "coalesced_away",
+          "fanout",
+          "persisted",
+          "skipped",
+          "dropped",
+          "unresolved",
+          "restarts"
         ],
         "type": "object"
       },
@@ -1689,6 +1755,150 @@
         },
         "required": [
           "ok"
+        ],
+        "type": "object"
+      },
+      "PipelineDrops": {
+        "additionalProperties": false,
+        "description": "Drops by reason.",
+        "properties": {
+          "backpressure": {
+            "description": "Dropped: `backpressure`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "channel_full": {
+            "description": "Dropped: `channel_full`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fault": {
+            "description": "Dropped: `fault`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rejected": {
+            "description": "Dropped: `rejected`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stage_timeout": {
+            "description": "Dropped: `stage_timeout`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "stage_timeout",
+          "backpressure",
+          "channel_full",
+          "fault",
+          "rejected"
+        ],
+        "type": "object"
+      },
+      "PipelineSkips": {
+        "additionalProperties": false,
+        "description": "Skips by reason.",
+        "properties": {
+          "disabled": {
+            "description": "Skipped: `disabled`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disk": {
+            "description": "Skipped: `disk`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "excluded": {
+            "description": "Skipped: `excluded`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "faulted": {
+            "description": "Skipped: `faulted`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "locked": {
+            "description": "Skipped: `locked`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "paused": {
+            "description": "Skipped: `paused`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "private_window": {
+            "description": "Skipped: `private_window`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "protected": {
+            "description": "Skipped: `protected`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rate_limited": {
+            "description": "Skipped: `rate_limited`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "secret": {
+            "description": "Skipped: `secret`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "secure_field": {
+            "description": "Skipped: `secure_field`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sleeping": {
+            "description": "Skipped: `sleeping`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unchanged": {
+            "description": "Skipped: `unchanged`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unchanged",
+          "paused",
+          "locked",
+          "sleeping",
+          "excluded",
+          "private_window",
+          "secure_field",
+          "rate_limited",
+          "disk",
+          "faulted",
+          "disabled",
+          "secret",
+          "protected"
         ],
         "type": "object"
       },

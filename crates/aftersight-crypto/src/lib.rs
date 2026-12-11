@@ -30,6 +30,9 @@
 //! - Disable encryption in any build, including a build that persists real data.
 
 #![deny(unsafe_op_in_unsafe_fn)]
+// Unsafe code is allowed only in the Keychain bindings and one zeroization test.
+#![deny(unsafe_code)]
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 #[cfg(all(not(debug_assertions), feature = "test-keystore"))]
 compile_error!("the release daemon cannot be built with the in-memory test keystore");
@@ -44,6 +47,7 @@ mod store;
 mod wrap;
 
 #[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
 mod keychain;
 
 pub use asm1::{
@@ -70,4 +74,5 @@ pub use keychain::MacKeychainStore;
 pub const MASTER_KEY_SERVICE: &str = "com.aftersight.master";
 
 #[cfg(test)]
+#[allow(unsafe_code)]
 mod tests;

@@ -300,6 +300,22 @@ pub fn delete_phrase(phrase: &str) -> Result<(), CommandError> {
     }
 }
 
+/// Longest version string `install_update` accepts.
+pub const MAX_VERSION: usize = 64;
+
+/// The version the user chose to install, as semver.
+///
+/// # Errors
+///
+/// [`CommandError::invalid`] when it is empty, longer than 64 bytes, or not
+/// semver.
+pub fn update_version(text: &str) -> Result<semver::Version, CommandError> {
+    if text.is_empty() || text.len() > MAX_VERSION || has_control(text) {
+        return Err(CommandError::invalid("the version is 1 to 64 characters"));
+    }
+    semver::Version::parse(text).map_err(|_| CommandError::invalid("the version is not semver"))
+}
+
 fn bundle_chars(text: &str) -> bool {
     text.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
 }

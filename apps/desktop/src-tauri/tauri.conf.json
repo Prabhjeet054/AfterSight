@@ -82,10 +82,19 @@
       "icons/icon.png"
     ],
     "macOS": {
-      "minimumSystemVersion": "13.0",
+      "minimumSystemVersion": "14.0",
       "files": {
         "Library/LaunchAgents/com.aftersight.daemon.plist": "./launchd/com.aftersight.daemon.plist"
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "UPDATER_PUBLIC_KEY_NOT_SET",
+      "endpoints": [
+        "https://github.com/Prabhjeet054/AfterSight/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true
     }
   }
 }

@@ -38,6 +38,8 @@
     "allow-get-privacy",
     "allow-update-privacy",
     "allow-app-catalog",
-    "allow-delete-all-data"
+    "allow-delete-all-data",
+    "allow-check-for-update",
+    "allow-install-update"
   ]
 }

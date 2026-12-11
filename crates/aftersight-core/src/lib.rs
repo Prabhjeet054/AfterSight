@@ -35,7 +35,7 @@ mod tracing_setup;
 pub use error::{CoreError, ErrorKind};
 pub use health::{
     progress_is_stale, HealthObservation, HealthReason, HealthReport, HealthState, Permissions,
-    STALL_AFTER_MS,
+    PipelineTotals, PIPELINE_DROP_REASONS, PIPELINE_SKIP_REASONS, STALL_AFTER_MS,
 };
 pub use id::{AppId, FrameId, IdParseError, SegmentId, SessionId, TokenId};
 pub use metrics::{Metrics, MetricsSnapshot, GATE_SKIP_SLOTS};

@@ -36,7 +36,7 @@ Aftersight skips a moment entirely in these cases:
 - You are focused in a password field. The password is not read, and the screenshot of that moment is not taken.
 - The system marks the content as protected (DRM).
 
-Before anything is saved, titles, addresses, and text are scanned for secrets. Keys, tokens, card numbers, seed phrases, and one-time codes it recognizes are replaced with a marker such as `[REDACTED:APIKEY]`. A private key or a seed phrase also causes the screenshot to be thrown away.
+Before anything is saved, titles, addresses, and text are scanned for secrets. Keys, tokens, card numbers, seed phrases, and one-time codes it recognizes are replaced with a marker such as `[REDACTED:APIKEY]`. A private key or a seed phrase in the app you are using also causes the screenshot to be thrown away. The screenshot covers the whole screen, so a key visible in another window behind it can still be in the (encrypted) image.
 
 A secret that is just sitting on screen as ordinary text or as part of the picture can still end up in the encrypted screenshot. Covering those parts of the image is later work. If that is not acceptable for a particular app, exclude the app.
 
@@ -88,3 +88,7 @@ An export you created with `aftersight export` is a decrypted copy in a folder y
 ## What this product does not do in this version
 
 No audio. No account. No sync to your other computers. No upload of captures by Aftersight. Windows and Linux are later.
+
+## The only network request
+
+The background service makes no network connections. The app makes one kind, and only when you press **Check for updates** in Settings: it asks GitHub for the latest release's description and, if you then choose **Install and restart**, downloads that release. Those requests contain nothing captured and no identifier of yours beyond what any HTTPS request to GitHub carries (your IP address). Nothing checks for updates in the background.

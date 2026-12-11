@@ -236,6 +236,7 @@ fn stream_config(width: usize, height: usize) -> Retained<SCStreamConfiguration>
     // and already capped. Audio and the cursor stay off so this grab is one
     // scaled BGRA image.
     let config = unsafe { SCStreamConfiguration::new() };
+    // SAFETY: `config` was just created and is not shared; each setter writes one documented property with an in-range value.
     unsafe {
         config.setWidth(width);
         config.setHeight(height);

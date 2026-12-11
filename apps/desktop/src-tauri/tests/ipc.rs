@@ -215,6 +215,24 @@ fn new_screen_commands_validate_before_the_daemon() {
 }
 
 #[test]
+fn update_commands_validate_and_never_install_an_unchecked_version() {
+    let (_app, main) = app(&missing_socket());
+    for version in ["", "1", "1.2", "v0.2.0", "0.2.0\n", &"9".repeat(65)] {
+        let result = call(&main, "install_update", json!({ "version": version }));
+        assert_eq!(code(&result), "invalid_input", "{version:?}: {result:?}");
+    }
+    let result = call(&main, "install_update", json!({ "version": 2 }));
+    assert!(refused_by_decoding(&result), "{result:?}");
+    // A well-formed version is still refused: no check has found it, so there
+    // is no verified package to install.
+    let result = call(&main, "install_update", json!({ "version": "9.9.9" }));
+    assert_eq!(code(&result), "update", "{result:?}");
+    // This build has no release key: the check refuses before any request.
+    let result = call(&main, "check_for_update", json!({}));
+    assert_eq!(code(&result), "update", "{result:?}");
+}
+
+#[test]
 fn only_granted_commands_from_the_main_window_and_local_origin_run() {
     let (app, main) = app(&missing_socket());
     // Plugin commands the capability does not grant, and unknown commands.

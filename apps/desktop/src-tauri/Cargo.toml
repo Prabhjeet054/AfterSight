@@ -21,15 +21,25 @@ path = "src/main.rs"
 [build-dependencies]
 tauri-build = { version = "=2.8.0", features = [] }
 
+[features]
+# Test only: also accept update packages from https://localhost:<port>
+# (docs/RELEASING.md). check-release.sh fails a build that has it.
+updater-local-test = []
+
 [dependencies]
 aftersight-api = { path = "../../../crates/aftersight-api" }
 aftersight-core = { path = "../../../crates/aftersight-core" }
+flate2 = "1"
 plist = { version = "1", default-features = false }
 rustix = { version = "1.1", features = ["process"] }
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tar = "0.4"
 tauri = { version = "=2.13.0", features = ["tray-icon", "image-png"] }
 tauri-plugin-global-shortcut = "=2.4.1"
+tauri-plugin-updater = "=2.14.1"
+time = { version = "0.3", features = ["formatting"] }
 tokio = { version = "1", features = ["sync", "time", "macros"] }
 zeroize = "1"
 
@@ -46,6 +56,8 @@ panic = "abort"
 strip = true
 
 [dev-dependencies]
+base64 = "0.22"
+minisign-verify = "=0.3.2"
 # `test` gives the mock runtime for IPC tests. Dev-only: resolver 2 keeps it
 # out of every non-test build, including release.
 tauri = { version = "=2.13.0", features = ["tray-icon", "image-png", "test"] }

@@ -130,3 +130,30 @@ test("the pause shortcut accepts only modifier + letter, digit, or F-key", async
     expect(mock.calls.find((call) => call.command === "set_pause_shortcut")?.args).toEqual({ shortcut: "Ctrl+Shift+K" });
   });
 });
+
+test("updates: checked only on request, notes are text, install needs confirmation", async () => {
+  render(<SettingsPanel />);
+  const region = screen.getByRole("region", { name: "Updates" });
+  expect(mock.calls.some((call) => call.command === "check_for_update")).toBe(false);
+  fireEvent.click(within(region).getByRole("button", { name: "Check for updates" }));
+  await within(region).findByText("Version 0.1.1 is available");
+  // The manifest's notes are untrusted: markup stays literal text.
+  expect(within(region).getByText(/<b>Notes are shown as text\.<\/b>/)).toBeTruthy();
+  expect(region.querySelector("b")).toBeNull();
+
+  fireEvent.click(within(region).getByRole("button", { name: "Install 0.1.1…" }));
+  const dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Not now" }));
+  await waitFor(() => {
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+  expect(mock.updatesInstalled).toEqual([]);
+
+  fireEvent.click(within(region).getByRole("button", { name: "Install 0.1.1…" }));
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Install and restart" }));
+  await within(region).findByText("Installed. Aftersight is restarting.");
+  expect(mock.updatesInstalled).toEqual(["0.1.1"]);
+  expect(mock.calls.filter((call) => call.command === "install_update").map((call) => call.args)).toEqual([
+    { version: "0.1.1" },
+  ]);
+});

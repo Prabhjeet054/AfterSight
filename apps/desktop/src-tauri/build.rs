@@ -33,6 +33,8 @@ const COMMANDS: &[&str] = &[
     "update_privacy",
     "app_catalog",
     "delete_all_data",
+    "check_for_update",
+    "install_update",
 ];
 
 fn main() {

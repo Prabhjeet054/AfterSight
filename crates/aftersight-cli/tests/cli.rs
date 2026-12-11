@@ -165,7 +165,11 @@ fn health() -> Value {
         "permissions": { "screen_recording": true, "accessibility": false },
         "recovery": null, "healthy": true, "pause": { "paused": false, "until": null },
         "metrics": { "frames_captured": 1, "frames_skipped_same": 0, "frames_dropped_backpressure": 0,
-                     "ocr_runs": 0, "scrub_hits": 0, "db_write_errors": 0, "gate_skips": vec![0; 16] }
+                     "ocr_runs": 0, "scrub_hits": 0, "db_write_errors": 0, "gate_skips": vec![0; 16] },
+        "pipeline": { "triggers": 4, "coalesced_away": 0, "fanout": 0, "persisted": 1,
+                      "skipped": { "unchanged": 3, "paused": 0, "locked": 0, "sleeping": 0, "excluded": 0, "private_window": 0, "secure_field": 0, "rate_limited": 0, "disk": 0, "faulted": 0, "disabled": 0, "secret": 0, "protected": 0 },
+                      "dropped": { "stage_timeout": 0, "backpressure": 0, "channel_full": 0, "fault": 0, "rejected": 0 },
+                      "unresolved": 0, "restarts": 0 }
     })
 }
 
@@ -278,6 +282,9 @@ async fn status_uses_the_read_session_and_prints_stable_json() {
             "healthy",
             "last_frame_age_ms",
             "last_frame_at",
+            "metrics",
+            "paused",
+            "pipeline",
             "reasons",
             "recovery",
             "screen_recording",
@@ -285,6 +292,9 @@ async fn status_uses_the_read_session_and_prints_stable_json() {
             "version"
         ]
     );
+    assert_eq!(value["pipeline"]["persisted"], 1);
+    assert_eq!(value["pipeline"]["skipped"]["unchanged"], 3);
+    assert_eq!(value["metrics"]["frames_captured"], 1);
     let seen = fake.seen();
     assert_eq!(seen[0].method, "POST");
     assert_eq!(seen[0].path, "/v1/session");

@@ -835,6 +835,8 @@ export interface components {
             readonly pause: components["schemas"]["PauseState"];
             /** @description Latest permission sample. */
             readonly permissions: components["schemas"]["HealthPermissions"];
+            /** @description Pipeline outcomes since start, summed across pipeline restarts. */
+            readonly pipeline: components["schemas"]["HealthPipeline"];
             /** @description Why the state is degraded, faulted, or stopped. */
             readonly reasons: readonly components["schemas"]["HealthReasonName"][];
             /** @description Recovery command when the database is faulted. */
@@ -883,6 +885,47 @@ export interface components {
             readonly accessibility: boolean;
             /** @description Screen Recording preflight passed. */
             readonly screen_recording: boolean;
+        };
+        /**
+         * @description Every trigger and extra monitor ends persisted, skipped, or dropped, each
+         *     with a reason. `unresolved` is in flight or lost without one; it is zero
+         *     once capture is idle.
+         */
+        readonly HealthPipeline: {
+            /**
+             * Format: int64
+             * @description Triggers folded into an earlier one in the same burst.
+             */
+            readonly coalesced_away: number;
+            /** @description Losses by reason. */
+            readonly dropped: components["schemas"]["PipelineDrops"];
+            /**
+             * Format: int64
+             * @description Monitor grabs beyond the first monitor of a trigger.
+             */
+            readonly fanout: number;
+            /**
+             * Format: int64
+             * @description Frames stored.
+             */
+            readonly persisted: number;
+            /**
+             * Format: int64
+             * @description Pipeline restarts since the daemon started.
+             */
+            readonly restarts: number;
+            /** @description Intentional skips by reason. */
+            readonly skipped: components["schemas"]["PipelineSkips"];
+            /**
+             * Format: int64
+             * @description Triggers accepted.
+             */
+            readonly triggers: number;
+            /**
+             * Format: int64
+             * @description `triggers + fanout` minus every outcome above.
+             */
+            readonly unresolved: number;
         };
         /**
          * @description Why health is not a plain running capture.
@@ -1227,6 +1270,102 @@ export interface components {
         readonly Ping: {
             /** @description Always `true`. */
             readonly ok: boolean;
+        };
+        /** @description Drops by reason. */
+        readonly PipelineDrops: {
+            /**
+             * Format: int64
+             * @description Dropped: `backpressure`.
+             */
+            readonly backpressure: number;
+            /**
+             * Format: int64
+             * @description Dropped: `channel_full`.
+             */
+            readonly channel_full: number;
+            /**
+             * Format: int64
+             * @description Dropped: `fault`.
+             */
+            readonly fault: number;
+            /**
+             * Format: int64
+             * @description Dropped: `rejected`.
+             */
+            readonly rejected: number;
+            /**
+             * Format: int64
+             * @description Dropped: `stage_timeout`.
+             */
+            readonly stage_timeout: number;
+        };
+        /** @description Skips by reason. */
+        readonly PipelineSkips: {
+            /**
+             * Format: int64
+             * @description Skipped: `disabled`.
+             */
+            readonly disabled: number;
+            /**
+             * Format: int64
+             * @description Skipped: `disk`.
+             */
+            readonly disk: number;
+            /**
+             * Format: int64
+             * @description Skipped: `excluded`.
+             */
+            readonly excluded: number;
+            /**
+             * Format: int64
+             * @description Skipped: `faulted`.
+             */
+            readonly faulted: number;
+            /**
+             * Format: int64
+             * @description Skipped: `locked`.
+             */
+            readonly locked: number;
+            /**
+             * Format: int64
+             * @description Skipped: `paused`.
+             */
+            readonly paused: number;
+            /**
+             * Format: int64
+             * @description Skipped: `private_window`.
+             */
+            readonly private_window: number;
+            /**
+             * Format: int64
+             * @description Skipped: `protected`.
+             */
+            readonly protected: number;
+            /**
+             * Format: int64
+             * @description Skipped: `rate_limited`.
+             */
+            readonly rate_limited: number;
+            /**
+             * Format: int64
+             * @description Skipped: `secret`.
+             */
+            readonly secret: number;
+            /**
+             * Format: int64
+             * @description Skipped: `secure_field`.
+             */
+            readonly secure_field: number;
+            /**
+             * Format: int64
+             * @description Skipped: `sleeping`.
+             */
+            readonly sleeping: number;
+            /**
+             * Format: int64
+             * @description Skipped: `unchanged`.
+             */
+            readonly unchanged: number;
         };
         /** @description Privacy changes. Lists replace the whole list. */
         readonly PrivacyPatch: {

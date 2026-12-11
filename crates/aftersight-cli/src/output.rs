@@ -30,6 +30,10 @@ pub struct Status {
     pub screen_recording: bool,
     pub accessibility: bool,
     pub recovery: Option<String>,
+    /// Added in 0.1.0 (additive): the user pause and the daemon's counters.
+    pub paused: bool,
+    pub metrics: aftersight_api::HealthMetrics,
+    pub pipeline: aftersight_api::HealthPipeline,
 }
 
 /// `pause --json` and `resume --json`.

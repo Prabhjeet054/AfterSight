@@ -147,7 +147,7 @@ On failure, stdout is empty, and stderr has one object:
 
 | Command | Object |
 | --- | --- |
-| `status` | `{version, state, healthy, reasons[], db_ok, last_frame_at, last_frame_age_ms, disk_free_bytes, screen_recording, accessibility, recovery}` |
+| `status` | `{version, state, healthy, reasons[], db_ok, last_frame_at, last_frame_age_ms, disk_free_bytes, screen_recording, accessibility, recovery, paused, metrics{frames_captured, frames_skipped_same, frames_dropped_backpressure, ocr_runs, scrub_hits, db_write_errors, gate_skips[16]}, pipeline{triggers, coalesced_away, fanout, persisted, skipped{<reason>}, dropped{<reason>}, unresolved, restarts}}`. `frames_captured` counts frames the writer stored. `pipeline` sums every pipeline since the daemon started; `unresolved` is zero once capture is idle. `scripts/bench/phase0.sh` reads these. |
 | `pause`, `resume` | `{version, paused, until}` |
 | `forget` | `{version, frames_removed}` |
 | `search` | `{version, untrusted: true, hits[{frame_id, ts, app, window_title, snippet}], next}` |

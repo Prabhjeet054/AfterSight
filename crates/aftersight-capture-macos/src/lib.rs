@@ -50,6 +50,7 @@
 //! - Use `unsafe` without a `// SAFETY:` comment and a test.
 
 #![deny(unsafe_op_in_unsafe_fn)]
+#![deny(clippy::undocumented_unsafe_blocks)]
 #![cfg_attr(not(target_os = "macos"), forbid(unsafe_code))]
 #![warn(clippy::pedantic)]
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]

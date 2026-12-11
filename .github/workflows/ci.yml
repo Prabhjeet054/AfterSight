@@ -3,6 +3,8 @@ name: ci
 on:
   push:
   pull_request:
+  # The release workflow runs every job here before it builds anything.
+  workflow_call:
 
 permissions:
   contents: read
@@ -124,10 +126,10 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Install cargo-deny and cargo-audit
+      - name: Install cargo-deny, cargo-audit, and cargo-vet
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
         with:
-          tool: cargo-deny,cargo-audit
+          tool: cargo-deny,cargo-audit,cargo-vet
 
       - name: cargo-deny
         run: cargo deny check
@@ -137,6 +139,19 @@ jobs:
 
       - name: cargo-audit
         run: cargo audit
+
+      - name: cargo-audit (desktop app)
+        run: cargo audit --file apps/desktop/src-tauri/Cargo.lock
+
+      # Every dependency is audited (imported from trusted sets or our own
+      # supply-chain/audits.toml) or listed as an exemption. A new or updated
+      # crate fails here until someone records one or the other.
+      - name: cargo-vet
+        run: cargo vet --locked
+
+      # Bench report and privacy-canary scanner logic (standard library only).
+      - name: Release script tests
+        run: python3 -m unittest scripts/bench/test_phase0_report.py scripts/security/test_canary_scan.py
 
       - name: Install gitleaks
         run: |

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements for Aftersight.app and the bundled aftersightd, both signed
+  with the hardened runtime. Deliberately empty; see docs/adr/0020-release-signing-updates-supply-chain.md.
+
+  Not needed, because:
+  - Screen Recording and Accessibility are TCC grants the user makes, not entitlements.
+  - The master key lives in the file-based login keychain, which needs no
+    keychain-access-groups entitlement (the data-protection keychain would).
+  - The app and the daemon link only Apple frameworks, so library validation stays on.
+  - WKWebView's JIT runs in Apple's WebContent process, not in ours.
+
+  scripts/release/macos-sign.sh refuses to sign if any key appears here that is
+  on its deny list (allow-jit, allow-unsigned-executable-memory,
+  disable-library-validation, allow-dyld-environment-variables,
+  disable-executable-page-protection, get-task-allow, debugger).
+-->
+<plist version="1.0">
+<dict/>
+</plist>

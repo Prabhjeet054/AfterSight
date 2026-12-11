@@ -227,6 +227,8 @@ export const ipc = {
     call<PrivacySettings>("update_privacy", { update, confirmWeaken }),
   appCatalog: () => call<readonly CatalogApp[]>("app_catalog"),
   deleteAllData: (confirm: string) => call<DeletedAll>("delete_all_data", { confirm }),
+  checkForUpdate: () => call<UpdateInfo>("check_for_update"),
+  installUpdate: (version: string) => call<null>("install_update", { version }),
 } as const;
 
 /** URL of a frame image, served by the app's `aftersight-frame` protocol. */
@@ -337,6 +339,15 @@ export interface CatalogApp {
   readonly name: string;
   readonly running: boolean;
   readonly installed: boolean;
+}
+
+/** `check_for_update`. `notes` come from the release manifest: plain text only. */
+export interface UpdateInfo {
+  readonly available: boolean;
+  readonly current: string;
+  readonly version: string | null;
+  readonly date: string | null;
+  readonly notes: string | null;
 }
 
 export interface DeletedAll {

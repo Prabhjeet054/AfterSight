@@ -264,6 +264,7 @@ impl AxWatch {
         // until this watch is dropped. The callback only sets the focus flag.
         // The strings are the accessibility notification names, not window text.
         let focus_ok = unsafe { observer.add_notification(&element, &focus, bridge) };
+        // SAFETY: same as the focus registration: `bridge` outlives the watch and the callback only sets a flag.
         let title_ok = unsafe { observer.add_notification(&element, &title, bridge) };
         if focus_ok != AXError::Success && title_ok != AXError::Success {
             return None;
@@ -696,10 +697,12 @@ fn sharing_windows() -> Vec<(i32, i32)> {
         let Some(ptr) = NonNull::new(raw.cast_mut()) else {
             continue;
         };
+        // SAFETY: `ptr` is a non-null CF object borrowed from `info`, which is alive for this loop.
         let cf = unsafe { ptr.cast::<CFType>().as_ref() };
         if CFGetTypeID(Some(cf)) != CFDictionary::type_id() {
             continue;
         }
+        // SAFETY: the type id check above proved this object is a `CFDictionary`.
         let dict = unsafe { ptr.cast::<CFDictionary>().as_ref() };
         let Some(layer) = dict_i32(dict, layer_key) else {
             continue;
@@ -731,10 +734,12 @@ fn front_pid_from_windows() -> Option<i32> {
         let Some(ptr) = NonNull::new(raw.cast_mut()) else {
             continue;
         };
+        // SAFETY: `ptr` is a non-null CF object borrowed from `info`, which is alive for this loop.
         let cf = unsafe { ptr.cast::<CFType>().as_ref() };
         if CFGetTypeID(Some(cf)) != CFDictionary::type_id() {
             continue;
         }
+        // SAFETY: the type id check above proved this object is a `CFDictionary`.
         let dict = unsafe { ptr.cast::<CFDictionary>().as_ref() };
         let Some(pid) = dict_i32(dict, pid_key) else {
             continue;
@@ -752,10 +757,12 @@ fn dict_i32(dict: &CFDictionary, key: &CFString) -> Option<i32> {
     // from `dict` for this call.
     let raw = unsafe { dict.value(std::ptr::from_ref(key).cast()) };
     let ptr = NonNull::new(raw.cast_mut())?;
+    // SAFETY: `ptr` is a non-null CF object borrowed from `dict`, which is alive for this call.
     let cf = unsafe { ptr.cast::<CFType>().as_ref() };
     if CFGetTypeID(Some(cf)) != CFNumber::type_id() {
         return None;
     }
+    // SAFETY: the type id check above proved this object is a `CFNumber`.
     let number = unsafe { ptr.cast::<CFNumber>().as_ref() };
     let mut value = 0_i32;
     // SAFETY: `value` is a writable `i32`. `SInt32Type` matches that layout.
@@ -800,6 +807,7 @@ fn front_pid_from_process_manager() -> Option<i32> {
     if found != 0 {
         return None;
     }
+    // SAFETY: `psn` was filled by the successful `GetFrontProcess`; `pid` is a writable i32.
     let read = unsafe { GetProcessPID(&raw const psn, &raw mut pid) };
     if read != 0 || pid <= 0 {
         None
@@ -904,6 +912,7 @@ fn screen_is_locked() -> bool {
     if registered != 0 {
         return true;
     }
+    // SAFETY: `token` was returned by the successful register above; `state` is a writable u64.
     let read = unsafe { notify_get_state(token, &raw mut state) };
     // SAFETY: `token` is the value just returned by a successful register.
     unsafe {
@@ -936,6 +945,7 @@ fn app_element(pid: i32) -> Option<CFRetained<AXUIElement>> {
     }
     // SAFETY: a non-null return is a +1 application element for `pid`.
     let ptr = unsafe { AXUIElementCreateApplication(pid) }?;
+    // SAFETY: `ptr` is the +1 element `AXUIElementCreateApplication` returned; `from_raw` takes over that reference once.
     Some(unsafe { CFRetained::from_raw(ptr) })
 }
 
@@ -946,6 +956,7 @@ fn observer_source(observer: &AXObserver) -> Option<CFRetained<CFRunLoopSource>>
     // SAFETY: `observer` is live. A non-null source is owned by the observer;
     // `retain` takes a +1 so this thread can remove it later.
     let ptr = unsafe { AXObserverGetRunLoopSource(observer) }?;
+    // SAFETY: the observer owns the source; `retain` adds the +1 this thread releases when it removes the source.
     Some(unsafe { CFRetained::retain(ptr) })
 }
 

@@ -219,6 +219,7 @@ fn application(pid: i32) -> Option<CFRetained<AXUIElement>> {
     }
     // SAFETY: a non-null return is a +1 application element for `pid`.
     let ptr = unsafe { AXUIElementCreateApplication(pid) }?;
+    // SAFETY: `ptr` is the +1 element `AXUIElementCreateApplication` returned; `from_raw` takes over that reference once.
     Some(unsafe { CFRetained::from_raw(ptr) })
 }
 
@@ -422,6 +423,7 @@ fn read_attr(element: &AXUIElement, name: &CFString) -> Read {
     let Some(ptr) = NonNull::new(slot.cast_mut()) else {
         return Read::None;
     };
+    // SAFETY: `slot` holds the +1 value the successful copy wrote; `from_raw` takes over that reference once.
     Read::Value(unsafe { CFRetained::from_raw(ptr) })
 }
 
@@ -491,17 +493,20 @@ fn array_elements(value: &CFType) -> Vec<CFRetained<AXUIElement>> {
             break;
         };
         // SAFETY: `position` is inside `0..count`. The pointer is borrowed from
-        // the array for this call. A matching type id is an accessibility element,
-        // and `retain` takes a +1 so it outlives the array.
+        // the array, which is alive for this loop.
         let raw = unsafe { array.value_at_index(position) };
-        let Some(ptr) = NonNull::new(raw.cast_mut().cast::<AXUIElement>()) else {
+        let Some(any) = NonNull::new(raw.cast_mut().cast::<CFType>()) else {
             continue;
         };
-        let borrowed = unsafe { ptr.as_ref() };
-        if CFGetTypeID(Some(borrowed.as_ref())) != AXUIElement::type_id() {
+        // SAFETY: `any` is a non-null CF object borrowed from the live array.
+        // It is viewed as a plain `CFType` until its type id is checked.
+        let object = unsafe { any.as_ref() };
+        if CFGetTypeID(Some(object)) != AXUIElement::type_id() {
             continue;
         }
-        elements.push(unsafe { CFRetained::retain(ptr) });
+        // SAFETY: the type id says this is an accessibility element; `retain`
+        // takes a +1 so it outlives the array.
+        elements.push(unsafe { CFRetained::retain(any.cast::<AXUIElement>()) });
     }
     elements
 }
@@ -533,7 +538,9 @@ mod tests {
 
     #[test]
     fn boolean_attributes_match_the_constants() {
+        // SAFETY: `kCFBooleanTrue` is an immutable Core Foundation constant that lives for the process.
         let yes = unsafe { kCFBooleanTrue }.expect("true");
+        // SAFETY: `kCFBooleanFalse` is an immutable Core Foundation constant that lives for the process.
         let no = unsafe { kCFBooleanFalse }.expect("false");
         assert_eq!(cf_bool(yes), Some(true));
         assert_eq!(cf_bool(no), Some(false));

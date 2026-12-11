@@ -66,3 +66,36 @@ cli-e2e:
 # Wall-clock budgets from docs/PERF_BUDGET.md. Run on a quiet machine; not a CI gate.
 perf-budget:
     AFTERSIGHT_PERF_BUDGET=1 cargo test --release -p aftersight-db --lib lifecycle_tests::insert_p99_during_a_hundred_thousand_row_retention -- --nocapture
+
+# Supply-chain audits: every crate audited, imported, or exempted (supply-chain/).
+vet:
+    cargo vet --locked
+
+# Release gates that run without secrets: versions, deny/audit/vet on both workspaces.
+release-check version="0.1.0":
+    scripts/release/check-version.sh {{version}}
+    cargo deny check
+    cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml check
+    cargo audit
+    cargo audit --file apps/desktop/src-tauri/Cargo.lock
+    cargo vet --locked
+
+# CycloneDX SBOMs for the daemon, CLI, desktop, and frontend into DIR.
+sbom dir="target/sbom":
+    scripts/release/sbom.sh {{dir}}
+
+# 60-minute scripted workload against the running daemon (takes over the screen).
+bench-phase0 *args:
+    scripts/bench/phase0.sh {{args}}
+
+# Put 25 fake secrets on screen and look for them everywhere (takes over the screen).
+canary *args:
+    scripts/security/canary.sh {{args}}
+
+# Review daemon and app logs for captured content.
+log-review *args:
+    python3 scripts/security/log_review.py {{args}}
+
+# Unit tests for the bench report and the canary scanner.
+scripts-test:
+    python3 -m unittest scripts/bench/test_phase0_report.py scripts/security/test_canary_scan.py

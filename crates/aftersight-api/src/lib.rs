@@ -103,8 +103,8 @@ pub use wire::{
     AppCount, AppList, CapturePatch, CheckStatus, CreateTokenRequest, CreatedToken, DoctorCheck,
     DoctorCheckId, DoctorReport, ExportRequest, ExportStarted, ForgetLast, ForgetRange,
     ForgetRequest, Forgotten, Frame, FrameResponse, Health, HealthMetrics, HealthPermissions,
-    HealthReasonName, HealthStateName, McpPatch, PauseRequest, PauseState, Ping, PrivacyPatch,
-    ResumeRequest, RetentionPatch, Revoked, SearchPage, SessionClient, SessionRequest,
-    SessionToken, SettingsPatch, TokenList, UiPatch, Untrusted, MAX_APP, MAX_CURSOR,
-    MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY, MAX_TOKEN_NAME,
+    HealthPipeline, HealthReasonName, HealthStateName, McpPatch, PauseRequest, PauseState, Ping,
+    PipelineDrops, PipelineSkips, PrivacyPatch, ResumeRequest, RetentionPatch, Revoked, SearchPage,
+    SessionClient, SessionRequest, SessionToken, SettingsPatch, TokenList, UiPatch, Untrusted,
+    MAX_APP, MAX_CURSOR, MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY, MAX_TOKEN_NAME,
 };

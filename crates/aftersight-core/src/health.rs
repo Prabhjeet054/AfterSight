@@ -45,6 +45,65 @@ pub enum HealthReason {
     KeyUnavailable,
 }
 
+/// Skip reasons, in the capture crate's `SkipReason` discriminant order. The
+/// daemon checks this list against the enum.
+pub const PIPELINE_SKIP_REASONS: [&str; 13] = [
+    "unchanged",
+    "paused",
+    "locked",
+    "sleeping",
+    "excluded",
+    "private_window",
+    "secure_field",
+    "rate_limited",
+    "disk",
+    "faulted",
+    "disabled",
+    "secret",
+    "protected",
+];
+
+/// Drop reasons, in the capture crate's `DropReason` discriminant order.
+pub const PIPELINE_DROP_REASONS: [&str; 5] =
+    ["stage_timeout", "backpressure", "channel_full", "fault", "rejected"];
+
+/// Pipeline outcomes since the daemon started, summed across pipeline
+/// restarts. After coalescing, every trigger and every extra monitor ends in
+/// exactly one of persisted, skipped (with a reason), or dropped (with a
+/// reason); [`PipelineTotals::unresolved`] is what has not ended yet.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PipelineTotals {
+    /// Triggers accepted.
+    pub triggers: u64,
+    /// Triggers folded into an earlier one in the same burst.
+    pub coalesced_away: u64,
+    /// Monitor grabs beyond the first monitor of a trigger.
+    pub fanout: u64,
+    /// Frames the writer stored.
+    pub persisted: u64,
+    /// Skips, indexed like [`PIPELINE_SKIP_REASONS`].
+    pub skipped: [u64; PIPELINE_SKIP_REASONS.len()],
+    /// Drops, indexed like [`PIPELINE_DROP_REASONS`].
+    pub dropped: [u64; PIPELINE_DROP_REASONS.len()],
+    /// Pipeline restarts the supervisor made since the daemon started.
+    pub restarts: u64,
+}
+
+impl PipelineTotals {
+    /// Work that arrived and has no outcome yet: in flight, or lost without
+    /// a reason. It is zero once the pipeline is idle.
+    #[must_use]
+    pub fn unresolved(&self) -> u64 {
+        let arrived = self.triggers.saturating_add(self.fanout);
+        let resolved = self
+            .persisted
+            .saturating_add(self.coalesced_away)
+            .saturating_add(self.skipped.iter().sum())
+            .saturating_add(self.dropped.iter().sum());
+        arrived.saturating_sub(resolved)
+    }
+}
+
 /// Screen Recording and Accessibility, as last sampled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Permissions {
@@ -103,6 +162,8 @@ pub struct HealthReport {
     pub permissions: Permissions,
     /// Set when the database is faulted. The database file is left in place.
     pub recovery: Option<&'static str>,
+    /// Pipeline outcomes since start. Zero until the supervisor adds them.
+    pub pipeline: PipelineTotals,
     healthy: bool,
 }
 
@@ -124,8 +185,16 @@ impl HealthReport {
             db_ok: observation.db_ok,
             permissions: observation.permissions,
             recovery: observation.recovery,
+            pipeline: PipelineTotals::default(),
             healthy,
         }
+    }
+
+    /// The same report with the supervisor's pipeline totals.
+    #[must_use]
+    pub const fn with_pipeline(mut self, pipeline: PipelineTotals) -> Self {
+        self.pipeline = pipeline;
+        self
     }
 
     /// True when capture is running, the database is ok, and progress is fresh.
@@ -210,5 +279,29 @@ mod tests {
         let report = HealthReport::from_observation(faulted);
         assert!(!report.healthy());
         assert_eq!(report.recovery, Some("aftersight doctor"));
+    }
+
+    #[test]
+    fn unresolved_is_arrivals_without_an_outcome() {
+        let mut totals = super::PipelineTotals { triggers: 10, fanout: 2, ..Default::default() };
+        assert_eq!(totals.unresolved(), 12);
+        totals.persisted = 6;
+        totals.coalesced_away = 2;
+        totals.skipped[0] = 2;
+        totals.dropped[1] = 1;
+        assert_eq!(totals.unresolved(), 1);
+        totals.dropped[0] = 1;
+        assert_eq!(totals.unresolved(), 0);
+        // More outcomes than arrivals (a counter read mid-update) is not negative.
+        totals.persisted += 5;
+        assert_eq!(totals.unresolved(), 0);
+    }
+
+    #[test]
+    fn reports_start_with_zero_pipeline_totals_until_the_supervisor_adds_them() {
+        let report = HealthReport::from_observation(observation(false, HealthState::Running));
+        assert_eq!(report.pipeline, super::PipelineTotals::default());
+        let totals = super::PipelineTotals { triggers: 3, persisted: 3, ..Default::default() };
+        assert_eq!(report.with_pipeline(totals).pipeline, totals);
     }
 }

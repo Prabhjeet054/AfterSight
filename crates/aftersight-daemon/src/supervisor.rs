@@ -6,7 +6,7 @@ use aftersight_capture::{
 };
 use aftersight_core::{
     progress_is_stale, HealthObservation, HealthReason, HealthReport, HealthState, MetricsSnapshot,
-    Permissions, STALL_AFTER_MS,
+    Permissions, PipelineTotals, STALL_AFTER_MS,
 };
 
 use crate::crash::DOCTOR_COMMAND;
@@ -127,6 +127,10 @@ pub struct Supervisor {
     prev_triggers: u64,
     prev_persisted: u64,
     metrics: MetricsSnapshot,
+    /// Outcomes summed across pipelines, for `/v1/health`.
+    totals: PipelineTotals,
+    /// The stats last added to `totals`.
+    seen: PipelineStats,
 }
 
 impl Supervisor {
@@ -158,6 +162,8 @@ impl Supervisor {
             prev_triggers: 0,
             prev_persisted: 0,
             metrics: zero_metrics(),
+            totals: PipelineTotals::default(),
+            seen: zero_stats(),
         }
     }
 
@@ -182,6 +188,7 @@ impl Supervisor {
     #[must_use]
     pub fn poll(&mut self, sample: &Sample) -> Vec<Effect> {
         self.metrics = sample.metrics;
+        self.accumulate(&sample.stats);
         self.disk_free = sample.disk_free_bytes;
         self.screen_recording = sample.screen_recording;
         self.accessibility = sample.accessibility;
@@ -236,6 +243,36 @@ impl Supervisor {
             },
             recovery: self.db_fault.then_some(DOCTOR_COMMAND),
         })
+        .with_pipeline(self.totals)
+    }
+
+    /// Adds what changed since the last poll to the totals. A counter that
+    /// went down means a new pipeline: its stats started again from zero, so
+    /// all of them are new. Polls are one second apart, so a new pipeline
+    /// cannot pass every old counter before it is seen.
+    fn accumulate(&mut self, stats: &PipelineStats) {
+        let restarted = !counters_at_least(stats, &self.seen);
+        let base = if restarted { zero_stats() } else { self.seen };
+        if restarted {
+            self.totals.restarts = self.totals.restarts.saturating_add(1);
+        }
+        let totals = &mut self.totals;
+        totals.triggers = totals.triggers.saturating_add(stats.triggers - base.triggers);
+        totals.coalesced_away =
+            totals.coalesced_away.saturating_add(stats.coalesced_away - base.coalesced_away);
+        totals.fanout = totals.fanout.saturating_add(stats.fanout - base.fanout);
+        totals.persisted = totals.persisted.saturating_add(stats.persisted - base.persisted);
+        for (total, (now, before)) in
+            totals.skipped.iter_mut().zip(stats.skipped.iter().zip(base.skipped.iter()))
+        {
+            *total = total.saturating_add(now - before);
+        }
+        for (total, (now, before)) in
+            totals.dropped.iter_mut().zip(stats.dropped.iter().zip(base.dropped.iter()))
+        {
+            *total = total.saturating_add(now - before);
+        }
+        self.seen = *stats;
     }
 
     fn observe(&mut self, stats: &PipelineStats, now_ms: i64) -> bool {
@@ -505,6 +542,16 @@ fn zero_stats() -> PipelineStats {
     }
 }
 
+/// Every counter in `now` is at least the one in `before`.
+fn counters_at_least(now: &PipelineStats, before: &PipelineStats) -> bool {
+    now.triggers >= before.triggers
+        && now.coalesced_away >= before.coalesced_away
+        && now.fanout >= before.fanout
+        && now.persisted >= before.persisted
+        && now.skipped.iter().zip(before.skipped.iter()).all(|(a, b)| a >= b)
+        && now.dropped.iter().zip(before.dropped.iter()).all(|(a, b)| a >= b)
+}
+
 fn zero_metrics() -> MetricsSnapshot {
     aftersight_core::Metrics::new().snapshot()
 }
@@ -597,6 +644,75 @@ mod tests {
 
     fn running() -> Supervisor {
         Supervisor::new(CaptureState::Running, 70)
+    }
+
+    #[test]
+    fn pipeline_totals_survive_a_pipeline_restart() {
+        // Effects are covered by the stall tests; this one checks the totals.
+        let clock = TestClock::new(1_000);
+        let mut supervisor = running();
+        let mut first = inflight(10);
+        first.persisted = 6;
+        first = skip(first, SkipReason::Unchanged, 3);
+        first.dropped[aftersight_capture::DropReason::Backpressure as usize] = 1;
+        let _effects = supervisor.poll(&sample_at(clock.now_ms(), first));
+        let totals = supervisor.health(clock.now_ms()).pipeline;
+        assert_eq!((totals.triggers, totals.persisted, totals.restarts), (10, 6, 0));
+        assert_eq!(totals.unresolved(), 0);
+
+        // The same pipeline moves on: only the change is added.
+        let mut more = first;
+        more.triggers = 12;
+        more.persisted = 8;
+        let _effects = supervisor.poll(&sample_at(clock.now_ms() + 1_000, more));
+        let totals = supervisor.health(clock.now_ms()).pipeline;
+        assert_eq!((totals.triggers, totals.persisted), (12, 8));
+
+        // A restarted pipeline counts from zero again; nothing is lost or doubled.
+        let mut fresh = inflight(3);
+        fresh.persisted = 2;
+        fresh = skip(fresh, SkipReason::Paused, 1);
+        let _effects = supervisor.poll(&sample_at(clock.now_ms() + 2_000, fresh));
+        let totals = supervisor.health(clock.now_ms()).pipeline;
+        assert_eq!((totals.triggers, totals.persisted, totals.restarts), (15, 10, 1));
+        assert_eq!(totals.skipped[SkipReason::Unchanged as usize], 3);
+        assert_eq!(totals.skipped[SkipReason::Paused as usize], 1);
+        assert_eq!(totals.dropped[aftersight_capture::DropReason::Backpressure as usize], 1);
+        assert_eq!(totals.unresolved(), 0);
+    }
+
+    #[test]
+    fn reason_names_follow_the_capture_enums() {
+        use aftersight_capture::{DropReason, DROP_COUNT, SKIP_COUNT};
+        use aftersight_core::{PIPELINE_DROP_REASONS, PIPELINE_SKIP_REASONS};
+        assert_eq!(PIPELINE_SKIP_REASONS.len(), SKIP_COUNT);
+        assert_eq!(PIPELINE_DROP_REASONS.len(), DROP_COUNT);
+        for (reason, name) in [
+            (SkipReason::Unchanged, "unchanged"),
+            (SkipReason::Paused, "paused"),
+            (SkipReason::Locked, "locked"),
+            (SkipReason::Sleeping, "sleeping"),
+            (SkipReason::Excluded, "excluded"),
+            (SkipReason::PrivateWindow, "private_window"),
+            (SkipReason::SecureField, "secure_field"),
+            (SkipReason::RateLimited, "rate_limited"),
+            (SkipReason::Disk, "disk"),
+            (SkipReason::Faulted, "faulted"),
+            (SkipReason::Disabled, "disabled"),
+            (SkipReason::Secret, "secret"),
+            (SkipReason::Protected, "protected"),
+        ] {
+            assert_eq!(PIPELINE_SKIP_REASONS[reason as usize], name);
+        }
+        for (reason, name) in [
+            (DropReason::StageTimeout, "stage_timeout"),
+            (DropReason::Backpressure, "backpressure"),
+            (DropReason::ChannelFull, "channel_full"),
+            (DropReason::Fault, "fault"),
+            (DropReason::Rejected, "rejected"),
+        ] {
+            assert_eq!(PIPELINE_DROP_REASONS[reason as usize], name);
+        }
     }
 
     fn restarts(effects: &[Effect]) -> usize {

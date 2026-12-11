@@ -10,7 +10,8 @@ use crate::read_routes::{apps, events, frame, frame_image, search, timeline};
 use crate::route::{find_route, RouteId};
 use crate::state::AppState;
 use crate::wire::{
-    Health, HealthMetrics, HealthPermissions, HealthReasonName, HealthStateName, PauseState, Ping,
+    Health, HealthMetrics, HealthPermissions, HealthPipeline, HealthReasonName, HealthStateName,
+    PauseState, Ping, PipelineDrops, PipelineSkips,
 };
 use crate::write_routes::{
     create_token, delete_token, forget, list_tokens, pause, read_settings, resume, update_settings,
@@ -89,6 +90,7 @@ pub fn ping() -> Response {
 pub fn health(state: &AppState) -> Response {
     let report = state.health.borrow().clone();
     let metrics = &report.metrics;
+    let pipeline = &report.pipeline;
     Json(Health {
         state: report.state.into(),
         reasons: report.reasons.iter().copied().map(HealthReasonName::from).collect(),
@@ -116,6 +118,36 @@ pub fn health(state: &AppState) -> Response {
             scrub_hits: metrics.scrub_hits,
             db_write_errors: metrics.db_write_errors,
             gate_skips: metrics.gate_skips.to_vec(),
+        },
+        pipeline: HealthPipeline {
+            triggers: pipeline.triggers,
+            coalesced_away: pipeline.coalesced_away,
+            fanout: pipeline.fanout,
+            persisted: pipeline.persisted,
+            skipped: PipelineSkips {
+                unchanged: pipeline.skipped[0],
+                paused: pipeline.skipped[1],
+                locked: pipeline.skipped[2],
+                sleeping: pipeline.skipped[3],
+                excluded: pipeline.skipped[4],
+                private_window: pipeline.skipped[5],
+                secure_field: pipeline.skipped[6],
+                rate_limited: pipeline.skipped[7],
+                disk: pipeline.skipped[8],
+                faulted: pipeline.skipped[9],
+                disabled: pipeline.skipped[10],
+                secret: pipeline.skipped[11],
+                protected: pipeline.skipped[12],
+            },
+            dropped: PipelineDrops {
+                stage_timeout: pipeline.dropped[0],
+                backpressure: pipeline.dropped[1],
+                channel_full: pipeline.dropped[2],
+                fault: pipeline.dropped[3],
+                rejected: pipeline.dropped[4],
+            },
+            unresolved: pipeline.unresolved(),
+            restarts: pipeline.restarts,
         },
     })
     .into_response()

@@ -19,6 +19,9 @@ fail() { echo "FAIL: $*"; failed=1; }
 # (Read strings once: `strings | grep -q` trips pipefail on SIGPIPE.)
 text="$(strings "$binary")"
 grep -q drawsBackground <<<"$text" || fail "control string missing; is this a wry build?"
+if grep -q AFTERSIGHT_UPDATER_LOCAL_TEST_BUILD <<<"$text"; then
+    fail "$binary was built with the updater-local-test feature (accepts packages from localhost)"
+fi
 if grep -q -e developerExtrasEnabled -e 'setInspectable:' <<<"$text"; then
     fail "devtools code is compiled into $binary"
 fi
@@ -39,6 +42,17 @@ fi
 if grep -R -h -o -E 'https?://[A-Za-z0-9.-]+' "$dist" \
     | grep -v -x -E 'https?://(localhost|ipc\.localhost|www\.w3\.org|reactjs\.org|tailwindcss\.com)'; then
     fail "the frontend bundle names a remote host"
+fi
+
+# A build meant for testers must carry the real updater public key. Local
+# release checks skip this; the release workflow sets AFTERSIGHT_DISTRIBUTION=1.
+if [[ "${AFTERSIGHT_DISTRIBUTION:-0}" == 1 ]]; then
+    if grep -q UPDATER_PUBLIC_KEY_NOT_SET "$here/src-tauri/tauri.conf.json"; then
+        fail "tauri.conf.json still has the updater key placeholder (scripts/release/updater-keygen.sh)"
+    fi
+    if ! grep -q '"requireSignedVersion": true' "$here/src-tauri/tauri.conf.json"; then
+        fail "the updater does not require a signed version"
+    fi
 fi
 
 if (( failed )); then exit 1; fi

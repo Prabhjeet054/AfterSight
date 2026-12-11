@@ -8,7 +8,7 @@ Phase 0 is a single-user macOS application. It delivers event-driven screen capt
 
 Audio, semantic search, Windows and Linux capture, a plugin runtime, and sync are later phases. The Phase 0 crates leave traits and key classes for those seams.
 
-The Cargo workspace at the repository root holds twelve crates under `crates/`. `apps/desktop` is a placeholder. `packages/client-ts` is the TypeScript client of the local API, generated from its OpenAPI document; `just openapi` regenerates both.
+The Cargo workspace at the repository root holds twelve crates under `crates/`. `apps/desktop` is the Tauri desktop app, which bundles the daemon. `packages/client-ts` is the TypeScript client of the local API, generated from its OpenAPI document; `just openapi` regenerates both.
 
 ## Connect an AI assistant (MCP)
 
@@ -26,7 +26,7 @@ Install the stable toolchain pinned in `rust-toolchain.toml` (Rust 1.100.0, with
 cargo build --workspace
 ```
 
-That produces the `aftersightd` daemon and the `aftersight` CLI. The CLI's commands, `--json` output, and exit codes are in [docs/CLI.md](docs/CLI.md). The desktop app is not scaffolded; see `apps/desktop/README.md`.
+That produces the `aftersightd` daemon and the `aftersight` CLI. The CLI's commands, `--json` output, and exit codes are in [docs/CLI.md](docs/CLI.md). The desktop app is built from `apps/desktop`; see `apps/desktop/README.md`.
 
 ## Test
 
@@ -42,6 +42,10 @@ The `justfile` wraps the same checks: `just fmt`, `just lint`, `just test`, and 
 
 [Apache License 2.0](LICENSE), as a placeholder decision. See [docs/adr/0001-license.md](docs/adr/0001-license.md). Implementation is clean-room: do not copy code from source-available projects such as screenpipe.
 
+## Early testers
+
+Version 0.1.0 is for early testers: install, permissions, updates, deleting your data, and private vulnerability reporting are in [docs/TESTERS.md](docs/TESTERS.md). Changes are in [CHANGELOG.md](CHANGELOG.md); how releases are built and signed is in [docs/RELEASING.md](docs/RELEASING.md).
+
 ## Security
 
-Captured data never leaves the device in Phase 0. Reporting a vulnerability, and which versions are supported, is described in [docs/SECURITY.md](docs/SECURITY.md).
+Captured data never leaves the device in Phase 0; the only network request is the update check you start yourself. Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/Prabhjeet054/AfterSight/security/advisories/new); details, supported versions, and key handling are in [docs/SECURITY.md](docs/SECURITY.md). The Phase 0 security review is [docs/SECURITY_REVIEW_PHASE0.md](docs/SECURITY_REVIEW_PHASE0.md).

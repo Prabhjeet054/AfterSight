@@ -17,7 +17,7 @@ if [[ "$profile" == "debug" ]]; then
     dir=debug
 fi
 
-cargo build --manifest-path "$root/Cargo.toml" -p aftersight-daemon --bin aftersightd ${flag[@]+"${flag[@]}"}
+cargo build --locked --manifest-path "$root/Cargo.toml" -p aftersight-daemon --bin aftersightd ${flag[@]+"${flag[@]}"}
 mkdir -p "$here/src-tauri/binaries"
 install -m 0755 "$root/target/$dir/aftersightd" "$here/src-tauri/binaries/aftersightd-$triple"
 echo "bundled aftersightd ($dir) for $triple"

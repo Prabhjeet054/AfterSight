@@ -72,9 +72,14 @@ export const MOCK_COMMANDS = [
   "update_privacy",
   "app_catalog",
   "delete_all_data",
+  "check_for_update",
+  "install_update",
 ] as const;
 
 export class MockDaemon {
+  private updateChecked = false;
+  /** Versions `install_update` accepted; the real app restarts instead. */
+  readonly updatesInstalled: string[] = [];
   private frames: FixtureFrame[];
   private readonly details = new Map<number, Frame>();
   private readonly images = new Map<number, string>();
@@ -471,6 +476,21 @@ export class MockDaemon {
         this.details.clear();
         this.captureEnabled = false;
         return { key_destroyed: true, files_removed: true, restarting: true };
+      case "check_for_update":
+        this.updateChecked = true;
+        return {
+          available: true,
+          current: "0.1.0",
+          version: "0.1.1",
+          date: "2026-12-18T09:00:00Z",
+          notes: "Fixes from the first testers. <b>Notes are shown as text.</b>",
+        };
+      case "install_update":
+        if (!this.updateChecked || args["version"] !== "0.1.1") {
+          throw new Refusal("update", "Check for updates again before installing.");
+        }
+        this.updatesInstalled.push(args["version"]);
+        return null;
       default:
         throw new Refusal("forbidden", `unknown command ${command}`);
     }

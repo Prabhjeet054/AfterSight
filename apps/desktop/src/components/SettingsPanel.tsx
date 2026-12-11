@@ -1,11 +1,12 @@
-// Settings: the pause shortcut and the background service. Exclusions and
-// everything else about what is kept live on the Privacy screen.
+// Settings: the pause shortcut, the background service, and updates.
+// Exclusions and everything else about what is kept live on the Privacy screen.
 
+import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import * as Separator from "@radix-ui/react-separator";
 import { useEffect, useState, type KeyboardEvent } from "react";
 
 import { shortcutFromKey, shortcutLabel } from "../lib/format";
-import { ipc, type DaemonStatus } from "../lib/ipc";
+import { ipc, type DaemonStatus, type UpdateInfo } from "../lib/ipc";
 import { describe, useApp } from "../store";
 import { Button, Notice } from "./ui";
 
@@ -23,6 +24,8 @@ export function SettingsPanel() {
       <ShortcutSetting />
       <Separator.Root className="h-px bg-line" />
       <ServiceSetting />
+      <Separator.Root className="h-px bg-line" />
+      <UpdateSetting />
       <Separator.Root className="h-px bg-line" />
       <section className="flex gap-2" aria-label="About">
         <Button variant="ghost" onClick={() => void ipc.openLink("privacy_policy")}>
@@ -152,6 +155,112 @@ function ServiceSetting() {
           <Button onClick={() => void ipc.openLoginItems()}>Open Login Items</Button>
         )}
       </div>
+    </section>
+  );
+}
+
+/**
+ * Updates are checked only when the user asks: a check is a request to the
+ * release server, and Aftersight makes no network request on its own. The app
+ * verifies the package's signature and version before it installs anything.
+ */
+function UpdateSetting() {
+  const [info, setInfo] = useState<UpdateInfo | null>(null);
+  const [message, setMessage] = useState<{ tone: "error" | "ok"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+
+  const check = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      setInfo(await ipc.checkForUpdate());
+    } catch (error: unknown) {
+      setInfo(null);
+      setMessage({ tone: "error", text: describe(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const install = async (version: string) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await ipc.installUpdate(version);
+      setMessage({ tone: "ok", text: "Installed. Aftersight is restarting." });
+    } catch (error: unknown) {
+      setMessage({ tone: "error", text: describe(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const version = info?.available === true ? info.version : null;
+  return (
+    <section className="flex flex-col gap-3" aria-labelledby="updates">
+      <h2 id="updates" className="font-medium text-fg">
+        Updates
+      </h2>
+      <p className="text-sm text-muted">
+        Checking contacts the release server on GitHub. Aftersight never checks on its own.
+      </p>
+      {info !== null && !info.available && (
+        <Notice tone="info">Aftersight {info.current} is the latest version.</Notice>
+      )}
+      {version !== null && (
+        <div className="flex flex-col gap-1 rounded-md border border-line p-3 text-sm">
+          <p className="font-medium text-fg">Version {version} is available</p>
+          <p className="text-muted">You have {info?.current}.</p>
+          {info?.notes != null && <p className="whitespace-pre-wrap text-fg-soft">{info.notes}</p>}
+        </div>
+      )}
+      {message !== null && <Notice tone={message.tone}>{message.text}</Notice>}
+      <div className="flex gap-2">
+        <Button disabled={busy} onClick={() => void check()}>
+          Check for updates
+        </Button>
+        {version !== null && (
+          <Button
+            variant="primary"
+            disabled={busy}
+            onClick={() => {
+              setConfirming(true);
+            }}
+          >
+            Install {version}…
+          </Button>
+        )}
+      </div>
+      <AlertDialog.Root open={confirming} onOpenChange={setConfirming}>
+        <AlertDialog.Portal>
+          <AlertDialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
+          <AlertDialog.Content className="fixed z-50 left-1/2 top-1/2 w-[26rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-5">
+            <AlertDialog.Title className="text-lg font-semibold text-fg">Install {version}?</AlertDialog.Title>
+            <AlertDialog.Description className="text-sm text-fg-soft">
+              Aftersight checks the package&apos;s signature and version, replaces the app and the background
+              service, and restarts both. Recording resumes when they are back.
+            </AlertDialog.Description>
+            <div className="flex justify-end gap-2">
+              <AlertDialog.Cancel asChild>
+                <Button>Not now</Button>
+              </AlertDialog.Cancel>
+              <AlertDialog.Action asChild>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    if (version !== null) {
+                      void install(version);
+                    }
+                  }}
+                >
+                  Install and restart
+                </Button>
+              </AlertDialog.Action>
+            </div>
+          </AlertDialog.Content>
+        </AlertDialog.Portal>
+      </AlertDialog.Root>
     </section>
   );
 }

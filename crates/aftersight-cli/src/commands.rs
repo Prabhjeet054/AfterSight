@@ -24,6 +24,9 @@ pub async fn status(json: bool) -> Result<(), Failure> {
         screen_recording: health.permissions.screen_recording,
         accessibility: health.permissions.accessibility,
         recovery: health.recovery,
+        paused: health.pause.paused,
+        metrics: health.metrics,
+        pipeline: health.pipeline,
     };
     if json {
         return output::json(&status);
