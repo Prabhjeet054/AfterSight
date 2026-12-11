@@ -1,0 +1,13 @@
+[package]
+name = "aftersight-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Platform-neutral audio pipeline: voice activity, segmentation, transcription traits."
+
+[lints]
+workspace = true
+
+[dependencies]

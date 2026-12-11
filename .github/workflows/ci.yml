@@ -49,6 +49,10 @@ jobs:
       - name: Crate headers
         run: bash scripts/check-headers.sh
 
+      # docs/ARCHITECTURE.md "Dependency direction", for both workspaces.
+      - name: Dependency direction
+        run: python3 scripts/check_deps.py
+
   rust-macos:
     name: rust (macos)
     runs-on: macos-26
@@ -151,7 +155,7 @@ jobs:
 
       # Bench report and privacy-canary scanner logic (standard library only).
       - name: Release script tests
-        run: python3 -m unittest scripts/bench/test_phase0_report.py scripts/security/test_canary_scan.py
+        run: python3 -m unittest scripts/bench/test_phase0_report.py scripts/security/test_canary_scan.py scripts/test_check_deps.py
 
       - name: Install gitleaks
         run: |

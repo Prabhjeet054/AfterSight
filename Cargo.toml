@@ -17,6 +17,12 @@ members = [
     "crates/aftersight-api",
     "crates/aftersight-daemon",
     "crates/aftersight-cli",
+    "crates/aftersight-models",
+    "crates/aftersight-audio",
+    "crates/aftersight-audio-macos",
+    "crates/aftersight-embed",
+    "crates/aftersight-llm",
+    "crates/aftersight-governor",
 ]
 # The desktop app is its own workspace: it needs WebKit to build, which the
 # Linux jobs do not install.

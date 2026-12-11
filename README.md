@@ -8,7 +8,21 @@ Phase 0 is a single-user macOS application. It delivers event-driven screen capt
 
 Audio, semantic search, Windows and Linux capture, a plugin runtime, and sync are later phases. The Phase 0 crates leave traits and key classes for those seams.
 
-The Cargo workspace at the repository root holds twelve crates under `crates/`. `apps/desktop` is the Tauri desktop app, which bundles the daemon. `packages/client-ts` is the TypeScript client of the local API, generated from its OpenAPI document; `just openapi` regenerates both.
+## Phase 1 scope
+
+Phase 1 builds on Phase 0 without changing its behaviour. It adds, all on-device:
+
+- **Audio transcription** (`aftersight-audio`, `aftersight-audio-macos`): microphone and system audio turned into scrubbed transcript text with a local model. **Audio is off by default.** It starts only after you turn it on and grant the permission, follows the same pause, lock, and exclusion rules as screen capture, and stores transcript text, not raw audio.
+- **Semantic search** (`aftersight-embed`): local embeddings of scrubbed text next to the existing full-text search.
+- **Local language model** (`aftersight-llm`): summaries and questions over your own history, run on this Mac. Cloud model providers are not allowed in Phase 1; the `cloud-providers` feature does not compile.
+- **Model management** (`aftersight-models`): a pinned manifest and offline hash checks for model files.
+- **A resource governor** (`aftersight-governor`): background work backs off on CPU, memory, battery, and heat so capture stays inside the Phase 0 performance budget.
+
+These crates are skeletons for now: headers and safety attributes, no behaviour.
+
+**No captured data ever leaves the device**, in Phase 1 as in Phase 0: no screen frames, text, audio, transcripts, embeddings, or model prompts are uploaded. The only network request the product makes is the update check you start yourself.
+
+The Cargo workspace at the repository root holds eighteen crates under `crates/` (twelve from Phase 0, six Phase 1 skeletons). `apps/desktop` is the Tauri desktop app, which bundles the daemon. `packages/client-ts` is the TypeScript client of the local API, generated from its OpenAPI document; `just openapi` regenerates both.
 
 ## Connect an AI assistant (MCP)
 

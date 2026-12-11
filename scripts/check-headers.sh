@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
-# Fail when a crate root is missing its //! header, or when a crate other than
-# aftersight-crypto / aftersight-capture-macos is missing #![forbid(unsafe_code)].
+# Fail when a crate root is missing its //! header, or when a crate breaks its
+# unsafe-code rule:
+#   every crate not listed below      #![forbid(unsafe_code)] at the root
+#   aftersight-crypto                 #![deny(unsafe_code)]; #[allow] only on chosen modules
+#   aftersight-capture-macos,         #![deny(unsafe_op_in_unsafe_fn)] and
+#   aftersight-audio-macos              #![cfg_attr(not(target_os = "macos"), forbid(unsafe_code))]
+#   aftersight-audio                  #![deny(unsafe_code)] at the root; unsafe only in
+#                                       src/ffi.rs, which has #![deny(unsafe_op_in_unsafe_fn)];
+#                                       every other `mod` in lib.rs has #[forbid(unsafe_code)]
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -32,8 +39,42 @@ for crate_dir in "${crate_dirs[@]}"; do
             failed=1
         fi
 
+        require() { # <pattern> <message>
+            if ! grep -q -- "$1" "$file"; then
+                echo "FAIL $rel: $2" >&2
+                failed=1
+            fi
+        }
         case "$crate" in
-            aftersight-crypto | aftersight-capture-macos) ;;
+            aftersight-crypto)
+                require '^#!\[deny(unsafe_code)\]' "missing #![deny(unsafe_code)]"
+                ;;
+            aftersight-capture-macos | aftersight-audio-macos)
+                require '^#!\[deny(unsafe_op_in_unsafe_fn)\]' "missing #![deny(unsafe_op_in_unsafe_fn)]"
+                require '^#!\[cfg_attr(not(target_os = "macos"), forbid(unsafe_code))\]' \
+                    "missing the non-macOS #![cfg_attr(..., forbid(unsafe_code))]"
+                ;;
+            aftersight-audio)
+                require '^#!\[deny(unsafe_code)\]' "missing #![deny(unsafe_code)]"
+                ffi="${crate_dir}src/ffi.rs"
+                if [[ ! -f "$ffi" ]] || ! grep -q '^#!\[deny(unsafe_op_in_unsafe_fn)\]' "$ffi"; then
+                    echo "FAIL ${ffi#"$root"/}: missing, or missing #![deny(unsafe_op_in_unsafe_fn)]" >&2
+                    failed=1
+                fi
+                # Every module other than ffi must carry #[forbid(unsafe_code)] on the
+                # line before its declaration.
+                bad="$(awk '
+                    /^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?mod[[:space:]]+[a-z_0-9]+[[:space:]]*[;{]/ {
+                        name = $0; sub(/.*mod[[:space:]]+/, "", name); sub(/[^a-z_0-9].*/, "", name)
+                        if (name != "ffi" && prev !~ /#\[forbid\(unsafe_code\)\]/) print name
+                    }
+                    { if ($0 !~ /^[[:space:]]*#\[cfg/) prev = $0 }
+                ' "$file")"
+                if [[ -n "$bad" ]]; then
+                    echo "FAIL $rel: modules without #[forbid(unsafe_code)]: $(echo $bad)" >&2
+                    failed=1
+                fi
+                ;;
             *)
                 if ! grep -q '^#!\[forbid(unsafe_code)\]' "$file"; then
                     echo "FAIL $rel: missing #![forbid(unsafe_code)]" >&2

@@ -97,29 +97,34 @@ Ranks increase toward the composition root. A workspace crate may depend on a cr
 | 2 | `aftersight-fs` |
 | 3 | `aftersight-crypto` |
 | 4 | `aftersight-secrets` and `aftersight-scrub` (siblings) |
-| 5 | `aftersight-db` |
-| 6 | `aftersight-capture` |
-| 7 | `aftersight-capture-macos` |
-| 8 | `aftersight-api` |
-| 9 | `aftersight-daemon` |
+| 5 | `aftersight-models` (Phase 1) |
+| 6 | `aftersight-db` |
+| 7 | `aftersight-governor` (Phase 1) |
+| 8 | `aftersight-capture`, `aftersight-audio`, and `aftersight-embed` (siblings; audio and embed are Phase 1) |
+| 9 | `aftersight-capture-macos` and `aftersight-audio-macos` (siblings; audio-macos is Phase 1) |
+| 10 | `aftersight-llm` (Phase 1) |
+| 11 | `aftersight-api` |
+| 12 | `aftersight-daemon` |
 
-Written as the prompt states it, with the arrow pointing at the dependency:
+Written with the arrow pointing at the dependency:
 
 ```
-core <- config <- fs <- crypto <- secrets/scrub <- db <- capture <- capture-macos <- api <- daemon
+core <- config <- fs <- crypto <- secrets/scrub <- models <- db <- governor
+  <- capture/audio/embed <- capture-macos/audio-macos <- llm <- api <- daemon
 ```
 
-`aftersight-cli` is not on this stack. It depends only on API client types (the client module of `aftersight-api`) and on `aftersight-core` for ids, clocks, and error codes. It does not depend on the daemon, the database, capture, crypto, or the secrets store.
+`aftersight-cli` is not on this stack. It depends only on API client types (the client module of `aftersight-api`) and on `aftersight-core` for ids, clocks, and error codes. It does not depend on the daemon, the database, capture, audio, models, crypto, or the secrets store. The desktop app's `src-tauri` crate follows the same rule.
 
 Extra edges the rank rule would allow and this document still forbids:
 
-- `aftersight-api` does not depend on `aftersight-capture-macos`. The daemon is the only composition root that names the macOS backend.
+- `aftersight-api` does not depend on `aftersight-capture-macos` or `aftersight-audio-macos`. The daemon is the only composition root that names a macOS backend.
+- `aftersight-llm` does not depend on `aftersight-audio`, `aftersight-capture`, or their macOS backends. It may depend on `aftersight-db` (read-only types) and `aftersight-embed`: the model runtime reads stored, scrubbed text, never live capture.
 - `aftersight-db` does not depend on `aftersight-secrets`. The capture database and the credential database stay apart.
 - `aftersight-api` depends on `aftersight-scrub` only for the second scrub pass on MCP output.
 - `aftersight-core` does not depend on `aftersight-scrub`. Core defines a `Redactor` trait; scrub implements it.
-- `aftersight-secrets` and `aftersight-scrub` do not depend on each other.
+- Siblings at one rank do not depend on each other (`secrets`/`scrub`, `capture`/`audio`/`embed`, `capture-macos`/`audio-macos`).
 
-A later test will parse each member `Cargo.toml` and fail if any crate depends on a crate above it, if either sibling depends on the other, or if `aftersight-cli` depends on anything outside `{aftersight-core, aftersight-api}`. The stricter bans on `api -> capture-macos`, `db -> secrets`, and `core -> scrub` belong in that same test.
+`scripts/check_deps.py` enforces all of this from `cargo metadata` for the root workspace and `apps/desktop/src-tauri`: an edge to the same or a higher rank, a banned edge, a client depending on anything outside `{aftersight-core, aftersight-api}`, or a workspace crate with no rank fails CI. Its unit tests are `scripts/test_check_deps.py`. A new crate is added to the table here and to `RANKS` in the script in the same change.
 
 Dev-dependencies follow the same direction. `proptest` is a dev-dependency only.
 
@@ -393,6 +398,19 @@ Commands: `status`, `start`, `stop`, `restart`, `pause`, `resume`, `forget`, `se
 Dependencies allowed: `aftersight-core`, and the client module of `aftersight-api`.
 
 Dependencies forbidden: `aftersight-daemon`, `aftersight-db`, `aftersight-capture`, `aftersight-capture-macos`, `aftersight-crypto`, `aftersight-secrets`, `aftersight-scrub`, `aftersight-fs`, `aftersight-config`.
+
+### Phase 1 crates (skeletons)
+
+These exist with a crate header and their unsafe-code attributes only. They have no dependencies and no behaviour yet, and nothing in Phase 0 calls them.
+
+| Crate | Purpose | Unsafe code |
+| --- | --- | --- |
+| `aftersight-models` | Model manifest, pinned hashes, offline verification of local model files. Never downloads. | forbidden |
+| `aftersight-governor` | Admission for background work by CPU, memory, battery, and thermal budget. Never delays screen capture. | forbidden |
+| `aftersight-audio` | Platform-neutral audio pipeline: voice activity, segmentation, local transcription traits. Off by default; raw audio is never stored. | only in the `ffi` module; the crate root denies it and every other module has `#[forbid(unsafe_code)]` |
+| `aftersight-embed` | Local embeddings of scrubbed text for semantic search. | forbidden |
+| `aftersight-audio-macos` | macOS audio backend. Empty library on other platforms (the `aftersight-capture-macos` pattern). | allowed on macOS with `unsafe_op_in_unsafe_fn` and `undocumented_unsafe_blocks` denied; forbidden elsewhere |
+| `aftersight-llm` | Local model runtime over stored, scrubbed text. The `cloud-providers` feature is a `compile_error!`. | forbidden |
 
 ## Desktop app and TypeScript client
 

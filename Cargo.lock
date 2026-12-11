@@ -54,6 +54,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "aftersight-audio"
+version = "0.1.0"
+
+[[package]]
+name = "aftersight-audio-macos"
+version = "0.1.0"
+
+[[package]]
 name = "aftersight-capture"
 version = "0.1.0"
 dependencies = [
@@ -203,6 +211,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "aftersight-embed"
+version = "0.1.0"
+
+[[package]]
 name = "aftersight-fs"
 version = "0.1.0"
 dependencies = [
@@ -211,6 +223,18 @@ dependencies = [
  "tempfile",
  "tracing",
 ]
+
+[[package]]
+name = "aftersight-governor"
+version = "0.1.0"
+
+[[package]]
+name = "aftersight-llm"
+version = "0.1.0"
+
+[[package]]
+name = "aftersight-models"
+version = "0.1.0"
 
 [[package]]
 name = "aftersight-scrub"

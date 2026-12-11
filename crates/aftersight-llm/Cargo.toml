@@ -1,0 +1,17 @@
+[package]
+name = "aftersight-llm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Local language model runtime. Cloud providers are not allowed."
+
+[lints]
+workspace = true
+
+[features]
+# Never enabled: it exists so that turning it on fails the build.
+cloud-providers = []
+
+[dependencies]

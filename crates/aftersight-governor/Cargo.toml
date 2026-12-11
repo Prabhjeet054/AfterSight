@@ -1,0 +1,13 @@
+[package]
+name = "aftersight-governor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Resource governor: CPU, memory, battery, and thermal budgets for background work."
+
+[lints]
+workspace = true
+
+[dependencies]

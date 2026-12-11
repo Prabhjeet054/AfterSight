@@ -48,12 +48,13 @@ app-dev:
     cd apps/desktop
     bun run dev
 
-# Check formatting, lint, tests, and crate headers.
+# Check formatting, lint, tests, crate headers, and dependency direction.
 ci:
     cargo fmt --all -- --check
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace --all-targets
     ./scripts/check-headers.sh
+    python3 scripts/check_deps.py
 
 # Typecheck and test the TypeScript client, and check its generated types are current.
 client-ts:
@@ -98,4 +99,28 @@ log-review *args:
 
 # Unit tests for the bench report and the canary scanner.
 scripts-test:
-    python3 -m unittest scripts/bench/test_phase0_report.py scripts/security/test_canary_scan.py
+    python3 -m unittest scripts/bench/test_phase0_report.py scripts/security/test_canary_scan.py scripts/test_check_deps.py
+
+# The suites are empty until those crates gain behaviour; this runs whatever
+# tests named `evals` exist.
+# Phase 1 evals: transcription, embeddings, local LLM.
+evals:
+    @echo "Phase 1 eval suites are empty in the skeleton; running any tests named 'evals'."
+    cargo test --release -p aftersight-audio -p aftersight-embed -p aftersight-llm -- evals
+
+# Offline only. No manifest exists yet, so this runs the crate's tests.
+# Verify local model files against the pinned manifest (aftersight-models).
+models-verify:
+    @echo "No model manifest yet; running aftersight-models tests."
+    cargo test -p aftersight-models
+
+# Isolated data root ~/.aftersight-dev (not under ~/Documents, which the
+# daemon refuses, and short enough for the socket path). Screen capture is
+# off. Like any normal daemon run it creates the com.aftersight.master
+# Keychain item. The mock audio source does not exist yet; until it lands
+# this starts the daemon with audio off.
+# Run the daemon for audio development (mock audio once it exists).
+audio-dev:
+    @echo "Mock audio is not implemented yet: starting the daemon with audio and capture off."
+    mkdir -p "$HOME/.aftersight-dev" && chmod 700 "$HOME/.aftersight-dev"
+    AFTERSIGHT_CAPTURE_ENABLED=false cargo run -p aftersight-daemon -- --data-root "$HOME/.aftersight-dev"
