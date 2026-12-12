@@ -70,6 +70,17 @@ DSP code with no I/O; it runs on the capture thread, never in the OS callback.
 Vetting Succeeded (120 fully audited, 4 partially audited, 323 exempted)
 ```
 
+Phase 1 Prompt 06 (`aftersight-audio-macos`, microphone) added
+`objc2-audio-toolbox`, `objc2-core-audio`, and `objc2-core-audio-types`,
+exempted as `safe-to-deploy`, and `objc2-av-foundation`, which an imported
+audit already covers. All four are generated bindings from the `objc2`
+project the screen backend already ships; no build scripts. The choice over
+cpal and `coreaudio-sys` is [ADR 0029](adr/0029-microphone-capture-via-auhal.md).
+
+```
+Vetting Succeeded (121 fully audited, 4 partially audited, 326 exempted)
+```
+
 Coverage of the dependency trees that matter most (crates reachable from each;
 some overlap):
 

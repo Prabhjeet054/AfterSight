@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Merged into Aftersight.app/Contents/Info.plist by the Tauri bundler. The
+  daemon runs from inside the bundle (Contents/MacOS/aftersightd), so this
+  usage string covers its microphone access too. The prompt is shown only from
+  the audio consent flow (docs/adr/0021-audio-off-by-default-and-consent.md).
+  crates/aftersight-audio-macos/tests/info_plist.rs checks this file.
+-->
+<plist version="1.0">
+<dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Aftersight records your microphone only after you turn on audio in the app. Speech is transcribed on this Mac and stored encrypted here; nothing is uploaded. Recording stops while you pause Aftersight or lock the screen.</string>
+</dict>
+</plist>

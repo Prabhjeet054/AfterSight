@@ -29,7 +29,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// and silence helpers) to play the part of the OS callback: samples go into
 /// the started device's ring in callback-sized blocks.
 pub struct MockAudioSource {
-    devices: Vec<AudioDeviceInfo>,
+    devices: Mutex<Vec<AudioDeviceInfo>>,
     producers: Mutex<HashMap<AudioDeviceId, RingProducer>>,
     fail_start: AtomicBool,
 }
@@ -38,7 +38,18 @@ impl MockAudioSource {
     /// A source listing `devices`.
     #[must_use]
     pub fn new(devices: Vec<AudioDeviceInfo>) -> Self {
-        Self { devices, producers: Mutex::new(HashMap::new()), fail_start: AtomicBool::new(false) }
+        Self {
+            devices: Mutex::new(devices),
+            producers: Mutex::new(HashMap::new()),
+            fail_start: AtomicBool::new(false),
+        }
+    }
+
+    /// Replaces the device list (a device was plugged in or unplugged). A
+    /// started device that is no longer listed keeps its producer until
+    /// `stop`, like a real stream that went quiet.
+    pub fn set_devices(&self, devices: Vec<AudioDeviceInfo>) {
+        *lock(&self.devices) = devices;
     }
 
     /// A device description for tests.
@@ -91,7 +102,8 @@ impl MockAudioSource {
         ms: u64,
         callback_frames: usize,
     ) -> usize {
-        let Some(info) = self.devices.iter().find(|info| &info.uid_hash == device) else {
+        let Some(info) = lock(&self.devices).iter().find(|info| &info.uid_hash == device).cloned()
+        else {
             return 0;
         };
         let frames = usize::try_from(u64::from(info.sample_rate) * ms / 1_000).unwrap_or(0);
@@ -111,10 +123,10 @@ impl MockAudioSource {
         callback_frames: usize,
     ) -> Result<usize, AudioError> {
         let wav = Wav::parse(wav_bytes)?;
-        let info = self
-            .devices
+        let info = lock(&self.devices)
             .iter()
             .find(|info| &info.uid_hash == device)
+            .cloned()
             .ok_or(AudioError::Device("no such device"))?;
         if wav.sample_rate != info.sample_rate || wav.channels != info.channels {
             return Err(AudioError::Format("the WAV format does not match the device"));
@@ -125,7 +137,7 @@ impl MockAudioSource {
 
 impl AudioSource for MockAudioSource {
     fn list_devices(&self) -> Vec<AudioDeviceInfo> {
-        self.devices.clone()
+        lock(&self.devices).clone()
     }
 
     fn start(
@@ -137,7 +149,7 @@ impl AudioSource for MockAudioSource {
         if self.fail_start.swap(false, Ordering::SeqCst) {
             return Err(AudioError::Device("the mock device refused to start"));
         }
-        if !self.devices.iter().any(|info| &info.uid_hash == device) {
+        if !lock(&self.devices).iter().any(|info| &info.uid_hash == device) {
             return Err(AudioError::Device("no such device"));
         }
         lock(&self.producers).insert(*device, sink);

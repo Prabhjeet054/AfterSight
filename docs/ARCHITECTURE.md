@@ -223,7 +223,7 @@ The Phase 1 plan names its ADRs 0011–0018, but those numbers were already used
 | ADR 0017 | [0027-local-llm-via-ollama.md](adr/0027-local-llm-via-ollama.md) |
 | ADR 0018 | [0028-image-region-redaction.md](adr/0028-image-region-redaction.md) |
 
-New ADRs written during Phase 1 (for example the CoreAudio capture choice in P1-06 or process taps in P1-07) take the next free number from 0029.
+New ADRs written during Phase 1 take the next free number from 0029: [0029](adr/0029-microphone-capture-via-auhal.md) is the microphone capture choice (P1-06).
 
 ## Dependency direction
 
@@ -678,11 +678,13 @@ struct MacAudioSystemState;
 fn device_uid_hash(uid: &str) -> UidHash;   // SHA-256; the raw UID or serial is never stored
 ```
 
-Invariants: device changes restart at most once per device per 10 s; an unplugged device is `Degraded(NoDevice)` for that device only; lock and pause stop the stream and release the tap so the system mic indicator turns off; on macOS without taps, system audio is `Unavailable` with a reason and the mic still works; no virtual audio driver is installed. Every `unsafe` block has a `// SAFETY:` comment and a test.
+Invariants: device changes restart each capture stream (microphone, system audio) at most once per 10 s; an unplugged device is `Degraded(NoDevice)` for that device only; lock and pause stop the stream and release the tap so the system mic indicator turns off; on macOS without taps, system audio is `Unavailable` with a reason and the mic still works; no virtual audio driver is installed. Every `unsafe` block has a `// SAFETY:` comment and a test.
 
 Never: prompt for Microphone permission at daemon start; allocate, lock, or log in the audio callback; capture Aftersight's own process; mix mic and system streams.
 
-Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-audio` (traits), and ranks 0–7 as needed. External: `objc2`, `coreaudio-sys` or `cpal` (if its callback does not allocate; recorded in an ADR by Prompt 06).
+Implemented in Prompt 06 (microphone): `MacMicrophone` is both the pipeline's `AudioSource` and the supervisor's `MicPlatform`; every Core Audio call goes through a control thread with deadlines (a timed-out start is never opened late, a late open is closed at once, a stop always runs). `MicSupervisor` is portable and tested with mocks: it follows the default input or a pinned device, restarts the stream for device changes at most once per 10 s (per stream, so 20 changes in 2 s are one restart), stops the stream on lock and pause, needs `Authorized` before any open (opening while undetermined would prompt), and reports `MicHealth` (`Faulted(PermissionRevoked)`, `Degraded(NoDevice | StartFailed | RestartDeferred | Wedged)`, `Paused(Locked | Paused)`), separate from screen health. Wiring into the daemon supervisor and `/health` comes with the consent flow (Prompt 12). [ADR 0029](adr/0029-microphone-capture-via-auhal.md) records the AUHAL choice.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-audio` (traits), and ranks 0–7 as needed. External: `objc2`, `block2`, `objc2-audio-toolbox`, `objc2-core-audio`, `objc2-core-audio-types`, `objc2-av-foundation`, `objc2-core-foundation`, `objc2-foundation` ([ADR 0029](adr/0029-microphone-capture-via-auhal.md); not cpal or `coreaudio-sys`).
 
 Dependencies forbidden: `aftersight-capture-macos` (sibling; the daemon passes browser-host signals from the screen pipeline), `aftersight-capture`, `aftersight-embed`, `aftersight-llm`, `aftersight-api`, `aftersight-daemon`, `aftersight-cli`.
 

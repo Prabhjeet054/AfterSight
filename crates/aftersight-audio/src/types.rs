@@ -77,8 +77,9 @@ impl DeviceKind {
     }
 }
 
-/// A device as a source lists it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A device as a source lists it. `Debug` leaves the name out: device names
+/// often hold a person's name, as in `Alex's AirPods`.
+#[derive(Clone, PartialEq, Eq)]
 pub struct AudioDeviceInfo {
     /// Hash of the OS uid.
     pub uid_hash: AudioDeviceId,
@@ -90,6 +91,18 @@ pub struct AudioDeviceInfo {
     pub sample_rate: u32,
     /// Native channel count. Samples arrive interleaved.
     pub channels: u16,
+}
+
+impl fmt::Debug for AudioDeviceInfo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AudioDeviceInfo")
+            .field("uid_hash", &self.uid_hash)
+            .field("kind", &self.kind)
+            .field("name_chars", &self.name.chars().count())
+            .field("sample_rate", &self.sample_rate)
+            .field("channels", &self.channels)
+            .finish()
+    }
 }
 
 /// One VAD frame's verdict.

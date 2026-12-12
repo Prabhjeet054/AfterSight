@@ -609,7 +609,19 @@ criteria = "safe-to-deploy"
 version = "0.3.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.objc2-audio-toolbox]]
+version = "0.3.2"
+criteria = "safe-to-deploy"
+
 [[exemptions.objc2-cloud-kit]]
+version = "0.3.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.objc2-core-audio]]
+version = "0.3.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.objc2-core-audio-types]]
 version = "0.3.2"
 criteria = "safe-to-deploy"
 

@@ -11,3 +11,20 @@ description = "macOS audio backend. Empty on other platforms."
 workspace = true
 
 [dependencies]
+aftersight-audio = { version = "0.1.0", path = "../aftersight-audio" }
+aftersight-core = { version = "0.1.0", path = "../aftersight-core" }
+tracing.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = ["std", "AUComponent", "AudioComponent", "AudioOutputUnit", "AudioUnitProperties", "objc2-core-audio-types"] }
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
+objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware", "objc2-core-audio-types"] }
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+objc2-core-foundation = { version = "0.3.2", features = ["CFString"] }
+objc2-foundation = { version = "0.3.2", features = ["NSString"] }
+
+[dev-dependencies]
+tokio.workspace = true
+tracing-subscriber = "0.3"
