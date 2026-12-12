@@ -18,7 +18,7 @@ The two realistic options are:
 Use **sqlite-vec inside the SQLCipher database**.
 
 1. sqlite-vec is statically linked and registered once per connection in a single audited FFI function (`// SAFETY:` comment and test). No runtime `load_extension` of a path; `load_extension` stays disabled.
-2. Migration 0003 creates `chunk_vec USING vec0(chunk_id INTEGER PRIMARY KEY, embedding float[<dim>])`. Its shadow tables are ordinary SQLite pages, so SQLCipher encrypts them with `db_key`, including in the WAL.
+2. Migration 0005 (Phase 0 already uses 0001–0003; the Phase 1 tables are 0004) creates `chunk_vec USING vec0(chunk_id INTEGER PRIMARY KEY, embedding float[<dim>])`. Its shadow tables are ordinary SQLite pages, so SQLCipher encrypts them with `db_key`, including in the WAL.
 3. Deleting a frame or transcript deletes its `chunks` rows and `chunk_vec` rows in the same writer transaction. Retention and forget therefore cannot leave orphaned vectors, and `secure_delete=ON` plus the WAL `TRUNCATE` checkpoint apply.
 4. All writes go through the single `DbWriter`. Queries go through the read pool with a 2 s total search timeout.
 5. Vectors are never returned by any API route, MCP tool, or export.

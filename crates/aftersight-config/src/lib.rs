@@ -9,6 +9,10 @@
 //!
 //! - Defaults exclude password managers and skip private browser windows.
 //! - Environment and CLI overrides can only make privacy settings stricter.
+//!   They cannot turn audio, chat, or semantic indexing on, and cannot set
+//!   `llm.ollama_url` or the consent jurisdiction at all.
+//! - Audio is off by default and cannot be on while `consent.jurisdiction` is unset.
+//! - `llm.ollama_url` is loopback only.
 //! - There is no setting that turns off API authentication.
 //! - `settings.toml` is written by a temporary file and rename, mode `0600`.
 //!
@@ -23,6 +27,7 @@
 mod error;
 mod load;
 mod migrate;
+mod phase1;
 mod save;
 mod settings;
 mod validate;
@@ -30,13 +35,20 @@ mod validate;
 pub use error::{ConfigError, Rejection};
 pub use load::{Env, LoadReport, Overrides};
 pub use migrate::{Migration, Migrator, CURRENT_SCHEMA_VERSION};
+pub use phase1::{
+    is_loopback_http_url, valid_jurisdiction, AudioDevices, AudioMode, AudioSettings,
+    ConsentSettings, GovernorSettings, LlmProvider, LlmSettings, SearchSettings, SttEngine,
+    DEFAULT_OLLAMA_URL, DEFAULT_STT_MODEL, JURISDICTION_UNSET, MAX_AUDIO_EXCLUDED_BUNDLE_IDS,
+};
 pub use settings::{
     valid_shortcut, ApiSettings, CaptureSettings, McpSettings, Monitors, PrivacySettings,
     RetentionSettings, ScrubLevel, Settings, UiSettings, DEFAULT_EXCLUDED_BUNDLE_IDS,
     DEFAULT_MCP_EXCLUDED_BUNDLE_IDS, DEFAULT_OCR_PREFERRED_BUNDLE_IDS, DEFAULT_PAUSE_SHORTCUT,
     MAX_MCP_EXCLUDED_BUNDLE_IDS,
 };
-pub use validate::{Violation, JPEG_QUALITY_RANGE, KEEP_DAYS_RANGE, MAX_STORAGE_GB_RANGE};
+pub use validate::{
+    Violation, JPEG_QUALITY_RANGE, KEEP_AUDIO_DAYS_RANGE, KEEP_DAYS_RANGE, MAX_STORAGE_GB_RANGE,
+};
 
 #[cfg(test)]
 mod tests;

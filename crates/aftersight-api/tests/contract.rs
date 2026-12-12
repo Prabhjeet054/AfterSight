@@ -989,12 +989,12 @@ impl World {
         }
         let master = MasterKey::generate().expect("rng");
         let secrets = WriterSecrets {
-            media_root: derive_key(&master, KeyClass::MediaRoot, b""),
-            audit_key: derive_key(&master, KeyClass::Audit, b""),
+            media_root: derive_key(&master, KeyClass::MediaRoot, b"").expect("phase 0 key class"),
+            audit_key: derive_key(&master, KeyClass::Audit, b"").expect("phase 0 key class"),
         };
         let db = CaptureDb::open(
             &root.join("data"),
-            &derive_key(&master, KeyClass::Db, b""),
+            &derive_key(&master, KeyClass::Db, b"").expect("phase 0 key class"),
             secrets,
             Arc::new(NopMediaCleanup),
             "0.1.0-contract",
@@ -1007,13 +1007,13 @@ impl World {
         let mut deps = ApiDeps::local(
             db.reader().clone(),
             db.writer().clone(),
-            derive_key(&master, KeyClass::TokenHmac, b""),
+            derive_key(&master, KeyClass::TokenHmac, b"").expect("phase 0 key class"),
             Arc::new(SystemClock),
             health(),
         );
         deps.settings = SettingsHandle::persisted(Settings::default(), root.join("config"));
         deps.media_dir = root.join("media");
-        let token_key = derive_key(&master, KeyClass::TokenHmac, b"");
+        let token_key = derive_key(&master, KeyClass::TokenHmac, b"").expect("phase 0 key class");
         let session =
             issue_token(db.writer(), &token_key, &SystemClock, "cli-session-read", Scope::Read)
                 .await

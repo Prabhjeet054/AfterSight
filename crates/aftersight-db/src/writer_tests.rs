@@ -26,13 +26,14 @@ impl Keys {
     }
 
     fn db_key(&self) -> aftersight_crypto::DerivedKey {
-        derive_key(&self.master, KeyClass::Db, b"")
+        derive_key(&self.master, KeyClass::Db, b"").expect("phase 0 key class")
     }
 
     fn secrets(&self) -> WriterSecrets {
         WriterSecrets {
-            media_root: derive_key(&self.master, KeyClass::MediaRoot, b""),
-            audit_key: derive_key(&self.master, KeyClass::Audit, b""),
+            media_root: derive_key(&self.master, KeyClass::MediaRoot, b"")
+                .expect("phase 0 key class"),
+            audit_key: derive_key(&self.master, KeyClass::Audit, b"").expect("phase 0 key class"),
         }
     }
 }

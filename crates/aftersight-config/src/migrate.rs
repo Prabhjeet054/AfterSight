@@ -1,9 +1,9 @@
-//! Schema migrations. Version 1 is current and has no earlier step.
+//! Schema migrations. Version 2 is current; version 1 files gain the Phase 1 sections.
 
 use crate::error::ConfigError;
 
 /// Schema version this build reads and writes.
-pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 
 /// One step from `from_version` to `to_version`.
 pub struct Migration {
@@ -22,8 +22,13 @@ pub struct Migrator {
 }
 
 impl Migrator {
-    /// No steps. Version 1 documents pass through.
+    /// The steps this build ships: version 1 to 2.
     pub fn builtin() -> Self {
+        Self { steps: vec![Migration { from_version: 1, to_version: 2, apply: v1_to_v2 }] }
+    }
+
+    /// No steps, for building a custom chain.
+    pub fn empty() -> Self {
         Self { steps: Vec::new() }
     }
 
@@ -107,6 +112,41 @@ impl Migrator {
     }
 }
 
+/// Version 1 had no audio, consent, search, llm, or governor sections.
+///
+/// The step writes the private choices explicitly: audio off, consent unset,
+/// chat off. A version 1 file cannot hold these tables (unknown keys were
+/// errors), so one that does is refused rather than merged.
+fn v1_to_v2(mut document: toml::Value) -> Result<toml::Value, ConfigError> {
+    let Some(table) = document.as_table_mut() else {
+        return Err(ConfigError::Schema {
+            found: Some(1),
+            message: "settings document must be a table",
+        });
+    };
+    for section in ["audio", "consent", "search", "llm", "governor"] {
+        if table.contains_key(section) {
+            return Err(ConfigError::Schema {
+                found: Some(1),
+                message: "a version 1 file cannot contain Phase 1 sections",
+            });
+        }
+    }
+    let mut audio = toml::map::Map::new();
+    audio.insert("enabled".to_owned(), toml::Value::Boolean(false));
+    table.insert("audio".to_owned(), toml::Value::Table(audio));
+    let mut consent = toml::map::Map::new();
+    consent.insert(
+        "jurisdiction".to_owned(),
+        toml::Value::String(crate::phase1::JURISDICTION_UNSET.to_owned()),
+    );
+    table.insert("consent".to_owned(), toml::Value::Table(consent));
+    let mut llm = toml::map::Map::new();
+    llm.insert("enabled".to_owned(), toml::Value::Boolean(false));
+    table.insert("llm".to_owned(), toml::Value::Table(llm));
+    Ok(document)
+}
+
 impl Migrator {
     pub(crate) fn migrate_current(document: toml::Value) -> Result<toml::Value, ConfigError> {
         Self::builtin().run(document, CURRENT_SCHEMA_VERSION)
@@ -125,7 +165,7 @@ mod tests {
 
     #[test]
     fn a_step_advances_the_document_and_the_version() {
-        let mut migrator = Migrator::builtin();
+        let mut migrator = Migrator::empty();
         migrator.push(Migration { from_version: 0, to_version: 1, apply: mark_migrated }).unwrap();
         let document = toml::Value::Table(toml::map::Map::from_iter([(
             "schema_version".to_string(),
@@ -139,21 +179,39 @@ mod tests {
     #[test]
     fn a_gap_and_a_future_version_are_rejected() {
         let current =
-            Migrator::migrate_current(toml::from_str("schema_version = 1").unwrap()).unwrap();
-        assert_eq!(current["schema_version"].as_integer(), Some(1));
+            Migrator::migrate_current(toml::from_str("schema_version = 2").unwrap()).unwrap();
+        assert_eq!(current["schema_version"].as_integer(), Some(2));
 
         let missing = Migrator::migrate_current(toml::from_str("schema_version = 0").unwrap());
         assert!(missing.is_err());
 
-        let newer = Migrator::migrate_current(toml::from_str("schema_version = 2").unwrap());
+        let newer = Migrator::migrate_current(toml::from_str("schema_version = 3").unwrap());
         let display = newer.unwrap_err().to_string();
-        assert!(display.contains('2'), "{display}");
+        assert!(display.contains('3'), "{display}");
         assert!(display.contains("newer"), "{display}");
     }
 
     #[test]
+    fn version_1_gains_private_phase_1_sections() {
+        let v1 = toml::from_str("schema_version = 1\n[capture]\njpeg_quality = 40\n").unwrap();
+        let v2 = Migrator::migrate_current(v1).unwrap();
+        assert_eq!(v2["schema_version"].as_integer(), Some(2));
+        assert_eq!(v2["capture"]["jpeg_quality"].as_integer(), Some(40));
+        assert_eq!(v2["audio"]["enabled"].as_bool(), Some(false));
+        assert_eq!(v2["consent"]["jurisdiction"].as_str(), Some("unset"));
+        assert_eq!(v2["llm"]["enabled"].as_bool(), Some(false));
+    }
+
+    #[test]
+    fn a_version_1_file_with_phase_1_sections_is_refused() {
+        let smuggled = toml::from_str("schema_version = 1\n[audio]\nenabled = true\n").unwrap();
+        let error = Migrator::migrate_current(smuggled).unwrap_err().to_string();
+        assert!(error.contains("Phase 1"), "{error}");
+    }
+
+    #[test]
     fn steps_must_advance_by_one() {
-        let mut migrator = Migrator::builtin();
+        let mut migrator = Migrator::empty();
         let error = migrator
             .push(Migration { from_version: 0, to_version: 2, apply: mark_migrated })
             .unwrap_err();

@@ -21,6 +21,7 @@ tokio = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+aftersight-crypto = { path = "../aftersight-crypto", features = ["test-keystore"] }
 aftersight-scrub = { path = "../aftersight-scrub" }
 tempfile = "3"
 

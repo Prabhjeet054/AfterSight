@@ -110,6 +110,105 @@
         ],
         "type": "object"
       },
+      "AudioDevices": {
+        "description": "Which input devices to record.",
+        "oneOf": [
+          {
+            "description": "The system default input device.",
+            "enum": [
+              "default"
+            ],
+            "type": "string"
+          },
+          {
+            "description": "These devices, by SHA-256 hash of their CoreAudio UID.",
+            "items": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        ]
+      },
+      "AudioMode": {
+        "description": "When audio is recorded. Ordered from narrowest to broadest.",
+        "enum": [
+          "mic_only",
+          "meetings_only",
+          "always"
+        ],
+        "type": "string"
+      },
+      "AudioSettings": {
+        "additionalProperties": false,
+        "description": "Audio capture. Off by default; turning it on needs the consent flow.",
+        "properties": {
+          "devices": {
+            "$ref": "#/components/schemas/AudioDevices",
+            "default": "default",
+            "description": "`\"default\"` (the system default input) or a list of device uid hashes."
+          },
+          "enabled": {
+            "default": false,
+            "description": "When false, no audio device is opened and nothing is recorded.",
+            "type": "boolean"
+          },
+          "excluded_bundle_ids_audio": {
+            "default": [],
+            "description": "Bundle ids whose sound is never recorded from system audio.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 512,
+            "type": "array"
+          },
+          "keep_audio_days": {
+            "default": 7,
+            "description": "Days to keep audio files. At most `retention.keep_days`.",
+            "format": "int32",
+            "maximum": 365,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "keep_transcripts_days": {
+            "default": null,
+            "description": "Days to keep transcripts. Absent means `retention.keep_days`.",
+            "format": "int32",
+            "maximum": 3650,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "language": {
+            "default": "auto",
+            "description": "`\"auto\"` or an ISO 639-1 language code such as `\"en\"`.",
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AudioMode",
+            "default": "meetings_only",
+            "description": "When audio may be recorded."
+          },
+          "stt_engine": {
+            "$ref": "#/components/schemas/SttEngine",
+            "default": "whisper",
+            "description": "Speech-to-text engine. Both run on the device."
+          },
+          "stt_model": {
+            "default": "whisper-small",
+            "description": "Model id from the signed model manifest.",
+            "type": "string"
+          },
+          "system_audio": {
+            "default": true,
+            "description": "Record system audio (what the Mac plays) while audio is enabled.\n`mic_only` mode never records system audio, whatever this says.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "BadRequestError": {
         "allOf": [
           {
@@ -272,6 +371,25 @@
           }
         ],
         "description": "`AS-API-409` error body."
+      },
+      "ConsentSettings": {
+        "additionalProperties": false,
+        "description": "What the user acknowledged before audio was turned on.",
+        "properties": {
+          "jurisdiction": {
+            "default": "unset",
+            "description": "ISO 3166-1 or 3166-2 code from `docs/LEGAL_AUDIO.md` (such as `US-CA`), or `\"unset\"`.",
+            "type": "string"
+          },
+          "notice_text_version": {
+            "default": 0,
+            "description": "Version of the consent notice text the user acknowledged. `0` means none.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
       },
       "CreateTokenRequest": {
         "additionalProperties": false,
@@ -682,6 +800,34 @@
           "untrusted",
           "frame"
         ],
+        "type": "object"
+      },
+      "GovernorSettings": {
+        "additionalProperties": false,
+        "description": "Background ML budgets.",
+        "properties": {
+          "max_ml_cores": {
+            "default": 2,
+            "description": "Most ML jobs that run at once.",
+            "format": "int32",
+            "maximum": 64,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "pause_ml_on_battery_below": {
+            "default": 30,
+            "description": "On battery below this percentage, embeddings and backfill pause.",
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "thermal_backoff": {
+            "default": true,
+            "description": "Back off ML work when the Mac reports thermal pressure.",
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "Health": {
@@ -1107,6 +1253,51 @@
             "type": "object"
           }
         ]
+      },
+      "LlmProvider": {
+        "description": "Chat model runtime. Phase 1 has exactly one, on the device.",
+        "enum": [
+          "ollama"
+        ],
+        "type": "string"
+      },
+      "LlmSettings": {
+        "additionalProperties": false,
+        "description": "Local chat. Off by default; reached only on loopback.",
+        "properties": {
+          "enabled": {
+            "default": false,
+            "description": "When false, the ask endpoints return a stable \"disabled\" error.",
+            "type": "boolean"
+          },
+          "max_context_tokens": {
+            "default": 8192,
+            "description": "Most tokens of retrieved context in one prompt.",
+            "format": "int32",
+            "maximum": 131072,
+            "minimum": 512,
+            "type": "integer"
+          },
+          "model": {
+            "default": null,
+            "description": "Model name chosen by the user from the installed Ollama models. No default.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ollama_url": {
+            "default": "http://127.0.0.1:11434",
+            "description": "Ollama base URL. Must be `http://` on `127.0.0.1`, `[::1]`, or `localhost`.",
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/LlmProvider",
+            "default": "ollama",
+            "description": "The only provider in Phase 1. There is no cloud provider."
+          }
+        },
+        "type": "object"
       },
       "McpActivity": {
         "additionalProperties": false,
@@ -2229,6 +2420,31 @@
         ],
         "type": "object"
       },
+      "SearchSettings": {
+        "additionalProperties": false,
+        "description": "Local semantic and hybrid search.",
+        "properties": {
+          "embed_model": {
+            "default": "default",
+            "description": "Embedding model id from the manifest, or `\"default\"`.",
+            "type": "string"
+          },
+          "hybrid_alpha": {
+            "default": 0.5,
+            "description": "Weight of semantic results in hybrid ranking, 0.0 (keyword only) to 1.0.",
+            "format": "double",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "semantic_enabled": {
+            "default": true,
+            "description": "Build and query the local vector index.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "SessionClient": {
         "description": "The local program a session bearer is for. Each has its own token row, so\nthe audit log tells them apart.",
         "enum": [
@@ -2288,6 +2504,21 @@
             },
             "description": "Local API transports. Authentication is not configurable."
           },
+          "audio": {
+            "$ref": "#/components/schemas/AudioSettings",
+            "default": {
+              "devices": "default",
+              "enabled": false,
+              "excluded_bundle_ids_audio": [],
+              "keep_audio_days": 7,
+              "language": "auto",
+              "mode": "meetings_only",
+              "stt_engine": "whisper",
+              "stt_model": "whisper-small",
+              "system_audio": true
+            },
+            "description": "Audio capture. Off by default."
+          },
           "capture": {
             "$ref": "#/components/schemas/CaptureSettings",
             "default": {
@@ -2299,6 +2530,33 @@
               "monitors": "all"
             },
             "description": "When and how frames are taken."
+          },
+          "consent": {
+            "$ref": "#/components/schemas/ConsentSettings",
+            "default": {
+              "jurisdiction": "unset",
+              "notice_text_version": 0
+            },
+            "description": "The jurisdiction and notice the user acknowledged for audio."
+          },
+          "governor": {
+            "$ref": "#/components/schemas/GovernorSettings",
+            "default": {
+              "max_ml_cores": 2,
+              "pause_ml_on_battery_below": 30,
+              "thermal_backoff": true
+            },
+            "description": "Background ML budgets."
+          },
+          "llm": {
+            "$ref": "#/components/schemas/LlmSettings",
+            "default": {
+              "enabled": false,
+              "max_context_tokens": 8192,
+              "ollama_url": "http://127.0.0.1:11434",
+              "provider": "ollama"
+            },
+            "description": "Local chat through Ollama on loopback. Off by default."
           },
           "mcp": {
             "$ref": "#/components/schemas/McpSettings",
@@ -2356,11 +2614,20 @@
             "description": "How long frames are kept."
           },
           "schema_version": {
-            "default": 1,
-            "description": "File shape this build writes. Only version 1 exists today.",
+            "default": 2,
+            "description": "File shape this build writes. Version 1 files are migrated to 2 on load.",
             "format": "int32",
             "minimum": 1,
             "type": "integer"
+          },
+          "search": {
+            "$ref": "#/components/schemas/SearchSettings",
+            "default": {
+              "embed_model": "default",
+              "hybrid_alpha": 0.5,
+              "semantic_enabled": true
+            },
+            "description": "Local semantic search."
           },
           "ui": {
             "$ref": "#/components/schemas/UiSettings",
@@ -2374,11 +2641,16 @@
         },
         "required": [
           "api",
+          "audio",
           "capture",
+          "consent",
+          "governor",
+          "llm",
           "mcp",
           "privacy",
           "retention",
           "schema_version",
+          "search",
           "ui"
         ],
         "type": "object"
@@ -2504,6 +2776,14 @@
           "partial"
         ],
         "type": "object"
+      },
+      "SttEngine": {
+        "description": "Speech-to-text engine.",
+        "enum": [
+          "whisper",
+          "parakeet"
+        ],
+        "type": "string"
       },
       "TestCapture": {
         "additionalProperties": false,

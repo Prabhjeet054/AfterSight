@@ -31,3 +31,6 @@ aftersight-phase1-cursor-prompts.md
 
 # TypeScript build output
 packages/client-ts/dist/
+
+# Phase 0 v0.1.0 upgrade fixture (synthetic, test key only).
+!crates/aftersight-db/tests/fixtures/phase0-v0.1.0/capture.db

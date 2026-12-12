@@ -5,8 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use proptest::prelude::*;
 
 use crate::{
-    ConfigError, Env, Monitors, Overrides, Rejection, ScrubLevel, Settings,
-    DEFAULT_EXCLUDED_BUNDLE_IDS, DEFAULT_OCR_PREFERRED_BUNDLE_IDS,
+    AudioDevices, AudioMode, ConfigError, Env, Monitors, Overrides, Rejection, ScrubLevel,
+    Settings, DEFAULT_EXCLUDED_BUNDLE_IDS, DEFAULT_OCR_PREFERRED_BUNDLE_IDS,
 };
 
 #[test]
@@ -259,33 +259,78 @@ fn valid_settings() -> impl Strategy<Value = Settings> {
         any::<bool>(),
         any::<bool>(),
     );
-    (capture, privacy, rest).prop_map(
-        |(
-            (enabled, idle, min_interval, monitors, jpeg, dimension),
-            (bundles, patterns, skip_private, scrub, pause_on_lock),
-            (keep_days, max_storage, uds, tcp, port, launch, menu),
-        )| {
-            let mut settings = Settings::defaults();
-            settings.capture.enabled = enabled;
-            settings.capture.idle_capture_interval_secs = idle;
-            settings.capture.min_interval_ms = min_interval;
-            settings.capture.monitors = monitors;
-            settings.capture.jpeg_quality = jpeg;
-            settings.capture.max_frame_dimension = dimension;
-            settings.privacy.excluded_bundle_ids = bundles;
-            settings.privacy.excluded_window_title_patterns = patterns;
-            settings.privacy.skip_private_browsing = skip_private;
-            settings.privacy.scrub_level = scrub;
-            settings.privacy.pause_on_screen_lock = pause_on_lock;
-            settings.retention.keep_days = keep_days;
-            settings.retention.max_storage_gb = max_storage;
-            settings.api.uds_enabled = uds;
-            settings.api.tcp_enabled = tcp;
-            settings.api.tcp_port = port;
-            settings.ui.launch_at_login = launch;
-            settings.ui.show_menu_bar_indicator = menu || enabled;
-            settings
-        },
+    (capture, privacy, rest)
+        .prop_map(
+            |(
+                (enabled, idle, min_interval, monitors, jpeg, dimension),
+                (bundles, patterns, skip_private, scrub, pause_on_lock),
+                (keep_days, max_storage, uds, tcp, port, launch, menu),
+            )| {
+                let mut settings = Settings::defaults();
+                settings.capture.enabled = enabled;
+                settings.capture.idle_capture_interval_secs = idle;
+                settings.capture.min_interval_ms = min_interval;
+                settings.capture.monitors = monitors;
+                settings.capture.jpeg_quality = jpeg;
+                settings.capture.max_frame_dimension = dimension;
+                settings.privacy.excluded_bundle_ids = bundles;
+                settings.privacy.excluded_window_title_patterns = patterns;
+                settings.privacy.skip_private_browsing = skip_private;
+                settings.privacy.scrub_level = scrub;
+                settings.privacy.pause_on_screen_lock = pause_on_lock;
+                settings.retention.keep_days = keep_days;
+                settings.retention.max_storage_gb = max_storage;
+                settings.api.uds_enabled = uds;
+                settings.api.tcp_enabled = tcp;
+                settings.api.tcp_port = port;
+                settings.ui.launch_at_login = launch;
+                settings.ui.show_menu_bar_indicator = menu || enabled;
+                settings.audio.keep_audio_days = settings.audio.keep_audio_days.min(keep_days);
+                settings
+            },
+        )
+        .prop_flat_map(|settings| (Just(settings), phase1_values()))
+        .prop_map(
+            |(mut settings, (audio_on, mode, devices, alpha, model, tokens, battery, cores))| {
+                if audio_on {
+                    settings.consent.jurisdiction = "US-CA".to_owned();
+                    settings.consent.notice_text_version = 1;
+                }
+                settings.audio.enabled = audio_on;
+                settings.audio.mode = mode;
+                settings.audio.devices = devices;
+                settings.audio.keep_transcripts_days = Some(settings.retention.keep_days);
+                settings.search.hybrid_alpha = alpha;
+                settings.llm.enabled = model.is_some();
+                settings.llm.model = model;
+                settings.llm.max_context_tokens = tokens;
+                settings.governor.pause_ml_on_battery_below = battery;
+                settings.governor.max_ml_cores = cores;
+                settings
+            },
+        )
+}
+
+#[allow(clippy::type_complexity)]
+fn phase1_values(
+) -> impl Strategy<Value = (bool, AudioMode, AudioDevices, f64, Option<String>, u32, u32, u32)> {
+    (
+        any::<bool>(),
+        prop_oneof![
+            Just(AudioMode::MicOnly),
+            Just(AudioMode::MeetingsOnly),
+            Just(AudioMode::Always)
+        ],
+        prop_oneof![
+            Just(AudioDevices::Default),
+            proptest::collection::vec(id_regex("[0-9a-f]{64}"), 1..3).prop_map(AudioDevices::List)
+        ],
+        // Multiples of 1/8 are exact in binary and in TOML's decimal form.
+        (0u32..=8).prop_map(|n| f64::from(n) / 8.0),
+        proptest::option::of(id_regex("[a-z][a-z0-9.:-]{0,20}")),
+        512u32..=131_072,
+        0u32..=100,
+        1u32..=64,
     )
 }
 
@@ -385,4 +430,267 @@ fn pause_shortcuts_are_canonical_and_need_a_real_modifier() {
         "{:?}",
         settings.validate()
     );
+}
+
+// ---------------------------------------------------------------------------
+// Phase 1: schema version 2.
+// ---------------------------------------------------------------------------
+
+/// The settings file Phase 0 (v0.1.0) wrote with its defaults.
+const V1_DEFAULT_FILE: &str =
+    include_str!("../../aftersight-db/tests/fixtures/phase0-v0.1.0/settings.toml");
+
+fn codes(settings: &Settings) -> Vec<&'static str> {
+    settings.validate().into_iter().map(|violation| violation.code).collect()
+}
+
+fn audio_ready() -> Settings {
+    let mut settings = Settings::defaults();
+    settings.audio.enabled = true;
+    settings.consent.jurisdiction = "US-CA".to_owned();
+    settings.consent.notice_text_version = 1;
+    settings
+}
+
+fn load_with_env(file: Option<&str>, pairs: &[(&str, &str)]) -> Result<Settings, ConfigError> {
+    let dir = temp_dir();
+    fs::create_dir_all(&dir).unwrap();
+    if let Some(text) = file {
+        fs::write(dir.join("settings.toml"), text).unwrap();
+    }
+    let result =
+        Settings::load(&dir, &Env::from_pairs(pairs.iter().copied()), &Overrides::default());
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+
+fn weakened(result: Result<Settings, ConfigError>, field: &str) -> bool {
+    match result {
+        Err(ConfigError::Rejected { reasons }) => reasons.iter().any(|reason| {
+            matches!(reason, Rejection::Weakening { field: f } | Rejection::FileOnly { field: f } if *f == field)
+        }),
+        _ => false,
+    }
+}
+
+#[test]
+fn phase_0_settings_file_migrates_to_v2_with_audio_off() {
+    assert!(V1_DEFAULT_FILE.contains("schema_version = 1"));
+    let migrated = Settings::from_toml(V1_DEFAULT_FILE).unwrap();
+    assert_eq!(migrated.schema_version, 2);
+    assert!(!migrated.audio.enabled);
+    assert!(!migrated.llm.enabled);
+    assert_eq!(migrated.consent.jurisdiction, "unset");
+    assert!(migrated.validate().is_empty());
+    // Every Phase 0 field is unchanged.
+    let mut expected = Settings::defaults();
+    expected.schema_version = 2;
+    assert_eq!(migrated, expected);
+    // Saving and loading again is stable at v2.
+    let again = Settings::from_toml(&migrated.to_toml().unwrap()).unwrap();
+    assert_eq!(again, migrated);
+    assert!(migrated.to_toml().unwrap().contains("schema_version = 2"));
+}
+
+#[test]
+fn phase_1_defaults_are_private() {
+    let settings = Settings::defaults();
+    assert!(!settings.audio.enabled);
+    assert_eq!(settings.audio.mode, AudioMode::MeetingsOnly);
+    assert_eq!(settings.audio.devices, AudioDevices::Default);
+    assert!(settings.audio.system_audio);
+    assert_eq!(settings.audio.language, "auto");
+    assert_eq!(settings.audio.stt_model, "whisper-small");
+    assert_eq!(settings.audio.keep_audio_days, 7);
+    assert_eq!(settings.audio.effective_keep_transcripts_days(settings.retention.keep_days), 30);
+    assert_eq!(settings.consent.jurisdiction, "unset");
+    assert!(settings.search.semantic_enabled);
+    assert!((settings.search.hybrid_alpha - 0.5).abs() < f64::EPSILON);
+    assert!(!settings.llm.enabled);
+    assert_eq!(settings.llm.ollama_url, "http://127.0.0.1:11434");
+    assert_eq!(settings.llm.model, None);
+    assert_eq!(settings.llm.max_context_tokens, 8_192);
+    assert_eq!(settings.governor.pause_ml_on_battery_below, 30);
+    assert_eq!(settings.governor.max_ml_cores, 2);
+    assert!(settings.governor.thermal_backoff);
+}
+
+#[test]
+fn audio_enabled_with_jurisdiction_unset_fails() {
+    let mut settings = audio_ready();
+    assert!(settings.validate().is_empty(), "{:?}", settings.validate());
+    settings.consent.jurisdiction = "unset".to_owned();
+    assert!(codes(&settings).contains(&"AS-CONFIG-040"));
+
+    let mut no_notice = audio_ready();
+    no_notice.consent.notice_text_version = 0;
+    assert!(codes(&no_notice).contains(&"AS-CONFIG-041"));
+
+    let file = "schema_version = 2\n[audio]\nenabled = true\n";
+    assert!(matches!(load_with_env(Some(file), &[]), Err(ConfigError::Rejected { .. })));
+}
+
+#[test]
+fn ollama_url_must_be_loopback() {
+    for (url, ok) in [
+        ("http://127.0.0.1:11434", true),
+        ("http://[::1]:11434", true),
+        ("http://localhost:11434", true),
+        ("http://192.168.1.5:11434", false),
+        ("http://localhost.evil.com:11434", false),
+        ("http://127.0.0.1@evil.com:11434", false),
+        ("https://127.0.0.1:11434", false),
+    ] {
+        let mut settings = Settings::defaults();
+        settings.llm.ollama_url = url.to_owned();
+        assert_eq!(!codes(&settings).contains(&"AS-CONFIG-044"), ok, "{url}");
+    }
+    let file = "schema_version = 2\n[llm]\nollama_url = \"http://192.168.1.5:11434\"\n";
+    assert!(load_with_env(Some(file), &[]).is_err());
+}
+
+#[test]
+fn env_cannot_turn_audio_or_chat_on() {
+    assert!(weakened(
+        load_with_env(None, &[("AFTERSIGHT_AUDIO_ENABLED", "true")]),
+        "audio.enabled"
+    ));
+    assert!(weakened(load_with_env(None, &[("AFTERSIGHT_AUDIO_ENABLED", "1")]), "audio.enabled"));
+    assert!(weakened(load_with_env(None, &[("AFTERSIGHT_LLM_ENABLED", "true")]), "llm.enabled"));
+    // Even with consent already in the file, the environment cannot start recording.
+    let consented =
+        "schema_version = 2\n[consent]\njurisdiction = \"US-CA\"\nnotice_text_version = 1\n";
+    assert!(weakened(
+        load_with_env(Some(consented), &[("AFTERSIGHT_AUDIO_ENABLED", "true")]),
+        "audio.enabled"
+    ));
+    let cli = Overrides { audio_enabled: Some(true), ..Overrides::default() };
+    let dir = temp_dir();
+    let result = Settings::load(&dir, &Env::empty(), &cli);
+    assert!(weakened(result, "audio.enabled"));
+}
+
+#[test]
+fn env_can_turn_audio_off_and_narrow_it() {
+    let on = "schema_version = 2\n[audio]\nenabled = true\nmode = \"always\"\n\
+              [consent]\njurisdiction = \"US-CA\"\nnotice_text_version = 1\n";
+    let loaded = load_with_env(
+        Some(on),
+        &[
+            ("AFTERSIGHT_AUDIO_ENABLED", "false"),
+            ("AFTERSIGHT_AUDIO_MODE", "mic_only"),
+            ("AFTERSIGHT_AUDIO_KEEP_AUDIO_DAYS", "3"),
+            ("AFTERSIGHT_AUDIO_SYSTEM_AUDIO", "false"),
+            ("AFTERSIGHT_AUDIO_EXCLUDED_BUNDLE_IDS_AUDIO", "com.example.call"),
+        ],
+    )
+    .unwrap();
+    assert!(!loaded.audio.enabled);
+    assert_eq!(loaded.audio.mode, AudioMode::MicOnly);
+    assert_eq!(loaded.audio.keep_audio_days, 3);
+    assert!(!loaded.audio.system_audio);
+    assert_eq!(loaded.audio.excluded_bundle_ids_audio, vec!["com.example.call".to_owned()]);
+
+    assert!(weakened(load_with_env(None, &[("AFTERSIGHT_AUDIO_MODE", "always")]), "audio.mode"));
+    assert!(weakened(
+        load_with_env(None, &[("AFTERSIGHT_AUDIO_KEEP_AUDIO_DAYS", "30")]),
+        "audio.keep_audio_days"
+    ));
+}
+
+#[test]
+fn env_cannot_set_ollama_url_or_consent() {
+    for (key, value, field) in [
+        ("AFTERSIGHT_LLM_OLLAMA_URL", "http://127.0.0.1:11434", "llm.ollama_url"),
+        ("AFTERSIGHT_LLM_OLLAMA_URL", "http://evil.com:11434", "llm.ollama_url"),
+        ("AFTERSIGHT_CONSENT_JURISDICTION", "US-NY", "consent.jurisdiction"),
+        ("AFTERSIGHT_CONSENT_JURISDICTION", "unset", "consent.jurisdiction"),
+        ("AFTERSIGHT_CONSENT_NOTICE_TEXT_VERSION", "1", "consent.notice_text_version"),
+    ] {
+        let result = load_with_env(None, &[(key, value)]);
+        let display = result.as_ref().err().map(ToString::to_string).unwrap_or_default();
+        assert!(weakened(result, field), "{key}");
+        if value.len() > 3 {
+            assert!(!display.contains(value), "the rejected value leaked: {display}");
+        }
+    }
+}
+
+#[test]
+fn keep_audio_days_cannot_exceed_keep_days() {
+    let mut settings = Settings::defaults();
+    settings.retention.keep_days = 5;
+    settings.audio.keep_audio_days = 6;
+    assert!(codes(&settings).contains(&"AS-CONFIG-031"));
+    settings.audio.keep_audio_days = 5;
+    assert!(settings.validate().is_empty());
+    settings.audio.keep_audio_days = 0;
+    assert!(codes(&settings).contains(&"AS-CONFIG-030"));
+    settings.retention.keep_days = 3_650;
+    settings.audio.keep_audio_days = 366;
+    assert!(codes(&settings).contains(&"AS-CONFIG-030"));
+    settings.audio.keep_audio_days = 7;
+    settings.audio.keep_transcripts_days = Some(3_651);
+    assert!(codes(&settings).contains(&"AS-CONFIG-032"));
+    settings.retention.keep_days = 30;
+    settings.audio.keep_transcripts_days = Some(31);
+    assert!(codes(&settings).contains(&"AS-CONFIG-033"));
+}
+
+#[test]
+fn phase_1_values_are_bounded() {
+    let mut settings = Settings::defaults();
+    settings.audio.devices = AudioDevices::List(vec!["not-a-hash".to_owned()]);
+    settings.audio.language = "English".to_owned();
+    settings.audio.stt_model = String::new();
+    settings.consent.jurisdiction = "california".to_owned();
+    settings.search.hybrid_alpha = f64::NAN;
+    settings.llm.enabled = true;
+    settings.llm.max_context_tokens = 10;
+    settings.governor.pause_ml_on_battery_below = 101;
+    settings.governor.max_ml_cores = 0;
+    let found = codes(&settings);
+    for code in [
+        "AS-CONFIG-034",
+        "AS-CONFIG-037",
+        "AS-CONFIG-038",
+        "AS-CONFIG-039",
+        "AS-CONFIG-043",
+        "AS-CONFIG-046",
+        "AS-CONFIG-047",
+        "AS-CONFIG-048",
+        "AS-CONFIG-049",
+    ] {
+        assert!(found.contains(&code), "{code} missing from {found:?}");
+    }
+    settings.search.hybrid_alpha = 1.5;
+    assert!(codes(&settings).contains(&"AS-CONFIG-043"));
+    settings.audio.devices = AudioDevices::List(Vec::new());
+    assert!(codes(&settings).contains(&"AS-CONFIG-034"));
+}
+
+#[test]
+fn unknown_phase_1_keys_and_providers_are_refused() {
+    assert!(Settings::from_toml("schema_version = 2\n[llm]\nprovider = \"openai\"\n").is_err());
+    assert!(Settings::from_toml("schema_version = 2\n[llm]\napi_key = \"x\"\n").is_err());
+    assert!(Settings::from_toml("schema_version = 2\n[audio]\nenabeld = false\n").is_err());
+    assert!(Settings::from_toml("schema_version = 2\n[audio]\nmode = \"sometimes\"\n").is_err());
+}
+
+#[test]
+fn turning_phase_1_features_on_is_a_weakening() {
+    let current = Settings::defaults();
+    let next = audio_ready();
+    let fields = current.weakening_fields(&next);
+    assert!(fields.contains(&"audio.enabled"));
+    assert!(fields.contains(&"consent.jurisdiction"));
+    let mut chat = current.clone();
+    chat.llm.enabled = true;
+    chat.llm.model = Some("llama3.2".to_owned());
+    chat.llm.ollama_url = "http://localhost:11434".to_owned();
+    assert_eq!(current.weakening_fields(&chat), vec!["llm.enabled", "llm.ollama_url"]);
+    let mut narrower = current.clone();
+    narrower.audio.mode = AudioMode::MicOnly;
+    narrower.audio.keep_audio_days = 1;
+    assert!(current.weakening_fields(&narrower).is_empty());
 }

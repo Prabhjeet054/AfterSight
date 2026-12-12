@@ -402,7 +402,7 @@ fn raw_connection(
     flags: rusqlite::OpenFlags,
 ) -> Result<rusqlite::Connection, CoreError> {
     let master = master_key(&paths.data_dir().join(KEY_FILE))?;
-    let key = derive_key(&master, KeyClass::Db, b"");
+    let key = derive_key(&master, KeyClass::Db, b"").expect("phase 0 key class");
     drop(master);
     let conn = rusqlite::Connection::open_with_flags(paths.data_dir().join("capture.db"), flags)
         .map_err(|_| CoreError::db("open"))?;

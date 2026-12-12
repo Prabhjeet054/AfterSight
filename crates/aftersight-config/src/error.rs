@@ -50,6 +50,11 @@ pub enum Rejection {
         /// Dotted field, such as `privacy.skip_private_browsing`.
         field: &'static str,
     },
+    /// A setting that only the settings file may change.
+    FileOnly {
+        /// Dotted field, such as `llm.ollama_url`.
+        field: &'static str,
+    },
     /// A value is outside its allowed range or combination.
     Invalid {
         /// The validation failure.
@@ -128,6 +133,9 @@ impl fmt::Display for Rejection {
             }
             Self::Weakening { field } => {
                 write!(formatter, "{field} cannot be weakened from the environment or CLI")
+            }
+            Self::FileOnly { field } => {
+                write!(formatter, "{field} can only be set in the settings file")
             }
             Self::Invalid { violation } => write!(formatter, "{violation}"),
         }

@@ -8,10 +8,19 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
 use crate::{
-    derive_key, key_check_value, rewrap_segment_key, unwrap_segment_key, verify_key_check,
-    wrap_segment_key, DerivedKey, InMemoryStore, KeyCheckFailure, KeyClass, KeyStore, MasterKey,
-    SegmentKey,
+    derive_key as try_derive_key, key_check_value, rewrap_audio_segment_key, rewrap_segment_key,
+    unwrap_audio_segment_key, unwrap_segment_key, verify_key_check, wrap_audio_segment_key,
+    wrap_segment_key, CryptoError, DerivedKey, InMemoryStore, KeyCheckFailure, KeyClass, KeyStore,
+    MasterKey, ReservedClass, SegmentKey,
 };
+
+/// Derives a key for a class that is not reserved.
+fn derive_key(master: &MasterKey, class: KeyClass, context: &[u8]) -> DerivedKey {
+    match try_derive_key(master, class, context) {
+        Ok(key) => key,
+        Err(err) => panic!("{err}"),
+    }
+}
 
 fn master_bytes(key: &MasterKey) -> [u8; 32] {
     key.with_key(|bytes| *bytes)
@@ -106,6 +115,142 @@ fn wrapped_segment_key_round_trips_and_rejects_a_different_root() {
     let after = must(unwrap_segment_key(&other, segment, &rewrapped));
     assert_eq!(segment_bytes(&segment_key), segment_bytes(&after));
     assert!(unwrap_segment_key(&root, segment, &rewrapped).is_err());
+}
+
+fn hex(bytes: &[u8; 32]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Phase 0 keys for master `[0x5A; 32]`, recorded by running the v0.1.0 code
+/// (commit 7a8144f, the last change to this crate before Phase 1) and checked
+/// against an independent HKDF-SHA256 (RFC 5869, empty salt) over the
+/// documented info strings.
+/// If any value changes, every v0.1.0 database, media file, token hash, and
+/// audit chain becomes unreadable. Never update these values to make a test pass.
+#[test]
+fn phase_0_key_classes_derive_byte_identical_keys() {
+    let master = fixed_master(0x5A);
+    let golden: [(KeyClass, &[u8], &str); 7] = [
+        (KeyClass::Db, b"", "71c963cfb22ae4ef39c6a80a7f9ad38f60c5d615b2d94b5726125815ec729261"),
+        (
+            KeyClass::MediaRoot,
+            b"",
+            "c20a887bca516961f5a6da58fa7a235425e0f1d19f8b764f76dd2e2441d3fbea",
+        ),
+        (
+            KeyClass::MediaSegment(SegmentId::from_raw(7)),
+            b"seg",
+            "2b7561c75fd4c401fe0813036ed818c8293dde8824152dd45e270ccd3fcc412b",
+        ),
+        (
+            KeyClass::Secrets,
+            b"",
+            "5687da27d2cc86a182ad8f3b066ad102bfc9926dec297c81d259290740180396",
+        ),
+        (
+            KeyClass::TokenHmac,
+            b"",
+            "40287e3f09d67fa635c78558532d4a7378446471007e52a5a26e740cc4085de2",
+        ),
+        (KeyClass::Audit, b"", "5bac4473bb0d22a4b4fe85477e61aaf464d1520bc1cd1c2b3facaa371185c5de"),
+        (
+            KeyClass::Db,
+            b"tenant",
+            "cfcaa57309400830ca0b1e87f3395756715a4d632018aee9f89606037863a266",
+        ),
+    ];
+    for (class, context, expected) in golden {
+        let derived = derive_key(&master, class, context);
+        assert_eq!(hex(&derived_bytes(&derived)), expected, "class {}", class.label());
+    }
+}
+
+#[test]
+fn reserved_classes_derive_nothing() {
+    let master = fixed_master(1);
+    let Err(sync) = try_derive_key(&master, KeyClass::SyncRoot, b"") else {
+        panic!("SyncRoot derived a key");
+    };
+    assert_eq!(sync, CryptoError::Reserved(ReservedClass::SyncRoot));
+    let Err(lens) = try_derive_key(&master, KeyClass::Lens, b"ctx") else {
+        panic!("Lens derived a key");
+    };
+    assert_eq!(lens, CryptoError::Reserved(ReservedClass::Lens));
+    let core: CoreError = lens.into();
+    assert_eq!(core.kind(), aftersight_core::ErrorKind::Crypto);
+    assert_eq!(core.message(), "key class is reserved for a later phase");
+}
+
+#[test]
+fn audio_classes_are_distinct_from_every_phase_0_class() {
+    let master = fixed_master(4);
+    let audio_root = derived_bytes(&derive_key(&master, KeyClass::AudioRoot, b""));
+    for class in
+        [KeyClass::Db, KeyClass::MediaRoot, KeyClass::Secrets, KeyClass::TokenHmac, KeyClass::Audit]
+    {
+        assert_ne!(audio_root, derived_bytes(&derive_key(&master, class, b"")));
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1000))]
+    #[test]
+    fn audio_segment_keys_differ_from_media_segment_keys(id in any::<i64>(), other in any::<i64>()) {
+        let master = fixed_master(6);
+        let segment = SegmentId::from_raw(id);
+        let audio = derived_bytes(&derive_key(&master, KeyClass::AudioSegment(segment), b""));
+        let media = derived_bytes(&derive_key(&master, KeyClass::MediaSegment(segment), b""));
+        prop_assert_ne!(audio, media);
+        prop_assume!(id != other);
+        let audio_other = derive_key(&master, KeyClass::AudioSegment(SegmentId::from_raw(other)), b"");
+        prop_assert_ne!(audio, derived_bytes(&audio_other));
+    }
+}
+
+#[test]
+fn a_thousand_segment_ids_give_no_audio_media_collision() {
+    let master = fixed_master(10);
+    let mut rng = StdRng::seed_from_u64(0x0A0D_10AA);
+    let mut seen = HashSet::new();
+    for _ in 0..1000 {
+        let segment = SegmentId::from_raw(rng.random::<i64>());
+        assert!(seen.insert(derived_bytes(&derive_key(
+            &master,
+            KeyClass::AudioSegment(segment),
+            b""
+        ))));
+        assert!(seen.insert(derived_bytes(&derive_key(
+            &master,
+            KeyClass::MediaSegment(segment),
+            b""
+        ))));
+    }
+    assert_eq!(seen.len(), 2000);
+}
+
+#[test]
+fn wrapped_audio_keys_round_trip_and_never_open_as_media() {
+    let master = fixed_master(1);
+    let segment = SegmentId::from_raw(42);
+    let audio_root = derive_key(&master, KeyClass::AudioRoot, b"");
+    let media_root = derive_key(&master, KeyClass::MediaRoot, b"");
+    let (segment_key, wrapped) = must(wrap_audio_segment_key(&audio_root, segment));
+    let opened = must(unwrap_audio_segment_key(&audio_root, segment, &wrapped));
+    assert_eq!(segment_bytes(&segment_key), segment_bytes(&opened));
+
+    // Wrong root, wrong segment, and the screen-media domain all fail.
+    assert!(unwrap_audio_segment_key(&media_root, segment, &wrapped).is_err());
+    assert!(unwrap_audio_segment_key(&audio_root, SegmentId::from_raw(43), &wrapped).is_err());
+    assert!(unwrap_segment_key(&audio_root, segment, &wrapped).is_err());
+    // A screen key wrapped under the same root bytes does not open as audio.
+    let (_, media_wrapped) = must(wrap_segment_key(&audio_root, segment));
+    assert!(unwrap_audio_segment_key(&audio_root, segment, &media_wrapped).is_err());
+
+    let next_root = derive_key(&fixed_master(2), KeyClass::AudioRoot, b"");
+    let rewrapped = must(rewrap_audio_segment_key(&audio_root, &next_root, segment, &wrapped));
+    let after = must(unwrap_audio_segment_key(&next_root, segment, &rewrapped));
+    assert_eq!(segment_bytes(&segment_key), segment_bytes(&after));
+    assert!(unwrap_audio_segment_key(&audio_root, segment, &rewrapped).is_err());
 }
 
 #[test]

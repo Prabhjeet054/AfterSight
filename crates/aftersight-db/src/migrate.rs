@@ -28,6 +28,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "0003_lifecycle",
         sql: include_str!("../migrations/0003_lifecycle.sql"),
     },
+    Migration {
+        version: 4,
+        name: "0004_phase1",
+        sql: include_str!("../migrations/0004_phase1.sql"),
+    },
 ];
 
 const MIGRATIONS_TABLE: &str = "

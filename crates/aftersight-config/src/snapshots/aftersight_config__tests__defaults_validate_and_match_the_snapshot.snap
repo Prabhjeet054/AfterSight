@@ -6,7 +6,7 @@ expression: settings.to_toml().unwrap()
 # There is no setting that disables API authentication. Every route except
 # GET /v1/ping requires a bearer token.
 
-schema_version = 1
+schema_version = 2
 
 [capture]
 enabled = true
@@ -68,3 +68,34 @@ excluded_bundle_ids = [
     "com.hnc.Discord",
     "com.facebook.archon",
 ]
+
+[audio]
+enabled = false
+mode = "meetings_only"
+devices = "default"
+system_audio = true
+excluded_bundle_ids_audio = []
+language = "auto"
+stt_engine = "whisper"
+stt_model = "whisper-small"
+keep_audio_days = 7
+
+[consent]
+jurisdiction = "unset"
+notice_text_version = 0
+
+[search]
+semantic_enabled = true
+embed_model = "default"
+hybrid_alpha = 0.5
+
+[llm]
+enabled = false
+provider = "ollama"
+ollama_url = "http://127.0.0.1:11434"
+max_context_tokens = 8192
+
+[governor]
+pause_ml_on_battery_below = 30
+max_ml_cores = 2
+thermal_backoff = true

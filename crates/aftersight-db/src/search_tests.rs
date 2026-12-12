@@ -12,10 +12,10 @@ use crate::{
 
 fn open_db(dir: &std::path::Path) -> CaptureDb {
     let master = MasterKey::generate().expect("os rng");
-    let key = derive_key(&master, KeyClass::Db, b"");
+    let key = derive_key(&master, KeyClass::Db, b"").expect("phase 0 key class");
     let secrets = WriterSecrets {
-        media_root: derive_key(&master, KeyClass::MediaRoot, b""),
-        audit_key: derive_key(&master, KeyClass::Audit, b""),
+        media_root: derive_key(&master, KeyClass::MediaRoot, b"").expect("phase 0 key class"),
+        audit_key: derive_key(&master, KeyClass::Audit, b"").expect("phase 0 key class"),
     };
     CaptureDb::open(
         dir,

@@ -98,10 +98,10 @@ struct Database {
 async fn open_db(paths: &AppPaths) -> Result<Database, CoreError> {
     let clock = SystemClock;
     let master = master_key(&paths.data_dir().join(KEY_FILE))?;
-    let db_key = derive_key(&master, KeyClass::Db, b"");
+    let db_key = derive_key(&master, KeyClass::Db, b"")?;
     let secrets = WriterSecrets {
-        media_root: derive_key(&master, KeyClass::MediaRoot, b""),
-        audit_key: derive_key(&master, KeyClass::Audit, b""),
+        media_root: derive_key(&master, KeyClass::MediaRoot, b"")?,
+        audit_key: derive_key(&master, KeyClass::Audit, b"")?,
     };
     drop(master);
     let metrics = Arc::new(Metrics::new());

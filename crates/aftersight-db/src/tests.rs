@@ -24,7 +24,7 @@ impl Keys {
     }
 
     fn db_key(&self) -> aftersight_crypto::DerivedKey {
-        derive_key(&self.master, KeyClass::Db, b"")
+        derive_key(&self.master, KeyClass::Db, b"").expect("phase 0 key class")
     }
 }
 
@@ -40,7 +40,7 @@ fn fresh_database_migrates_once_and_reopen_is_a_no_op() {
     let clock = TestClock::new(1_700_000_000_000);
     let db = open_at(&path, &keys, &clock);
     let meta = db.schema_meta().expect("meta");
-    assert_eq!(meta.schema_version, 3);
+    assert_eq!(meta.schema_version, 4);
     assert_eq!(meta.created_at, 1_700_000_000_000);
     assert_eq!(meta.app_version, APP_VERSION);
     let applied = db.migration_applied_at(1).expect("applied").expect("row");
@@ -58,6 +58,21 @@ fn fresh_database_migrates_once_and_reopen_is_a_no_op() {
         "forget_requests",
         "frame_text_fts",
         "media_deletions",
+        "ocr_boxes",
+        "audio_devices",
+        "audio_segments",
+        "audio_chunks",
+        "transcripts",
+        "transcript_fts",
+        "speakers",
+        "speaker_embeddings",
+        "diarization_turns",
+        "meetings",
+        "consent_acks",
+        "chunks",
+        "chat_sessions",
+        "chat_messages",
+        "models_installed",
     ] {
         assert!(names.iter().any(|name| name == required), "{required}");
     }
@@ -71,7 +86,7 @@ fn fresh_database_migrates_once_and_reopen_is_a_no_op() {
     let again = open_at(&path, &keys, &clock);
     assert_eq!(again.migration_applied_at(1).expect("applied"), Some(applied));
     let meta = again.schema_meta().expect("meta");
-    assert_eq!(meta.schema_version, 3);
+    assert_eq!(meta.schema_version, 4);
     assert_eq!(meta.created_at, 1_700_000_000_000);
     assert_eq!(meta.app_version, APP_VERSION);
 }
@@ -109,7 +124,7 @@ fn wrong_key_leaves_the_file_byte_for_byte() {
     assert_eq!(snapshot(&path), before);
 
     let again = open_at(&path, &keys, &clock);
-    assert_eq!(again.schema_meta().expect("meta").schema_version, 3);
+    assert_eq!(again.schema_meta().expect("meta").schema_version, 4);
 }
 
 #[test]

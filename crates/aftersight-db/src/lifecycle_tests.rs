@@ -31,12 +31,12 @@ fn open_clock(
     clock: &dyn Clock,
 ) -> CaptureDb {
     let secrets = WriterSecrets {
-        media_root: derive_key(master, KeyClass::MediaRoot, b""),
-        audit_key: derive_key(master, KeyClass::Audit, b""),
+        media_root: derive_key(master, KeyClass::MediaRoot, b"").expect("phase 0 key class"),
+        audit_key: derive_key(master, KeyClass::Audit, b"").expect("phase 0 key class"),
     };
     CaptureDb::open(
         dir,
-        &derive_key(master, KeyClass::Db, b""),
+        &derive_key(master, KeyClass::Db, b"").expect("phase 0 key class"),
         secrets,
         cleanup,
         "0.1.0-test",
@@ -55,10 +55,11 @@ async fn reopen(
     for _ in 0..50 {
         match CaptureDb::open(
             dir,
-            &derive_key(master, KeyClass::Db, b""),
+            &derive_key(master, KeyClass::Db, b"").expect("phase 0 key class"),
             WriterSecrets {
-                media_root: derive_key(master, KeyClass::MediaRoot, b""),
-                audit_key: derive_key(master, KeyClass::Audit, b""),
+                media_root: derive_key(master, KeyClass::MediaRoot, b"")
+                    .expect("phase 0 key class"),
+                audit_key: derive_key(master, KeyClass::Audit, b"").expect("phase 0 key class"),
             },
             cleanup.clone(),
             "0.1.0-test",
@@ -192,7 +193,7 @@ async fn an_hour_owns_one_wrapped_key() {
         .await
         .expect("blob");
     let wrapped = WrappedSegmentKey::from_bytes(&bytes).expect("blob");
-    let media = derive_key(&master, KeyClass::MediaRoot, b"");
+    let media = derive_key(&master, KeyClass::MediaRoot, b"").expect("phase 0 key class");
     unwrap_segment_key(&media, first, &wrapped).expect("unwrap");
 }
 
@@ -417,7 +418,7 @@ async fn key_deletion_makes_media_undecryptable_until_restart() {
     let media_dir = dir.path().join("media");
     std::fs::create_dir(&media_dir).expect("media");
     let master = MasterKey::generate().expect("os rng");
-    let media_root = derive_key(&master, KeyClass::MediaRoot, b"");
+    let media_root = derive_key(&master, KeyClass::MediaRoot, b"").expect("phase 0 key class");
     let cleanup = Arc::new(DirectoryMediaCleanup::new(&media_dir));
     let db = open(dir.path(), &master, cleanup.clone());
     let now = 1_700_000_000_000;

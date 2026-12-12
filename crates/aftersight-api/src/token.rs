@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn a_credential_parses_and_the_mac_matches_in_constant_time() {
         let master = MasterKey::generate().expect("rng");
-        let key = derive_key(&master, KeyClass::TokenHmac, b"");
+        let key = derive_key(&master, KeyClass::TokenHmac, b"").expect("phase 0 key class");
         let secret = URL_SAFE_NO_PAD.encode([7_u8; 32]);
         let sample = format!("as_read_7_{secret}");
         let parsed = parse_token(&sample).expect("parse");

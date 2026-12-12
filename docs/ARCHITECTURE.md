@@ -175,14 +175,15 @@ Master Key (256-bit, random)  ── macOS Keychain (kSecAttrAccessibleWhenUnloc
 ```
 
 - `KeyClass::AudioRoot` derives `audio_root_key`. `KeyClass::AudioSegment(SegmentId)` is a random per-segment key wrapped under it and stored in `audio_segments.wrapped_key`, the same pattern as screen media ([ADR 0010](adr/0010-retention-and-forget.md)). Audio segments are 1-hour buckets independent of screen segments, so audio can be kept for fewer days (`keep_audio_days`, default 7) than screens.
-- ASM1 version 2 adds a `content_type` byte (0 = JPEG, 1 = Opus) that is part of the AAD. Version 1 files still decrypt.
-- `KeyClass::SyncRoot` and `KeyClass::Lens` exist and return `CryptoError::Reserved`.
+- ASM1 version 2 adds a `content_type` byte (0 = JPEG, 1 = Opus) that is part of the AAD. Header: magic `ASM1` | version `2` | content_type | key id (16) | nonce base (19) | chunk size u32 = 45 bytes (version 1 is 44 bytes, no content type, JPEG only). The AAD is the whole header plus the 8-byte big-endian object id (`FrameId` or `AudioChunkId`). New files are always written as version 2; version 1 files still decrypt. A reader that expects audio refuses a JPEG file before decrypting, and vice versa.
+- `KeyClass::SyncRoot` and `KeyClass::Lens` exist and return `CryptoError::Reserved`. `derive_key` is therefore fallible (`Result<DerivedKey, CryptoError>`); `CryptoError` converts to `CoreError` of kind `Crypto`.
+- Wrapped audio segment keys use their own AAD domain (`aftersight/v1/wrapped-audio-segment/`), so a wrapped screen key never unwraps as an audio key even under the same root bytes.
 - The model-manifest key is a public verification key, not a secret, and is not part of the master-key hierarchy. Its private half lives only in CI secrets and offline backup, separate from the updater key.
 - Text and speaker embeddings, and chat history, are protected by `db_key` because they live inside SQLCipher.
 
 ### Phase 1 data model
 
-Migration 0002 adds these tables to the SQLCipher capture database. `chunk_vec` is migration 0003 (Prompt P1-16).
+Migration `0004_phase1` (schema version 4) adds these tables to the SQLCipher capture database. Phase 0 already uses 0001–0003 (`0001_phase0`, `0002_fts`, `0003_lifecycle`). `chunk_vec` is migration `0005` (Prompt P1-16). Child rows of Phase 0 tables (`ocr_boxes`) cascade on delete so forget and retention keep working; `transcripts.chunk_id` is set to NULL when audio is pruned, because transcripts outlive audio. A Phase 0 v0.1.0 data directory fixture (`crates/aftersight-db/tests/fixtures/phase0-v0.1.0`) is upgraded in place by `tests/upgrade_v0_1_0.rs`.
 
 | Table | Purpose |
 |---|---|

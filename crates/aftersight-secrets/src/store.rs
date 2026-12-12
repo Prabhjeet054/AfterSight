@@ -63,7 +63,7 @@ impl SecretStore {
         refuse_symlink(path)?;
         let create = !file_exists(path)?;
         let conn = open_connection(path, create)?;
-        let db_key = derive_key(master, KeyClass::Secrets, b"");
+        let db_key = derive_key(master, KeyClass::Secrets, b"")?;
         if let Err(err) = prepare_connection(&conn, &db_key) {
             drop(conn);
             return Err(err);
@@ -163,7 +163,7 @@ impl SecretStore {
     /// Value blobs stay sealed under the inner key stored in `secret_meta`.
     /// That row is inside the pages `PRAGMA rekey` rewrites.
     pub fn rekey(&self, new_master: &MasterKey) -> Result<(), CoreError> {
-        let new_key = derive_key(new_master, KeyClass::Secrets, b"");
+        let new_key = derive_key(new_master, KeyClass::Secrets, b"")?;
         let conn = self.lock()?;
         apply_rekey(&conn, &new_key)
     }

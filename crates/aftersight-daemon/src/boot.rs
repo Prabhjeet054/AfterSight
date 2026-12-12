@@ -163,11 +163,11 @@ pub(crate) async fn open_stack(
 
     let runtime = paths.runtime_dir();
     let secrets_path = paths.data_dir().join(SECRETS_FILE_NAME);
-    let db_key = derive_key(&master, KeyClass::Db, b"");
-    let token_key = derive_key(&master, KeyClass::TokenHmac, b"");
+    let db_key = derive_key(&master, KeyClass::Db, b"")?;
+    let token_key = derive_key(&master, KeyClass::TokenHmac, b"")?;
     let writer_secrets = WriterSecrets {
-        media_root: derive_key(&master, KeyClass::MediaRoot, b""),
-        audit_key: derive_key(&master, KeyClass::Audit, b""),
+        media_root: derive_key(&master, KeyClass::MediaRoot, b"")?,
+        audit_key: derive_key(&master, KeyClass::Audit, b"")?,
     };
     let metrics = Arc::new(Metrics::new());
     let opened = CaptureDb::open(

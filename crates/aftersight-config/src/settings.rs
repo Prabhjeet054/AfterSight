@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::ConfigError;
 use crate::migrate::{Migrator, CURRENT_SCHEMA_VERSION};
+use crate::phase1::{
+    AudioDevices, AudioSettings, ConsentSettings, GovernorSettings, LlmSettings, SearchSettings,
+};
 
 /// Bundle ids excluded before a frame is captured.
 ///
@@ -81,7 +84,7 @@ const TOML_HEADER: &str = "\
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
-    /// File shape this build writes. Only version 1 exists today.
+    /// File shape this build writes. Version 1 files are migrated to 2 on load.
     #[cfg_attr(feature = "openapi", schema(minimum = 1))]
     pub schema_version: u32,
     /// When and how frames are taken.
@@ -96,6 +99,16 @@ pub struct Settings {
     pub ui: UiSettings,
     /// What `aftersight mcp` may return to an AI client.
     pub mcp: McpSettings,
+    /// Audio capture. Off by default.
+    pub audio: AudioSettings,
+    /// The jurisdiction and notice the user acknowledged for audio.
+    pub consent: ConsentSettings,
+    /// Local semantic search.
+    pub search: SearchSettings,
+    /// Local chat through Ollama on loopback. Off by default.
+    pub llm: LlmSettings,
+    /// Background ML budgets.
+    pub governor: GovernorSettings,
 }
 
 /// Capture timing, monitors, and JPEG bounds.
@@ -297,6 +310,11 @@ impl Default for Settings {
             api: ApiSettings::default(),
             ui: UiSettings::default(),
             mcp: McpSettings::default(),
+            audio: AudioSettings::default(),
+            consent: ConsentSettings::default(),
+            search: SearchSettings::default(),
+            llm: LlmSettings::default(),
+            governor: GovernorSettings::default(),
         }
     }
 }
@@ -439,7 +457,50 @@ impl Settings {
         if next.retention.max_storage_gb > self.retention.max_storage_gb {
             fields.push("retention.max_storage_gb");
         }
+        self.phase1_weakening_fields(next, &mut fields);
         fields
+    }
+
+    fn phase1_weakening_fields(&self, next: &Self, fields: &mut Vec<&'static str>) {
+        let (now, then) = (&self.audio, &next.audio);
+        if !now.enabled && then.enabled {
+            fields.push("audio.enabled");
+        }
+        if then.mode.breadth() > now.mode.breadth() {
+            fields.push("audio.mode");
+        }
+        if devices_broadened(&now.devices, &then.devices) {
+            fields.push("audio.devices");
+        }
+        if !now.system_audio && then.system_audio {
+            fields.push("audio.system_audio");
+        }
+        if dropped_any(&now.excluded_bundle_ids_audio, &then.excluded_bundle_ids_audio) {
+            fields.push("audio.excluded_bundle_ids_audio");
+        }
+        if then.keep_audio_days > now.keep_audio_days {
+            fields.push("audio.keep_audio_days");
+        }
+        if then.effective_keep_transcripts_days(next.retention.keep_days)
+            > now.effective_keep_transcripts_days(self.retention.keep_days)
+        {
+            fields.push("audio.keep_transcripts_days");
+        }
+        if self.consent.jurisdiction != next.consent.jurisdiction {
+            fields.push("consent.jurisdiction");
+        }
+        if !self.search.semantic_enabled && next.search.semantic_enabled {
+            fields.push("search.semantic_enabled");
+        }
+        if !self.llm.enabled && next.llm.enabled {
+            fields.push("llm.enabled");
+        }
+        if self.llm.ollama_url != next.llm.ollama_url {
+            fields.push("llm.ollama_url");
+        }
+        if next.llm.max_context_tokens > self.llm.max_context_tokens {
+            fields.push("llm.max_context_tokens");
+        }
     }
 }
 
@@ -449,6 +510,14 @@ fn dropped_any(previous: &[String], next: &[String]) -> bool {
 
 fn added_any(previous: &[String], next: &[String]) -> bool {
     next.iter().any(|item| !previous.iter().any(|other| other == item))
+}
+
+fn devices_broadened(previous: &AudioDevices, next: &AudioDevices) -> bool {
+    match (previous, next) {
+        (AudioDevices::List(_), AudioDevices::Default) => true,
+        (AudioDevices::List(previous), AudioDevices::List(next)) => added_any(previous, next),
+        (AudioDevices::Default, _) => false,
+    }
 }
 
 fn monitors_broadened(previous: &Monitors, next: &Monitors) -> bool {

@@ -105,11 +105,11 @@ impl World {
         fs::create_dir_all(root.join("media")).expect("media");
         fs::create_dir_all(root.join("config")).expect("config");
         let master = MasterKey::generate().expect("rng");
-        let db_key = derive_key(&master, KeyClass::Db, b"");
-        let token_key = derive_key(&master, KeyClass::TokenHmac, b"");
+        let db_key = derive_key(&master, KeyClass::Db, b"").expect("phase 0 key class");
+        let token_key = derive_key(&master, KeyClass::TokenHmac, b"").expect("phase 0 key class");
         let secrets = WriterSecrets {
-            media_root: derive_key(&master, KeyClass::MediaRoot, b""),
-            audit_key: derive_key(&master, KeyClass::Audit, b""),
+            media_root: derive_key(&master, KeyClass::MediaRoot, b"").expect("phase 0 key class"),
+            audit_key: derive_key(&master, KeyClass::Audit, b"").expect("phase 0 key class"),
         };
         let db = CaptureDb::open(
             &root.join("data"),

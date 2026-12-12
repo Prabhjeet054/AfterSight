@@ -4,6 +4,7 @@ use hkdf::Hkdf;
 use sha2::Sha256;
 
 use crate::class::KeyClass;
+use crate::error::CryptoError;
 use crate::secret::{DerivedKey, MasterKey};
 
 /// Derives a 32-byte key.
@@ -12,8 +13,21 @@ use crate::secret::{DerivedKey, MasterKey};
 /// segment id is inserted as 8 big-endian bytes:
 /// `aftersight/v1/media-segment/<id>/<context>`. The same master, class, and
 /// context always produce the same key. A different class, segment id, or
-/// context produces a different key.
-pub fn derive_key(master: &MasterKey, class: KeyClass, context: &[u8]) -> DerivedKey {
+/// context produces a different key. [`KeyClass::AudioSegment`] uses the same
+/// layout with the label `audio-segment`.
+///
+/// # Errors
+///
+/// [`CryptoError::Reserved`] for [`KeyClass::SyncRoot`] and [`KeyClass::Lens`].
+/// Nothing is derived for a reserved class.
+pub fn derive_key(
+    master: &MasterKey,
+    class: KeyClass,
+    context: &[u8],
+) -> Result<DerivedKey, CryptoError> {
+    if let Some(reserved) = class.reserved() {
+        return Err(CryptoError::Reserved(reserved));
+    }
     let info = info_bytes(class, context);
     let mut okm = zeroize::Zeroizing::new([0u8; 32]);
     master.with_key(|bytes| {
@@ -21,7 +35,7 @@ pub fn derive_key(master: &MasterKey, class: KeyClass, context: &[u8]) -> Derive
         // 32 bytes is within HKDF-SHA256's limit of 255 * 32 bytes.
         hkdf.expand(&info, okm.as_mut()).expect("HKDF-SHA256 accepts a 32-byte output");
     });
-    DerivedKey::from_bytes(*okm)
+    Ok(DerivedKey::from_bytes(*okm))
 }
 
 fn info_bytes(class: KeyClass, context: &[u8]) -> Vec<u8> {

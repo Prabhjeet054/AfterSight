@@ -240,11 +240,11 @@ mod tests {
         fs::create_dir_all(&data).expect("data");
         let master = MasterKey::generate().expect("rng");
         let clock = SystemClock;
-        let db_key = derive_key(&master, KeyClass::Db, b"");
-        let token_key = derive_key(&master, KeyClass::TokenHmac, b"");
+        let db_key = derive_key(&master, KeyClass::Db, b"").expect("phase 0 key class");
+        let token_key = derive_key(&master, KeyClass::TokenHmac, b"").expect("phase 0 key class");
         let secrets = WriterSecrets {
-            media_root: derive_key(&master, KeyClass::MediaRoot, b""),
-            audit_key: derive_key(&master, KeyClass::Audit, b""),
+            media_root: derive_key(&master, KeyClass::MediaRoot, b"").expect("phase 0 key class"),
+            audit_key: derive_key(&master, KeyClass::Audit, b"").expect("phase 0 key class"),
         };
         let db = CaptureDb::open(
             &data,
@@ -297,11 +297,11 @@ mod tests {
         fs::create_dir_all(&data).expect("data");
         let master = MasterKey::generate().expect("rng");
         let clock = SystemClock;
-        let db_key = derive_key(&master, KeyClass::Db, b"");
-        let token_key = derive_key(&master, KeyClass::TokenHmac, b"");
+        let db_key = derive_key(&master, KeyClass::Db, b"").expect("phase 0 key class");
+        let token_key = derive_key(&master, KeyClass::TokenHmac, b"").expect("phase 0 key class");
         let secrets = WriterSecrets {
-            media_root: derive_key(&master, KeyClass::MediaRoot, b""),
-            audit_key: derive_key(&master, KeyClass::Audit, b""),
+            media_root: derive_key(&master, KeyClass::MediaRoot, b"").expect("phase 0 key class"),
+            audit_key: derive_key(&master, KeyClass::Audit, b"").expect("phase 0 key class"),
         };
         let db = CaptureDb::open(
             &data,

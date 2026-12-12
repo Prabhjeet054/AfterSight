@@ -36,7 +36,7 @@ Aftersight skips a moment entirely in these cases:
 - You are focused in a password field. The password is not read, and the screenshot of that moment is not taken.
 - The system marks the content as protected (DRM).
 
-Before anything is saved, titles, addresses, and text are scanned for secrets. Keys, tokens, card numbers, seed phrases, and one-time codes it recognizes are replaced with a marker such as `[REDACTED:APIKEY]`. A private key or a seed phrase in the app you are using also causes the screenshot to be thrown away. The screenshot covers the whole screen, so a key visible in another window behind it can still be in the (encrypted) image.
+Before anything is saved, titles, addresses, and text are scanned for secrets. Keys, tokens, card numbers, seed phrases, and one-time codes it recognizes are replaced with a marker such as `[REDACTED:APIKEY]`. A private key or a seed phrase also causes the screenshot to be thrown away. This is checked in the app you are using. The screenshot covers the whole screen, so a key visible in another window behind it can still be in the (encrypted) image.
 
 A secret that is just sitting on screen as ordinary text or as part of the picture can still end up in the encrypted screenshot. From Phase 1, when a secret is found in text that Aftersight can locate on the screenshot, that part of the image is painted over with a solid block before it is saved. Blurring is never used, because blurred text can sometimes be recovered. A secret Aftersight does not recognize, or one that is only a picture, can still be in the image. If that is not acceptable for a particular app, exclude the app.
 

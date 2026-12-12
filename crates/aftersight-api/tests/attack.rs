@@ -395,15 +395,16 @@ impl Lab {
         let data = root.join("data");
         fs::create_dir_all(&data).expect("data");
         let master = MasterKey::generate().expect("rng");
-        let db_key = derive_key(&master, KeyClass::Db, b"");
-        let audit_key = derive_key(&master, KeyClass::Audit, b"");
-        let token_key = derive_key(&master, KeyClass::TokenHmac, b"");
+        let db_key = derive_key(&master, KeyClass::Db, b"").expect("phase 0 key class");
+        let audit_key = derive_key(&master, KeyClass::Audit, b"").expect("phase 0 key class");
+        let token_key = derive_key(&master, KeyClass::TokenHmac, b"").expect("phase 0 key class");
         let db = CaptureDb::open(
             &data,
             &db_key,
             WriterSecrets {
-                media_root: derive_key(&master, KeyClass::MediaRoot, b""),
-                audit_key: derive_key(&master, KeyClass::Audit, b""),
+                media_root: derive_key(&master, KeyClass::MediaRoot, b"")
+                    .expect("phase 0 key class"),
+                audit_key: derive_key(&master, KeyClass::Audit, b"").expect("phase 0 key class"),
             },
             Arc::new(NopMediaCleanup),
             "0.1.0-test",
@@ -434,7 +435,7 @@ impl Lab {
             ApiDeps::local(
                 db.reader().clone(),
                 db.writer().clone(),
-                derive_key(&master, KeyClass::TokenHmac, b""),
+                derive_key(&master, KeyClass::TokenHmac, b"").expect("phase 0 key class"),
                 Arc::new(SystemClock),
                 health_rx,
             ),

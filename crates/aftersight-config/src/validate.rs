@@ -4,6 +4,10 @@ use std::fmt;
 use std::ops::RangeInclusive;
 
 use crate::migrate::CURRENT_SCHEMA_VERSION;
+use crate::phase1::{
+    is_loopback_http_url, valid_jurisdiction, valid_language, valid_model_id, valid_uid_hash,
+    AudioDevices, JURISDICTION_UNSET, MAX_AUDIO_EXCLUDED_BUNDLE_IDS,
+};
 use crate::settings::{Monitors, Settings};
 
 /// Allowed `capture.idle_capture_interval_secs`.
@@ -20,6 +24,15 @@ pub const KEEP_DAYS_RANGE: RangeInclusive<u32> = 1..=3_650;
 pub const MAX_STORAGE_GB_RANGE: RangeInclusive<u32> = 1..=100_000;
 /// Allowed `api.tcp_port`.
 pub const TCP_PORT_RANGE: RangeInclusive<u32> = 1_024..=65_535;
+
+/// Allowed `audio.keep_audio_days`. Also never more than `retention.keep_days`.
+pub const KEEP_AUDIO_DAYS_RANGE: RangeInclusive<u32> = 1..=365;
+/// Allowed `llm.max_context_tokens`.
+pub const MAX_CONTEXT_TOKENS_RANGE: RangeInclusive<u32> = 512..=131_072;
+/// Allowed `governor.pause_ml_on_battery_below`, a percentage.
+pub const BATTERY_PERCENT_RANGE: RangeInclusive<u32> = 0..=100;
+/// Allowed `governor.max_ml_cores`.
+pub const MAX_ML_CORES_RANGE: RangeInclusive<u32> = 1..=64;
 
 /// One setting that failed validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,7 +184,161 @@ impl Settings {
                 "the menu bar indicator must stay visible while recording",
             ));
         }
+        self.validate_phase1(&mut violations);
         violations
+    }
+
+    fn validate_phase1(&self, violations: &mut Vec<Violation>) {
+        let audio = &self.audio;
+        check_range(
+            violations,
+            "audio.keep_audio_days",
+            "AS-CONFIG-030",
+            "audio retention must be from 1 to 365 days",
+            audio.keep_audio_days,
+            KEEP_AUDIO_DAYS_RANGE,
+        );
+        if audio.keep_audio_days > self.retention.keep_days {
+            violations.push(Violation::new(
+                "audio.keep_audio_days",
+                "AS-CONFIG-031",
+                "audio cannot be kept longer than retention.keep_days",
+            ));
+        }
+        if let Some(days) = audio.keep_transcripts_days {
+            check_range(
+                violations,
+                "audio.keep_transcripts_days",
+                "AS-CONFIG-032",
+                "transcript retention must be from 1 to 3650 days",
+                days,
+                KEEP_DAYS_RANGE,
+            );
+            if days > self.retention.keep_days {
+                violations.push(Violation::new(
+                    "audio.keep_transcripts_days",
+                    "AS-CONFIG-033",
+                    "transcripts cannot be kept longer than retention.keep_days",
+                ));
+            }
+        }
+        if let AudioDevices::List(ids) = &audio.devices {
+            if ids.is_empty() || !ids.iter().all(|id| valid_uid_hash(id)) {
+                violations.push(Violation::new(
+                    "audio.devices",
+                    "AS-CONFIG-034",
+                    "devices must be \"default\" or a non-empty list of 64-character uid hashes",
+                ));
+            }
+        }
+        if audio.excluded_bundle_ids_audio.iter().any(String::is_empty) {
+            violations.push(Violation::new(
+                "audio.excluded_bundle_ids_audio",
+                "AS-CONFIG-035",
+                "a bundle id must not be empty",
+            ));
+        }
+        if audio.excluded_bundle_ids_audio.len() > MAX_AUDIO_EXCLUDED_BUNDLE_IDS {
+            violations.push(Violation::new(
+                "audio.excluded_bundle_ids_audio",
+                "AS-CONFIG-036",
+                "at most 512 bundle ids",
+            ));
+        }
+        if !valid_language(&audio.language) {
+            violations.push(Violation::new(
+                "audio.language",
+                "AS-CONFIG-037",
+                "language must be \"auto\" or a lowercase ISO 639 code",
+            ));
+        }
+        if !valid_model_id(&audio.stt_model) {
+            violations.push(Violation::new(
+                "audio.stt_model",
+                "AS-CONFIG-038",
+                "model id must be 1 to 128 letters, digits, or . _ - : /",
+            ));
+        }
+        if !valid_jurisdiction(&self.consent.jurisdiction) {
+            violations.push(Violation::new(
+                "consent.jurisdiction",
+                "AS-CONFIG-039",
+                "jurisdiction must be \"unset\" or an ISO 3166 code such as US-CA",
+            ));
+        }
+        if audio.enabled && self.consent.jurisdiction == JURISDICTION_UNSET {
+            violations.push(Violation::new(
+                "consent.jurisdiction",
+                "AS-CONFIG-040",
+                "audio cannot be enabled until a jurisdiction is chosen",
+            ));
+        }
+        if audio.enabled && self.consent.notice_text_version == 0 {
+            violations.push(Violation::new(
+                "consent.notice_text_version",
+                "AS-CONFIG-041",
+                "audio cannot be enabled until the consent notice is acknowledged",
+            ));
+        }
+        if !valid_model_id(&self.search.embed_model) {
+            violations.push(Violation::new(
+                "search.embed_model",
+                "AS-CONFIG-042",
+                "model id must be 1 to 128 letters, digits, or . _ - : /",
+            ));
+        }
+        let alpha = self.search.hybrid_alpha;
+        if !alpha.is_finite() || !(0.0..=1.0).contains(&alpha) {
+            violations.push(Violation::new(
+                "search.hybrid_alpha",
+                "AS-CONFIG-043",
+                "hybrid alpha must be from 0.0 to 1.0",
+            ));
+        }
+        if !is_loopback_http_url(&self.llm.ollama_url) {
+            violations.push(Violation::new(
+                "llm.ollama_url",
+                "AS-CONFIG-044",
+                "ollama url must be http:// on 127.0.0.1, [::1], or localhost",
+            ));
+        }
+        match &self.llm.model {
+            Some(model) if !valid_model_id(model) => violations.push(Violation::new(
+                "llm.model",
+                "AS-CONFIG-045",
+                "model id must be 1 to 128 letters, digits, or . _ - : /",
+            )),
+            None if self.llm.enabled => violations.push(Violation::new(
+                "llm.model",
+                "AS-CONFIG-046",
+                "chat cannot be enabled until a model is chosen",
+            )),
+            _ => {}
+        }
+        check_range(
+            violations,
+            "llm.max_context_tokens",
+            "AS-CONFIG-047",
+            "max context tokens must be from 512 to 131072",
+            self.llm.max_context_tokens,
+            MAX_CONTEXT_TOKENS_RANGE,
+        );
+        check_range(
+            violations,
+            "governor.pause_ml_on_battery_below",
+            "AS-CONFIG-048",
+            "battery threshold must be from 0 to 100 percent",
+            self.governor.pause_ml_on_battery_below,
+            BATTERY_PERCENT_RANGE,
+        );
+        check_range(
+            violations,
+            "governor.max_ml_cores",
+            "AS-CONFIG-049",
+            "max ML cores must be from 1 to 64",
+            self.governor.max_ml_cores,
+            MAX_ML_CORES_RANGE,
+        );
     }
 }
 

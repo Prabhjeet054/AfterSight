@@ -3,11 +3,18 @@
 //! The file may remove a default exclusion. That is an explicit edit. Environment
 //! variables and CLI overrides may only add exclusions or turn privacy booleans
 //! toward the stricter value.
+//!
+//! Phase 1: environment and CLI can turn audio, system audio, semantic
+//! indexing, and chat off but never on; can narrow the audio mode and shorten
+//! audio retention but not the reverse. `llm.ollama_url` and the `consent`
+//! fields can only be set in the file, because the consent flow writes them
+//! after the user acknowledges the notice.
 
 use std::fmt;
 use std::path::Path;
 
 use crate::error::{ConfigError, Rejection};
+use crate::phase1::AudioMode;
 use crate::settings::{Monitors, ScrubLevel, Settings};
 
 /// `AFTERSIGHT_*` variables supplied by the caller.
@@ -93,6 +100,10 @@ pub struct Overrides {
     pub launch_at_login: Option<bool>,
     /// Sets `ui.show_menu_bar_indicator` when present.
     pub show_menu_bar_indicator: Option<bool>,
+    /// Sets `audio.enabled`. Only `false` is accepted; `true` is a weakening.
+    pub audio_enabled: Option<bool>,
+    /// Sets `llm.enabled`. Only `false` is accepted; `true` is a weakening.
+    pub llm_enabled: Option<bool>,
 }
 
 impl fmt::Debug for Overrides {
@@ -106,6 +117,8 @@ impl fmt::Debug for Overrides {
             .field("skip_private_browsing", &self.skip_private_browsing)
             .field("scrub_level", &self.scrub_level)
             .field("pause_on_screen_lock", &self.pause_on_screen_lock)
+            .field("audio_enabled", &self.audio_enabled)
+            .field("llm_enabled", &self.llm_enabled)
             .finish()
     }
 }
@@ -280,6 +293,95 @@ fn apply_env_var(settings: &mut Settings, key: &str, value: &str, rejections: &m
                 settings.ui.show_menu_bar_indicator = parsed;
             }
         }
+        _ => apply_phase1_env_var(settings, key, value, rejections),
+    }
+}
+
+fn apply_phase1_env_var(
+    settings: &mut Settings,
+    key: &str,
+    value: &str,
+    rejections: &mut Vec<Rejection>,
+) {
+    match key {
+        "AFTERSIGHT_AUDIO_ENABLED" => {
+            if let Some(parsed) = parse_bool(key, value, rejections) {
+                settings.audio.enabled =
+                    tighten_off(settings.audio.enabled, parsed, "audio.enabled", rejections);
+            }
+        }
+        "AFTERSIGHT_AUDIO_SYSTEM_AUDIO" => {
+            if let Some(parsed) = parse_bool(key, value, rejections) {
+                settings.audio.system_audio = tighten_off(
+                    settings.audio.system_audio,
+                    parsed,
+                    "audio.system_audio",
+                    rejections,
+                );
+            }
+        }
+        "AFTERSIGHT_AUDIO_MODE" => match parse_audio_mode(value) {
+            Some(mode) if mode.breadth() <= settings.audio.mode.breadth() => {
+                settings.audio.mode = mode;
+            }
+            Some(_) => rejections.push(Rejection::Weakening { field: "audio.mode" }),
+            None => rejections.push(Rejection::InvalidValue { key: key.to_string() }),
+        },
+        "AFTERSIGHT_AUDIO_EXCLUDED_BUNDLE_IDS_AUDIO" => {
+            union_strings(&mut settings.audio.excluded_bundle_ids_audio, split_list(value));
+        }
+        "AFTERSIGHT_AUDIO_KEEP_AUDIO_DAYS" => {
+            if let Some(parsed) = parse_u32(key, value, rejections) {
+                if parsed > settings.audio.keep_audio_days {
+                    rejections.push(Rejection::Weakening { field: "audio.keep_audio_days" });
+                } else {
+                    settings.audio.keep_audio_days = parsed;
+                }
+            }
+        }
+        "AFTERSIGHT_SEARCH_SEMANTIC_ENABLED" => {
+            if let Some(parsed) = parse_bool(key, value, rejections) {
+                settings.search.semantic_enabled = tighten_off(
+                    settings.search.semantic_enabled,
+                    parsed,
+                    "search.semantic_enabled",
+                    rejections,
+                );
+            }
+        }
+        "AFTERSIGHT_LLM_ENABLED" => {
+            if let Some(parsed) = parse_bool(key, value, rejections) {
+                settings.llm.enabled =
+                    tighten_off(settings.llm.enabled, parsed, "llm.enabled", rejections);
+            }
+        }
+        "AFTERSIGHT_GOVERNOR_PAUSE_ML_ON_BATTERY_BELOW" => {
+            if let Some(parsed) = parse_u32(key, value, rejections) {
+                settings.governor.pause_ml_on_battery_below = parsed;
+            }
+        }
+        "AFTERSIGHT_GOVERNOR_MAX_ML_CORES" => {
+            if let Some(parsed) = parse_u32(key, value, rejections) {
+                settings.governor.max_ml_cores = parsed;
+            }
+        }
+        "AFTERSIGHT_GOVERNOR_THERMAL_BACKOFF" => {
+            if let Some(parsed) = parse_bool(key, value, rejections) {
+                settings.governor.thermal_backoff = parsed;
+            }
+        }
+        "AFTERSIGHT_LLM_OLLAMA_URL" => {
+            rejections.push(Rejection::FileOnly { field: "llm.ollama_url" });
+        }
+        "AFTERSIGHT_LLM_PROVIDER" => {
+            rejections.push(Rejection::FileOnly { field: "llm.provider" });
+        }
+        "AFTERSIGHT_CONSENT_JURISDICTION" => {
+            rejections.push(Rejection::FileOnly { field: "consent.jurisdiction" });
+        }
+        "AFTERSIGHT_CONSENT_NOTICE_TEXT_VERSION" => {
+            rejections.push(Rejection::FileOnly { field: "consent.notice_text_version" });
+        }
         _ => rejections.push(Rejection::UnknownEnv { key: key.to_string() }),
     }
 }
@@ -351,6 +453,37 @@ fn apply_cli(settings: &mut Settings, cli: &Overrides, rejections: &mut Vec<Reje
     }
     if let Some(value) = cli.show_menu_bar_indicator {
         settings.ui.show_menu_bar_indicator = value;
+    }
+    if let Some(value) = cli.audio_enabled {
+        settings.audio.enabled =
+            tighten_off(settings.audio.enabled, value, "audio.enabled", rejections);
+    }
+    if let Some(value) = cli.llm_enabled {
+        settings.llm.enabled = tighten_off(settings.llm.enabled, value, "llm.enabled", rejections);
+    }
+}
+
+/// `false` is the stricter value. A request to turn it on is recorded and ignored.
+fn tighten_off(
+    current: bool,
+    requested: bool,
+    field: &'static str,
+    rejections: &mut Vec<Rejection>,
+) -> bool {
+    if !current && requested {
+        rejections.push(Rejection::Weakening { field });
+        current
+    } else {
+        requested
+    }
+}
+
+fn parse_audio_mode(value: &str) -> Option<AudioMode> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "mic_only" => Some(AudioMode::MicOnly),
+        "meetings_only" => Some(AudioMode::MeetingsOnly),
+        "always" => Some(AudioMode::Always),
+        _ => None,
     }
 }
 

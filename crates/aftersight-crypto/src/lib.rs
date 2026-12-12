@@ -18,10 +18,15 @@
 //!   under the media root, so master rotation re-wraps it and does not rewrite media.
 //! - The in-memory store exists for tests. A release build that enables the
 //!   `test-keystore` feature does not compile, so `aftersightd` cannot ship with it.
-//! - Screenshot bytes are ASM1: XChaCha20-Poly1305 STREAM, a random 19-byte nonce
-//!   base, 64 KiB chunks, and associated data of the header plus the frame id.
-//!   Parsing a file never panics. A bad version, an oversized chunk, or a short
-//!   header fails closed.
+//! - Screenshot and audio bytes are ASM1: XChaCha20-Poly1305 STREAM, a random
+//!   19-byte nonce base, 64 KiB chunks, and associated data of the header (with
+//!   its content-type byte in version 2) plus the frame or audio chunk id.
+//!   Version 1 files (Phase 0 JPEG) still decrypt. Parsing a file never panics.
+//!   A bad version or content type, an oversized chunk, or a short header fails closed.
+//! - Phase 0 key classes derive byte-identical keys in every later version
+//!   (golden test). Reserved classes (`SyncRoot`, `Lens`) derive nothing.
+//! - Audio segment keys are wrapped under the audio root with their own
+//!   associated data, so a screen key never opens as an audio key.
 //!
 //! # Must never
 //!
@@ -39,6 +44,7 @@ compile_error!("the release daemon cannot be built with the in-memory test keyst
 
 mod asm1;
 mod class;
+mod error;
 mod kcv;
 mod kdf;
 mod random;
@@ -51,10 +57,13 @@ mod wrap;
 mod keychain;
 
 pub use asm1::{
-    decrypt_stream, encrypt_to_file, parse_header, AsmHeader, AsmReader, MediaKeyId,
-    ASM1_CHUNK_SIZE, ASM1_HEADER_LEN, ASM1_MAGIC, ASM1_MAX_CHUNK_SIZE, ASM1_VERSION,
+    decrypt_media_stream, decrypt_stream, encrypt_media_to_file, encrypt_to_file, parse_header,
+    AsmHeader, AsmReader, ContentType, MediaKeyId, MediaObject, ASM1_CHUNK_SIZE, ASM1_HEADER_LEN,
+    ASM1_HEADER_LEN_V1, ASM1_MAGIC, ASM1_MAX_CHUNK_SIZE, ASM1_VERSION, ASM1_VERSION_1,
+    ASM1_VERSION_2,
 };
 pub use class::KeyClass;
+pub use error::{CryptoError, ReservedClass};
 pub use kcv::{key_check_value, verify_key_check, KeyCheckFailure, KeyCheckValue, KEY_CHECK_LABEL};
 pub use kdf::derive_key;
 pub use secret::{DerivedKey, MasterKey, SegmentKey};
@@ -63,8 +72,8 @@ pub use store::{KeyRotation, KeyStore};
 #[cfg(any(test, feature = "test-keystore"))]
 pub use store::InMemoryStore;
 pub use wrap::{
-    rewrap_segment_key, unwrap_segment_key, wrap_segment_key, WrappedSegmentKey,
-    WRAPPED_SEGMENT_KEY_LEN,
+    rewrap_audio_segment_key, rewrap_segment_key, unwrap_audio_segment_key, unwrap_segment_key,
+    wrap_audio_segment_key, wrap_segment_key, WrappedSegmentKey, WRAPPED_SEGMENT_KEY_LEN,
 };
 
 #[cfg(target_os = "macos")]

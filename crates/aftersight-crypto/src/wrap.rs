@@ -1,7 +1,12 @@
-//! Random per-segment media keys, sealed under the media root.
+//! Random per-segment media and audio keys, sealed under their root.
 //!
-//! Master rotation decrypts this blob with the old media root and seals it again
-//! with the new one. The segment key, and therefore the media, stays the same.
+//! Master rotation decrypts this blob with the old root and seals it again with
+//! the new one. The segment key, and therefore the media or audio, stays the same.
+//!
+//! Screen media keys are sealed under the media root with the associated data
+//! `aftersight/v1/wrapped-segment/<id>` (unchanged since Phase 0). Audio keys are
+//! sealed under the audio root with `aftersight/v1/wrapped-audio-segment/<id>`,
+//! so a wrapped screen key never opens as an audio key, even for the same id.
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -19,7 +24,7 @@ const TAG_LEN: usize = 16;
 /// Byte length of a [`WrappedSegmentKey`].
 pub const WRAPPED_SEGMENT_KEY_LEN: usize = 1 + NONCE_LEN + 32 + TAG_LEN;
 
-/// A segment key sealed with XChaCha20-Poly1305 under the media root.
+/// A segment key sealed with XChaCha20-Poly1305 under the media or audio root.
 ///
 /// Layout: version `1`, 24-byte nonce, ciphertext and tag. The associated data
 /// is `aftersight/v1/wrapped-segment/` plus the segment id as 8 big-endian bytes,
@@ -29,7 +34,7 @@ pub struct WrappedSegmentKey {
 }
 
 impl WrappedSegmentKey {
-    /// The bytes to store in `segments.wrapped_key`.
+    /// The bytes to store in `segments.wrapped_key` or `audio_segments.wrapped_key`.
     pub fn as_bytes(&self) -> &[u8; WRAPPED_SEGMENT_KEY_LEN] {
         &self.bytes
     }
@@ -45,14 +50,19 @@ impl WrappedSegmentKey {
     }
 }
 
+/// Which root a wrapped key belongs to. It selects the associated data.
+#[derive(Clone, Copy)]
+enum Domain {
+    Media,
+    Audio,
+}
+
 /// Creates a random segment key and seals it under `media_root`.
 pub fn wrap_segment_key(
     media_root: &DerivedKey,
     segment: SegmentId,
 ) -> Result<(SegmentKey, WrappedSegmentKey), CoreError> {
-    let segment_key = SegmentKey::from_bytes(random_bytes()?);
-    let wrapped = seal(media_root, segment, &segment_key)?;
-    Ok((segment_key, wrapped))
+    wrap_in(Domain::Media, media_root, segment)
 }
 
 /// Opens a wrapped segment key. A wrong media root or a tampered blob fails.
@@ -61,7 +71,7 @@ pub fn unwrap_segment_key(
     segment: SegmentId,
     wrapped: &WrappedSegmentKey,
 ) -> Result<SegmentKey, CoreError> {
-    let plain = open(media_root, segment, wrapped)?;
+    let plain = open(Domain::Media, media_root, segment, wrapped)?;
     Ok(SegmentKey::from_bytes(plain))
 }
 
@@ -74,17 +84,69 @@ pub fn rewrap_segment_key(
     segment: SegmentId,
     wrapped: &WrappedSegmentKey,
 ) -> Result<WrappedSegmentKey, CoreError> {
-    let segment_key = unwrap_segment_key(old_root, segment, wrapped)?;
-    seal(new_root, segment, &segment_key)
+    rewrap_in(Domain::Media, old_root, new_root, segment, wrapped)
+}
+
+/// Creates a random audio segment key and seals it under `audio_root`
+/// ([`crate::KeyClass::AudioRoot`]).
+pub fn wrap_audio_segment_key(
+    audio_root: &DerivedKey,
+    segment: SegmentId,
+) -> Result<(SegmentKey, WrappedSegmentKey), CoreError> {
+    wrap_in(Domain::Audio, audio_root, segment)
+}
+
+/// Opens a wrapped audio segment key. A wrong root, another segment id, a
+/// wrapped screen media key, or a tampered blob fails.
+pub fn unwrap_audio_segment_key(
+    audio_root: &DerivedKey,
+    segment: SegmentId,
+    wrapped: &WrappedSegmentKey,
+) -> Result<SegmentKey, CoreError> {
+    let plain = open(Domain::Audio, audio_root, segment, wrapped)?;
+    Ok(SegmentKey::from_bytes(plain))
+}
+
+/// Seals the same audio segment key under `new_root`. `old_root` must open `wrapped`.
+pub fn rewrap_audio_segment_key(
+    old_root: &DerivedKey,
+    new_root: &DerivedKey,
+    segment: SegmentId,
+    wrapped: &WrappedSegmentKey,
+) -> Result<WrappedSegmentKey, CoreError> {
+    rewrap_in(Domain::Audio, old_root, new_root, segment, wrapped)
+}
+
+fn wrap_in(
+    domain: Domain,
+    root: &DerivedKey,
+    segment: SegmentId,
+) -> Result<(SegmentKey, WrappedSegmentKey), CoreError> {
+    let segment_key = SegmentKey::from_bytes(random_bytes()?);
+    let wrapped = seal(domain, root, segment, &segment_key)?;
+    Ok((segment_key, wrapped))
+}
+
+fn rewrap_in(
+    domain: Domain,
+    old_root: &DerivedKey,
+    new_root: &DerivedKey,
+    segment: SegmentId,
+    wrapped: &WrappedSegmentKey,
+) -> Result<WrappedSegmentKey, CoreError> {
+    let plain = open(domain, old_root, segment, wrapped)?;
+    let segment_key = SegmentKey::from_bytes(plain);
+    seal(domain, new_root, segment, &segment_key)
 }
 
 fn seal(
+    domain: Domain,
     media_root: &DerivedKey,
     segment: SegmentId,
     segment_key: &SegmentKey,
 ) -> Result<WrappedSegmentKey, CoreError> {
     let nonce: [u8; NONCE_LEN] = random_bytes()?;
-    let aad = aad(segment);
+    let aad = aad(domain, segment);
     let ciphertext = segment_key.with_key(|plain| encrypt(media_root, &nonce, &aad, plain))?;
     let mut bytes = [0u8; WRAPPED_SEGMENT_KEY_LEN];
     bytes[0] = VERSION;
@@ -94,6 +156,7 @@ fn seal(
 }
 
 fn open(
+    domain: Domain,
     media_root: &DerivedKey,
     segment: SegmentId,
     wrapped: &WrappedSegmentKey,
@@ -101,7 +164,7 @@ fn open(
     let mut nonce = [0u8; NONCE_LEN];
     nonce.copy_from_slice(&wrapped.bytes[1..1 + NONCE_LEN]);
     let ciphertext = &wrapped.bytes[1 + NONCE_LEN..];
-    let aad = aad(segment);
+    let aad = aad(domain, segment);
     let mut plain = encrypt_or_open(media_root, &nonce, &aad, ciphertext, false)?;
     if plain.len() != 32 {
         plain.zeroize();
@@ -146,8 +209,13 @@ fn encrypt_or_open(
     })
 }
 
-fn aad(segment: SegmentId) -> Vec<u8> {
-    let mut out = b"aftersight/v1/wrapped-segment/".to_vec();
+fn aad(domain: Domain, segment: SegmentId) -> Vec<u8> {
+    let prefix: &[u8] = match domain {
+        // Phase 0 bytes. Changing this makes every stored media key unreadable.
+        Domain::Media => b"aftersight/v1/wrapped-segment/",
+        Domain::Audio => b"aftersight/v1/wrapped-audio-segment/",
+    };
+    let mut out = prefix.to_vec();
     out.extend_from_slice(&segment.as_raw().to_be_bytes());
     out
 }

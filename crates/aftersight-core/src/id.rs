@@ -69,8 +69,13 @@ id_newtype! {
     FrameId
 }
 id_newtype! {
-    /// A contiguous run of frames that share one wrapped media key.
+    /// A contiguous run of frames that share one wrapped media key. Audio
+    /// segments (Phase 1) use the same type for rows of `audio_segments`.
     SegmentId
+}
+id_newtype! {
+    /// One persisted speech chunk in `audio_chunks` (Phase 1).
+    AudioChunkId
 }
 id_newtype! {
     /// A capture session, from start until pause, lock, or process exit.

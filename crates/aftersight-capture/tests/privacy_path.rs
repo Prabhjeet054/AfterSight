@@ -38,10 +38,10 @@ fn open_store() -> Store {
     let master = MasterKey::generate().expect("os rng");
     let db = Db::open(
         dir.path(),
-        &derive_key(&master, KeyClass::Db, b""),
+        &derive_key(&master, KeyClass::Db, b"").expect("phase 0 key class"),
         WriterSecrets {
-            media_root: derive_key(&master, KeyClass::MediaRoot, b""),
-            audit_key: derive_key(&master, KeyClass::Audit, b""),
+            media_root: derive_key(&master, KeyClass::MediaRoot, b"").expect("phase 0 key class"),
+            audit_key: derive_key(&master, KeyClass::Audit, b"").expect("phase 0 key class"),
         },
         Arc::new(NopMediaCleanup),
         "0.1.0-test",

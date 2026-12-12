@@ -556,6 +556,69 @@ export interface components {
             /** @description Always `true`. */
             readonly untrusted: components["schemas"]["Untrusted"];
         };
+        /** @description Which input devices to record. */
+        readonly AudioDevices: "default" | readonly string[];
+        /**
+         * @description When audio is recorded. Ordered from narrowest to broadest.
+         * @enum {string}
+         */
+        readonly AudioMode: "mic_only" | "meetings_only" | "always";
+        /** @description Audio capture. Off by default; turning it on needs the consent flow. */
+        readonly AudioSettings: {
+            /**
+             * @description `"default"` (the system default input) or a list of device uid hashes.
+             * @default default
+             */
+            readonly devices: components["schemas"]["AudioDevices"];
+            /**
+             * @description When false, no audio device is opened and nothing is recorded.
+             * @default false
+             */
+            readonly enabled: boolean;
+            /**
+             * @description Bundle ids whose sound is never recorded from system audio.
+             * @default []
+             */
+            readonly excluded_bundle_ids_audio: readonly string[];
+            /**
+             * Format: int32
+             * @description Days to keep audio files. At most `retention.keep_days`.
+             * @default 7
+             */
+            readonly keep_audio_days: number;
+            /**
+             * Format: int32
+             * @description Days to keep transcripts. Absent means `retention.keep_days`.
+             * @default null
+             */
+            readonly keep_transcripts_days: number | null;
+            /**
+             * @description `"auto"` or an ISO 639-1 language code such as `"en"`.
+             * @default auto
+             */
+            readonly language: string;
+            /**
+             * @description When audio may be recorded.
+             * @default meetings_only
+             */
+            readonly mode: components["schemas"]["AudioMode"];
+            /**
+             * @description Speech-to-text engine. Both run on the device.
+             * @default whisper
+             */
+            readonly stt_engine: components["schemas"]["SttEngine"];
+            /**
+             * @description Model id from the signed model manifest.
+             * @default whisper-small
+             */
+            readonly stt_model: string;
+            /**
+             * @description Record system audio (what the Mac plays) while audio is enabled.
+             *     `mic_only` mode never records system audio, whatever this says.
+             * @default true
+             */
+            readonly system_audio: boolean;
+        };
         /** @description `AS-API-400` error body. */
         readonly BadRequestError: components["schemas"]["ErrorBody"] & {
             /** @constant */
@@ -633,6 +696,20 @@ export interface components {
         readonly ConflictError: components["schemas"]["ErrorBody"] & {
             /** @constant */
             readonly code?: "AS-API-409";
+        };
+        /** @description What the user acknowledged before audio was turned on. */
+        readonly ConsentSettings: {
+            /**
+             * @description ISO 3166-1 or 3166-2 code from `docs/LEGAL_AUDIO.md` (such as `US-CA`), or `"unset"`.
+             * @default unset
+             */
+            readonly jurisdiction: string;
+            /**
+             * Format: int32
+             * @description Version of the consent notice text the user acknowledged. `0` means none.
+             * @default 0
+             */
+            readonly notice_text_version: number;
         };
         /** @description `POST /v1/tokens`. */
         readonly CreateTokenRequest: {
@@ -807,6 +884,26 @@ export interface components {
             readonly frame: components["schemas"]["Frame"];
             /** @description Always `true`. */
             readonly untrusted: components["schemas"]["Untrusted"];
+        };
+        /** @description Background ML budgets. */
+        readonly GovernorSettings: {
+            /**
+             * Format: int32
+             * @description Most ML jobs that run at once.
+             * @default 2
+             */
+            readonly max_ml_cores: number;
+            /**
+             * Format: int32
+             * @description On battery below this percentage, embeddings and backfill pause.
+             * @default 30
+             */
+            readonly pause_ml_on_battery_below: number;
+            /**
+             * @description Back off ML work when the Mac reports thermal pressure.
+             * @default true
+             */
+            readonly thermal_backoff: boolean;
         };
         /** @description `GET /v1/health`. */
         readonly Health: {
@@ -985,6 +1082,40 @@ export interface components {
             readonly reasons: readonly components["schemas"]["HealthReasonName"][];
             /** @description `stopped`, `starting`, `running`, `paused`, `degraded`, or `faulted`. */
             readonly state: components["schemas"]["HealthStateName"];
+        };
+        /**
+         * @description Chat model runtime. Phase 1 has exactly one, on the device.
+         * @enum {string}
+         */
+        readonly LlmProvider: "ollama";
+        /** @description Local chat. Off by default; reached only on loopback. */
+        readonly LlmSettings: {
+            /**
+             * @description When false, the ask endpoints return a stable "disabled" error.
+             * @default false
+             */
+            readonly enabled: boolean;
+            /**
+             * Format: int32
+             * @description Most tokens of retrieved context in one prompt.
+             * @default 8192
+             */
+            readonly max_context_tokens: number;
+            /**
+             * @description Model name chosen by the user from the installed Ollama models. No default.
+             * @default null
+             */
+            readonly model: string | null;
+            /**
+             * @description Ollama base URL. Must be `http://` on `127.0.0.1`, `[::1]`, or `localhost`.
+             * @default http://127.0.0.1:11434
+             */
+            readonly ollama_url: string;
+            /**
+             * @description The only provider in Phase 1. There is no cloud provider.
+             * @default ollama
+             */
+            readonly provider: components["schemas"]["LlmProvider"];
         };
         /** @description `POST /v1/mcp/recent-activity`. */
         readonly McpActivity: {
@@ -1517,6 +1648,25 @@ export interface components {
             /** @description Always `true`. */
             readonly untrusted: components["schemas"]["Untrusted"];
         };
+        /** @description Local semantic and hybrid search. */
+        readonly SearchSettings: {
+            /**
+             * @description Embedding model id from the manifest, or `"default"`.
+             * @default default
+             */
+            readonly embed_model: string;
+            /**
+             * Format: double
+             * @description Weight of semantic results in hybrid ranking, 0.0 (keyword only) to 1.0.
+             * @default 0.5
+             */
+            readonly hybrid_alpha: number;
+            /**
+             * @description Build and query the local vector index.
+             * @default true
+             */
+            readonly semantic_enabled: boolean;
+        };
         /**
          * @description The local program a session bearer is for. Each has its own token row, so
          *     the audit log tells them apart.
@@ -1557,6 +1707,21 @@ export interface components {
              */
             readonly api: components["schemas"]["ApiSettings"];
             /**
+             * @description Audio capture. Off by default.
+             * @default {
+             *       "devices": "default",
+             *       "enabled": false,
+             *       "excluded_bundle_ids_audio": [],
+             *       "keep_audio_days": 7,
+             *       "language": "auto",
+             *       "mode": "meetings_only",
+             *       "stt_engine": "whisper",
+             *       "stt_model": "whisper-small",
+             *       "system_audio": true
+             *     }
+             */
+            readonly audio: components["schemas"]["AudioSettings"];
+            /**
              * @description When and how frames are taken.
              * @default {
              *       "enabled": true,
@@ -1568,6 +1733,33 @@ export interface components {
              *     }
              */
             readonly capture: components["schemas"]["CaptureSettings"];
+            /**
+             * @description The jurisdiction and notice the user acknowledged for audio.
+             * @default {
+             *       "jurisdiction": "unset",
+             *       "notice_text_version": 0
+             *     }
+             */
+            readonly consent: components["schemas"]["ConsentSettings"];
+            /**
+             * @description Background ML budgets.
+             * @default {
+             *       "max_ml_cores": 2,
+             *       "pause_ml_on_battery_below": 30,
+             *       "thermal_backoff": true
+             *     }
+             */
+            readonly governor: components["schemas"]["GovernorSettings"];
+            /**
+             * @description Local chat through Ollama on loopback. Off by default.
+             * @default {
+             *       "enabled": false,
+             *       "max_context_tokens": 8192,
+             *       "ollama_url": "http://127.0.0.1:11434",
+             *       "provider": "ollama"
+             *     }
+             */
+            readonly llm: components["schemas"]["LlmSettings"];
             /**
              * @description What `aftersight mcp` may return to an AI client.
              * @default {
@@ -1625,10 +1817,19 @@ export interface components {
             readonly retention: components["schemas"]["RetentionSettings"];
             /**
              * Format: int32
-             * @description File shape this build writes. Only version 1 exists today.
-             * @default 1
+             * @description File shape this build writes. Version 1 files are migrated to 2 on load.
+             * @default 2
              */
             readonly schema_version: number;
+            /**
+             * @description Local semantic search.
+             * @default {
+             *       "embed_model": "default",
+             *       "hybrid_alpha": 0.5,
+             *       "semantic_enabled": true
+             *     }
+             */
+            readonly search: components["schemas"]["SearchSettings"];
             /**
              * @description Menu bar and login behavior.
              * @default {
@@ -1681,6 +1882,11 @@ export interface components {
              */
             readonly used_bytes: number;
         };
+        /**
+         * @description Speech-to-text engine.
+         * @enum {string}
+         */
+        readonly SttEngine: "whisper" | "parakeet";
         /** @description `POST /v1/capture/test`. */
         readonly TestCapture: {
             /**
@@ -4859,6 +5065,8 @@ type ReadonlyArray<T> = [
 ] extends [
     unknown[]
 ] ? Readonly<Exclude<T, undefined>> : Readonly<Exclude<T, undefined>[]>;
+export const audioDevicesOneOf0Values: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["AudioDevices"]> = ["default"];
+export const audioModeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["AudioMode"]> = ["mic_only", "meetings_only", "always"];
 export const checkStatusValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["CheckStatus"]> = ["ok", "warn", "fail"];
 export const doctorCheckIdValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["DoctorCheckId"]> = ["database", "audit_chain", "settings", "keychain", "disk", "screen_recording", "accessibility", "capture"];
 export const errorCodeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ErrorCode"]> = ["AS-API-400", "AS-API-401", "AS-API-403", "AS-API-404", "AS-API-408", "AS-API-409", "AS-API-413", "AS-API-415", "AS-API-421", "AS-API-429", "AS-API-500", "AS-API-501", "AS-API-503"];
@@ -4882,10 +5090,12 @@ export const liveEventOneOf4KindValues: ReadonlyArray<Extract<FlattenedDeepRequi
 export const liveEventOneOf5KindValues: ReadonlyArray<Extract<FlattenedDeepRequired<components>["schemas"]["LiveEvent"], {
     kind: unknown;
 }>["kind"]> = ["state"];
+export const llmProviderValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["LlmProvider"]> = ["ollama"];
 export const monitorsOneOf0Values: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Monitors"]> = ["all"];
 export const permissionKindValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["PermissionKind"]> = ["screen_recording", "accessibility"];
 export const scopeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Scope"]> = ["read", "control", "admin"];
 export const scrubLevelValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ScrubLevel"]> = ["strict", "standard"];
 export const sessionClientValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["SessionClient"]> = ["cli", "desktop"];
+export const sttEngineValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["SttEngine"]> = ["whisper", "parakeet"];
 export const testCaptureOutcomeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["TestCaptureOutcome"]> = ["stored", "skipped", "failed"];
 export const testCaptureReasonValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["TestCaptureReason"]> = ["no_screen_recording", "paused", "locked", "excluded", "private_window", "secure_field", "protected", "secret", "disk", "busy", "timeout", "error"];

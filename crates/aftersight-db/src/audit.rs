@@ -156,7 +156,7 @@ mod tests {
     #[test]
     fn a_tampered_hmac_is_the_broken_row() {
         let master = MasterKey::generate().expect("rng");
-        let key = derive_key(&master, KeyClass::Audit, b"");
+        let key = derive_key(&master, KeyClass::Audit, b"").expect("phase 0 key class");
         let conn = rusqlite::Connection::open_in_memory().expect("memory");
         conn.execute_batch(
             "CREATE TABLE audit_log (
