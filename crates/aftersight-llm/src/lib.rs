@@ -25,4 +25,4 @@
 #![warn(clippy::pedantic)]
 
 #[cfg(feature = "cloud-providers")]
-compile_error!("Cloud providers are not allowed in Phase 1. See ADR 0013.");
+compile_error!("Cloud providers are not allowed in Phase 1. See ADR 0023.");

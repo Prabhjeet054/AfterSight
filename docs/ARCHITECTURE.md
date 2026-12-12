@@ -1,10 +1,12 @@
 # Architecture
 
-Phase 0 is a single-user macOS daemon, `aftersightd`, with a CLI, an MCP server, and a Tauri app. Captured frames and text are more sensitive than a password manager. This document is the contract for every later prompt. Code that disagrees with it is a bug.
+Aftersight is a single-user macOS daemon, `aftersightd`, with a CLI, an MCP server, and a Tauri app. Phase 0 records the screen; Phase 1 adds audio, transcription, semantic search, and local chat ([Phase 1](#phase-1)). Captured frames, text, and audio are more sensitive than a password manager, and audio includes the voices of people who never agreed to be recorded. This document is the contract for every later prompt. Code that disagrees with it is a bug.
 
-Related documents: [threat model](THREAT_MODEL.md), [privacy](PRIVACY.md), [performance budget](PERF_BUDGET.md), [security policy](SECURITY.md), [license](adr/0001-license.md).
+Related documents: [threat model](THREAT_MODEL.md), [privacy](PRIVACY.md), [performance budget](PERF_BUDGET.md), [security policy](SECURITY.md), [audio consent law](LEGAL_AUDIO.md), [license](adr/0001-license.md).
 
 ## Pipeline
+
+This is the Phase 0 screen pipeline. Phase 1 keeps it unchanged and adds the audio, ML, and chat paths shown in the [Phase 1 pipeline](#phase-1-pipeline).
 
 ```
 ┌──────────────────────────── aftersightd (daemon) ────────────────────────────┐
@@ -86,6 +88,142 @@ Indexes: `frames(ts)`, `frames(app_id, ts)`, `frames(segment_id)`.
 
 Timestamps are UTC milliseconds (`i64`). Identifiers are opaque newtypes (`FrameId`, `SegmentId`, `SessionId`, `AppId`, `TokenId`).
 
+## Phase 1
+
+Phase 1 ("Hear & Understand") adds audio capture, on-device transcription, meetings, consent controls, local semantic and hybrid search, local LLM chat, image-region redaction, and a verified model supply chain. Every Phase 0 rule still holds. Audio is off by default ([ADR 0021](adr/0021-audio-off-by-default-and-consent.md)), and no Phase 1 code path sends captured content off the device ([ADR 0023](adr/0023-no-cloud-in-phase1.md)).
+
+### Phase 1 pipeline
+
+```
+┌─────────────────────────────── aftersightd (daemon) ───────────────────────────────┐
+│                                                                                     │
+│  SCREEN (Phase 0, unchanged)                AUDIO [P1]                              │
+│  Triggers ─► PrivacyGate ─► SCK grab        AudioGate: consent? audio on? paused?   │
+│  ─► FrameDiff ─► AX text / Vision OCR       meetings-only & no meeting? excluded?   │
+│  (+ OCR boxes [P1])                               │ pass                            │
+│        │                                          ▼                                 │
+│        │                                    AudioSource: CoreAudio mic │ process    │
+│        │                                    taps (system audio)  ──► SPSC ring      │
+│        │                                          │ (RT callback: copy only)        │
+│        │                                          ▼                                 │
+│        │                                    Resample 16 kHz mono ─► VAD (Silero)    │
+│        │                                    ─► speech chunks (≤ 30 s, overlap)      │
+│        │                                          │                                 │
+│        │                                          ├─► Opus ─► ASM1 encrypt ─► disk  │
+│        │                                          ▼                                 │
+│        │                                    STT worker (whisper.cpp / Parakeet)     │
+│        │                                    ─► Diarizer (seg + speaker embeds)      │
+│        ▼                                          ▼                                 │
+│  Scrubber (text) + RegionRedactor (image) ◄── Scrubber (transcript text)            │
+│        │                                          │                                 │
+│        ▼                                          ▼                                 │
+│  MediaWriter (ASM1)              MeetingStateMachine (app + mic-in-use + title)     │
+│        │                                          │                                 │
+│        └──────────────► DbWriter actor (single writer) ◄──────┘                     │
+│                         SQLCipher: frames, frame_text, ocr_boxes, audio_chunks,     │
+│                         transcripts, speakers, meetings, chunks, vec index, chat    │
+│                                    ▲                                                │
+│  Background (via Governor):        │                                                │
+│   EmbedIndexer: chunk ─► embed (ONNX/CoreML) ─► sqlite-vec    (yields to capture)   │
+│   Retention/forget: now covers audio, transcripts, embeddings, chat                 │
+│                                                                                     │
+│  Governor: power/battery/thermal aware; budgets for STT, embeddings, LLM            │
+│  Supervisor: screen + per-audio-device liveness, disk, faults (fail closed)         │
+│  ModelStore: signed manifest, SHA-256 verified, 0444, re-verified at load           │
+│                                                                                     │
+│  RAG engine ─► LlmProvider (Ollama @ 127.0.0.1 only, digest-pinned) ─► cited answer │
+│                                                                                     │
+│  API (axum): UDS 0600 + optional 127.0.0.1 TCP · scopes: read, read_audio, chat,    │
+│              control, admin · audit · OpenAPI                                       │
+└──────────────┬────────────────────────┬────────────────────────┬────────────────────┘
+               ▼                        ▼                        ▼
+        aftersight CLI           aftersight mcp (stdio)     Tauri desktop app
+        (audio, meetings,        (+ transcripts, meetings,  (meetings, transcripts,
+         ask, models)             semantic search; read-     chat w/ citations,
+                                  only, untrusted framing)   models, audio consent)
+```
+
+Phase 1 rules that every prompt inherits:
+
+- The audio device callback is real-time: no allocation, no blocking locks, no syscalls, no logging. It only copies into a lock-free SPSC ring.
+- Heavy ML (STT, diarization, embeddings, LLM) runs in background workers that yield to capture through `aftersight-governor`. Capture always wins.
+- No write transaction is held across STT, embedding, or LLM calls.
+- Health is progress: last audio chunk persisted per device. A device delivering silent buffers is healthy; a device delivering no buffers is not.
+- Every CoreAudio device start/stop and process-tap create/destroy has a timeout.
+- Transcripts are scrubbed before persistence, exactly like screen text. Screenshot regions whose text was redacted are painted solid before encryption ([ADR 0028](adr/0028-image-region-redaction.md)).
+- Audio files use ASM1 with `KeyClass::AudioSegment`. Vectors and chat live inside SQLCipher, never in side files ([ADR 0024](adr/0024-vector-index-in-sqlcipher.md)). Embeddings are treated like the text they came from.
+- Every model is verified against the signed manifest before it is loaded ([ADR 0025](adr/0025-model-supply-chain.md)). Ollama is reached only on loopback and pinned by digest ([ADR 0027](adr/0027-local-llm-via-ollama.md)).
+- Transcripts, speaker names, prompts, and LLM outputs are never logged at info level or above, and content debug logging is compiled out of release builds.
+
+### Phase 1 key hierarchy
+
+Additions are marked **[P1]**. Phase 0 classes are unchanged and must derive byte-identical keys (golden test in Prompt P1-03).
+
+```
+Master Key (256-bit, random)  ── macOS Keychain (kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
+   │  HKDF-SHA256(info = "aftersight/v1/<class>")
+   ├── db_key             → SQLCipher PRAGMA key (also protects vectors + chat history)
+   ├── media_root_key     → wrapped per-segment screen media keys   (crypto-shredding)
+   ├── audio_root_key     → [P1] wrapped per-segment audio keys     (crypto-shredding,
+   │                         shorter default retention than screen)
+   ├── secrets_key        → encrypted credential store
+   ├── token_hmac_key     → hashing API tokens
+   ├── audit_key          → HMAC chain over audit log entries
+   ├── model_manifest_pk  → [P1] NOT derived: Ed25519 PUBLIC key compiled into the binary
+   │                         to verify models/manifest.json signatures
+   └── (reserved)         → sync_root_key (Phase 3), lens_key (Phase 2)
+```
+
+- `KeyClass::AudioRoot` derives `audio_root_key`. `KeyClass::AudioSegment(SegmentId)` is a random per-segment key wrapped under it and stored in `audio_segments.wrapped_key`, the same pattern as screen media ([ADR 0010](adr/0010-retention-and-forget.md)). Audio segments are 1-hour buckets independent of screen segments, so audio can be kept for fewer days (`keep_audio_days`, default 7) than screens.
+- ASM1 version 2 adds a `content_type` byte (0 = JPEG, 1 = Opus) that is part of the AAD. Version 1 files still decrypt.
+- `KeyClass::SyncRoot` and `KeyClass::Lens` exist and return `CryptoError::Reserved`.
+- The model-manifest key is a public verification key, not a secret, and is not part of the master-key hierarchy. Its private half lives only in CI secrets and offline backup, separate from the updater key.
+- Text and speaker embeddings, and chat history, are protected by `db_key` because they live inside SQLCipher.
+
+### Phase 1 data model
+
+Migration 0002 adds these tables to the SQLCipher capture database. `chunk_vec` is migration 0003 (Prompt P1-16).
+
+| Table | Purpose |
+|---|---|
+| `ocr_boxes` | frame_id, block_idx, x, y, w, h (normalized 0..1), text (scrubbed), redacted (bool) |
+| `audio_devices` | id, kind (`mic` / `system`), stable uid hash, display name, last_seen |
+| `audio_segments` | 1-hour retention buckets for audio; `wrapped_key`, `shredded_at` |
+| `audio_chunks` | id, device_id, segment_id, start_ts, end_ts, media_path, codec, vad_speech_ms, meeting_id (nullable) |
+| `transcripts` | id, chunk_id, start_ts, end_ts, text (scrubbed), engine, model_id, avg_logprob, redaction_count |
+| `transcript_fts` | FTS5 external-content index over `transcripts.text` |
+| `speakers` | id, label (user-given, scrubbed, nullable), is_self, created_at |
+| `speaker_embeddings` | speaker_id, vector (BLOB, inside SQLCipher), source_chunk_id |
+| `diarization_turns` | transcript_id, speaker_id, start_ts, end_ts, confidence |
+| `meetings` | id, app_bundle_id, title (scrubbed), started_at, ended_at, consent_ack_id, detection_reason |
+| `consent_acks` | id, kind (`audio_enable` / `meeting_notice`), jurisdiction, text_version, acked_at |
+| `chunks` | id, source (`frame` / `transcript`), source_id, ts, text (scrubbed), token_count, embedded_at, model_id |
+| `chunk_vec` | sqlite-vec virtual table (chunk_id, embedding float[dim]) |
+| `chat_sessions` | id, created_at, title (scrubbed), model_id |
+| `chat_messages` | id, session_id, role, content, citations (JSON), created_at |
+| `models_installed` | model_id, kind, version, sha256, path, licence, verified_at |
+
+Indexes: `audio_chunks(start_ts)`, `audio_chunks(meeting_id)`, `transcripts(start_ts)`, `chunks(source, source_id)`, `chunks(embedded_at)`, `meetings(started_at)`. Migrations stay forward-only, checksummed, and transactional. `transcript_fts` uses the same tokenizer and query sanitizer as `frame_text_fts`. Audio files live at `media/audio/<yyyy>/<mm>/<dd>/<segment_id>/<chunk_id>.asm` (`0600`).
+
+Lifecycle: deleting a frame or transcript deletes its `chunks` and `chunk_vec` rows in the same transaction. `speaker_embeddings` are deleted at meeting end unless `audio.remember_speakers` is on. Vectors and speaker embeddings are never exported or returned by any API. Chat messages store citation ids, not copied content. Retention order is described in Prompt P1-29: audio is crypto-shredded key-first after `keep_audio_days`; transcripts last until `keep_transcripts_days`; chunks and vectors follow their source; chat follows `keep_days`.
+
+### Phase 1 ADR numbers
+
+The Phase 1 plan names its ADRs 0011–0018, but those numbers were already used by Phase 0. The Phase 1 ADRs are numbered 0021–0028. When a Phase 1 prompt says "ADR 00NN", use this table.
+
+| Plan says | File |
+| --- | --- |
+| ADR 0011 | [0021-audio-off-by-default-and-consent.md](adr/0021-audio-off-by-default-and-consent.md) |
+| ADR 0012 | [0022-stt-engine-choice.md](adr/0022-stt-engine-choice.md) |
+| ADR 0013 | [0023-no-cloud-in-phase1.md](adr/0023-no-cloud-in-phase1.md) |
+| ADR 0014 | [0024-vector-index-in-sqlcipher.md](adr/0024-vector-index-in-sqlcipher.md) |
+| ADR 0015 | [0025-model-supply-chain.md](adr/0025-model-supply-chain.md) |
+| ADR 0016 | [0026-token-scope-split.md](adr/0026-token-scope-split.md) |
+| ADR 0017 | [0027-local-llm-via-ollama.md](adr/0027-local-llm-via-ollama.md) |
+| ADR 0018 | [0028-image-region-redaction.md](adr/0028-image-region-redaction.md) |
+
+New ADRs written during Phase 1 (for example the CoreAudio capture choice in P1-06 or process taps in P1-07) take the next free number from 0029.
+
 ## Dependency direction
 
 Ranks increase toward the composition root. A workspace crate may depend on a crate of strictly lower rank. An edge to the same rank or a higher rank is forbidden.
@@ -123,6 +261,8 @@ Extra edges the rank rule would allow and this document still forbids:
 - `aftersight-api` depends on `aftersight-scrub` only for the second scrub pass on MCP output.
 - `aftersight-core` does not depend on `aftersight-scrub`. Core defines a `Redactor` trait; scrub implements it.
 - Siblings at one rank do not depend on each other (`secrets`/`scrub`, `capture`/`audio`/`embed`, `capture-macos`/`audio-macos`).
+- `aftersight-llm` does not depend on `aftersight-models`: Ollama models are pinned by digest, not by the model manifest ([ADR 0027](adr/0027-local-llm-via-ollama.md)).
+- `aftersight-models`, `aftersight-audio`, `aftersight-embed`, and `aftersight-llm` do not depend on `aftersight-secrets`. Phase 1 has no provider API keys to store.
 
 `scripts/check_deps.py` enforces all of this from `cargo metadata` for the root workspace and `apps/desktop/src-tauri`: an edge to the same or a higher rank, a banned edge, a client depending on anything outside `{aftersight-core, aftersight-api}`, or a workspace crate with no rank fails CI. Its unit tests are `scripts/test_check_deps.py`. A new crate is added to the table here and to `RANKS` in the script in the same change.
 
@@ -359,7 +499,7 @@ struct TokenSummary { id, name, scope, created_at, last_used_at } // no secret
 
 Default transport is a Unix socket at `runtime_dir/aftersight.sock`, mode `0600`, parent `0700`. The peer uid must match the daemon. Optional TCP binds `127.0.0.1` only and rejects a Host header other than `127.0.0.1:<port>` or `localhost:<port>`.
 
-Every route requires a scoped bearer token except `GET /v1/ping`, which returns `{"ok":true}` and no captured data. On the Unix socket, `POST /v1/tokens` with no `Authorization` header is the local user: the peer uid was checked at accept. TCP still requires an admin bearer for that route. Scopes are `read`, `control`, and `admin`. Tokens are stored as HMAC-SHA256 under `token_hmac_key` and compared in constant time. Control and admin requests, frame image fetches, and MCP calls append to `audit_log` with an HMAC chain under `audit_key`.
+Every route requires a scoped bearer token except `GET /v1/ping`, which returns `{"ok":true}` and no captured data. On the Unix socket, `POST /v1/tokens` with no `Authorization` header is the local user: the peer uid was checked at accept. TCP still requires an admin bearer for that route. Scopes are `read`, `control`, and `admin` in Phase 0; Phase 1 adds `read_audio` and `chat`, and existing tokens keep exactly their Phase 0 scope ([ADR 0026](adr/0026-token-scope-split.md)). Tokens are stored as HMAC-SHA256 under `token_hmac_key` and compared in constant time. Control and admin requests, frame image fetches, and MCP calls append to `audit_log` with an HMAC chain under `audit_key`.
 
 `GET /v1/search`, `/v1/timeline`, `/v1/frames/{id}`, and `/v1/apps` return scrubbed captured data labeled `untrusted`. `GET /v1/frames/{id}/image` decrypts one JPEG at a time per token. `GET /v1/events` is a websocket. The bearer is a `Sec-WebSocket-Protocol` value, and the server selects the protocol `aftersight`. A `token` query parameter is rejected. Event payloads are ids, times, and static reasons. `PATCH /v1/settings` refuses a weaker privacy, retention, or capture setting unless `confirm_weaken` is true, and that change is audited by field name. The daemon stores the desktop admin bearer in the secrets store and hands it to a same-uid peer that asks `POST /v1/session` with `client: "desktop"` ([ADR 0018](adr/0018-desktop-app.md)). `aftersight token create` prints a new bearer once and does not write it to a file.
 
@@ -399,18 +539,208 @@ Dependencies allowed: `aftersight-core`, and the client module of `aftersight-ap
 
 Dependencies forbidden: `aftersight-daemon`, `aftersight-db`, `aftersight-capture`, `aftersight-capture-macos`, `aftersight-crypto`, `aftersight-secrets`, `aftersight-scrub`, `aftersight-fs`, `aftersight-config`.
 
-### Phase 1 crates (skeletons)
+### Phase 1 crates
 
-These exist with a crate header and their unsafe-code attributes only. They have no dependencies and no behaviour yet, and nothing in Phase 0 calls them.
+Prompt 01 created these as skeletons (crate header and unsafe-code attributes only). The sections below are the contract the Phase 1 prompts implement. Rank numbers refer to the [dependency table](#dependency-direction). "Allowed" lists what a crate may use; the rank rule still forbids anything at its own rank or above.
 
-| Crate | Purpose | Unsafe code |
+| Crate | Rank | Unsafe code |
 | --- | --- | --- |
-| `aftersight-models` | Model manifest, pinned hashes, offline verification of local model files. Never downloads. | forbidden |
-| `aftersight-governor` | Admission for background work by CPU, memory, battery, and thermal budget. Never delays screen capture. | forbidden |
-| `aftersight-audio` | Platform-neutral audio pipeline: voice activity, segmentation, local transcription traits. Off by default; raw audio is never stored. | only in the `ffi` module; the crate root denies it and every other module has `#[forbid(unsafe_code)]` |
-| `aftersight-embed` | Local embeddings of scrubbed text for semantic search. | forbidden |
-| `aftersight-audio-macos` | macOS audio backend. Empty library on other platforms (the `aftersight-capture-macos` pattern). | allowed on macOS with `unsafe_op_in_unsafe_fn` and `undocumented_unsafe_blocks` denied; forbidden elsewhere |
-| `aftersight-llm` | Local model runtime over stored, scrubbed text. The `cloud-providers` feature is a `compile_error!`. | forbidden |
+| `aftersight-models` | 5 | forbidden |
+| `aftersight-governor` | 7 | forbidden |
+| `aftersight-audio` | 8 | only in the `ffi` module (whisper.cpp, ONNX Runtime, Opus bindings); the crate root denies it and every other module has `#[forbid(unsafe_code)]` |
+| `aftersight-embed` | 8 | forbidden (ONNX Runtime is used through the safe `ort` API) |
+| `aftersight-audio-macos` | 9 | allowed on macOS with `unsafe_op_in_unsafe_fn` and `undocumented_unsafe_blocks` denied; forbidden elsewhere (empty library) |
+| `aftersight-llm` | 10 | forbidden |
+
+Platform helpers that need `unsafe` and that a lower-ranked crate consumes (thread QoS, power and thermal sources, the process that owns a TCP port) are defined as traits in the consuming crate or in `aftersight-core`, implemented in a `-macos` crate, and injected by the daemon. This keeps `unsafe` in the `-macos` crates and keeps the arrows pointing down.
+
+#### aftersight-models
+
+Responsibility: the signed model manifest, verified download, and the verified model store. Every Phase 1 model file passes through this crate before any loader sees it. It is, with the API's loopback listener, the only network code in the daemon. See [ADR 0025](adr/0025-model-supply-chain.md). (The Prompt 01 skeleton header says "never downloads"; Prompt 04 replaces that with the contract below.)
+
+Public API sketch:
+
+```rust
+struct Manifest { models: Vec<ModelEntry> }              // parsed only after the Ed25519 signature verifies
+struct ModelEntry { id: ModelId, kind: ModelKind, version, url, sha256, size_bytes, licence, min_ram_mb, notes }
+enum ModelKind { Vad, Stt, DiarizeSeg, SpeakerEmbed, TextEmbed, Reranker }
+fn load_manifest(json: &[u8], sig: &[u8]) -> Result<Manifest, ModelError>; // compiled-in public key
+
+struct ModelStore;
+impl ModelStore {
+    async fn download(&self, id: &ModelId, progress: ProgressSink, cancel: CancellationToken)
+        -> Result<InstalledModel, ModelError>;     // HTTPS, rustls, host allowlist, no proxy, size+hash, 0444/0500
+    fn open(&self, id: &ModelId) -> Result<VerifiedModelPath, ModelError>; // re-verifies SHA-256 (cached by inode+mtime+size, full check every 7 days)
+    fn remove(&self, id: &ModelId) -> Result<(), ModelError>;
+    fn verify_all(&self) -> Vec<(ModelId, Result<(), ModelError>)>;
+}
+struct VerifiedModelPath(/* private */);           // constructible only in this crate; the only type loaders accept
+enum ModelError { Signature, Integrity, Licence, Network, DiskSpace, NotInManifest, Io }
+```
+
+Never: download from a URL not in the signed manifest, follow a redirect off the allowlist, accept a licence outside the allowlist, load pickle-format weights, read captured data, or download at daemon startup.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-fs`, `aftersight-crypto` (hashing, signature verification), and `aftersight-scrub` (the documented chain permits it, though the store needs no scrubbing). External: `rustls`-based HTTP client, `ed25519-dalek`, `sha2`.
+
+Dependencies forbidden: `aftersight-secrets`, `aftersight-db` and everything above it. Install records (`models_installed`) are written by the daemon through `DbWriter`, not by this crate.
+
+#### aftersight-governor
+
+Responsibility: decide when heavy ML may run, so that capture always wins and the battery is respected. Owns the ML worker pools (STT, diarization, embedding) and hands out revocable permits.
+
+Public API sketch:
+
+```rust
+enum WorkClass { Stt, Diarize, Embed, Backfill, Llm }
+struct Governor;
+impl Governor {
+    fn new(cfg: GovernorConfig, power: Box<dyn PowerSource>, thermal: Box<dyn ThermalSource>,
+           qos: Box<dyn ThreadQos>, latency: Arc<Metrics>) -> Self;
+    async fn acquire(&self, class: WorkClass, est_cost: Cost) -> Permit;
+    fn spawn_blocking_on(&self, class: WorkClass, f: impl FnOnce() + Send + 'static);
+    fn state(&self) -> GovernorState;              // no content; in HealthReport and on the websocket
+}
+struct Permit; impl Permit { fn should_yield(&self) -> bool; }   // revocable
+trait PowerSource { fn snapshot(&self) -> PowerSnapshot; }       // AC/battery %, low-power mode
+trait ThermalSource { fn state(&self) -> ThermalState; }         // nominal/fair/serious/critical
+trait ThreadQos { fn set_current(&self, qos: QosClass); }        // utility for STT, background for embed
+```
+
+Policies (stricter-only via env): pause embeddings and backfill below `pause_ml_on_battery_below` (30%), with hysteresis; STT continues only in active meetings on low battery; thermal serious/critical pauses embeddings and backfill and switches STT to the smallest installed model; capture p95 latency over budget sheds background ML first; `max_ml_cores` caps concurrent ML jobs. Inputs are polled every 10 s, off the hot path.
+
+Never: block or slow the screen or audio capture path; run inference itself; read captured content.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`. (Ranks 0–6 are permitted, but nothing below `config` is needed.)
+
+Dependencies forbidden: the `-macos` crates (implementations are injected), `aftersight-capture`, `aftersight-audio`, `aftersight-embed`, `aftersight-llm`, and everything above.
+
+#### aftersight-audio
+
+Responsibility: the platform-neutral audio pipeline. Traits for sources and engines, the real-time ring buffer, resampling, VAD, chunking, Opus encoding and ASM1 encryption, the STT worker and backfill, diarization and speaker clustering, the `AudioGate`, the meeting state machine, and per-device health. No OS types.
+
+Public API sketch:
+
+```rust
+trait AudioSource { fn list_devices(&self) -> Vec<AudioDeviceInfo>;           // uid_hash, kind Mic|System, name, rate, channels
+                    fn start(&self, dev: &AudioDeviceId, sink: RingProducer, deadline: Instant) -> Result<(), AudioError>;
+                    fn stop(&self, dev: &AudioDeviceId, deadline: Instant) -> Result<(), AudioError>; }
+trait Vad { fn process(&mut self, frame_16k_30ms: &[f32]) -> VadDecision; }
+trait SttEngine { fn transcribe(&self, chunk: &AudioChunk16k, opts: &SttOptions, deadline: Instant)
+                    -> Result<Vec<TranscriptSegment>, AudioError>; }   // start_ms, end_ms, text, avg_logprob, no_speech_prob
+trait Diarizer { fn diarize(&self, chunk: &AudioChunk16k, deadline: Instant) -> Result<Vec<Turn>, AudioError>; }
+trait AudioSystemState { fn mic_in_use_by_others(&self) -> bool; fn is_screen_locked(&self) -> bool; fn is_paused(&self) -> bool; }
+trait MeetingSignals { fn poll(&self) -> MeetingSignalSnapshot; }      // apps, mic-in-use, title patterns, browser host (fed by daemon)
+
+struct AudioPipeline;   // per device: Ring -> Resample(16 kHz mono) -> VAD -> Chunker -> [Encode+Encrypt, STT queue] -> Diarize -> Scrub -> DbWriter
+struct AudioGate;       // paused / locked / muted / excluded / no meeting in meetings_only / no consent -> counted drop
+struct MeetingStateMachine; // Idle -> Candidate -> Active -> Ending -> Idle; pure, TestClock-driven; manual override wins
+enum AudioEvent { ChunkPersisted, ChunkTranscribed, DeviceStalled, DeviceChanged, Overrun, MeetingStarted, MeetingEnded } // never text
+struct WhisperEngine; struct ParakeetEngine; struct SileroVad; struct OnnxDiarizer;  // all load from VerifiedModelPath
+```
+
+Invariants: the producer side of the SPSC ring (sized for 10 s) runs inside the OS callback and never allocates, locks, logs, or makes a syscall; overflow overwrites the oldest samples and increments an atomic counter. Chunks are 1–30 s, cut at ≥ 600 ms of silence, with 500 ms overlap; non-speech is not stored. The STT queue is bounded (64); when full, audio stays encrypted on disk as `transcribe_pending`. Silence is not failure; no buffers for 10 s is `Stalled`. Transcripts and speaker labels are scrubbed before they reach the writer. The STT initial prompt is always empty.
+
+Never: call macOS APIs; persist audio while the gate is closed; write plaintext audio to disk; send audio or text off the device; put transcript text into `AudioEvent`, logs, or errors; expose speaker embeddings outside the DB.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-fs`, `aftersight-crypto` (ASM1, audio segment keys), `aftersight-scrub`, `aftersight-models` (`VerifiedModelPath`), `aftersight-db` (writer commands and types), `aftersight-governor` (permits and pools).
+
+Dependencies forbidden: `aftersight-capture`, `aftersight-embed` (siblings), `aftersight-audio-macos`, `aftersight-capture-macos`, `aftersight-llm`, `aftersight-api`, `aftersight-daemon`, `aftersight-secrets`.
+
+#### aftersight-audio-macos
+
+Responsibility: macOS implementations of the audio traits. CoreAudio microphone capture, Core Audio process taps for system audio (macOS 14.2+), device-change listeners, Microphone permission, meeting-app and mic-in-use signals. Compiles to an empty library on other platforms.
+
+Public API sketch:
+
+```rust
+struct MacMicSource;          // CoreAudio/AUHAL; RT callback copies into the ring only
+struct MacSystemAudioSource;  // AudioHardwareCreateProcessTap + aggregate device; excludes our own process and excluded bundle ids; non-muting
+struct AudioControlThread;    // every start/stop/create/destroy runs here with a timeout (2 s)
+struct MacAudioPermission;    // AVCaptureDevice authorization; request only on explicit user action
+struct MacMeetingSignals;     // NSWorkspace apps, kAudioDevicePropertyDeviceIsRunningSomewhere, window-title patterns
+struct MacAudioSystemState;
+fn device_uid_hash(uid: &str) -> UidHash;   // SHA-256; the raw UID or serial is never stored
+```
+
+Invariants: device changes restart at most once per device per 10 s; an unplugged device is `Degraded(NoDevice)` for that device only; lock and pause stop the stream and release the tap so the system mic indicator turns off; on macOS without taps, system audio is `Unavailable` with a reason and the mic still works; no virtual audio driver is installed. Every `unsafe` block has a `// SAFETY:` comment and a test.
+
+Never: prompt for Microphone permission at daemon start; allocate, lock, or log in the audio callback; capture Aftersight's own process; mix mic and system streams.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-audio` (traits), and ranks 0–7 as needed. External: `objc2`, `coreaudio-sys` or `cpal` (if its callback does not allocate; recorded in an ADR by Prompt 06).
+
+Dependencies forbidden: `aftersight-capture-macos` (sibling; the daemon passes browser-host signals from the screen pipeline), `aftersight-capture`, `aftersight-embed`, `aftersight-llm`, `aftersight-api`, `aftersight-daemon`, `aftersight-cli`.
+
+#### aftersight-embed
+
+Responsibility: the local text-embedding engine, the chunker that turns frames and transcripts into chunks, and the background indexer that fills `chunk_vec`.
+
+Public API sketch:
+
+```rust
+enum EmbedKind { Query, Passage }
+trait Embedder: Send + Sync {
+    fn embed(&self, texts: &[&str], kind: EmbedKind) -> Result<Vec<Vec<f32>>, EmbedError>;
+    fn dim(&self) -> usize;
+    fn model_id(&self) -> &ModelId;
+}
+struct OnnxEmbedder;     // ort (CoreML EP when available) + tokenizers; from VerifiedModelPath; model prefixes and pooling per model card
+struct Chunker;          // frames: <=256-token windows, 32 overlap, app+title prefix, near-duplicate merge; transcripts: speaker turns <=256 tokens
+struct Indexer;          // embedded_at IS NULL, ts DESC; governor permits; DbWriter batches <=64; reindex; model-change re-embed; cap 2M
+fn embed_query(e: &dyn Embedder, q: &str) -> Result<Vec<f32>, EmbedError>;  // used by api/llm before hybrid search
+```
+
+Invariants: input is already-scrubbed text from the DB, and the embedder refuses text that still matches a high-severity scrubber pattern (defense in depth); output is deterministic on one machine; truncation is by tokens on UTF-8 boundaries; all work runs under `WorkClass::Embed` permits.
+
+Never: persist vectors outside SQLCipher; return vectors to any API, MCP, export, or log; read live capture; touch the network.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-scrub` (defense-in-depth check), `aftersight-models`, `aftersight-db`, `aftersight-governor`.
+
+Dependencies forbidden: `aftersight-audio`, `aftersight-capture` (siblings), the `-macos` crates, `aftersight-llm`, `aftersight-api`, `aftersight-daemon`, `aftersight-secrets`.
+
+#### aftersight-llm
+
+Responsibility: the `LlmProvider` trait, the loopback-only Ollama client, and the retrieval-augmented answer engine with citations. See [ADR 0023](adr/0023-no-cloud-in-phase1.md) and [ADR 0027](adr/0027-local-llm-via-ollama.md).
+
+Public API sketch:
+
+```rust
+trait LlmProvider: Send + Sync {                     // no tool calling: the model cannot act
+    async fn list_models(&self) -> Result<Vec<ModelInfo>, LlmError>;
+    async fn model_info(&self, id: &str) -> Result<ModelInfo, LlmError>;   // digest, context_len, family, size
+    fn generate_stream(&self, req: GenerateRequest, cancel: CancellationToken) -> BoxStream<'_, Result<Token, LlmError>>;
+}
+struct OllamaProvider;   // loopback-only pinned SocketAddr; no redirects; no proxies; digest pinned; listener-process check
+#[cfg(feature = "cloud-providers")] compile_error!(...); // the cloud slot; must not build in Phase 1
+
+struct AnswerEngine;
+impl AnswerEngine {
+    fn ask(&self, q: Question, scopes: &ScopeSet, cancel: CancellationToken) -> BoxStream<'_, AnswerEvent>; // Token | Citation | Done | Error
+}
+struct ContextBuilder;   // <untrusted_screen_content>/<untrusted_audio_transcript>, escaped, NFKC, zero-width/bidi stripped, per-hit cap
+struct AnswerValidator;  // citations must be provided ids; "not grounded" flag; links/images inert; scrub output
+fn parse_time_range(q: &str, clock: &dyn Clock) -> Option<TimeRange>;   // deterministic, no LLM
+trait PortOwnerProbe { fn owner_of(&self, addr: SocketAddr) -> Option<ProcessIdentity>; } // defined in aftersight-core; implemented in a -macos crate; injected
+```
+
+Invariants: retrieval runs with the caller's scopes (no transcripts without `read_audio`); the system prompt is a versioned file under CODEOWNERS review; budgets are 1 retrieval round, 8k context tokens, 1,024 answer tokens, 60 s total; chat acquires a `WorkClass::Llm` permit.
+
+Never: reach a non-loopback host; read `HTTP(S)_PROXY`; log prompts, context, or outputs at any level in release; give the model a tool; generate session titles with the model; depend on live capture.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-scrub` (output scrub), `aftersight-db` (read-only types and reader for retrieval), `aftersight-governor`, `aftersight-embed` (query embedding). External: an HTTP client restricted to loopback.
+
+Dependencies forbidden (enforced by `scripts/check_deps.py`): `aftersight-audio`, `aftersight-capture`, `aftersight-audio-macos`, `aftersight-capture-macos`, `aftersight-models` (Ollama models are pinned by digest, not by our manifest), `aftersight-secrets`, `aftersight-api`, `aftersight-daemon`, `aftersight-cli`.
+
+#### Phase 1 changes to Phase 0 crates
+
+- **aftersight-core:** `PortOwnerProbe` and `ProcessIdentity` (path, team id); `HealthReport` v2 sections (audio, index, llm, governor), still content-free; `Sensitive` coverage for transcripts, speaker names, prompts, and outputs.
+- **aftersight-config:** `schema_version = 2` with sections `audio`, `consent`, `search`, `llm`, `governor`, and a v1→v2 migration. The stricter-only env/CLI rule covers `audio.enabled`, `llm.ollama_url`, and `consent.jurisdiction`.
+- **aftersight-crypto:** `KeyClass::AudioRoot` and `KeyClass::AudioSegment(SegmentId)`; `SyncRoot` and `Lens` reserved (return `CryptoError::Reserved`). ASM1 version 2 adds a `content_type` byte (0 = JPEG, 1 = Opus) bound into the AAD; version 1 files still decrypt. Phase 0 derived keys stay byte-identical (golden test).
+- **aftersight-scrub:** a spoken detector set for transcripts (number words, "my password is …", "the code is …", spelled emails); `RegionRedactor` paints solid rectangles over image regions that held redacted text ([ADR 0028](adr/0028-image-region-redaction.md)).
+- **aftersight-db:** migrations 0002 (Phase 1 tables) and 0003 (`chunk_vec`); sqlite-vec statically linked and registered in one audited FFI function, the only `unsafe` in the crate; writer commands for audio, transcripts, speakers, meetings, chunks, vectors, chat; hybrid search that takes an already-computed query vector (the caller embeds the query, so `db` stays below `embed`); retention and forget for every new table.
+- **aftersight-capture-macos:** OCR bounding boxes and `AXFrame` lookups for scrub hits; implementations of `ThreadQos`, `PowerSource`, `ThermalSource`, and `PortOwnerProbe`.
+- **aftersight-api:** scopes `read`, `read_audio`, `chat`, `control`, `admin` ([ADR 0026](adr/0026-token-scope-split.md)); meetings, transcripts, audio stream, speakers, chat (SSE), models, and LLM-model routes; `sources`, `mode`, `speaker` on search. It may now depend on `aftersight-llm`, `aftersight-embed`, and `aftersight-audio` types; it still never depends on a `-macos` crate.
+- **aftersight-daemon:** wires everything in the startup order keys → DB → model verification → governor → screen → audio (only with consent ack and permission) → meeting detector → indexer → LLM (only if enabled) → API. A Phase 1 failure degrades that component and never stops screen capture.
+- **aftersight-cli:** `audio`, `meetings`, `transcripts`, `models`, `index`, `ask`, `speakers`; exit code 5 = feature disabled or not configured.
 
 ## Desktop app and TypeScript client
 
@@ -439,8 +769,8 @@ See [ADR 0018](adr/0018-desktop-app.md).
 
 `packages/client-ts` is a Node and Bun client for the CLI's scripts, the MCP server, tests, and external tools. The webview does not use it: it talks to Rust over Tauri IPC and never holds a token. Types are generated from the committed `openapi.json` with openapi-typescript. The client requires a token at construction, sends it only in `Authorization`, and redacts it from `inspect`, `JSON.stringify`, and errors. It speaks HTTP over the Unix socket or `127.0.0.1`, maps each `AS-API-*` code to a typed error class, and treats response bodies as untrusted data. CI fails when the generated types differ from `openapi.json`.
 
-## Phase 0 boundaries
+## Phase boundaries
 
-Audio, semantic search, Windows and Linux capture, a plugin runtime, and sync are later phases. Traits and key classes above are the seams those phases extend. Phase 0 does not implement them.
+Phase 1 builds audio, semantic search, and local chat on the Phase 0 seams. It does not implement Windows and Linux capture, the WASM plugin ("lens") runtime and egress firewall, cloud LLM or STT providers, structured memory, visual (CLIP-style) image search (Phase 2), or end-to-end-encrypted sync and team features (Phase 3). It leaves seams for them: `AudioSource` and `ScreenSource` traits with no macOS types, an `LlmProvider` trait whose cloud slot is compiled out, and reserved `SyncRoot` and `Lens` key classes. Those seams are not implementations.
 
 Clean-room rule: see [ADR 0001](adr/0001-license.md). No code is copied from source-available screen-memory projects.

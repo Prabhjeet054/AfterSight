@@ -81,3 +81,53 @@ CPU is CPU-time delta over wall time, as a percentage of one core, split by phas
 ## How to read a miss
 
 A miss of the CPU, memory, latency, or storage row blocks the release bench. A miss of a stage row blocks the prompt that owns that stage until the number is back inside the target or this file is updated with a new target and a reason. Raising a target to match a bad measurement, without writing down what the user feels, is not a fix.
+
+## Phase 1
+
+Phase 1 targets for an M1 or M2 MacBook Air with 16 GB of RAM, on power unless a row says otherwise, release build, default Phase 1 settings (`meetings_only`, `whisper-small` with Metal, the default embedding model). Nothing here has been measured yet; the Measured column is filled by the prompt that owns the row and by the Phase 1 bench (`scripts/bench/phase1.sh`, Prompt P1-30), which fails on a regression above 15% against its baseline, like the Phase 0 bench.
+
+Every Phase 0 budget above still applies, and it must still be met **while Phase 1 ML work is running** (Prompts P1-14, P1-16, P1-29).
+
+### Top line
+
+| Budget | Target | Owner | Measured |
+| --- | --- | --- | --- |
+| Audio capture overhead, STT idle | under 2% CPU (one core) for `aftersightd` above the Phase 0 baseline, with mic and system audio captured and no speech being transcribed | P1-06, P1-07, P1-23 | — |
+| STT real-time factor | under 0.3 for `whisper-base` and `whisper-small` with Metal (30 s of speech transcribed in under 9 s) | P1-09 | — |
+| Transcript available after speech ends | p95 under 20 s from the end of a spoken phrase to its transcript being searchable | P1-09, P1-23 | — |
+| Embedding backfill CPU | at most 1 core on average; paused when on battery below 30% | P1-14, P1-16 | — |
+| Hybrid search | p95 under 300 ms on 1M chunks (keyword + semantic + fusion, warm cache) | P1-17 | — |
+| Chat first token | under 3 s with an 8B instruct model (4-bit quantized) in Ollama on 16 GB RAM, 8k-token context | P1-19, P1-20 | — |
+| Audio storage | under 200 MB per 8-hour day of meetings (Opus 24 kbps mono, speech only) | P1-08 | — |
+| Resident memory, models loaded | under 1.2 GB for `aftersightd` with VAD, STT, diarization, and embedding models loaded | P1-23, P1-30 | — |
+| Resident memory, models unloaded | under 350 MB for `aftersightd` with audio on and no model resident | P1-23, P1-30 | — |
+| Silent audio loss | zero. Every dropped audio buffer or chunk increments a counter with a reason (`paused`, `locked`, `muted`, `no_meeting`, `excluded`, `overrun`, …) | P1-05, P1-08 | — |
+
+Notes:
+
+- **Memory and Ollama.** The two memory rows are `aftersightd` only. The chat model runs in Ollama's process and is not counted: an 8B model at 4-bit needs roughly 5 GB on its own. The bench records Ollama's RSS separately. The desktop app is also counted separately, as in Phase 0.
+- **Storage arithmetic.** 24 kbps is 3 KB/s, so 8 hours of continuous speech is about 86 MB, plus Ogg and ASM1 overhead. 200 MB leaves room for two streams (mic and system) during meetings and for VBR peaks. One hour of continuous speech must be under 12 MB (Testing prompt P1-08).
+- **Real-time factor** is processing time divided by audio duration, measured on the eval set (`evals/stt`) after model warm-up. `large-v3-turbo` is recorded but not held to 0.3.
+- **Transcript latency** includes VAD hangover (600 ms), chunking (up to 30 s per chunk, so long monologues are cut), the STT queue, diarization, scrubbing, and the writer batch. It is measured end-of-speech to search hit, like Phase 0's capture-to-searchable.
+- **Hybrid search on 1M chunks** depends on the sqlite-vec scan strategy ([ADR 0024](adr/0024-vector-index-in-sqlcipher.md)). If an exact scan cannot meet 300 ms, quantization or partitioning is the fix, and an ADR records it; the vectors stay in SQLCipher.
+- **Battery.** Below 30% on battery, embeddings and backfill pause; STT continues only during an active meeting. The bench records energy impact with `powermetrics`.
+
+### Stage budgets
+
+| Stage | Target | Owner | Measured |
+| --- | --- | --- | --- |
+| Audio device callback | no allocation, no lock; p99 under 50 µs per callback | P1-05 | — |
+| Ring buffer overruns on an idle machine | 0 over a 60-minute capture | P1-06 | — |
+| 60-minute mic capture soak | RSS growth under 10 MB | P1-06 | — |
+| Device change (AirPods, USB mic) | capture continues on the new default device within 3 s | P1-06 | — |
+| Mute (⌥⌘M) | no chunk persisted later than 500 ms after the mute | P1-12 | — |
+| Meeting detected / ended | start within 15 s of joining; end within 90 s of leaving | P1-11 | — |
+| Embedding throughput | at least 200 passages/s at 128 tokens (CoreML) | P1-15 | — |
+| New content indexed | within 60 s when the governor allows | P1-16 | — |
+| Governor reaction | background ML yields within 2 s of a capture-latency breach; within one poll (10 s) of a battery threshold | P1-14 | — |
+| `InsertFrame` and `InsertAudioChunk` under ML load or retention | p99 under 50 ms | P1-14, P1-16, P1-29 | — |
+| Phase 0 capture-to-searchable under full ML load | p95 under 5 s | P1-14 | — |
+| Chat total | answer complete within 60 s (1,024 answer tokens max) | P1-20 | — |
+| STT idle unload | model unloaded after 10 minutes without speech | P1-09 | — |
+
+ML quality numbers (WER, DER, VAD precision and recall, retrieval nDCG, injection-follow rate) are evals, not performance budgets. They are recorded by their prompts in `evals/` and summarized in the Phase 1 security review.

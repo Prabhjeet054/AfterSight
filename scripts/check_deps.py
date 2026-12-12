@@ -65,6 +65,13 @@ BANNED = {
     ("aftersight-llm", "aftersight-audio"),
     ("aftersight-llm", "aftersight-capture-macos"),
     ("aftersight-llm", "aftersight-audio-macos"),
+    # Ollama models are pinned by digest, not by the model manifest (ADR 0027).
+    ("aftersight-llm", "aftersight-models"),
+    # Phase 1 crates never open the credential store.
+    ("aftersight-models", "aftersight-secrets"),
+    ("aftersight-audio", "aftersight-secrets"),
+    ("aftersight-embed", "aftersight-secrets"),
+    ("aftersight-llm", "aftersight-secrets"),
 }
 
 
