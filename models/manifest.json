@@ -1,0 +1,133 @@
+{
+  "schema": 1,
+  "models": [
+    {
+      "id": "silero-vad",
+      "kind": "vad",
+      "version": "v6.2.3",
+      "url": "https://raw.githubusercontent.com/snakers4/silero-vad/5cd7945676eb32225748052e2e6a0580e4686a08/src/silero_vad/data/silero_vad.onnx",
+      "sha256": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
+      "size_bytes": 2327524,
+      "licence": "MIT",
+      "min_ram_mb": 64,
+      "notes": "Silero VAD v6.2.3 (ONNX) from the upstream repository at the v6.2.3 tag commit. Upstream publishes no release assets, so the file is pinned to the tagged commit. Installed with audio consent."
+    },
+    {
+      "id": "whisper-base.en",
+      "kind": "stt",
+      "version": "5359861c739e955e79d9a303bcbc70fb988958b1",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin",
+      "sha256": "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
+      "size_bytes": 147964211,
+      "licence": "MIT",
+      "min_ram_mb": 500,
+      "notes": "Whisper base, English only. Fastest; lower accuracy. whisper.cpp ggml conversion of OpenAI Whisper, published by the whisper.cpp project (huggingface.co/ggerganov/whisper.cpp). Weights MIT."
+    },
+    {
+      "id": "whisper-small",
+      "kind": "stt",
+      "version": "5359861c739e955e79d9a303bcbc70fb988958b1",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin",
+      "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+      "size_bytes": 487601967,
+      "licence": "MIT",
+      "min_ram_mb": 1000,
+      "notes": "Whisper small, multilingual. The default. whisper.cpp ggml conversion of OpenAI Whisper, published by the whisper.cpp project (huggingface.co/ggerganov/whisper.cpp). Weights MIT."
+    },
+    {
+      "id": "whisper-small.en",
+      "kind": "stt",
+      "version": "5359861c739e955e79d9a303bcbc70fb988958b1",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en.bin",
+      "sha256": "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d",
+      "size_bytes": 487614201,
+      "licence": "MIT",
+      "min_ram_mb": 1000,
+      "notes": "Whisper small, English only. whisper.cpp ggml conversion of OpenAI Whisper, published by the whisper.cpp project (huggingface.co/ggerganov/whisper.cpp). Weights MIT."
+    },
+    {
+      "id": "whisper-large-v3-turbo-q5",
+      "kind": "stt",
+      "version": "5359861c739e955e79d9a303bcbc70fb988958b1",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
+      "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+      "size_bytes": 574041195,
+      "licence": "MIT",
+      "min_ram_mb": 2000,
+      "notes": "Whisper large-v3-turbo, q5_0 quantized, multilingual. Most accurate; slowest. whisper.cpp ggml conversion of OpenAI Whisper, published by the whisper.cpp project (huggingface.co/ggerganov/whisper.cpp). Weights MIT."
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v3",
+      "kind": "stt",
+      "version": "ed5d745623472f97cfc2e6c2916ee248798fc5a8",
+      "optional": true,
+      "url": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/encoder.int8.onnx",
+      "sha256": "1afbe69c1ffdabee94755f42e4daf1d93549131a3da11356bda84fcef0f2c479",
+      "size_bytes": 652282294,
+      "licence": "CC-BY-4.0",
+      "min_ram_mb": 2048,
+      "notes": "Attribution: Parakeet TDT 0.6B v3 by NVIDIA (huggingface.co/nvidia/parakeet-tdt-0.6b-v3), licensed CC-BY-4.0. int8 ONNX export by the sherpa-onnx project (k2-fsa), unmodified weights. 25 European languages. Optional engine.",
+      "files": [
+        {
+          "name": "decoder.int8.onnx",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/decoder.int8.onnx",
+          "sha256": "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+          "size_bytes": 11845274
+        },
+        {
+          "name": "joiner.int8.onnx",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/joiner.int8.onnx",
+          "sha256": "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
+          "size_bytes": 6355277
+        },
+        {
+          "name": "tokens.txt",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/tokens.txt",
+          "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+          "size_bytes": 93939
+        }
+      ]
+    },
+    {
+      "id": "pyannote-segmentation-3.0",
+      "kind": "diarize_seg",
+      "version": "9403a6902bb58e3d5ae8c7e77c3422de279db2e0",
+      "url": "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx",
+      "sha256": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+      "size_bytes": 5992913,
+      "licence": "MIT",
+      "min_ram_mb": 128,
+      "notes": "pyannote segmentation-3.0 (MIT, CNRS) exported to ONNX by the sherpa-onnx project for local diarization. The original pyannote repository is gated, so the sherpa-onnx export is used."
+    },
+    {
+      "id": "campplus-en-voxceleb",
+      "kind": "speaker_embed",
+      "version": "speaker-recongition-models",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
+      "sha256": "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5",
+      "size_bytes": 29596979,
+      "licence": "Apache-2.0",
+      "min_ram_mb": 128,
+      "notes": "3D-Speaker CAM++ speaker embedding, English VoxCeleb (ModelScope iic/speech_campplus_sv_en_voxceleb_16k, Apache-2.0), ONNX from the sherpa-onnx release. The release tag name is spelled this way upstream."
+    },
+    {
+      "id": "multilingual-e5-small",
+      "kind": "text_embed",
+      "version": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx/model.onnx",
+      "sha256": "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665",
+      "size_bytes": 470268510,
+      "licence": "MIT",
+      "min_ram_mb": 1024,
+      "notes": "intfloat/multilingual-e5-small, ONNX fp32 from the publisher's repository. 384 dimensions, about 100 languages. Inputs need the 'query: ' or 'passage: ' prefix.",
+      "files": [
+        {
+          "name": "tokenizer.json",
+          "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx/tokenizer.json",
+          "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+          "size_bytes": 17082730
+        }
+      ]
+    }
+  ]
+}

@@ -244,6 +244,7 @@ Ranks increase toward the composition root. A workspace crate may depend on a cr
 | 10 | `aftersight-llm` (Phase 1) |
 | 11 | `aftersight-api` |
 | 12 | `aftersight-daemon` |
+| 6 (test only) | `aftersight-models-testkit`: the local HTTPS model host for tests. `scripts/check_deps.py` fails any edge to it that is not a dev-dependency. |
 
 Written with the arrow pointing at the dependency:
 
@@ -557,31 +558,39 @@ Platform helpers that need `unsafe` and that a lower-ranked crate consumes (thre
 
 #### aftersight-models
 
-Responsibility: the signed model manifest, verified download, and the verified model store. Every Phase 1 model file passes through this crate before any loader sees it. It is, with the API's loopback listener, the only network code in the daemon. See [ADR 0025](adr/0025-model-supply-chain.md). (The Prompt 01 skeleton header says "never downloads"; Prompt 04 replaces that with the contract below.)
+Responsibility: the signed model manifest, verified download, and the verified model store. Every Phase 1 model file passes through this crate before any loader sees it. It is, with the API's loopback listener, the only network code in the daemon; `tests/network_boundary.rs` greps the workspace to keep it so. See [ADR 0025](adr/0025-model-supply-chain.md).
 
-Public API sketch:
+Public API:
 
 ```rust
-struct Manifest { models: Vec<ModelEntry> }              // parsed only after the Ed25519 signature verifies
-struct ModelEntry { id: ModelId, kind: ModelKind, version, url, sha256, size_bytes, licence, min_ram_mb, notes }
+Manifest::bundled() -> Result<Manifest, ModelError>       // models/manifest.json + .sig compiled in, verified with models/manifest.pub
+Manifest::verify(json, sig, &ManifestKey) -> Result<Manifest, ModelError> // nothing parsed before the signature verifies
+struct ModelEntry { id: ModelId, kind: ModelKind, version, licence, min_ram_mb, notes, optional, files: Vec<ModelFile> } // files[0] = weights
+struct ModelFile { name, url, sha256, size_bytes, format: FileFormat }
 enum ModelKind { Vad, Stt, DiarizeSeg, SpeakerEmbed, TextEmbed, Reranker }
-fn load_manifest(json: &[u8], sig: &[u8]) -> Result<Manifest, ModelError>; // compiled-in public key
 
-struct ModelStore;
 impl ModelStore {
-    async fn download(&self, id: &ModelId, progress: ProgressSink, cancel: CancellationToken)
-        -> Result<InstalledModel, ModelError>;     // HTTPS, rustls, host allowlist, no proxy, size+hash, 0444/0500
-    fn open(&self, id: &ModelId) -> Result<VerifiedModelPath, ModelError>; // re-verifies SHA-256 (cached by inode+mtime+size, full check every 7 days)
-    fn remove(&self, id: &ModelId) -> Result<(), ModelError>;
+    fn new(data_dir, Manifest, Arc<dyn Clock>) -> Result<Self, ModelError>; // HttpsTransport; installs nothing on its own
+    async fn download(&self, &ModelId, InstallReason, &dyn ProgressSink, &CancellationToken)
+        -> Result<InstalledModel, ModelError>;   // licence + reason + disk (size + 2 GB) checks, Range resume, full hash, 0444/0500
+    fn open(&self, &ModelId) -> Result<VerifiedModelPath, ModelError>; // re-hash unless dev+ino+size+mtime+ctime matched within 7 days
+    fn remove(&self, &ModelId) -> Result<(), ModelError>;
     fn verify_all(&self) -> Vec<(ModelId, Result<(), ModelError>)>;
 }
-struct VerifiedModelPath(/* private */);           // constructible only in this crate; the only type loaders accept
-enum ModelError { Signature, Integrity, Licence, Network, DiskSpace, NotInManifest, Io }
+enum InstallReason { UserAction, AudioConsent }      // AudioConsent only for the VAD model
+struct VerifiedModelPath { /* private */ }            // only built here; the only type loaders accept
+enum ModelError { Signature, Manifest, Integrity, Licence, Network, DiskSpace, NotInManifest, NotInstalled, Cancelled, NotAllowed, Io }
 ```
 
-Never: download from a URL not in the signed manifest, follow a redirect off the allowlist, accept a licence outside the allowlist, load pickle-format weights, read captured data, or download at daemon startup.
+Progress: `ModelEvent { model: ModelTag, phase, done_bytes, total_bytes }` is defined in `aftersight-core`; the daemon passes a sink that calls `Pipeline::publish_model`, which sends `PipelineEvent::Model`, forwarded to `/v1/events` as `kind: "model"`.
 
-Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-fs`, `aftersight-crypto` (hashing, signature verification), and `aftersight-scrub` (the documented chain permits it, though the store needs no scrubbing). External: `rustls`-based HTTP client, `ed25519-dalek`, `sha2`.
+Install records: `aftersight_daemon::install_model` downloads, re-opens the verified model, and only then writes the `models_installed` row through `DbWriter::record_model_installed`.
+
+Tests: `aftersight-models-testkit` runs the production HTTPS client against a local TLS server whose CA (made per run) only the test client trusts, with the allowlisted host names resolved to it. `HttpsTransport::for_test_ca` exists only with the `test-https` feature, which a release build refuses to compile. `tests/compile_fail.rs` (trybuild) proves `VerifiedModelPath` cannot be built outside the crate.
+
+Never: download from a URL not in the signed manifest, follow a redirect off the allowlist, use a proxy, accept a licence outside the allowlist, accept pickle or archive content, read captured data, or download at daemon startup.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-fs`, `aftersight-crypto`, and `aftersight-scrub` (the documented chain permits them; Prompt 04 uses only `core` and `fs`). External: `reqwest` (rustls, ring provider, no default features), `rustls`, `rustls-platform-verifier`, `ed25519-dalek`, `sha2`.
 
 Dependencies forbidden: `aftersight-secrets`, `aftersight-db` and everything above it. Install records (`models_installed`) are written by the daemon through `DbWriter`, not by this crate.
 

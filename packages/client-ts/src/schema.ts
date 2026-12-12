@@ -1082,6 +1082,23 @@ export interface components {
             readonly reasons: readonly components["schemas"]["HealthReasonName"][];
             /** @description `stopped`, `starting`, `running`, `paused`, `degraded`, or `faulted`. */
             readonly state: components["schemas"]["HealthStateName"];
+        } | {
+            /**
+             * Format: int64
+             * @description Bytes on disk so far.
+             */
+            readonly done_bytes: number;
+            /** @enum {string} */
+            readonly kind: "model";
+            /** @description Model id from the signed manifest. */
+            readonly model: string;
+            /** @description `started`, `downloading`, `verifying`, `installed`, `cancelled`, or `failed`. */
+            readonly phase: string;
+            /**
+             * Format: int64
+             * @description Total bytes the model needs.
+             */
+            readonly total_bytes: number;
         };
         /**
          * @description Chat model runtime. Phase 1 has exactly one, on the device.
@@ -5090,6 +5107,9 @@ export const liveEventOneOf4KindValues: ReadonlyArray<Extract<FlattenedDeepRequi
 export const liveEventOneOf5KindValues: ReadonlyArray<Extract<FlattenedDeepRequired<components>["schemas"]["LiveEvent"], {
     kind: unknown;
 }>["kind"]> = ["state"];
+export const liveEventOneOf6KindValues: ReadonlyArray<Extract<FlattenedDeepRequired<components>["schemas"]["LiveEvent"], {
+    kind: unknown;
+}>["kind"]> = ["model"];
 export const llmProviderValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["LlmProvider"]> = ["ollama"];
 export const monitorsOneOf0Values: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Monitors"]> = ["all"];
 export const permissionKindValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["PermissionKind"]> = ["screen_recording", "accessibility"];

@@ -168,6 +168,12 @@ pub fn live_event(event: PipelineEvent) -> LiveEvent {
         PipelineEvent::StageTimeout { stage } => LiveEvent::Timeout { stage: stage_name(stage) },
         PipelineEvent::Dropped { reason } => LiveEvent::Dropped { reason: drop_name(reason) },
         PipelineEvent::Fault { reason } => LiveEvent::Fault { reason: fault_name(reason) },
+        PipelineEvent::Model { event } => LiveEvent::Model {
+            model: event.model.as_str().to_owned(),
+            phase: event.phase.as_str(),
+            done_bytes: event.done_bytes,
+            total_bytes: event.total_bytes,
+        },
     }
 }
 
@@ -217,6 +223,32 @@ fn fault_name(reason: FaultReason) -> &'static str {
         FaultReason::DbFault => "db_fault",
         FaultReason::DiskFull => "disk_full",
         FaultReason::KeyUnavailable => "key_unavailable",
+    }
+}
+
+#[cfg(test)]
+mod live_event_tests {
+    use aftersight_api::LiveEvent;
+    use aftersight_capture::PipelineEvent;
+    use aftersight_core::{ModelEvent, ModelPhase, ModelTag};
+
+    #[test]
+    fn model_progress_maps_to_an_id_and_byte_counts() {
+        let event = ModelEvent {
+            model: ModelTag::new("whisper-small").expect("tag"),
+            phase: ModelPhase::Verifying,
+            done_bytes: 5,
+            total_bytes: 9,
+        };
+        let LiveEvent::Model { model, phase, done_bytes, total_bytes } =
+            super::live_event(PipelineEvent::Model { event })
+        else {
+            panic!("not a model event");
+        };
+        assert_eq!(
+            (model.as_str(), phase, done_bytes, total_bytes),
+            ("whisper-small", "verifying", 5, 9)
+        );
     }
 }
 

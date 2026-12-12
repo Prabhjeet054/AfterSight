@@ -1,0 +1,13 @@
+error[E0451]: fields `id`, `kind`, `dir` and `files` of struct `VerifiedModelPath` are private
+  --> tests/ui/verified_path_literal.rs:7:9
+   |
+ 6 |     let _forged = VerifiedModelPath {
+   |                   ----------------- in this type
+ 7 |         id: ModelId::parse("whisper-small").unwrap(),
+   |         ^^ private field
+ 8 |         kind: ModelKind::Stt,
+   |         ^^^^ private field
+ 9 |         dir: PathBuf::from("/tmp/evil"),
+   |         ^^^ private field
+10 |         files: vec![("ggml-small.bin".to_owned(), PathBuf::from("/tmp/evil/ggml-small.bin"))],
+   |         ^^^^^ private field

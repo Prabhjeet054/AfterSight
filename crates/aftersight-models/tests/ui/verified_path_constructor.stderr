@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `new` found for struct `VerifiedModelPath` in the current scope
+ --> tests/ui/verified_path_constructor.rs:6:38
+  |
+6 |     let _forged = VerifiedModelPath::new(PathBuf::from("/tmp/evil/ggml-small.bin"));
+  |                                      ^^^ associated function or constant not found in `VerifiedModelPath`
+  |
+help: there is a method `ne` with a similar name
+  |
+6 -     let _forged = VerifiedModelPath::new(PathBuf::from("/tmp/evil/ggml-small.bin"));
+6 +     let _forged = VerifiedModelPath::ne(PathBuf::from("/tmp/evil/ggml-small.bin"));
+  |

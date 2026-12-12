@@ -706,3 +706,26 @@ async fn jpeg_quality_changes_without_a_restart_and_drain_returns() {
         .await
         .expect("drain");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_model_progress_event_reaches_subscribers_and_is_not_a_frame() {
+    let rig = start(
+        Arc::new(MockScreen::new(1, 8, 8, 20)),
+        Arc::new(MockText::new(snapshot("com.example.Notes", &["hello"]))),
+        Arc::new(MockOcr::new(Vec::new(), Duration::ZERO)),
+        Arc::new(MockSystem::new()),
+        &Arc::new(MockSink::new()),
+        config(),
+    );
+    let mut events = rig.pipeline.subscribe();
+    let event = aftersight_core::ModelEvent {
+        model: aftersight_core::ModelTag::new("silero-vad").expect("tag"),
+        phase: aftersight_core::ModelPhase::Downloading,
+        done_bytes: 10,
+        total_bytes: 20,
+    };
+    rig.pipeline.publish_model(event);
+    assert_eq!(events.recv().await.expect("event"), crate::PipelineEvent::Model { event });
+    let stats = rig.pipeline.stats();
+    assert_eq!(stats.persisted + stats.skipped_total() + stats.dropped_total(), 0);
+}

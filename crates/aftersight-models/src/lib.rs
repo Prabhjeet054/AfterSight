@@ -1,24 +1,75 @@
-//! Local model files: the manifest of allowed models, their pinned SHA-256
-//! hashes, and where verified copies live on disk.
+//! Signed model manifest, verified downloads, and verified model files.
 //!
 //! # Purpose
 //!
-//! Give every Phase 1 model consumer (audio transcription, embeddings, the
-//! local LLM) one place that says which model files exist, which exact bytes
-//! are allowed, and whether a file on disk matches. Nothing here runs a model.
+//! Every Phase 1 model (VAD, speech to text, diarization, text embedding)
+//! passes through this crate before a loader sees it. It holds the signed
+//! allowlist of models, downloads a model when the user asks, and hands out
+//! [`VerifiedModelPath`], the only type the loaders accept. See
+//! `docs/adr/0025-model-supply-chain.md`.
 //!
 //! # Invariants
 //!
-//! - A model is usable only if its file hash matches the pinned manifest entry.
-//! - Model files live under the data folder created by `aftersight-fs`, mode
-//!   `0700`, and are never written through a symlink.
-//! - Verification is offline: it compares bytes on disk with a committed hash.
+//! - The manifest is parsed only after its Ed25519 signature verifies with the
+//!   public key compiled into the binary (`models/manifest.pub`).
+//! - A download goes only to a URL in the signed manifest, over HTTPS with
+//!   rustls (TLS 1.2+), without a proxy, and follows redirects only to the
+//!   publishers' own hosts ([`MANIFEST_HOSTS`], [`REDIRECT_HOSTS`]).
+//! - A file is installed only after its size and full SHA-256 match, into
+//!   `models/<id>/<version>/` with files `0444` and the folder `0500`.
+//! - [`ModelStore::open`] re-hashes unless the same file passed within 7 days.
+//! - Licences outside [`ALLOWED_LICENCES`] refuse install. CC-BY-4.0 models are
+//!   listed by [`Manifest::attributions`] for the About screen.
+//! - Executable formats (pickle, torch checkpoints) are refused by name and content.
 //!
 //! # Must never
 //!
-//! - Download a model, or reach the network for any reason.
-//! - Load a model whose hash is unknown or does not match.
-//! - Read captured frames, audio, or text.
+//! - Download at daemon startup or on its own. Installing is a user action,
+//!   except the VAD model, which installs when the user accepts audio consent.
+//! - Load a model whose bytes do not match the manifest.
+//! - Read captured frames, audio, or text, or open the credential store.
+//! - Put a URL, path, or file content in an error or a progress event.
+//!
+//! This crate and the API's loopback listener are the daemon's only network code.
 
 #![forbid(unsafe_code)]
 #![warn(clippy::pedantic)]
+
+#[cfg(all(not(debug_assertions), any(feature = "test-manifest-key", feature = "test-https")))]
+compile_error!("a release build cannot include the model test key or the test HTTPS host");
+
+mod error;
+mod event;
+mod format;
+mod id;
+mod licence;
+mod manifest;
+mod policy;
+mod sig;
+mod store;
+mod transport;
+
+pub use error::ModelError;
+pub use event::ModelTag;
+pub use event::{ModelEvent, ModelPhase, NoProgress, ProgressSink};
+pub use format::FileFormat;
+pub use id::{ModelId, MAX_MODEL_ID_LEN};
+pub use licence::{licence_allowed, requires_attribution, ALLOWED_LICENCES};
+pub use manifest::{
+    bundled_manifest_bytes, Manifest, ModelEntry, ModelFile, ModelKind, MANIFEST_SCHEMA,
+    MAX_FILE_BYTES,
+};
+pub use policy::{
+    manifest_url_allowed, redirect_allowed, MANIFEST_HOSTS, MAX_REDIRECTS, REDIRECT_HOSTS,
+    REDIRECT_HOST_SUFFIXES,
+};
+pub use sig::ManifestKey;
+pub use store::{
+    DiskProbe, InstallReason, InstalledModel, ModelStore, VerifiedModelPath, DISK_MARGIN_BYTES,
+    FULL_RECHECK_MS,
+};
+pub use tokio_util::sync::CancellationToken;
+pub use transport::{BoxFuture, FetchBody, FetchResponse, HttpsTransport, Transport};
+
+#[cfg(test)]
+mod tests;

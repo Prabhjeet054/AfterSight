@@ -64,8 +64,8 @@ pub use media::{sweep_orphan_files, DirectoryMediaCleanup, MediaCleanup, NopMedi
 pub use reader::{DbReader, DEFAULT_READER_COUNT};
 pub use rows::{
     ApiTokenRow, AppRow, AuditLogRow, AuditWrite, CaptureSessionRow, ForgetOutcome,
-    ForgetRequestRow, FrameRow, FrameTextRow, FrameWrite, NewAudit, NewFrame, OpenedSegmentKey,
-    RetentionReport, SchemaMeta, SegmentRow, ShredOutcome, TextSource,
+    ForgetRequestRow, FrameRow, FrameTextRow, FrameWrite, ModelInstalledRow, NewAudit, NewFrame,
+    OpenedSegmentKey, RetentionReport, SchemaMeta, SegmentRow, ShredOutcome, TextSource,
 };
 pub use search::{SearchCursor, SearchHit, SearchPage, SearchQuery, SEARCH_TIMEOUT};
 pub use store::{Db, OperatingPragmas};

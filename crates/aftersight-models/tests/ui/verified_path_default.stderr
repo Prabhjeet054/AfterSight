@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `VerifiedModelPath` in the current scope
+ --> tests/ui/verified_path_default.rs:4:38
+  |
+4 |     let _forged = VerifiedModelPath::default();
+  |                                      ^^^^^^^ associated function or constant not found in `VerifiedModelPath`

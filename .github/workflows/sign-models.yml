@@ -1,0 +1,36 @@
+name: sign model manifest
+
+# Signs models/manifest.json with the Ed25519 key in the `release`
+# environment's MODEL_MANIFEST_SIGNING_KEY secret (reviewers required) and
+# uploads models/manifest.json.sig. A maintainer commits that file in a
+# reviewed PR. The private key exists only in this secret and offline backup.
+# See docs/adr/0025-model-supply-chain.md.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    name: sign
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Sign
+        env:
+          MODEL_MANIFEST_SIGNING_KEY: ${{ secrets.MODEL_MANIFEST_SIGNING_KEY }}
+        run: bash scripts/models/sign-manifest.sh
+
+      - name: Upload signature
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manifest-signature
+          path: models/manifest.json.sig
+          if-no-files-found: error

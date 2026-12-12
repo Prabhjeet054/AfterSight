@@ -27,6 +27,7 @@ mod error;
 mod health;
 mod id;
 mod metrics;
+mod model_event;
 mod redact;
 mod sensitive;
 mod time;
@@ -39,6 +40,7 @@ pub use health::{
 };
 pub use id::{AppId, AudioChunkId, FrameId, IdParseError, SegmentId, SessionId, TokenId};
 pub use metrics::{Metrics, MetricsSnapshot, GATE_SKIP_SLOTS};
+pub use model_event::{ModelEvent, ModelPhase, ModelTag, MAX_MODEL_TAG_LEN};
 pub use redact::{Redactor, StubRedactor, REDACTED_FIELDS};
 pub use sensitive::{Sensitive, REDACTED};
 pub use time::{format_utc_date, format_utc_timestamp, Clock, SystemClock, TestClock};

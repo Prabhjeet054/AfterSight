@@ -432,3 +432,25 @@ impl std::fmt::Debug for ShredOutcome {
             .finish_non_exhaustive()
     }
 }
+
+/// One row of `models_installed`: a model the daemon installed and verified.
+///
+/// Written by the daemon after `aftersight-models` verified the files. Holds
+/// manifest facts and a local path, never captured content.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelInstalledRow {
+    /// Manifest model id.
+    pub model_id: String,
+    /// `vad`, `stt`, `diarize_seg`, `speaker_embed`, `text_embed`, or `reranker`.
+    pub kind: String,
+    /// Manifest version.
+    pub version: String,
+    /// SHA-256 of the main file, 64 lowercase hex characters.
+    pub sha256: String,
+    /// Install folder.
+    pub path: String,
+    /// SPDX licence id.
+    pub licence: String,
+    /// When the files were last fully verified, Unix milliseconds.
+    pub verified_at: i64,
+}

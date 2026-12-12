@@ -5,7 +5,7 @@ use aftersight_crypto::{wrap_segment_key, DerivedKey};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::error::{statement_error, StatementError};
-use crate::rows::{AuditWrite, FrameWrite};
+use crate::rows::{AuditWrite, FrameWrite, ModelInstalledRow};
 use crate::store::{optional_text, require_text};
 use crate::DbError;
 
@@ -604,4 +604,64 @@ pub(crate) fn rebuild_fts(conn: &Connection) -> Result<(), StatementError> {
         .map_err(|err| statement_error(&err))?;
     tx.commit().map_err(|err| statement_error(&err))?;
     Ok(())
+}
+
+/// Records an installed model, replacing an older record for the same id.
+pub(crate) fn upsert_model_installed(
+    conn: &Connection,
+    row: &ModelInstalledRow,
+) -> Result<(), StatementError> {
+    require_text(&row.model_id, 1, 64).map_err(StatementError::Db)?;
+    require_text(&row.version, 1, 64).map_err(StatementError::Db)?;
+    require_text(&row.path, 1, 4096).map_err(StatementError::Db)?;
+    require_text(&row.licence, 1, 64).map_err(StatementError::Db)?;
+    if row.sha256.len() != 64
+        || !row.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(StatementError::Db(DbError::Invalid));
+    }
+    conn.execute(
+        "INSERT INTO models_installed (model_id, kind, version, sha256, path, licence, verified_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(model_id) DO UPDATE SET kind = excluded.kind, version = excluded.version,
+             sha256 = excluded.sha256, path = excluded.path, licence = excluded.licence,
+             verified_at = excluded.verified_at",
+        params![
+            row.model_id,
+            row.kind,
+            row.version,
+            row.sha256,
+            row.path,
+            row.licence,
+            row.verified_at
+        ],
+    )
+    .map_err(|err| statement_error(&err))?;
+    Ok(())
+}
+
+/// Every installed model record, by id.
+pub(crate) fn select_models_installed(
+    conn: &Connection,
+) -> Result<Vec<ModelInstalledRow>, StatementError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT model_id, kind, version, sha256, path, licence, verified_at
+             FROM models_installed ORDER BY model_id",
+        )
+        .map_err(|err| statement_error(&err))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(ModelInstalledRow {
+                model_id: row.get(0)?,
+                kind: row.get(1)?,
+                version: row.get(2)?,
+                sha256: row.get(3)?,
+                path: row.get(4)?,
+                licence: row.get(5)?,
+                verified_at: row.get(6)?,
+            })
+        })
+        .map_err(|err| statement_error(&err))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|err| statement_error(&err))
 }

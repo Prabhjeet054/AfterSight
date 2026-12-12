@@ -34,7 +34,30 @@ ZcashFoundation (`supply-chain/config.toml`). Exemptions fell from 346 to 239
 after the imports.
 
 ```
-Vetting Succeeded (106 fully audited, 1 partially audited, 239 exempted)
+Vetting Succeeded (112 fully audited, 4 partially audited, 301 exempted)
+```
+
+Phase 1 Prompt 04 (`aftersight-models`) added the HTTPS download stack:
+`reqwest`, `h2`, `hyper-rustls`, `tokio-rustls`, `rustls`, `rustls-webpki`,
+`rustls-pki-types`, `rustls-platform-verifier`, `ring`, `url`/`idna` and the
+ICU4X crates under it, `ed25519-dalek` 3 and `curve25519-dalek` 5, plus
+Windows, Android (`jni`), and Wasm crates that are in the lockfile but never
+built for macOS. The audit imports were refreshed first (unvetted fell from 76
+to 66); the rest are exempted. Why they are not audited now: `ring` and
+`rustls` are each tens of thousands of lines and are among the most reviewed
+crates in the ecosystem; the manifest's integrity does not rest on TLS (every
+file is checked against a SHA-256 in an Ed25519-signed manifest) and
+`ed25519-dalek` is the one crate here whose bug would weaken that. It is first
+in the backlog below.
+
+The model tests added `aftersight-models-testkit` (a dev-dependency only) with
+`rcgen` and its x509/`time` dependencies, plus `trybuild` for compile-fail
+tests. The testkit has `[policy] criteria = "safe-to-run"`, so those crates
+are exempted as `safe-to-run`, never `safe-to-deploy`: none of them is built
+into a shipped binary.
+
+```
+Vetting Succeeded (119 fully audited, 4 partially audited, 317 exempted)
 ```
 
 Coverage of the dependency trees that matter most (crates reachable from each;
@@ -57,6 +80,7 @@ reviewed and the versions are pinned, but nobody in this project has read them.
 Small diffs against versions an imported auditor already certified come first,
 then full inspections of the crypto and capture core:
 
+0. Inspect: `ed25519-dalek` 3.0.0 and the `curve25519-dalek` 5.1.0 verification path (`aftersight-models` manifest signatures).
 1. Diffs: `crypto-common` 0.1.6→0.1.7, `zeroize` 1.9.1→1.9.2, `rand` 0.9.4→0.9.5, `sha1`, `cpufeatures`.
 2. Inspect (lines): `chacha20poly1305` 0.9.0 (1,185), `hkdf` 0.12.4 (1,410), `aead`, `poly1305`, `chacha20` (2,422).
 3. Inspect: `security-framework-sys` (2,599), `objc2-screen-capture-kit` (2,998), `jpeg-encoder`.

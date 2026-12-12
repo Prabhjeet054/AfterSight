@@ -45,7 +45,13 @@ RANKS = {
     "aftersight-llm": 10,
     "aftersight-api": 11,
     "aftersight-daemon": 12,
+    # Test-only: the local HTTPS model host. Above models so it can use it;
+    # TEST_ONLY below keeps it out of every normal and build dependency.
+    "aftersight-models-testkit": 6,
 }
+
+# Crates that may only ever be dev-dependencies.
+TEST_ONLY = {"aftersight-models-testkit"}
 
 # Clients of the daemon: API client types and core only.
 CLIENTS = {"aftersight-cli", "aftersight-desktop"}
@@ -103,6 +109,9 @@ def violations(names: list[str], deps: list[tuple[str, str, str]]) -> list[str]:
         if crate in CLIENTS:
             if dep not in CLIENT_ALLOWED:
                 problems.append(f"{where}: clients may depend only on aftersight-core and aftersight-api")
+            continue
+        if dep in TEST_ONLY and kind != "dev":
+            problems.append(f"{where}: test-only crate outside [dev-dependencies]")
             continue
         if (crate, dep) in BANNED:
             problems.append(f"{where}: banned edge")

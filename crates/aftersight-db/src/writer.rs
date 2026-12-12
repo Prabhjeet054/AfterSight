@@ -51,6 +51,10 @@ enum Command {
         display_name: String,
         reply: Reply<AppId>,
     },
+    RecordModel {
+        row: crate::ModelInstalledRow,
+        reply: Reply<()>,
+    },
     InsertSegment {
         started_at: i64,
         ended_at: Option<i64>,
@@ -213,6 +217,15 @@ impl DbWriter {
             reply,
         };
         self.send_wait(command, rx).await
+    }
+
+    /// Records a verified model install. Waits up to 5 seconds for a queue slot.
+    pub async fn record_model_installed(
+        &self,
+        row: crate::ModelInstalledRow,
+    ) -> Result<(), WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::RecordModel { row, reply }, rx).await
     }
 
     /// Inserts a segment. Frames reference it. Waits up to 5 seconds for a queue slot.
@@ -835,6 +848,10 @@ impl Actor {
                 })
                 .await;
             }
+            Command::RecordModel { row, reply } => {
+                self.run_sql(reply, move |conn| write_sql::upsert_model_installed(conn, &row))
+                    .await;
+            }
             Command::InsertSegment { started_at, ended_at, key_id, reply } => {
                 self.with_media(reply, move |conn, media| {
                     write_sql::insert_sealed_segment(
@@ -1339,6 +1356,7 @@ fn reject(command: Command) {
     match command {
         Command::InsertFrame { reply, .. } => fail(reply),
         Command::UpsertApp { reply, .. } => fail(reply),
+        Command::RecordModel { reply, .. } => fail(reply),
         Command::InsertSegment { reply, .. } => fail(reply),
         Command::StartSession { reply, .. } => fail(reply),
         Command::EndSession { reply, .. } => fail(reply),

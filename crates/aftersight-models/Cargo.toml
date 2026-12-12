@@ -5,9 +5,39 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
-description = "Local model manifest, pinned hashes, and verified model files."
+description = "Signed model manifest, verified downloads, and verified model files."
 
 [lints]
 workspace = true
 
 [dependencies]
+aftersight-core = { path = "../aftersight-core" }
+aftersight-fs = { path = "../aftersight-fs" }
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
+# HTTPS only through rustls with the ring provider: no native-tls, no
+# aws-lc (OpenSSL-licensed C), no system proxy support.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+tokio = { workspace = true }
+tokio-util = { version = "0.7", default-features = false }
+tracing = { workspace = true }
+url = "2"
+bytes = "1"
+
+[features]
+# Lets tests outside this crate verify manifests signed with a throwaway key.
+# Never enabled by the daemon or the CLI.
+test-manifest-key = []
+# Exposes `HttpsTransport::for_test_ca` to aftersight-models-testkit, the
+# dev-only crate with the local HTTPS model host. Adds no dependency. A release
+# build with either test feature does not compile.
+test-https = ["test-manifest-key"]
+
+[dev-dependencies]
+proptest = { workspace = true }
+tempfile = "3"
+trybuild = "1"

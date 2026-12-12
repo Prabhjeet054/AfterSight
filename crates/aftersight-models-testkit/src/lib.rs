@@ -1,0 +1,338 @@
+//! Test-only support for `aftersight-models`.
+//!
+//! Purpose: a local HTTPS server that stands in for the model hosts, with a
+//! CA generated per run that only [`TestHost::transport`] trusts, and a
+//! throwaway manifest signing key.
+//!
+//! Invariants: only ever a dev-dependency (checked by `scripts/check_deps.py`
+//! and `aftersight-models/tests/network_boundary.rs`); the client it hands out
+//! is the production client with the trust store and DNS swapped, nothing else.
+//!
+//! Must never: be linked into the daemon, the CLI, or the app; sign anything
+//! with the release manifest key.
+
+#![forbid(unsafe_code)]
+#![warn(clippy::pedantic)]
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use ed25519_dalek::{Signer, SigningKey};
+use rcgen::{
+    BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
+    KeyUsagePurpose,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinHandle;
+use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use tokio_rustls::rustls::{self, ServerConfig};
+use tokio_rustls::server::TlsStream;
+use tokio_rustls::TlsAcceptor;
+use url::Url;
+
+use aftersight_models::{HttpsTransport, ManifestKey, Transport};
+
+/// Host names the test host answers for. All but `evil.example` are on the
+/// production allowlist; `evil.example` is the off-list redirect target.
+pub const TEST_HOSTS: &[&str] = &[
+    "huggingface.co",
+    "us.aws.cdn.hf.co",
+    "github.com",
+    "release-assets.githubusercontent.com",
+    "raw.githubusercontent.com",
+    "evil.example",
+];
+
+/// What the host does for one URL.
+#[derive(Clone, Debug)]
+pub enum Route {
+    /// Serve bytes.
+    File(FileRoute),
+    /// `302 Found` to this location.
+    Redirect(String),
+}
+
+/// A file and the ways the host can misbehave while serving it.
+#[derive(Clone, Debug, Default)]
+pub struct FileRoute {
+    /// The bytes.
+    pub body: Vec<u8>,
+    /// Flip the low bit of this byte on the wire.
+    pub flip_at: Option<usize>,
+    /// Close the connection after this many bytes of the file, once. The next
+    /// request is served in full (for resume tests).
+    pub cut_once_at: Option<usize>,
+    /// Answer `200` with the whole file even when a `Range` was asked for.
+    pub ignore_range: bool,
+}
+
+impl FileRoute {
+    /// Serves `body` correctly.
+    #[must_use]
+    pub fn new(body: Vec<u8>) -> Self {
+        Self { body, ..Self::default() }
+    }
+}
+
+/// One request the host received.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Seen {
+    /// `Host` header without a port.
+    pub host: String,
+    /// Request target: path and query.
+    pub path: String,
+    /// Start of a `Range: bytes=N-` request.
+    pub range_from: Option<u64>,
+}
+
+#[derive(Default)]
+struct State {
+    routes: HashMap<(String, String), Route>,
+    seen: Vec<Seen>,
+}
+
+/// A local HTTPS server that impersonates the model hosts for tests.
+pub struct TestHost {
+    addr: SocketAddr,
+    ca_der: Vec<u8>,
+    state: Arc<Mutex<State>>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for TestHost {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl TestHost {
+    /// Starts the host on `127.0.0.1` with a fresh CA and a certificate for
+    /// every name in [`TEST_HOSTS`].
+    ///
+    /// # Panics
+    ///
+    /// When the certificates cannot be made or the port cannot be bound.
+    pub async fn start() -> Self {
+        let (ca_der, chain, key) = test_pki();
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut config = ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
+            .expect("tls versions")
+            .with_no_client_auth()
+            .with_single_cert(chain, key)
+            .expect("server certificate");
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let acceptor = TlsAcceptor::from(Arc::new(config));
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let state = Arc::new(Mutex::new(State::default()));
+        let shared = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let acceptor = acceptor.clone();
+                let state = Arc::clone(&shared);
+                tokio::spawn(async move {
+                    if let Ok(tls) = acceptor.accept(tcp).await {
+                        let _ = serve(tls, &state).await;
+                    }
+                });
+            }
+        });
+        Self { addr, ca_der, state, task }
+    }
+
+    /// Sets what `url` returns.
+    ///
+    /// # Panics
+    ///
+    /// When `url` is not an absolute URL with a host.
+    pub fn route(&self, url: &str, route: Route) {
+        let url = Url::parse(url).expect("route url");
+        let mut target = url.path().to_owned();
+        if let Some(query) = url.query() {
+            target.push('?');
+            target.push_str(query);
+        }
+        let key = (url.host_str().expect("host").to_owned(), target);
+        lock(&self.state).routes.insert(key, route);
+    }
+
+    /// Every request so far, in order.
+    #[must_use]
+    pub fn seen(&self) -> Vec<Seen> {
+        lock(&self.state).seen.clone()
+    }
+
+    /// The production HTTPS client, trusting only this host's CA and
+    /// resolving [`TEST_HOSTS`] to it.
+    ///
+    /// # Panics
+    ///
+    /// When the client cannot be built.
+    #[must_use]
+    pub fn transport(&self) -> Arc<dyn Transport> {
+        Arc::new(HttpsTransport::for_test_ca(&self.ca_der, self.addr, TEST_HOSTS).expect("client"))
+    }
+}
+
+fn lock(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn test_pki() -> (Vec<u8>, Vec<CertificateDer<'static>>, PrivateKeyDer<'static>) {
+    let ca_key = KeyPair::generate().expect("ca key");
+    let mut ca = CertificateParams::new(Vec::<String>::new()).expect("ca params");
+    ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca.distinguished_name.push(DnType::CommonName, "AfterSight test CA (tests only)");
+    ca.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+    let ca_cert = ca.self_signed(&ca_key).expect("ca cert");
+    let issuer = Issuer::new(ca, ca_key);
+
+    let leaf_key = KeyPair::generate().expect("leaf key");
+    let names: Vec<String> = TEST_HOSTS.iter().map(|host| (*host).to_owned()).collect();
+    let mut leaf = CertificateParams::new(names).expect("leaf params");
+    leaf.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    leaf.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    let leaf_cert = leaf.signed_by(&leaf_key, &issuer).expect("leaf cert");
+
+    let ca_der = ca_cert.der().to_vec();
+    let chain = vec![leaf_cert.der().clone()];
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der()));
+    (ca_der, chain, key)
+}
+
+async fn serve(mut tls: TlsStream<TcpStream>, state: &Mutex<State>) -> std::io::Result<()> {
+    let mut head = Vec::new();
+    let mut buf = [0_u8; 1024];
+    while !head.windows(4).any(|window| window == b"\r\n\r\n") {
+        let read = tls.read(&mut buf).await?;
+        if read == 0 || head.len() > 16 * 1024 {
+            return Ok(());
+        }
+        head.extend_from_slice(&buf[..read]);
+    }
+    let text = String::from_utf8_lossy(&head).into_owned();
+    let mut lines = text.split("\r\n");
+    let path = lines.next().and_then(|line| line.split(' ').nth(1)).unwrap_or("/").to_owned();
+    let mut host = String::new();
+    let mut range_from = None;
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else { continue };
+        let value = value.trim();
+        match name.trim().to_ascii_lowercase().as_str() {
+            "host" => host = value.split(':').next().unwrap_or_default().to_owned(),
+            "range" => {
+                range_from = value
+                    .strip_prefix("bytes=")
+                    .and_then(|rest| rest.strip_suffix('-'))
+                    .and_then(|start| start.parse().ok());
+            }
+            _ => {}
+        }
+    }
+    let route = {
+        let mut state = lock(state);
+        state.seen.push(Seen { host: host.clone(), path: path.clone(), range_from });
+        match state.routes.get_mut(&(host, path)) {
+            Some(Route::File(file)) => {
+                let served = file.clone();
+                file.cut_once_at = None;
+                Some(Route::File(served))
+            }
+            other => other.cloned(),
+        }
+    };
+    match route {
+        None => {
+            tls.write_all(
+                b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+            )
+            .await?;
+        }
+        Some(Route::Redirect(location)) => {
+            let head = format!(
+                "HTTP/1.1 302 Found\r\nlocation: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            );
+            tls.write_all(head.as_bytes()).await?;
+        }
+        Some(Route::File(file)) => {
+            let mut body = file.body;
+            if let Some(at) = file.flip_at {
+                body[at] ^= 1;
+            }
+            let len = body.len();
+            let start = match range_from {
+                Some(from) if !file.ignore_range => usize::try_from(from).unwrap_or(usize::MAX),
+                _ => 0,
+            };
+            if start > len {
+                tls.write_all(
+                    b"HTTP/1.1 416 Range Not Satisfiable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                )
+                .await?;
+                return tls.shutdown().await;
+            }
+            let head = if start > 0 {
+                format!(
+                    "HTTP/1.1 206 Partial Content\r\ncontent-range: bytes {start}-{}/{len}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    len.saturating_sub(1),
+                    len - start
+                )
+            } else {
+                format!("HTTP/1.1 200 OK\r\ncontent-length: {len}\r\nconnection: close\r\n\r\n")
+            };
+            tls.write_all(head.as_bytes()).await?;
+            let end = file.cut_once_at.filter(|&cut| cut > start && cut < len).unwrap_or(len);
+            tls.write_all(&body[start..end]).await?;
+            tls.flush().await?;
+            if end < len {
+                // Drop the connection mid-body, without a TLS close.
+                return Ok(());
+            }
+        }
+    }
+    tls.shutdown().await
+}
+
+/// The throwaway manifest key's public half. Never the release key.
+///
+/// # Panics
+///
+/// Never: the fixed seed makes a valid key.
+#[must_use]
+pub fn test_manifest_key() -> ManifestKey {
+    ManifestKey::from_test_bytes(test_signing_key().verifying_key().to_bytes()).expect("test key")
+}
+
+/// Signs `json` with the throwaway key, in the `.sig` file format.
+#[must_use]
+pub fn sign_test_manifest(json: &[u8]) -> Vec<u8> {
+    let mut text = encode_hex(&test_signing_key().sign(json).to_bytes());
+    text.push('\n');
+    text.into_bytes()
+}
+
+/// Signs `json` with another throwaway key that [`test_manifest_key`] does not accept.
+#[must_use]
+pub fn sign_with_other_key(json: &[u8]) -> Vec<u8> {
+    let mut text = encode_hex(&SigningKey::from_bytes(&[8; 32]).sign(json).to_bytes());
+    text.push('\n');
+    text.into_bytes()
+}
+
+fn test_signing_key() -> SigningKey {
+    SigningKey::from_bytes(&[9; 32])
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        out.push(char::from(DIGITS[usize::from(byte & 15)]));
+    }
+    out
+}

@@ -37,6 +37,7 @@ mod erase;
 mod load;
 #[cfg(any(target_os = "macos", feature = "test-keystore"))]
 mod local_api;
+mod models;
 #[cfg(target_os = "macos")]
 mod onboarding;
 mod panic;
@@ -52,6 +53,7 @@ pub use boot::run;
 pub use crash::{
     note_clean_shutdown, note_start, StartGate, CRASH_LIMIT, CRASH_WINDOW_MS, DOCTOR_COMMAND,
 };
+pub use models::{install_model, ModelInstallError};
 pub use panic::{install_panic_hook, redact_panic_message};
 pub use report::{publish_health, subscribe_health};
 pub use shutdown::{

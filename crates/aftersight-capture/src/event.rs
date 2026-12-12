@@ -127,6 +127,11 @@ pub enum PipelineEvent {
         /// Why grabbing stopped.
         reason: FaultReason,
     },
+    /// A model install made progress. Ids and byte counts only.
+    Model {
+        /// The progress event from `aftersight-models`.
+        event: aftersight_core::ModelEvent,
+    },
 }
 
 /// A copy of the pipeline counters.

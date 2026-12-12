@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/ui/loader_refuses_a_plain_path.rs:9:14
+  |
+9 |     load_stt(Path::new("/tmp/evil/ggml-small.bin"));
+  |     -------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `VerifiedModelPath`, found `&Path`
+  |     |
+  |     arguments to this function are incorrect
+  |
+note: function defined here
+ --> tests/ui/loader_refuses_a_plain_path.rs:6:4
+  |
+6 | fn load_stt(_model: VerifiedModelPath) {}
+  |    ^^^^^^^^ -------------------------

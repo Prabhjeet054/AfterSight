@@ -1,0 +1,7 @@
+error[E0277]: the trait bound `VerifiedModelPath: From<PathBuf>` is not satisfied
+ --> tests/ui/verified_path_from_path.rs:6:80
+  |
+6 |     let _forged: VerifiedModelPath = PathBuf::from("/tmp/evil/ggml-small.bin").into();
+  |                                                                                ^^^^ the trait `From<PathBuf>` is not implemented for `VerifiedModelPath`
+  |
+  = note: required for `PathBuf` to implement `Into<VerifiedModelPath>`

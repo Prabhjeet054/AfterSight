@@ -18,6 +18,7 @@ aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-db = { path = "../aftersight-db" }
 aftersight-fs = { path = "../aftersight-fs" }
+aftersight-models = { path = "../aftersight-models" }
 aftersight-secrets = { path = "../aftersight-secrets" }
 secrecy = { workspace = true }
 serde_json = { workspace = true }
@@ -26,8 +27,12 @@ rusqlite = { version = "0.43", optional = true, features = ["bundled-sqlcipher-v
 tokio = { workspace = true }
 tracing = { workspace = true }
 zeroize = { workspace = true, optional = true }
+thiserror = { workspace = true }
 
 [dev-dependencies]
+sha2 = "0.10"
+# The local HTTPS model host for the install test. Test-only crate.
+aftersight-models-testkit = { path = "../aftersight-models-testkit" }
 assert_cmd = "2"
 insta = { version = "1", features = ["json", "redactions", "filters"] }
 jpeg-encoder = "0.6"

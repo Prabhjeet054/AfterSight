@@ -1,0 +1,28 @@
+[package]
+name = "aftersight-models-testkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+rust-version.workspace = true
+description = "Test-only: a local HTTPS model host with a throwaway CA, and a throwaway manifest key."
+
+# Only ever a dev-dependency. scripts/check_deps.py and
+# aftersight-models/tests/network_boundary.rs fail any other use.
+
+[lints]
+workspace = true
+
+[dependencies]
+aftersight-models = { path = "../aftersight-models", features = ["test-https"] }
+ed25519-dalek = { version = "3", default-features = false }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+tokio = { workspace = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+url = "2"
+
+[dev-dependencies]
+aftersight-core = { path = "../aftersight-core" }
+serde_json = { workspace = true }
+sha2 = "0.10"
+tempfile = "3"

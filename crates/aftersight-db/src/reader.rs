@@ -99,6 +99,11 @@ impl DbReader {
         self.read(move |conn| map_statement(crate::api_read::select_frame(conn, id))).await
     }
 
+    /// Installed model records, by id.
+    pub async fn models_installed(&self) -> Result<Vec<crate::ModelInstalledRow>, DbError> {
+        self.read(|conn| map_statement(crate::write_sql::select_models_installed(conn))).await
+    }
+
     /// Apps and their frame counts.
     pub async fn app_counts(&self) -> Result<Vec<crate::api_read::AppCount>, DbError> {
         self.read(|conn| map_statement(crate::api_read::select_apps(conn))).await

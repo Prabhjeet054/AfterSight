@@ -223,6 +223,14 @@ impl Pipeline {
         self.shared.events.subscribe()
     }
 
+    /// Puts a model install progress event on the bus.
+    ///
+    /// The only event a caller outside the pipeline may publish. It carries a
+    /// model id and byte counts, never content.
+    pub fn publish_model(&self, event: aftersight_core::ModelEvent) {
+        let _ = self.shared.events.send(PipelineEvent::Model { event });
+    }
+
     /// Waits until every accepted trigger has an outcome.
     pub async fn settled(&self) {
         loop {

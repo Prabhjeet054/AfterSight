@@ -48,4 +48,17 @@ pub enum LiveEvent {
         #[schema(value_type = Vec<crate::wire::HealthReasonName>)]
         reasons: Vec<&'static str>,
     },
+    /// A model install made progress. No URL, path, or content.
+    Model {
+        /// Model id from the signed manifest.
+        #[schema(max_length = 64, pattern = "^[a-z0-9][a-z0-9.-]{0,63}$")]
+        model: String,
+        /// `started`, `downloading`, `verifying`, `installed`, `cancelled`, or `failed`.
+        #[schema(max_length = 16)]
+        phase: &'static str,
+        /// Bytes on disk so far.
+        done_bytes: u64,
+        /// Total bytes the model needs.
+        total_bytes: u64,
+    },
 }
