@@ -1,0 +1,63 @@
+//! Pipeline events for the supervisor and the websocket. Ids, times, and
+//! counts only: an event can never carry transcript text.
+
+use aftersight_core::AudioChunkId;
+
+use crate::types::AudioDeviceId;
+
+/// What changed about a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceChange {
+    /// The device started delivering into the pipeline.
+    Started,
+    /// The device was stopped.
+    Stopped,
+    /// Buffers resumed after a stall.
+    Recovered,
+}
+
+/// One pipeline event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioEvent {
+    /// A speech chunk was stored (encrypted audio on disk).
+    ChunkPersisted {
+        /// Source device.
+        device: AudioDeviceId,
+        /// The stored chunk.
+        chunk: AudioChunkId,
+        /// Start, Unix milliseconds.
+        start_ts: i64,
+        /// Length in milliseconds.
+        duration_ms: u64,
+    },
+    /// A chunk was transcribed and its transcript stored.
+    ChunkTranscribed {
+        /// Source device.
+        device: AudioDeviceId,
+        /// The chunk.
+        chunk: AudioChunkId,
+        /// Number of segments stored.
+        segments: u32,
+        /// True when it came from the backfill of `transcribe_pending` chunks.
+        backfill: bool,
+    },
+    /// A started device delivered no buffers for 10 seconds.
+    DeviceStalled {
+        /// The device.
+        device: AudioDeviceId,
+    },
+    /// A device started, stopped, or recovered.
+    DeviceChanged {
+        /// The device.
+        device: AudioDeviceId,
+        /// What changed.
+        change: DeviceChange,
+    },
+    /// The ring buffer overwrote unread samples.
+    Overrun {
+        /// The device.
+        device: AudioDeviceId,
+        /// Native samples lost since the previous `Overrun` event.
+        samples: u64,
+    },
+}

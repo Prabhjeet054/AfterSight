@@ -60,6 +60,16 @@ into a shipped binary.
 Vetting Succeeded (119 fully audited, 4 partially audited, 317 exempted)
 ```
 
+Phase 1 Prompt 05 (`aftersight-audio`) added `rubato` 5 (resampling) and its
+`audioadapter*`, `audio-codec-algorithms`, and `windowfunctions` crates, all
+shipped, so exempted as `safe-to-deploy`. `autocfg` and `num-integer` moved
+from `safe-to-run` to `safe-to-deploy` because rubato now ships them. Pure
+DSP code with no I/O; it runs on the capture thread, never in the OS callback.
+
+```
+Vetting Succeeded (120 fully audited, 4 partially audited, 323 exempted)
+```
+
 Coverage of the dependency trees that matter most (crates reachable from each;
 some overlap):
 

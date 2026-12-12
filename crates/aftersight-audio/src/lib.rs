@@ -2,31 +2,79 @@
 //!
 //! # Purpose
 //!
-//! Turn audio buffers from a platform backend into scrubbed transcript
-//! segments: voice-activity detection, segmentation, and local transcription.
-//! Platform capture stays in `aftersight-audio-macos`.
+//! Turn device audio into stored speech chunks and scrubbed transcripts:
+//! a real-time ring buffer per device, resampling to 16 kHz mono, voice
+//! activity detection, chunking, a bounded speech-to-text queue with backfill,
+//! diarization, scrubbing, per-device health, and events. Platform capture
+//! stays in `aftersight-audio-macos`; storage is behind [`AudioStore`].
 //!
 //! # Invariants
 //!
 //! - Audio capture is off by default and starts only after explicit consent.
-//! - Transcripts pass through `aftersight-scrub` before anything is stored.
-//! - Raw audio is not persisted; only scrubbed transcript text is.
+//! - The ring producer runs in the OS callback and never allocates, locks,
+//!   logs, or makes a system call. Overruns are counted, never silent.
+//! - Only speech is kept: chunks of 1 to 30 s, cut at 600 ms of silence, with
+//!   500 ms of overlap. Audio is stored only encrypted, through [`AudioStore`].
+//! - Capture never waits for speech to text. A full STT queue leaves the
+//!   oldest chunk `transcribe_pending` for the backfill.
+//! - Transcripts pass through `aftersight-scrub` before they reach the store.
 //! - Unsafe code is confined to the `ffi` module. Every other module carries
 //!   `#[forbid(unsafe_code)]`, and the crate root denies unsafe code.
 //!
 //! # Must never
 //!
-//! - Record while capture is paused, the screen is locked, or audio is disabled.
-//! - Send audio or transcripts off the device.
-//! - Store raw audio samples.
+//! - Call platform APIs.
+//! - Keep audio while capture is paused or the screen is locked.
+//! - Write plaintext audio to disk, or send audio or transcripts off the device.
+//! - Put transcript text in an [`AudioEvent`], a log line, or an error.
 
 // Unsafe code is allowed only in `ffi`; every other module forbids it.
 #![deny(unsafe_code)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 #![warn(clippy::pedantic)]
 
+#[forbid(unsafe_code)]
+mod chunker;
+#[forbid(unsafe_code)]
+mod error;
+#[forbid(unsafe_code)]
+mod event;
 #[allow(unsafe_code)]
 mod ffi;
-
 #[forbid(unsafe_code)]
-mod segment;
+mod health;
+#[forbid(unsafe_code)]
+pub mod mock;
+#[forbid(unsafe_code)]
+mod pipeline;
+#[forbid(unsafe_code)]
+mod resample;
+#[forbid(unsafe_code)]
+mod ring;
+#[forbid(unsafe_code)]
+mod stt_queue;
+#[forbid(unsafe_code)]
+mod traits;
+#[forbid(unsafe_code)]
+mod types;
+#[forbid(unsafe_code)]
+pub mod wav;
+
+pub use chunker::{Chunker, SpeechChunk, MAX_CHUNK_MS, MIN_CHUNK_MS, OVERLAP_MS, SILENCE_CUT_MS};
+pub use error::AudioError;
+pub use event::{AudioEvent, DeviceChange};
+pub use health::{DeviceHealth, DeviceState, STALL_AFTER_MS};
+pub use pipeline::{AudioParts, AudioPipeline, AudioStats, PipelineConfig, VadFactory, Workers};
+pub use resample::Resampler16k;
+pub use ring::{ring_for, ring_with_frames, Drained, RingConsumer, RingProducer, RING_SECONDS};
+pub use stt_queue::{SttQueue, DEFAULT_STT_QUEUE};
+pub use traits::{AudioSource, AudioStore, AudioSystemState, Diarizer, SttEngine, Vad};
+pub use types::{
+    AudioChunk16k, AudioDeviceId, AudioDeviceInfo, ChunkTranscript, DeviceKind, ScrubbedSegment,
+    SttOptions, TranscriptSegment, Turn, VadDecision, SAMPLES_PER_MS, SAMPLE_RATE,
+    SPEAKER_EMBEDDING_DIM, VAD_FRAME_SAMPLES,
+};
+
+#[cfg(test)]
+#[forbid(unsafe_code)]
+mod tests;

@@ -81,9 +81,25 @@ criteria = "safe-to-run"
 version = "2.2.2"
 criteria = "safe-to-run"
 
+[[exemptions.audio-codec-algorithms]]
+version = "0.8.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.audioadapter]]
+version = "5.0.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.audioadapter-buffers]]
+version = "5.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.audioadapter-sample]]
+version = "5.2.0"
+criteria = "safe-to-deploy"
+
 [[exemptions.autocfg]]
 version = "1.5.1"
-criteria = "safe-to-run"
+criteria = "safe-to-deploy"
 
 [[exemptions.axum]]
 version = "0.8.4"
@@ -583,7 +599,7 @@ criteria = "safe-to-run"
 
 [[exemptions.num-integer]]
 version = "0.1.47"
-criteria = "safe-to-run"
+criteria = "safe-to-deploy"
 
 [[exemptions.objc2-app-kit]]
 version = "0.3.2"
@@ -803,6 +819,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.rsqlite-vfs]]
 version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.rubato]]
+version = "5.1.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.rusqlite]]
@@ -1191,6 +1211,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.winapi-x86_64-pc-windows-gnu]]
 version = "0.4.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.windowfunctions]]
+version = "0.1.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.windows-sys]]

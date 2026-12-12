@@ -11,3 +11,10 @@ description = "Platform-neutral audio pipeline: voice activity, segmentation, tr
 workspace = true
 
 [dependencies]
+aftersight-core = { path = "../aftersight-core" }
+aftersight-scrub = { path = "../aftersight-scrub" }
+# Resampling to 16 kHz mono. No FFT backend: the sinc resampler needs none.
+rubato = { version = "5", default-features = false }
+sha2 = "0.10"
+tokio = { workspace = true }
+tracing = { workspace = true }

@@ -640,6 +640,10 @@ trait SttEngine { fn transcribe(&self, chunk: &AudioChunk16k, opts: &SttOptions,
 trait Diarizer { fn diarize(&self, chunk: &AudioChunk16k, deadline: Instant) -> Result<Vec<Turn>, AudioError>; }
 trait AudioSystemState { fn mic_in_use_by_others(&self) -> bool; fn is_screen_locked(&self) -> bool; fn is_paused(&self) -> bool; }
 trait MeetingSignals { fn poll(&self) -> MeetingSignalSnapshot; }      // apps, mic-in-use, title patterns, browser host (fed by daemon)
+trait AudioStore { fn persist(&self, &AudioChunk16k) -> Result<AudioChunkId, AudioError>;      // P08: Opus + ASM1 + InsertAudioChunk
+                   fn mark_transcribe_pending(&self, AudioChunkId); fn next_pending(&self) -> Option<AudioChunkId>;
+                   fn load(&self, AudioChunkId) -> AudioChunk16k;                            // backfill: decrypt + decode
+                   fn store_transcript(&self, &ChunkTranscript); }                           // P13: scrubbed segments + turns
 
 struct AudioPipeline;   // per device: Ring -> Resample(16 kHz mono) -> VAD -> Chunker -> [Encode+Encrypt, STT queue] -> Diarize -> Scrub -> DbWriter
 struct AudioGate;       // paused / locked / muted / excluded / no meeting in meetings_only / no consent -> counted drop
@@ -647,6 +651,8 @@ struct MeetingStateMachine; // Idle -> Candidate -> Active -> Ending -> Idle; pu
 enum AudioEvent { ChunkPersisted, ChunkTranscribed, DeviceStalled, DeviceChanged, Overrun, MeetingStarted, MeetingEnded } // never text
 struct WhisperEngine; struct ParakeetEngine; struct SileroVad; struct OnnxDiarizer;  // all load from VerifiedModelPath
 ```
+
+Implemented in Prompt 05 (traits, ring, resampler, chunker, STT queue and backfill, health, events, mocks in `aftersight_audio::mock`). `AudioPipeline` has three stages that tests drive step by step (`pump`, `persist_ready`, `transcribe_next`) or `spawn_workers` runs on threads; stages are joined by a bounded channel (capture to persist, full means a counted drop, never a wait) and the bounded STT queue. The ring is lock-free with exact overrun accounting: the producer moves the shared read index by compare-and-swap past the samples it overwrites and counts exactly those. Chunk timestamps follow the 16 kHz sample timeline from the device start, including discarded stretches (overrun, pause, lock); a discarded stretch also closes the open chunk and clears its pre-roll, so audio heard while paused or locked is never part of a chunk. Storage stays behind `AudioStore`; `transcribe_pending` is its state, not a column yet (Prompt 08/13 choose the storage).
 
 Invariants: the producer side of the SPSC ring (sized for 10 s) runs inside the OS callback and never allocates, locks, logs, or makes a syscall; overflow overwrites the oldest samples and increments an atomic counter. Chunks are 1–30 s, cut at ≥ 600 ms of silence, with 500 ms overlap; non-speech is not stored. The STT queue is bounded (64); when full, audio stays encrypted on disk as `transcribe_pending`. Silence is not failure; no buffers for 10 s is `Stalled`. Transcripts and speaker labels are scrubbed before they reach the writer. The STT initial prompt is always empty.
 
