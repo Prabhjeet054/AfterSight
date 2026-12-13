@@ -39,6 +39,7 @@ const PHASE1_TABLES: [&str; 15] = [
 struct Keys {
     db: DerivedKey,
     media_root: DerivedKey,
+    audio_root: DerivedKey,
     audit: DerivedKey,
 }
 
@@ -48,6 +49,7 @@ fn keys() -> Keys {
     Keys {
         db: derive(KeyClass::Db),
         media_root: derive(KeyClass::MediaRoot),
+        audio_root: derive(KeyClass::AudioRoot),
         audit: derive(KeyClass::Audit),
     }
 }
@@ -81,7 +83,11 @@ fn open(dir: &Path, clock: &TestClock) -> Result<CaptureDb, DbError> {
     CaptureDb::open(
         dir,
         &keys.db,
-        WriterSecrets { media_root: keys.media_root, audit_key: keys.audit },
+        WriterSecrets {
+            media_root: keys.media_root,
+            audio_root: keys.audio_root,
+            audit_key: keys.audit,
+        },
         Arc::new(NopMediaCleanup),
         "0.2.0-upgrade-test",
         clock,

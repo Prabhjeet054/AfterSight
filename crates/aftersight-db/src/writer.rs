@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::audio_sql;
 use crate::error::{FaultKind, StatementError, WriteError};
 use crate::guard::WriterGuard;
 use crate::lifecycle::{self, Job, Outcome, Progress, StepCtx};
@@ -15,12 +16,15 @@ use crate::media::MediaCleanup;
 use crate::open::connect_reader;
 use crate::reader::DbReader;
 use crate::rows::{
-    AuditWrite, ForgetOutcome, FrameWrite, OpenedSegmentKey, RetentionReport, ShredOutcome,
+    AudioChunkWrite, AuditWrite, ForgetOutcome, FrameWrite, OpenedAudioChunk, OpenedSegmentKey,
+    RetentionReport, ShredOutcome,
 };
 use crate::write_sql::{self, validate_frame};
 use crate::{Db, DbError};
 use aftersight_config::{KEEP_DAYS_RANGE, MAX_STORAGE_GB_RANGE};
-use aftersight_core::{AppId, Clock, FrameId, Metrics, SegmentId, SessionId, TokenId};
+use aftersight_core::{
+    AppId, AudioChunkId, Clock, FrameId, Metrics, SegmentId, SessionId, TokenId,
+};
 use aftersight_crypto::DerivedKey;
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -45,6 +49,24 @@ enum Command {
     InsertFrame {
         frame: FrameWrite,
         reply: Reply<FrameId>,
+    },
+    InsertAudioChunk {
+        chunk: AudioChunkWrite,
+        reply: Reply<AudioChunkId>,
+    },
+    UpsertAudioDevice {
+        uid_hash: String,
+        kind: &'static str,
+        seen_at: i64,
+        reply: Reply<i64>,
+    },
+    OpenAudioSegment {
+        ts: i64,
+        reply: Reply<OpenedSegmentKey>,
+    },
+    OpenAudioChunk {
+        chunk: AudioChunkId,
+        reply: Reply<OpenedAudioChunk>,
     },
     UpsertApp {
         bundle_id: String,
@@ -147,6 +169,38 @@ struct PendingFrame {
     reply: Reply<FrameId>,
 }
 
+struct PendingAudio {
+    chunk: AudioChunkWrite,
+    reply: Reply<AudioChunkId>,
+}
+
+/// Frames and audio chunks committed together: audio is batched like frames.
+#[derive(Default)]
+struct Batch {
+    frames: Vec<PendingFrame>,
+    audio: Vec<PendingAudio>,
+}
+
+impl Batch {
+    fn len(&self) -> usize {
+        self.frames.len() + self.audio.len()
+    }
+
+    /// Adds an insert command; any other command is handed back.
+    fn absorb(&mut self, command: Command) -> Option<Command> {
+        match command {
+            Command::InsertFrame { frame, reply } => {
+                self.frames.push(PendingFrame { frame, reply });
+            }
+            Command::InsertAudioChunk { chunk, reply } => {
+                self.audio.push(PendingAudio { chunk, reply });
+            }
+            other => return Some(other),
+        }
+        None
+    }
+}
+
 /// Handle for the writer task.
 ///
 /// Cloning this handle clones the queue sender. The task exits after every
@@ -202,6 +256,62 @@ impl DbWriter {
             }
             Err(mpsc::error::TrySendError::Closed(_)) => Err(WriteError::Closed),
         }
+    }
+
+    /// Enqueues an audio chunk row without waiting, batched with frames.
+    ///
+    /// The chunk's encrypted file must already exist. When this or the reply
+    /// fails, the caller deletes the file. [`WriteError::Backpressure`] means
+    /// the queue is full.
+    pub fn try_insert_audio_chunk(
+        &self,
+        chunk: AudioChunkWrite,
+    ) -> Result<oneshot::Receiver<Result<AudioChunkId, DbError>>, WriteError> {
+        if self.faults.borrow().is_some() {
+            return Err(WriteError::Db(DbError::Faulted));
+        }
+        audio_sql::validate_audio_chunk(&chunk)?;
+        let (reply, rx) = oneshot::channel();
+        match self.tx.try_send(Command::InsertAudioChunk { chunk, reply }) {
+            Ok(()) => Ok(rx),
+            Err(mpsc::error::TrySendError::Full(_)) => Err(WriteError::Backpressure),
+            Err(mpsc::error::TrySendError::Closed(_)) => Err(WriteError::Closed),
+        }
+    }
+
+    /// The `audio_devices` row for a device hash (64 hex characters) of kind
+    /// `"mic"` or `"system"`, created on first sight with a generic label,
+    /// never the device's name. Waits up to 5 seconds for a queue slot.
+    pub async fn upsert_audio_device(
+        &self,
+        uid_hash: &str,
+        kind: &'static str,
+        seen_at: i64,
+    ) -> Result<i64, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        let command =
+            Command::UpsertAudioDevice { uid_hash: uid_hash.to_owned(), kind, seen_at, reply };
+        self.send_wait(command, rx).await
+    }
+
+    /// Opens the audio key for the hour that contains `ts`, creating the audio
+    /// segment (and its key, wrapped under the audio root) when needed.
+    ///
+    /// The plaintext key is returned to the caller and is not logged.
+    pub async fn open_audio_segment_key(&self, ts: i64) -> Result<OpenedSegmentKey, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::OpenAudioSegment { ts, reply }, rx).await
+    }
+
+    /// Opens a stored chunk's key and file path, for playback and the
+    /// backfill. Creates nothing. An unknown or shredded chunk is
+    /// [`DbError::Invalid`].
+    pub async fn open_audio_chunk(
+        &self,
+        chunk: AudioChunkId,
+    ) -> Result<OpenedAudioChunk, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::OpenAudioChunk { chunk, reply }, rx).await
     }
 
     /// Inserts or updates an app. Waits up to 5 seconds for a queue slot.
@@ -602,6 +712,7 @@ impl CaptureDb {
             db: Some(db),
             db_path: path,
             media: Some(secrets.media_root),
+            audio: Some(secrets.audio_root),
             audit: Some(secrets.audit_key),
             cleanup,
             rx,
@@ -650,13 +761,14 @@ impl CaptureDb {
 }
 
 type PanicPayload = Box<dyn std::any::Any + Send>;
-type FrameBatchResult = Result<Vec<Result<FrameId, DbError>>, StatementError>;
-type BatchJoin = Result<(Db, Result<FrameBatchResult, PanicPayload>), tokio::task::JoinError>;
+type BatchResult<I> = Result<Vec<Result<I, DbError>>, StatementError>;
+type BatchJoin<I> = Result<(Db, Result<BatchResult<I>, PanicPayload>), tokio::task::JoinError>;
 
 struct Actor {
     db: Option<Db>,
     db_path: PathBuf,
     media: Option<DerivedKey>,
+    audio: Option<DerivedKey>,
     audit: Option<DerivedKey>,
     cleanup: Arc<dyn MediaCleanup>,
     rx: mpsc::Receiver<Command>,
@@ -695,9 +807,10 @@ impl Actor {
                 incoming = self.rx.recv() => {
                     match incoming {
                         None => break,
-                        Some(Command::InsertFrame { frame, reply }) => {
-                            let pending = PendingFrame { frame, reply };
-                            if self.collect_and_commit(pending).await.is_err() {
+                        Some(command @ (Command::InsertFrame { .. } | Command::InsertAudioChunk { .. })) => {
+                            let mut batch = Batch::default();
+                            let _ = batch.absorb(command);
+                            if self.collect_and_commit(batch).await.is_err() {
                                 break;
                             }
                         }
@@ -724,47 +837,77 @@ impl Actor {
         }
     }
 
-    async fn collect_and_commit(&mut self, first: PendingFrame) -> Result<(), ()> {
-        let mut frames = vec![first];
+    async fn collect_and_commit(&mut self, mut batch: Batch) -> Result<(), ()> {
         let wait = if self.wants_lifecycle() { LIFECYCLE_FRAME_WAIT } else { FRAME_BATCH_WAIT };
         let sleep = tokio::time::sleep(wait);
         tokio::pin!(sleep);
         loop {
-            if frames.len() >= FRAME_BATCH_LIMIT {
-                self.commit_frames(std::mem::take(&mut frames)).await;
+            if batch.len() >= FRAME_BATCH_LIMIT {
+                self.commit_batch(std::mem::take(&mut batch)).await;
                 return Ok(());
             }
             tokio::select! {
                 biased;
                 changed = self.pause.changed() => {
-                    self.commit_frames(std::mem::take(&mut frames)).await;
+                    self.commit_batch(std::mem::take(&mut batch)).await;
                     if changed.is_err() {
                         return Err(());
                     }
                     return Ok(());
                 }
                 () = &mut sleep => {
-                    self.commit_frames(std::mem::take(&mut frames)).await;
+                    self.commit_batch(std::mem::take(&mut batch)).await;
                     return Ok(());
                 }
                 incoming = self.rx.recv() => {
-                    match incoming {
-                        Some(Command::InsertFrame { frame, reply }) => {
-                            frames.push(PendingFrame { frame, reply });
-                        }
-                        Some(other) => {
-                            self.commit_frames(std::mem::take(&mut frames)).await;
+                    match incoming.map(|command| batch.absorb(command)) {
+                        Some(None) => {}
+                        Some(Some(other)) => {
+                            self.commit_batch(std::mem::take(&mut batch)).await;
                             self.dispatch(other).await;
                             return Ok(());
                         }
                         None => {
-                            self.commit_frames(std::mem::take(&mut frames)).await;
+                            self.commit_batch(std::mem::take(&mut batch)).await;
                             return Err(());
                         }
                     }
                 }
             }
         }
+    }
+
+    async fn commit_batch(&mut self, batch: Batch) {
+        self.commit_frames(batch.frames).await;
+        self.commit_audio(batch.audio).await;
+    }
+
+    async fn commit_audio(&mut self, chunks: Vec<PendingAudio>) {
+        if chunks.is_empty() {
+            return;
+        }
+        let (owned, replies): (Vec<_>, Vec<_>) =
+            chunks.into_iter().map(|pending| (pending.chunk, pending.reply)).unzip();
+        if self.faults.borrow().is_some() {
+            replies.into_iter().for_each(fail);
+            return;
+        }
+        let Some(db) = self.db.take() else {
+            replies.into_iter().for_each(fail);
+            return;
+        };
+        let inject = Arc::clone(&self.inject);
+        let joined = tokio::task::spawn_blocking(move || {
+            let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                if let Some(kind) = take_inject(&inject) {
+                    return Err(StatementError::Fatal(kind));
+                }
+                audio_sql::commit_audio_batch(db.connection(), &owned)
+            }));
+            (db, caught)
+        })
+        .await;
+        self.finish_batch(joined, replies);
     }
 
     async fn commit_frames(&mut self, frames: Vec<PendingFrame>) {
@@ -799,7 +942,7 @@ impl Actor {
         self.finish_batch(joined, replies);
     }
 
-    fn finish_batch(&mut self, joined: BatchJoin, replies: Vec<Reply<FrameId>>) {
+    fn finish_batch<I>(&mut self, joined: BatchJoin<I>, replies: Vec<Reply<I>>) {
         match joined {
             Ok((db, Ok(Ok(results)))) => {
                 self.db = Some(db);
@@ -841,6 +984,27 @@ impl Actor {
         match command {
             Command::InsertFrame { frame, reply } => {
                 self.commit_frames(vec![PendingFrame { frame, reply }]).await;
+            }
+            Command::InsertAudioChunk { chunk, reply } => {
+                self.commit_audio(vec![PendingAudio { chunk, reply }]).await;
+            }
+            Command::UpsertAudioDevice { uid_hash, kind, seen_at, reply } => {
+                self.run_sql(reply, move |conn| {
+                    audio_sql::upsert_audio_device(conn, &uid_hash, kind, seen_at)
+                })
+                .await;
+            }
+            Command::OpenAudioSegment { ts, reply } => {
+                self.with_root(Root::Audio, reply, move |conn, audio| {
+                    audio_sql::open_audio_segment(conn, audio, ts)
+                })
+                .await;
+            }
+            Command::OpenAudioChunk { chunk, reply } => {
+                self.with_root(Root::Audio, reply, move |conn, audio| {
+                    audio_sql::open_audio_chunk(conn, audio, chunk)
+                })
+                .await;
             }
             Command::UpsertApp { bundle_id, display_name, reply } => {
                 self.run_sql(reply, move |conn| {
@@ -1213,6 +1377,21 @@ impl Actor {
         T: Send + 'static,
         F: FnOnce(&rusqlite::Connection, &DerivedKey) -> Result<T, StatementError> + Send + 'static,
     {
+        self.with_root(Root::Media, reply, work).await;
+    }
+
+    fn root_slot(&mut self, root: Root) -> &mut Option<DerivedKey> {
+        match root {
+            Root::Media => &mut self.media,
+            Root::Audio => &mut self.audio,
+        }
+    }
+
+    async fn with_root<T, F>(&mut self, root: Root, reply: Reply<T>, work: F)
+    where
+        T: Send + 'static,
+        F: FnOnce(&rusqlite::Connection, &DerivedKey) -> Result<T, StatementError> + Send + 'static,
+    {
         if self.faults.borrow().is_some() {
             let _ = reply.send(Err(DbError::Faulted));
             return;
@@ -1221,7 +1400,7 @@ impl Actor {
             let _ = reply.send(Err(DbError::Faulted));
             return;
         };
-        let Some(media) = self.media.take() else {
+        let Some(media) = self.root_slot(root).take() else {
             self.db = Some(db);
             let _ = reply.send(Err(DbError::Faulted));
             return;
@@ -1240,23 +1419,23 @@ impl Actor {
         match joined {
             Ok((db, media, Ok(Ok(value)))) => {
                 self.db = Some(db);
-                self.media = Some(media);
+                *self.root_slot(root) = Some(media);
                 let _ = reply.send(Ok(value));
             }
             Ok((db, media, Ok(Err(StatementError::Fatal(kind))))) => {
                 self.db = Some(db);
-                self.media = Some(media);
+                *self.root_slot(root) = Some(media);
                 self.enter_fault(kind);
                 let _ = reply.send(Err(DbError::Faulted));
             }
             Ok((db, media, Ok(Err(StatementError::Db(err))))) => {
                 self.db = Some(db);
-                self.media = Some(media);
+                *self.root_slot(root) = Some(media);
                 let _ = reply.send(Err(err));
             }
             Ok((db, media, Err(_panic))) => {
                 self.db = Some(db);
-                self.media = Some(media);
+                *self.root_slot(root) = Some(media);
                 self.enter_fault(FaultKind::Io);
                 let _ = reply.send(Err(DbError::Faulted));
             }
@@ -1276,12 +1455,24 @@ impl Actor {
     }
 }
 
+/// Which root key a writer job needs.
+#[derive(Clone, Copy)]
+enum Root {
+    /// Wraps screen segment keys.
+    Media,
+    /// Wraps audio segment keys.
+    Audio,
+}
+
 /// Keys the writer keeps for segment wrapping and the audit chain.
 ///
 /// [`Debug`] prints the type name. It does not print key bytes.
 pub struct WriterSecrets {
     /// Wraps each segment's media key.
     pub media_root: DerivedKey,
+    /// Wraps each audio segment's key (`KeyClass::AudioRoot`). Kept apart
+    /// from `media_root`, so audio keys and screen keys never open each other.
+    pub audio_root: DerivedKey,
     /// HMAC key for retention and forget audit rows.
     pub audit_key: DerivedKey,
 }
@@ -1355,6 +1546,10 @@ fn reply_faulted(frames: Vec<PendingFrame>) {
 fn reject(command: Command) {
     match command {
         Command::InsertFrame { reply, .. } => fail(reply),
+        Command::InsertAudioChunk { reply, .. } => fail(reply),
+        Command::UpsertAudioDevice { reply, .. } => fail(reply),
+        Command::OpenAudioSegment { reply, .. } => fail(reply),
+        Command::OpenAudioChunk { reply, .. } => fail(reply),
         Command::UpsertApp { reply, .. } => fail(reply),
         Command::RecordModel { reply, .. } => fail(reply),
         Command::InsertSegment { reply, .. } => fail(reply),

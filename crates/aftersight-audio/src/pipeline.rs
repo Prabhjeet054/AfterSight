@@ -29,11 +29,12 @@ use tokio::sync::broadcast;
 use crate::chunker::{Chunker, SpeechChunk};
 use crate::error::AudioError;
 use crate::event::{AudioEvent, DeviceChange};
+use crate::gate::AudioGate;
 use crate::health::{DeviceHealth, DeviceState, HealthTracker, Transition};
 use crate::resample::Resampler16k;
 use crate::ring::{ring_for, RingConsumer};
 use crate::stt_queue::{SttQueue, DEFAULT_STT_QUEUE};
-use crate::traits::{AudioSource, AudioStore, AudioSystemState, Diarizer, SttEngine, Vad};
+use crate::traits::{AudioSource, AudioStore, Diarizer, SttEngine, Vad};
 use crate::types::{
     AudioChunk16k, AudioDeviceId, AudioDeviceInfo, ChunkTranscript, DeviceKind, ScrubbedSegment,
     SttOptions, Turn, SAMPLES_PER_MS, SAMPLE_RATE,
@@ -89,8 +90,9 @@ pub struct AudioParts {
     pub stt: Arc<dyn SttEngine>,
     /// Diarization, when enabled.
     pub diarizer: Option<Arc<dyn Diarizer>>,
-    /// Pause and lock state.
-    pub system: Arc<dyn AudioSystemState>,
+    /// Decides whether audio may be kept (pause, lock, consent, mode,
+    /// meeting, mute, exclusion) and counts every drop.
+    pub gate: AudioGate,
     /// Chunk and transcript storage.
     pub store: Arc<dyn AudioStore>,
     /// Wall clock for timestamps and health.
@@ -118,8 +120,11 @@ pub struct AudioStats {
     pub diarize_failed: AtomicU64,
     /// Chunks dropped because persist was behind and its channel was full.
     pub dropped_backpressure: AtomicU64,
-    /// Native samples discarded while paused or locked.
+    /// Native samples discarded because the gate was closed.
     pub dropped_gated_samples: AtomicU64,
+    /// Finished chunks dropped because the gate closed before they were
+    /// written.
+    pub dropped_gated_chunks: AtomicU64,
     /// Speech under 1 s cut off by a gap or a stop.
     pub dropped_short: AtomicU64,
 }
@@ -336,13 +341,12 @@ impl AudioPipeline {
             capture.resampler.reset();
             capture.chunker.gap(to_16k(drained.lost), &mut capture.out);
         }
-        if parts.system.is_paused() || parts.system.is_screen_locked() {
-            // Audio heard while paused or locked is discarded, never stored.
-            if drained.samples > 0 {
-                stats.dropped_gated_samples.fetch_add(drained.samples as u64, Ordering::Relaxed);
-                capture.resampler.reset();
-                capture.chunker.gap(to_16k(drained.samples as u64), &mut capture.out);
-            }
+        let heard = to_16k(drained.samples as u64);
+        if drained.samples > 0 && !parts.gate.admit(capture.info.kind, heard / SAMPLES_PER_MS) {
+            // Audio heard while the gate is closed is discarded, never stored.
+            stats.dropped_gated_samples.fetch_add(drained.samples as u64, Ordering::Relaxed);
+            capture.resampler.reset();
+            capture.chunker.gap(heard, &mut capture.out);
         } else if drained.samples > 0 {
             capture.mono.clear();
             if capture.resampler.process(&capture.raw, &mut capture.mono).is_ok() {
@@ -408,9 +412,21 @@ impl AudioPipeline {
     fn persist(&self, chunk: AudioChunk16k) {
         let parts = &self.inner.parts;
         let stats = &self.inner.stats;
-        let Ok(id) = parts.store.persist(&chunk) else {
-            bump(&stats.persist_failed);
+        // A chunk cut before the gate closed is not written after it closed.
+        if !parts.gate.admit(chunk.kind, chunk.duration_ms()) {
+            bump(&stats.dropped_gated_chunks);
             return;
+        }
+        let id = match parts.store.persist(&chunk) {
+            Ok(id) => id,
+            Err(AudioError::Gated) => {
+                bump(&stats.dropped_gated_chunks);
+                return;
+            }
+            Err(_) => {
+                bump(&stats.persist_failed);
+                return;
+            }
         };
         bump(&stats.persisted);
         let now = parts.clock.now_ms();

@@ -60,6 +60,11 @@ jobs:
         with:
           bun-version: 1.4.5
 
+      # opusic-sys builds the bundled libopus with cmake; ort-sys downloads
+      # its hash-pinned ONNX Runtime from cdn.pyke.io during the build (ADR 0031).
+      - name: Native build tools
+        run: cmake --version
+
       - name: Install cargo-cyclonedx
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
         with:

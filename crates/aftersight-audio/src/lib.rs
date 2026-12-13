@@ -36,11 +36,15 @@
 #[forbid(unsafe_code)]
 mod chunker;
 #[forbid(unsafe_code)]
+pub mod codec;
+#[forbid(unsafe_code)]
 mod error;
 #[forbid(unsafe_code)]
 mod event;
 #[allow(unsafe_code)]
 mod ffi;
+#[forbid(unsafe_code)]
+mod gate;
 #[forbid(unsafe_code)]
 mod health;
 #[forbid(unsafe_code)]
@@ -51,6 +55,10 @@ mod pipeline;
 mod resample;
 #[forbid(unsafe_code)]
 mod ring;
+#[forbid(unsafe_code)]
+mod silero;
+#[forbid(unsafe_code)]
+mod store;
 #[forbid(unsafe_code)]
 mod stt_queue;
 #[forbid(unsafe_code)]
@@ -63,10 +71,13 @@ pub mod wav;
 pub use chunker::{Chunker, SpeechChunk, MAX_CHUNK_MS, MIN_CHUNK_MS, OVERLAP_MS, SILENCE_CUT_MS};
 pub use error::AudioError;
 pub use event::{AudioEvent, DeviceChange};
+pub use gate::{AudioGate, GatePolicy};
 pub use health::{DeviceHealth, DeviceState, STALL_AFTER_MS};
 pub use pipeline::{AudioParts, AudioPipeline, AudioStats, PipelineConfig, VadFactory, Workers};
 pub use resample::Resampler16k;
 pub use ring::{ring_for, ring_with_frames, Drained, RingConsumer, RingProducer, RING_SECONDS};
+pub use silero::{SileroModel, SileroVad, VadConfig, SILERO_WINDOW};
+pub use store::{audio_relative, decrypt_audio_stream, DbAudioStore, AUDIO_MEDIA_DIR};
 pub use stt_queue::{SttQueue, DEFAULT_STT_QUEUE};
 pub use traits::{AudioSource, AudioStore, AudioSystemState, Diarizer, SttEngine, Vad};
 pub use types::{
@@ -77,4 +88,14 @@ pub use types::{
 
 #[cfg(test)]
 #[forbid(unsafe_code)]
+mod persist_tests;
+#[cfg(test)]
+#[forbid(unsafe_code)]
+mod storage_tests;
+#[cfg(test)]
+#[forbid(unsafe_code)]
 mod tests;
+#[cfg(test)]
+#[path = "../examples/support/verified_vad.rs"]
+#[forbid(unsafe_code)]
+mod verified_vad;

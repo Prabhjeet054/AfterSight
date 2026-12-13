@@ -42,6 +42,7 @@
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
 mod api_read;
+mod audio_sql;
 mod audit;
 mod error;
 mod guard;
@@ -57,20 +58,24 @@ mod write_sql;
 mod writer;
 
 pub use api_read::{AppActivity, AppCount, FrameDetail, ListedToken, RecentTitle};
+pub use audio_sql::audio_key_id;
 pub use audit::{verify_audit_chain, AuditChainBreak};
 pub use error::{DbError, FaultKind, WriteError};
 pub use lifecycle::SEGMENT_MS;
 pub use media::{sweep_orphan_files, DirectoryMediaCleanup, MediaCleanup, NopMediaCleanup};
 pub use reader::{DbReader, DEFAULT_READER_COUNT};
 pub use rows::{
-    ApiTokenRow, AppRow, AuditLogRow, AuditWrite, CaptureSessionRow, ForgetOutcome,
-    ForgetRequestRow, FrameRow, FrameTextRow, FrameWrite, ModelInstalledRow, NewAudit, NewFrame,
-    OpenedSegmentKey, RetentionReport, SchemaMeta, SegmentRow, ShredOutcome, TextSource,
+    ApiTokenRow, AppRow, AudioChunkWrite, AuditLogRow, AuditWrite, CaptureSessionRow,
+    ForgetOutcome, ForgetRequestRow, FrameRow, FrameTextRow, FrameWrite, ModelInstalledRow,
+    NewAudit, NewFrame, OpenedAudioChunk, OpenedSegmentKey, RetentionReport, SchemaMeta,
+    SegmentRow, ShredOutcome, TextSource,
 };
 pub use search::{SearchCursor, SearchHit, SearchPage, SearchQuery, SEARCH_TIMEOUT};
 pub use store::{Db, OperatingPragmas};
 pub use writer::{CaptureDb, DbWriter, WriterSecrets, WRITE_CHANNEL_CAPACITY};
 
+#[cfg(test)]
+mod audio_tests;
 #[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]

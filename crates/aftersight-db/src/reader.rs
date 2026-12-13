@@ -169,7 +169,11 @@ fn map_statement<T>(result: Result<T, StatementError>) -> Result<T, DbError> {
 
 fn list_media_paths(conn: &Connection) -> Result<Vec<String>, StatementError> {
     let mut stmt = conn
-        .prepare("SELECT media_path FROM frames WHERE media_path IS NOT NULL")
+        .prepare(
+            "SELECT media_path FROM frames WHERE media_path IS NOT NULL
+             UNION ALL
+             SELECT media_path FROM audio_chunks WHERE media_path IS NOT NULL",
+        )
         .map_err(|err| statement_error(&err))?;
     let rows =
         stmt.query_map([], |row| row.get::<_, String>(0)).map_err(|err| statement_error(&err))?;

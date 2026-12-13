@@ -39,6 +39,11 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
 
+      # opusic-sys builds the bundled libopus with cmake (ADR 0031). Runner
+      # images ship it; fail here, clearly, if one stops doing so.
+      - name: Native build tools
+        run: cmake --version
+
       - name: Clippy
         # aftersight-capture-macos compiles as an empty library off macOS.
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -81,6 +86,11 @@ jobs:
 
       - name: Format
         run: cargo fmt --all -- --check
+
+      # opusic-sys builds the bundled libopus with cmake (ADR 0031). Runner
+      # images ship it; fail here, clearly, if one stops doing so.
+      - name: Native build tools
+        run: cmake --version
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings

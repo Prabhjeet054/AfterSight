@@ -5,6 +5,51 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Slots for privacy-gate reasons. Index is the capture `SkipReason` discriminant.
 pub const GATE_SKIP_SLOTS: usize = 16;
 
+/// Why the audio gate dropped audio. Each reason has its own counter, in
+/// milliseconds of audio (`audio_dropped_*` in [`MetricsSnapshot`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AudioDropReason {
+    /// Audio is off, or its consent was not given.
+    NoConsent,
+    /// Capture is paused.
+    Paused,
+    /// The screen is locked.
+    Locked,
+    /// The user muted audio recording.
+    Muted,
+    /// An excluded state (for example, an excluded app is in front).
+    Excluded,
+    /// `meetings_only` mode and no meeting is in progress.
+    NoMeeting,
+    /// System audio in `mic_only` mode.
+    MicOnly,
+}
+
+impl AudioDropReason {
+    /// Every reason, in counter order.
+    pub const ALL: [Self; 7] = [
+        Self::NoConsent,
+        Self::Paused,
+        Self::Locked,
+        Self::Muted,
+        Self::Excluded,
+        Self::NoMeeting,
+        Self::MicOnly,
+    ];
+
+    const fn slot(self) -> usize {
+        match self {
+            Self::NoConsent => 0,
+            Self::Paused => 1,
+            Self::Locked => 2,
+            Self::Muted => 3,
+            Self::Excluded => 4,
+            Self::NoMeeting => 5,
+            Self::MicOnly => 6,
+        }
+    }
+}
+
 /// Atomic counters for the capture pipeline.
 ///
 /// Increments use relaxed ordering. These counters never synchronize other state.
@@ -17,10 +62,11 @@ pub struct Metrics {
     scrub_hits: AtomicU64,
     db_write_errors: AtomicU64,
     gate_skips: [AtomicU64; GATE_SKIP_SLOTS],
+    audio_dropped_ms: [AtomicU64; 7],
 }
 
 /// A point-in-time copy of [`Metrics`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MetricsSnapshot {
     /// Frames accepted for processing.
     pub frames_captured: u64,
@@ -36,6 +82,20 @@ pub struct MetricsSnapshot {
     pub db_write_errors: u64,
     /// Privacy-gate skips, indexed by reason discriminant.
     pub gate_skips: [u64; GATE_SKIP_SLOTS],
+    /// Audio dropped by the audio gate, in milliseconds: off or no consent.
+    pub audio_dropped_no_consent: u64,
+    /// Audio dropped while paused (ms).
+    pub audio_dropped_paused: u64,
+    /// Audio dropped while the screen was locked (ms).
+    pub audio_dropped_locked: u64,
+    /// Audio dropped while muted (ms).
+    pub audio_dropped_muted: u64,
+    /// Audio dropped in an excluded state (ms).
+    pub audio_dropped_excluded: u64,
+    /// Audio dropped in `meetings_only` mode outside a meeting (ms).
+    pub audio_dropped_no_meeting: u64,
+    /// System audio dropped in `mic_only` mode (ms).
+    pub audio_dropped_mic_only: u64,
 }
 
 impl Metrics {
@@ -49,7 +109,13 @@ impl Metrics {
             scrub_hits: AtomicU64::new(0),
             db_write_errors: AtomicU64::new(0),
             gate_skips: [const { AtomicU64::new(0) }; GATE_SKIP_SLOTS],
+            audio_dropped_ms: [const { AtomicU64::new(0) }; 7],
         }
+    }
+
+    /// Records `ms` milliseconds of audio dropped by the audio gate.
+    pub fn record_audio_dropped(&self, reason: AudioDropReason, ms: u64) {
+        self.audio_dropped_ms[reason.slot()].fetch_add(ms, Ordering::Relaxed);
     }
 
     /// Records one privacy-gate skip. `reason` is the capture skip discriminant.
@@ -100,7 +166,18 @@ impl Metrics {
             scrub_hits: self.scrub_hits.load(Ordering::Relaxed),
             db_write_errors: self.db_write_errors.load(Ordering::Relaxed),
             gate_skips: std::array::from_fn(|index| self.gate_skips[index].load(Ordering::Relaxed)),
+            audio_dropped_no_consent: self.audio(AudioDropReason::NoConsent),
+            audio_dropped_paused: self.audio(AudioDropReason::Paused),
+            audio_dropped_locked: self.audio(AudioDropReason::Locked),
+            audio_dropped_muted: self.audio(AudioDropReason::Muted),
+            audio_dropped_excluded: self.audio(AudioDropReason::Excluded),
+            audio_dropped_no_meeting: self.audio(AudioDropReason::NoMeeting),
+            audio_dropped_mic_only: self.audio(AudioDropReason::MicOnly),
         }
+    }
+
+    fn audio(&self, reason: AudioDropReason) -> u64 {
+        self.audio_dropped_ms[reason.slot()].load(Ordering::Relaxed)
     }
 }
 
@@ -127,6 +204,7 @@ mod tests {
                 scrub_hits: 0,
                 db_write_errors: 0,
                 gate_skips: [0; GATE_SKIP_SLOTS],
+                ..MetricsSnapshot::default()
             }
         );
         metrics.record_gate_skip(3);
@@ -137,6 +215,8 @@ mod tests {
         metrics.record_ocr_run();
         metrics.record_scrub_hit();
         metrics.record_db_write_error();
+        metrics.record_audio_dropped(AudioDropReason::NoMeeting, 120);
+        metrics.record_audio_dropped(AudioDropReason::NoMeeting, 180);
         assert_eq!(
             metrics.snapshot(),
             MetricsSnapshot {
@@ -151,6 +231,8 @@ mod tests {
                     skips[3] = 1;
                     skips
                 },
+                audio_dropped_no_meeting: 300,
+                ..MetricsSnapshot::default()
             }
         );
     }

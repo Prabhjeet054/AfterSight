@@ -33,6 +33,8 @@ impl Keys {
         WriterSecrets {
             media_root: derive_key(&self.master, KeyClass::MediaRoot, b"")
                 .expect("phase 0 key class"),
+            audio_root: derive_key(&self.master, KeyClass::AudioRoot, b"")
+                .expect("phase 0 key class"),
             audit_key: derive_key(&self.master, KeyClass::Audit, b"").expect("phase 0 key class"),
         }
     }

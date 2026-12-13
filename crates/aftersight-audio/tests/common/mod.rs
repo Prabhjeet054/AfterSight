@@ -69,7 +69,7 @@ pub fn rig(rate: u32, channels: u16, config: PipelineConfig, texts: &[&str]) -> 
         vad,
         stt: stt.clone(),
         diarizer: Some(Arc::new(CannedDiarizer::new(2))),
-        system: system.clone(),
+        gate: aftersight_audio::AudioGate::always(system.clone()),
         store: store.clone(),
         clock: clock.clone(),
         config,

@@ -167,6 +167,7 @@ pub(crate) async fn open_stack(
     let token_key = derive_key(&master, KeyClass::TokenHmac, b"")?;
     let writer_secrets = WriterSecrets {
         media_root: derive_key(&master, KeyClass::MediaRoot, b"")?,
+        audio_root: derive_key(&master, KeyClass::AudioRoot, b"")?,
         audit_key: derive_key(&master, KeyClass::Audit, b"")?,
     };
     let metrics = Arc::new(Metrics::new());

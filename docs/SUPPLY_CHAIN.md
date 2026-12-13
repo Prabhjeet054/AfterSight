@@ -87,6 +87,43 @@ Phase 1 Prompt 07 (system audio) added no crates: only more features of
 Vetting Succeeded (121 fully audited, 4 partially audited, 326 exempted)
 ```
 
+Phase 1 Prompt 08 (VAD and audio persistence) added two native libraries,
+both behind safe Rust wrappers ([ADR 0031](adr/0031-vad-runtime-and-opus-storage.md)):
+
+- **ONNX Runtime**: `ort` and `ort-sys` 2.0.0-rc.15, pinned with `=` because
+  they are release candidates, plus `ndarray`, `matrixmultiply`, `num-complex`
+  and `rawpointer`. These are shipped and exempted as `safe-to-deploy`.
+  - The build script of `ort-sys` downloads pyke's static build of ONNX
+    Runtime 1.31.0 from `cdn.pyke.io`. Its URL and SHA-256 are pinned in the
+    crate's `dist.tsv`. These are pyke's binaries, not Microsoft's.
+  - The downloader is build-only: `ureq`, `ureq-proto`, `native-tls`,
+    `openssl` (Linux only), `lzma-rust2`, `hmac-sha256`, `der`,
+    `pem-rfc7468`, `base64ct`, `utf8-zero` and `tempfile`. It is exempted
+    too, because it runs on the build machine.
+  - `webpki-root-certs`, Mozilla's CA bundle under CDLA-Permissive-2.0, comes
+    in through `ureq`. It is allowed for that crate alone in `deny.toml`.
+- **libopus**: `opus` 0.4 and `opusic-sys` 0.7, which bundles the libopus
+  source and builds it with `cmake` (also exempted). Builds therefore need
+  `cmake`; CI checks for it.
+- **Ogg**: `ogg` 0.9, pure Rust, plus `byteorder`.
+
+In the audit backlog, `ort-sys`'s build script (what it downloads and how it
+verifies it) comes right after `ed25519-dalek`.
+
+```
+Vetting Succeeded (122 fully audited, 5 partially audited, 348 exempted)
+```
+
+Testing Prompt 08 added `notify` 8 with `notify-types`, plus `kqueue`,
+`kqueue-sys`, `inotify` and `inotify-sys`, the backends for other platforms.
+`notify` is a dev-dependency of `aftersight-audio`: it watches `data_dir`
+during the storage tests. These crates are exempted as `safe-to-run` only;
+none of them is built into a shipped binary.
+
+```
+Vetting Succeeded (122 fully audited, 5 partially audited, 354 exempted)
+```
+
 Coverage of the dependency trees that matter most (crates reachable from each;
 some overlap):
 
@@ -108,6 +145,7 @@ Small diffs against versions an imported auditor already certified come first,
 then full inspections of the crypto and capture core:
 
 0. Inspect: `ed25519-dalek` 3.0.0 and the `curve25519-dalek` 5.1.0 verification path (`aftersight-models` manifest signatures).
+0a. Inspect: `ort-sys` 2.0.0-rc.15 `build/download` (the pinned `dist.tsv`, the hash check, where the archive is unpacked) and `opusic-sys` 0.7's build script.
 1. Diffs: `crypto-common` 0.1.6→0.1.7, `zeroize` 1.9.1→1.9.2, `rand` 0.9.4→0.9.5, `sha1`, `cpufeatures`.
 2. Inspect (lines): `chacha20poly1305` 0.9.0 (1,185), `hkdf` 0.12.4 (1,410), `aead`, `poly1305`, `chacha20` (2,422).
 3. Inspect: `security-framework-sys` (2,599), `objc2-screen-capture-kit` (2,998), `jpeg-encoder`.

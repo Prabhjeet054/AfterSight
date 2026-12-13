@@ -101,6 +101,7 @@ async fn open_db(paths: &AppPaths) -> Result<Database, CoreError> {
     let db_key = derive_key(&master, KeyClass::Db, b"")?;
     let secrets = WriterSecrets {
         media_root: derive_key(&master, KeyClass::MediaRoot, b"")?,
+        audio_root: derive_key(&master, KeyClass::AudioRoot, b"")?,
         audit_key: derive_key(&master, KeyClass::Audit, b"")?,
     };
     drop(master);

@@ -21,6 +21,9 @@ pub enum AudioError {
     Format(&'static str),
     /// The pipeline or device is stopped.
     Stopped,
+    /// The audio gate is closed (paused, locked, no meeting, ...). The audio
+    /// was dropped and counted in `Metrics`.
+    Gated,
 }
 
 impl AudioError {
@@ -34,6 +37,7 @@ impl AudioError {
             Self::Store(_) => "AS-AUDIO-004",
             Self::Format(_) => "AS-AUDIO-005",
             Self::Stopped => "AS-AUDIO-006",
+            Self::Gated => "AS-AUDIO-007",
         }
     }
 
@@ -47,6 +51,7 @@ impl AudioError {
             | Self::Format(message) => message,
             Self::Timeout => "the audio operation passed its deadline",
             Self::Stopped => "the audio pipeline is stopped",
+            Self::Gated => "audio is not being kept now",
         }
     }
 }

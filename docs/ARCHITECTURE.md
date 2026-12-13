@@ -549,7 +549,7 @@ Prompt 01 created these as skeletons (crate header and unsafe-code attributes on
 | --- | --- | --- |
 | `aftersight-models` | 5 | forbidden |
 | `aftersight-governor` | 7 | forbidden |
-| `aftersight-audio` | 8 | only in the `ffi` module (whisper.cpp, ONNX Runtime, Opus bindings); the crate root denies it and every other module has `#[forbid(unsafe_code)]` |
+| `aftersight-audio` | 8 | only in the `ffi` module (whisper.cpp later); the crate root denies it and every other module has `#[forbid(unsafe_code)]`. ONNX Runtime (`ort`) and libopus (`opus`) come through safe wrappers, so `ffi` is still empty |
 | `aftersight-embed` | 8 | forbidden (ONNX Runtime is used through the safe `ort` API) |
 | `aftersight-audio-macos` | 9 | allowed on macOS with `unsafe_op_in_unsafe_fn` and `undocumented_unsafe_blocks` denied; forbidden elsewhere (empty library) |
 | `aftersight-llm` | 10 | forbidden |
@@ -653,6 +653,20 @@ struct WhisperEngine; struct ParakeetEngine; struct SileroVad; struct OnnxDiariz
 ```
 
 Implemented in Prompt 05 (traits, ring, resampler, chunker, STT queue and backfill, health, events, mocks in `aftersight_audio::mock`). `AudioPipeline` has three stages that tests drive step by step (`pump`, `persist_ready`, `transcribe_next`) or `spawn_workers` runs on threads; stages are joined by a bounded channel (capture to persist, full means a counted drop, never a wait) and the bounded STT queue. The ring is lock-free with exact overrun accounting: the producer moves the shared read index by compare-and-swap past the samples it overwrites and counts exactly those. Chunk timestamps follow the 16 kHz sample timeline from the device start, including discarded stretches (overrun, pause, lock); a discarded stretch also closes the open chunk and clears its pre-roll, so audio heard while paused or locked is never part of a chunk. Storage stays behind `AudioStore`; `transcribe_pending` is its state, not a column yet (Prompt 08/13 choose the storage).
+
+Implemented in Prompt 08 ([ADR 0031](adr/0031-vad-runtime-and-opus-storage.md)):
+- **`SileroVad`.** Runs through `ort` on pyke's static ONNX Runtime, `CoreML` first with CPU fallback. It is opened only from a `VerifiedModelPath` of kind `vad`. One session is shared by all devices; each device keeps its own recurrent state. The defaults come from `evals/vad`.
+- **`codec`.** Ogg/Opus (RFC 7845): 16 kHz mono, 24 kbps VBR, the `audio` application, built in a zeroed-on-return `BufferPool`.
+- **`AudioGate`.** Replaces `AudioParts.system`. It is checked before resampling, before persisting, and in the store before encrypting. Every drop is counted in milliseconds in `Metrics` (`audio_dropped_*`).
+- **`DbAudioStore`.** Opus, then ASM1 under the hour's audio segment key, then an atomic `0600` write to `media/audio/<yyyy>/<mm>/<dd>/<segment_id>/<chunk_id>.asm`, then `InsertAudioChunk`. On a failed row the file is deleted.
+- **`decrypt_audio_stream`.** Playback for the API.
+
+On the writer side:
+- New commands: `OpenAudioSegment`, `UpsertAudioDevice`, `OpenAudioChunk`, and `InsertAudioChunk`, which is batched with frames.
+- `WriterSecrets.audio_root` wraps the audio segment keys.
+- The orphan sweep covers `audio_chunks`.
+
+`transcribe_pending` and transcript storage remain Prompt 13's work.
 
 Invariants: the producer side of the SPSC ring (sized for 10 s) runs inside the OS callback and never allocates, locks, logs, or makes a syscall; overflow overwrites the oldest samples and increments an atomic counter. Chunks are 1–30 s, cut at ≥ 600 ms of silence, with 500 ms overlap; non-speech is not stored. The STT queue is bounded (64); when full, audio stays encrypted on disk as `transcribe_pending`. Silence is not failure; no buffers for 10 s is `Stalled`. Transcripts and speaker labels are scrubbed before they reach the writer. The STT initial prompt is always empty.
 

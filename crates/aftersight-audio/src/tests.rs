@@ -80,7 +80,7 @@ fn rig_with(config: PipelineConfig) -> Rig {
         vad,
         stt: stt.clone(),
         diarizer: Some(diarizer.clone()),
-        system: system.clone(),
+        gate: crate::AudioGate::always(system.clone()),
         store: store.clone(),
         clock: clock.clone(),
         config,
@@ -414,7 +414,7 @@ fn the_callback_path_uses_no_lock_allocation_or_logging() {
 #[test]
 fn device_ids_are_hashes_of_the_os_uid() {
     let id = crate::AudioDeviceId::from_uid("BuiltInMicrophoneDevice");
-    assert_eq!(id.to_hex().len(), 32);
+    assert_eq!(id.to_hex().len(), 64);
     assert_ne!(id, crate::AudioDeviceId::from_uid("BuiltInSpeakerDevice"));
     assert!(!format!("{id:?}").contains("BuiltIn"));
 }

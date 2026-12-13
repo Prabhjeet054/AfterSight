@@ -27,7 +27,7 @@ fn mic_and_system_audio_stay_separate_streams_tagged_by_kind() {
         vad,
         stt: Arc::new(CannedStt::new(&["words"])),
         diarizer: None,
-        system: Arc::new(MockSystemState::default()),
+        gate: aftersight_audio::AudioGate::always(Arc::new(MockSystemState::default())),
         store: store.clone(),
         clock: clock.clone(),
         config: PipelineConfig::default(),

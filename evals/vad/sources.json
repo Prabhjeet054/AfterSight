@@ -1,0 +1,32 @@
+{
+  "note": "Speech sources for the VAD fixtures. Downloaded by fixtures.py into .cache/ (gitignored) and kept only when the SHA-256 matches. Never committed.",
+  "sources": [
+    {
+      "id": "pearl",
+      "title": "The Pearl of Toledo (LibriVox Short Story Collection Vol. 050)",
+      "url": "https://archive.org/download/short_story_050_1112_librivox/shortstory050_pearloftoledo_ep_64kb.mp3",
+      "sha256": "9ba4f1474116d5a778e3ff0a52cf383acb61b86625b1a6517576372ebca51b8a",
+      "size_bytes": 2201653,
+      "licence": "Public Domain Mark 1.0 (https://creativecommons.org/publicdomain/mark/1.0/), LibriVox recording",
+      "excerpt_s": [40, 70]
+    },
+    {
+      "id": "muhammaddin",
+      "title": "The Story of Muhammad Din (LibriVox Short Story Collection Vol. 050)",
+      "url": "https://archive.org/download/short_story_050_1112_librivox/shortstory050_storyofmuhammaddin_nlb_64kb.mp3",
+      "sha256": "1497d42cb9d309bb38238bcf461db624fdabbe5a18b5a0388e249c156de2a4e1",
+      "size_bytes": 3930963,
+      "licence": "Public Domain Mark 1.0 (https://creativecommons.org/publicdomain/mark/1.0/), LibriVox recording",
+      "excerpt_s": [60, 90]
+    },
+    {
+      "id": "burgling",
+      "title": "A Burgling Incident (LibriVox Short Story Collection Vol. 050)",
+      "url": "https://archive.org/download/short_story_050_1112_librivox/shortstory050_burglingincident_ghs_64kb.mp3",
+      "sha256": "60b4abd4f4e80d7059c5358892ac1f99d458cb98641f880fc4b0301be1cd6588",
+      "size_bytes": 5113781,
+      "licence": "Public Domain Mark 1.0 (https://creativecommons.org/publicdomain/mark/1.0/), LibriVox recording",
+      "excerpt_s": [60, 90]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 //! Owned rows. `Debug` prints identifiers only, never captured text or token hashes.
 
-use aftersight_core::{AppId, FrameId, SegmentId, SessionId, TokenId};
+use aftersight_core::{AppId, AudioChunkId, FrameId, SegmentId, SessionId, TokenId};
 use aftersight_crypto::{MediaKeyId, SegmentKey};
 
 use crate::error::DbError;
@@ -324,6 +324,70 @@ impl std::fmt::Debug for OpenedSegmentKey {
         formatter
             .debug_struct("OpenedSegmentKey")
             .field("segment_id", &self.segment_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One speech chunk for `audio_chunks`. Its encrypted file must already be
+/// written; the id is the one bound into the file's ASM1 header.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AudioChunkWrite {
+    /// Row id, chosen by the caller and authenticated by the file.
+    pub id: AudioChunkId,
+    /// The `audio_devices` row (from [`crate::DbWriter::upsert_audio_device`]).
+    pub device_id: i64,
+    /// The audio segment whose key encrypted the file.
+    pub segment_id: SegmentId,
+    /// Wall-clock start, Unix milliseconds.
+    pub start_ts: i64,
+    /// Wall-clock end, Unix milliseconds.
+    pub end_ts: i64,
+    /// `audio/<yyyy>/<mm>/<dd>/<segment_id>/<chunk_id>.asm`, relative to the
+    /// media directory.
+    pub media_path: String,
+    /// Milliseconds the VAD marked as speech.
+    pub vad_speech_ms: i64,
+    /// The meeting in progress, when one is (Prompt 13 fills this in).
+    pub meeting_id: Option<i64>,
+}
+
+impl std::fmt::Debug for AudioChunkWrite {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AudioChunkWrite")
+            .field("id", &self.id)
+            .field("segment_id", &self.segment_id)
+            .field("start_ts", &self.start_ts)
+            .field("end_ts", &self.end_ts)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A stored chunk's key and file, opened for playback or the backfill.
+pub struct OpenedAudioChunk {
+    /// The chunk.
+    pub chunk: AudioChunkId,
+    /// Its audio segment's key and ASM1 key id. Stays in this process.
+    pub key: OpenedSegmentKey,
+    /// Relative path of the encrypted file under the media directory.
+    pub media_path: String,
+    /// Wall-clock start, Unix milliseconds.
+    pub start_ts: i64,
+    /// Wall-clock end, Unix milliseconds.
+    pub end_ts: i64,
+    /// Milliseconds the VAD marked as speech.
+    pub vad_speech_ms: i64,
+    /// The device's `uid_hash` (64 hex characters).
+    pub device_uid_hash: String,
+    /// `"mic"` or `"system"`.
+    pub device_kind: String,
+}
+
+impl std::fmt::Debug for OpenedAudioChunk {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OpenedAudioChunk")
+            .field("chunk", &self.chunk)
             .finish_non_exhaustive()
     }
 }

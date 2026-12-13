@@ -43,6 +43,13 @@ allow = [
 crate = "sqlcipher-src"
 allow = ["blessing", "WTFPL"]
 
+# Mozilla's CA bundle as data. Only ort-sys's build script uses it (through
+# ureq) to download ONNX Runtime; nothing under this licence is linked into a
+# binary. ADR 0031.
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
+
 [licenses.private]
 ignore = true
 

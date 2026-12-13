@@ -102,6 +102,7 @@ mod tests {
         let master = MasterKey::generate().expect("rng");
         let secrets = WriterSecrets {
             media_root: derive_key(&master, KeyClass::MediaRoot, b"").expect("key"),
+            audio_root: derive_key(&master, KeyClass::AudioRoot, b"").expect("key"),
             audit_key: derive_key(&master, KeyClass::Audit, b"").expect("key"),
         };
         let db = CaptureDb::open(
@@ -177,6 +178,7 @@ mod tests {
             &derive_key(&master, KeyClass::Db, b"").expect("key"),
             WriterSecrets {
                 media_root: derive_key(&master, KeyClass::MediaRoot, b"").expect("key"),
+                audio_root: derive_key(&master, KeyClass::AudioRoot, b"").expect("key"),
                 audit_key: derive_key(&master, KeyClass::Audit, b"").expect("key"),
             },
             Arc::new(NopMediaCleanup),

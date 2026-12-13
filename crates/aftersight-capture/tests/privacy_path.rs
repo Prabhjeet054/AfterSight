@@ -41,6 +41,7 @@ fn open_store() -> Store {
         &derive_key(&master, KeyClass::Db, b"").expect("phase 0 key class"),
         WriterSecrets {
             media_root: derive_key(&master, KeyClass::MediaRoot, b"").expect("phase 0 key class"),
+            audio_root: derive_key(&master, KeyClass::AudioRoot, b"").expect("phase 1 key class"),
             audit_key: derive_key(&master, KeyClass::Audit, b"").expect("phase 0 key class"),
         },
         Arc::new(NopMediaCleanup),

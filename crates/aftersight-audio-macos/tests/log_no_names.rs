@@ -69,7 +69,7 @@ fn transitions_are_logged_with_the_hash_never_the_name_or_uid() {
         vad,
         stt: Arc::new(CannedStt::new(&["x"])),
         diarizer: None,
-        system: system.clone(),
+        gate: aftersight_audio::AudioGate::always(system.clone()),
         store: Arc::new(MockAudioStore::default()),
         clock: clock.clone(),
         config: PipelineConfig::default(),

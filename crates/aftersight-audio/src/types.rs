@@ -18,31 +18,48 @@ pub const VAD_FRAME_SAMPLES: usize = 480;
 /// model's output shape when the real diarizer loads.
 pub const SPEAKER_EMBEDDING_DIM: usize = 512;
 
-/// A device, by a hash of its OS unique id. The OS id itself is never stored.
+/// A device, by the SHA-256 of its OS unique id (the `audio_devices.uid_hash`
+/// column, 64 hex characters). The OS id itself is never stored.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct AudioDeviceId([u8; 16]);
+pub struct AudioDeviceId([u8; 32]);
 
 impl AudioDeviceId {
-    /// The id for an OS device uid: the first 16 bytes of its SHA-256.
+    /// The id for an OS device uid: its SHA-256.
     #[must_use]
     pub fn from_uid(uid: &str) -> Self {
-        let digest = Sha256::digest(uid.as_bytes());
-        let mut bytes = [0_u8; 16];
-        bytes.copy_from_slice(&digest[..16]);
-        Self(bytes)
+        Self(Sha256::digest(uid.as_bytes()).into())
+    }
+
+    /// Parses [`AudioDeviceId::to_hex`] output (64 lowercase hex characters).
+    #[must_use]
+    pub fn from_hex(hex: &str) -> Option<Self> {
+        let digit = |byte: u8| match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            _ => None,
+        };
+        let text = hex.as_bytes();
+        if text.len() != 64 {
+            return None;
+        }
+        let mut bytes = [0_u8; 32];
+        for (out, pair) in bytes.iter_mut().zip(text.as_chunks::<2>().0) {
+            *out = (digit(pair[0])? << 4) | digit(pair[1])?;
+        }
+        Some(Self(bytes))
     }
 
     /// Raw bytes.
     #[must_use]
-    pub fn as_bytes(&self) -> &[u8; 16] {
+    pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
 
-    /// 32 lowercase hex characters.
+    /// 64 lowercase hex characters.
     #[must_use]
     pub fn to_hex(self) -> String {
         const DIGITS: &[u8; 16] = b"0123456789abcdef";
-        let mut out = String::with_capacity(32);
+        let mut out = String::with_capacity(64);
         for byte in self.0 {
             out.push(char::from(DIGITS[usize::from(byte >> 4)]));
             out.push(char::from(DIGITS[usize::from(byte & 15)]));
