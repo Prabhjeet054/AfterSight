@@ -41,6 +41,10 @@ pub struct SpeechChunk {
     pub samples: Vec<f32>,
     /// Samples the VAD marked as speech.
     pub speech_samples: u64,
+    /// Where the VAD heard speech: `(start, end)` milliseconds from the chunk
+    /// start, in order. Includes speech in an overlap carried from the
+    /// previous chunk, which `speech_samples` does not count.
+    pub speech_spans: Vec<(u32, u32)>,
 }
 
 impl SpeechChunk {
@@ -56,6 +60,26 @@ struct Open {
     samples: Vec<f32>,
     last_speech_end: u64,
     speech_samples: u64,
+    /// Speech ranges, absolute samples.
+    spans: Vec<(u64, u64)>,
+}
+
+impl Open {
+    fn heard(&mut self, start: u64, end: u64) {
+        match self.spans.last_mut() {
+            Some(last) if last.1 == start => last.1 = end,
+            _ => self.spans.push((start, end)),
+        }
+    }
+
+    /// Keeps only speech inside `[from, to)`.
+    fn clip(&mut self, from: u64, to: u64) {
+        self.spans.retain_mut(|span| {
+            span.0 = span.0.max(from);
+            span.1 = span.1.min(to);
+            span.0 < span.1
+        });
+    }
 }
 
 /// Frames 16 kHz mono audio for the VAD and cuts speech chunks.
@@ -140,12 +164,15 @@ impl Chunker {
                 let tail_from = done.samples.len() - as_len(OVERLAP).min(done.samples.len());
                 let mut samples = Vec::with_capacity(as_len(MAX));
                 samples.extend_from_slice(&done.samples[tail_from..]);
-                let continued = Open {
-                    start: frame_start - samples.len() as u64,
+                let start = frame_start - samples.len() as u64;
+                let mut continued = Open {
+                    start,
                     samples,
                     last_speech_end: done.last_speech_end,
                     speech_samples: 0,
+                    spans: done.spans.clone(),
                 };
+                continued.clip(start, frame_start);
                 Self::emit(done, out);
                 self.open = Some(continued);
             }
@@ -156,11 +183,13 @@ impl Chunker {
             if speech {
                 open.last_speech_end = frame_end;
                 open.speech_samples += FRAME;
+                open.heard(frame_start, frame_end);
             }
             let silence = frame_end - open.last_speech_end.max(open.start);
             if silence >= SILENCE && frame_end - open.start >= MIN {
                 let end = (open.last_speech_end + OVERLAP).max(open.start + MIN).min(frame_end);
                 open.samples.truncate(as_len(end - open.start));
+                open.clip(open.start, end);
                 if let Some(done) = self.open.take() {
                     Self::finish(done, out);
                 }
@@ -174,6 +203,7 @@ impl Chunker {
                 samples,
                 last_speech_end: frame_end,
                 speech_samples: FRAME,
+                spans: vec![(frame_start, frame_end)],
             });
         }
 
@@ -194,6 +224,7 @@ impl Chunker {
             return;
         }
         open.samples.truncate(as_len(end - open.start));
+        open.clip(open.start, end);
         Self::finish(open, out);
     }
 
@@ -206,10 +237,16 @@ impl Chunker {
     }
 
     fn emit(open: Open, out: &mut Vec<SpeechChunk>) {
+        let to_ms = |sample: u64| {
+            u32::try_from(sample.saturating_sub(open.start) / SAMPLES_PER_MS).unwrap_or(u32::MAX)
+        };
+        let speech_spans =
+            open.spans.iter().map(|&(start, end)| (to_ms(start), to_ms(end))).collect();
         out.push(SpeechChunk {
             start_sample: open.start,
             samples: open.samples,
             speech_samples: open.speech_samples,
+            speech_spans,
         });
     }
 }
@@ -271,6 +308,47 @@ mod tests {
         // Frame-aligned: 3000 ms silence, 2010 ms speech, 3000 ms silence.
         let audio = script(&[(false, 3_000), (true, 2_010), (false, 3_000)]);
         assert_eq!(chunks(&audio), [(2_500, 5_510)]);
+    }
+
+    fn spans(audio: &[f32]) -> Vec<Vec<(u32, u32)>> {
+        let mut chunker = Chunker::new();
+        let mut vad = EnergyVad::default();
+        let mut out = Vec::new();
+        for block in audio.chunks(160) {
+            chunker.push(block, &mut vad, &mut out);
+        }
+        chunker.flush(&mut out);
+        out.into_iter().map(|chunk| chunk.speech_spans).collect()
+    }
+
+    #[test]
+    fn speech_spans_mark_where_the_vad_heard_speech() {
+        // 500 ms lead-in, 990 ms speech, 300 ms pause (under the cut), 990 ms speech.
+        let audio =
+            script(&[(false, 3_000), (true, 990), (false, 300), (true, 990), (false, 3_000)]);
+        let got = spans(&audio);
+        assert_eq!(got.len(), 1, "{got:?}");
+        let chunk = &got[0];
+        assert_eq!(chunk.len(), 2, "two runs of speech: {chunk:?}");
+        assert_eq!(chunk[0].0, 500, "speech starts after the 500 ms lead-in");
+        let heard: u32 = chunk.iter().map(|(start, end)| end - start).sum();
+        assert!((1_900..=2_100).contains(&heard), "about 1.98 s heard: {chunk:?}");
+        assert!(chunk[1].0 > chunk[0].1, "the pause is not speech: {chunk:?}");
+    }
+
+    #[test]
+    fn spans_continue_into_the_overlap_after_a_30_second_cut() {
+        let audio = script(&[(false, 990), (true, 40_020), (false, 2_000)]);
+        let got = spans(&audio);
+        assert_eq!(got.len(), 2, "{got:?}");
+        // The second chunk starts with the first's last 500 ms, which is speech.
+        assert_eq!(got[1][0].0, 0, "{got:?}");
+        for chunk in &got {
+            for pair in chunk.windows(2) {
+                assert!(pair[0].1 < pair[1].0, "ordered, merged: {chunk:?}");
+            }
+            assert!(chunk.iter().all(|(start, end)| start < end && *end <= 30_000), "{chunk:?}");
+        }
     }
 
     #[test]

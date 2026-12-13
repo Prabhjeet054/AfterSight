@@ -145,11 +145,12 @@ fn the_watcher_catches_a_plaintext_file_that_lives_for_a_moment() {
 
 // ----------------------------------------------------------- the rig --
 
-struct Env {
-    runtime: tokio::runtime::Runtime,
-    db: CaptureDb,
-    data: PathBuf,
-    media: PathBuf,
+/// Shared with `stt_real_tests`.
+pub(crate) struct Env {
+    pub(crate) runtime: tokio::runtime::Runtime,
+    pub(crate) db: CaptureDb,
+    pub(crate) data: PathBuf,
+    pub(crate) media: PathBuf,
     gate: AudioGate,
     system: Arc<MockSystemState>,
     metrics: Arc<Metrics>,
@@ -159,7 +160,7 @@ struct Env {
 
 impl Env {
     /// A data directory, watched from before the database exists.
-    fn new(policy: GatePolicy) -> Self {
+    pub(crate) fn new(policy: GatePolicy) -> Self {
         let dir = tempfile::tempdir().expect("temp");
         let data = dir.path().join("data");
         std::fs::create_dir_all(&data).expect("data");
@@ -195,7 +196,7 @@ impl Env {
         Self { runtime, db, data, media, gate, system, metrics, watch, _dir: dir }
     }
 
-    fn store(&self) -> DbAudioStore {
+    pub(crate) fn store(&self) -> DbAudioStore {
         DbAudioStore::new(
             self.runtime.handle().clone(),
             self.db.writer().clone(),
@@ -294,13 +295,24 @@ impl AudioStore for Recorder {
 /// Plays 16 kHz mono through a pipeline on `store`, 100 ms per step, then
 /// stops the device so the last chunk is cut.
 fn play(env: &Env, vad: VadFactory, store: Arc<dyn AudioStore>, audio: &[f32]) -> AudioPipeline {
+    play_with(env, vad, Arc::new(CannedStt::new(&["unused"])), store, audio)
+}
+
+/// [`play`] with a chosen speech-to-text engine. Shared with `stt_real_tests`.
+pub(crate) fn play_with(
+    env: &Env,
+    vad: VadFactory,
+    stt: Arc<dyn crate::SttEngine>,
+    store: Arc<dyn AudioStore>,
+    audio: &[f32],
+) -> AudioPipeline {
     let device = MockAudioSource::device("fixture-mic", DeviceKind::Mic, RATE as u32, 1);
     let source = Arc::new(MockAudioSource::new(vec![device.clone()]));
     let clock = Arc::new(TestClock::new(START_TS));
     let pipeline = AudioPipeline::new(AudioParts {
         source: source.clone(),
         vad,
-        stt: Arc::new(CannedStt::new(&["unused"])),
+        stt,
         diarizer: None,
         gate: env.gate.clone(),
         store,
@@ -329,7 +341,7 @@ fn evals() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/vad")
 }
 
-fn fixture(name: &str) -> Vec<f32> {
+pub(crate) fn fixture(name: &str) -> Vec<f32> {
     let path = evals().join(".cache/fixtures").join(format!("{name}.wav"));
     let bytes = std::fs::read(&path)
         .unwrap_or_else(|_| panic!("{}: run python3 -I evals/vad/fixtures.py", path.display()));
@@ -338,7 +350,7 @@ fn fixture(name: &str) -> Vec<f32> {
     wav.samples
 }
 
-fn silero() -> (crate::SileroModel, tempfile::TempDir) {
+pub(crate) fn silero() -> (crate::SileroModel, tempfile::TempDir) {
     let model =
         crate::verified_vad::cached_model().expect("run python3 -I evals/vad/fetch_model.py");
     // Installed outside the watched data directory.
@@ -546,6 +558,7 @@ fn short_chunk(seconds: f32) -> AudioChunk16k {
         start_ts: START_TS,
         samples: samples.into(),
         speech_ms: (seconds * 1_000.0) as u64,
+        speech_spans: vec![(0, (seconds * 1_000.0) as u32)].into(),
     }
 }
 
@@ -634,6 +647,7 @@ fn an_hour_of_continuous_speech_is_under_12_mb_on_disk() {
                 start_ts: START_TS + (start / 16) as i64,
                 samples: samples.into(),
                 speech_ms: 30_000,
+                speech_spans: vec![(0, 30_000)].into(),
             })
             .expect("persist");
         chunks += 1;

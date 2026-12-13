@@ -124,6 +124,19 @@ none of them is built into a shipped binary.
 Vetting Succeeded (122 fully audited, 5 partially audited, 354 exempted)
 ```
 
+Phase 1 Prompt 09 (speech to text) added whisper.cpp:
+
+- `whisper-rs` =0.16.0 and `whisper-rs-sys` 0.15.0, the safe bindings and the build of whisper.cpp and ggml from the source bundled in `whisper-rs-sys` (MIT). CMake builds it, as for libopus. The `metal` feature is enabled on macOS only; the Metal shader library is embedded in the binary.
+- `.cargo/config.toml` sets `GGML_NATIVE=OFF` and `GGML_CCACHE=OFF`. ggml otherwise compiles with `-mcpu=native`, so a release built on a newer chip could crash with an illegal instruction on an M1, and a local compiler cache would leak into builds.
+- The bindings are published under the Unlicense, a public-domain dedication. `deny.toml` allows it for these two crates only.
+- Build-time only: `bindgen` regenerates the bindings with libclang at build time (`clang-sys`, `libloading`, `prettyplease`, `cexpr`, `minimal-lexical`, `itertools`, `rustc-hash`, `glob`, `either`), and `fs_extra` copies the source tree. `glob` and `either` were already exempted as `safe-to-run` and are now `safe-to-deploy`.
+
+Parakeet needs nothing new: it runs on the ONNX Runtime added by Prompt 08.
+
+```
+Vetting Succeeded (123 fully audited, 6 partially audited, 362 exempted)
+```
+
 Coverage of the dependency trees that matter most (crates reachable from each;
 some overlap):
 

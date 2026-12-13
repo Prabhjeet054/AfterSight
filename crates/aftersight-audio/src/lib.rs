@@ -48,7 +48,11 @@ mod gate;
 #[forbid(unsafe_code)]
 mod health;
 #[forbid(unsafe_code)]
+mod mel;
+#[forbid(unsafe_code)]
 pub mod mock;
+#[forbid(unsafe_code)]
+mod parakeet;
 #[forbid(unsafe_code)]
 mod pipeline;
 #[forbid(unsafe_code)]
@@ -60,31 +64,46 @@ mod silero;
 #[forbid(unsafe_code)]
 mod store;
 #[forbid(unsafe_code)]
+mod stt_guard;
+#[forbid(unsafe_code)]
 mod stt_queue;
+#[forbid(unsafe_code)]
+mod stt_select;
 #[forbid(unsafe_code)]
 mod traits;
 #[forbid(unsafe_code)]
 mod types;
 #[forbid(unsafe_code)]
+mod warm;
+#[forbid(unsafe_code)]
 pub mod wav;
+#[forbid(unsafe_code)]
+mod whisper;
 
 pub use chunker::{Chunker, SpeechChunk, MAX_CHUNK_MS, MIN_CHUNK_MS, OVERLAP_MS, SILENCE_CUT_MS};
 pub use error::AudioError;
 pub use event::{AudioEvent, DeviceChange};
 pub use gate::{AudioGate, GatePolicy};
 pub use health::{DeviceHealth, DeviceState, STALL_AFTER_MS};
+pub use parakeet::{ParakeetConfig, ParakeetEngine, PARAKEET_FILES};
 pub use pipeline::{AudioParts, AudioPipeline, AudioStats, PipelineConfig, VadFactory, Workers};
 pub use resample::Resampler16k;
 pub use ring::{ring_for, ring_with_frames, Drained, RingConsumer, RingProducer, RING_SECONDS};
 pub use silero::{SileroModel, SileroVad, VadConfig, SILERO_WINDOW};
 pub use store::{audio_relative, decrypt_audio_stream, DbAudioStore, AUDIO_MEDIA_DIR};
+pub use stt_guard::{
+    dedupe_overlap, guard_segments, judge, speech_in, GuardCounts, GuardDrop, OverlapTail,
+    MAX_NO_SPEECH_PROB, MIN_AVG_LOGPROB, MIN_PHRASE_SPEECH_MS,
+};
 pub use stt_queue::{SttQueue, DEFAULT_STT_QUEUE};
+pub use stt_select::{select_stt, EngineConfigs, SttFallback, SttSelection, PARAKEET_MODEL};
 pub use traits::{AudioSource, AudioStore, AudioSystemState, Diarizer, SttEngine, Vad};
 pub use types::{
     AudioChunk16k, AudioDeviceId, AudioDeviceInfo, ChunkTranscript, DeviceKind, ScrubbedSegment,
     SttOptions, TranscriptSegment, Turn, VadDecision, SAMPLES_PER_MS, SAMPLE_RATE,
     SPEAKER_EMBEDDING_DIM, VAD_FRAME_SAMPLES,
 };
+pub use whisper::{WhisperConfig, WhisperEngine, WHISPER_LANGUAGES};
 
 #[cfg(test)]
 #[forbid(unsafe_code)]
@@ -94,7 +113,17 @@ mod persist_tests;
 mod storage_tests;
 #[cfg(test)]
 #[forbid(unsafe_code)]
+mod stt_real_tests;
+#[cfg(test)]
+#[forbid(unsafe_code)]
+mod stt_tests;
+#[cfg(test)]
+#[forbid(unsafe_code)]
 mod tests;
+#[cfg(test)]
+#[path = "../examples/support/verified_stt.rs"]
+#[forbid(unsafe_code)]
+mod verified_stt;
 #[cfg(test)]
 #[path = "../examples/support/verified_vad.rs"]
 #[forbid(unsafe_code)]

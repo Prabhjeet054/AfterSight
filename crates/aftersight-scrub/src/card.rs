@@ -79,7 +79,7 @@ pub(crate) fn card_spans(text: &str, require_luhn: bool) -> Vec<Span> {
     spans
 }
 
-fn keep_card(digits: &[u8], grouped: bool, require_luhn: bool) -> bool {
+pub(crate) fn keep_card(digits: &[u8], grouped: bool, require_luhn: bool) -> bool {
     let count = digits.len();
     if !(13..=19).contains(&count) || distinct_digits(digits) < 2 {
         return false;

@@ -13,6 +13,7 @@ use crate::label::{Scrubbed, Span, TITLE_MAX_CHARS};
 use crate::patterns::PatternDetector;
 use crate::pem::PemDetector;
 use crate::seed::SeedDetector;
+use crate::spoken::SpokenDetector;
 
 /// Runs every detector, merges overlaps, and replaces each span.
 ///
@@ -22,14 +23,25 @@ use crate::seed::SeedDetector;
 /// text is scrubbed again until it stops changing. Spans and counts stay those
 /// of the original text, which is what a caller uses to drop a private-key frame.
 pub fn scrub(text: &str, level: ScrubLevel) -> Scrubbed {
-    let mut scrubbed = scrub_once(text, level);
+    scrub_with(text, level, false)
+}
+
+/// [`scrub`] for a speech transcript: every written-text detector, plus the
+/// spoken ones (digits said as words, "my password is ...", "the code is ...",
+/// spelled-out emails). See [`crate::SpokenDetector`].
+pub fn scrub_spoken(text: &str, level: ScrubLevel) -> Scrubbed {
+    scrub_with(text, level, true)
+}
+
+fn scrub_with(text: &str, level: ScrubLevel, spoken: bool) -> Scrubbed {
+    let mut scrubbed = scrub_once(text, level, spoken);
     if scrubbed.spans.is_empty() {
         return scrubbed;
     }
     let spans = scrubbed.spans.clone();
     let counts = scrubbed.counts.clone();
     for _ in 0..8 {
-        let next = scrub_once(&scrubbed.text, level);
+        let next = scrub_once(&scrubbed.text, level, spoken);
         if next.text == scrubbed.text {
             break;
         }
@@ -40,7 +52,7 @@ pub fn scrub(text: &str, level: ScrubLevel) -> Scrubbed {
     scrubbed
 }
 
-fn scrub_once(text: &str, level: ScrubLevel) -> Scrubbed {
+fn scrub_once(text: &str, level: ScrubLevel, spoken: bool) -> Scrubbed {
     let card = CardDetector::for_level(level);
     let entropy = EntropyDetector::for_level(level);
     let mut spans = Vec::new();
@@ -51,6 +63,9 @@ fn scrub_once(text: &str, level: ScrubLevel) -> Scrubbed {
     spans.extend(SeedDetector.detect(text));
     spans.extend(PemDetector.detect(text));
     spans.extend(entropy.detect(text));
+    if spoken {
+        spans.extend(SpokenDetector::for_level(level).detect(text));
+    }
     spans.retain(|span| valid_span(text, span));
     let spans = merge(spans);
     let counts = counts_of(&spans);

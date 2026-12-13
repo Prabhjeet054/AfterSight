@@ -43,6 +43,9 @@ pub enum HealthReason {
     CaptureWedge,
     /// The media key could not be unwrapped.
     KeyUnavailable,
+    /// Parakeet was chosen but its model is missing or unusable, so
+    /// transcription runs on Whisper. Never on a cloud engine.
+    SttFallback,
 }
 
 /// Skip reasons, in the capture crate's `SkipReason` discriminant order. The

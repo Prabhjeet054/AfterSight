@@ -19,7 +19,7 @@ test("redaction markers split out of text, everything else is kept", () => {
 });
 
 test("every kind the scrubber emits has an explanation; unknown kinds still get one", () => {
-  for (const kind of ["PASSWORD", "APIKEY", "JWT", "PRIVATEKEY", "CREDITCARD", "IBAN", "EMAIL", "PHONE", "SSN", "OTP", "HIGHENTROPY", "AWSKEY", "GCPKEY", "GITHUBTOKEN", "SLACKTOKEN", "STRIPEKEY", "OPENAIKEY", "ANTHROPICKEY", "BEARER", "CONNECTIONSTRING", "SEEDPHRASE"]) {
+  for (const kind of ["PASSWORD", "APIKEY", "JWT", "PRIVATEKEY", "CREDITCARD", "IBAN", "EMAIL", "PHONE", "SSN", "OTP", "HIGHENTROPY", "AWSKEY", "GCPKEY", "GITHUBTOKEN", "SLACKTOKEN", "STRIPEKEY", "OPENAIKEY", "ANTHROPICKEY", "BEARER", "CONNECTIONSTRING", "SEEDPHRASE", "NUMBER"]) {
     const { label, detail } = describeRedaction(kind);
     expect(label).not.toBe(kind.toLowerCase());
     expect(detail).toContain("removed on this Mac");

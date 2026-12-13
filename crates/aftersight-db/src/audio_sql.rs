@@ -13,7 +13,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::error::{statement_error, StatementError};
 use crate::lifecycle::{hour_end, hour_start};
-use crate::rows::{AudioChunkWrite, OpenedAudioChunk, OpenedSegmentKey};
+use crate::rows::{AudioChunkWrite, ChunkTranscriptWrite, OpenedAudioChunk, OpenedSegmentKey};
 use crate::store::require_text;
 use crate::DbError;
 
@@ -112,11 +112,12 @@ pub(crate) fn open_audio_chunk(
     audio_root: &DerivedKey,
     chunk: AudioChunkId,
 ) -> Result<OpenedAudioChunk, StatementError> {
-    type Row = (i64, Option<String>, Option<Vec<u8>>, i64, i64, i64, String, String);
+    type Row =
+        (i64, Option<String>, Option<Vec<u8>>, i64, i64, i64, String, String, Option<Vec<u8>>);
     let row: Option<Row> = conn
         .query_row(
             "SELECT c.segment_id, c.media_path, s.wrapped_key, c.start_ts, c.end_ts,
-                    c.vad_speech_ms, d.uid_hash, d.kind
+                    c.vad_speech_ms, d.uid_hash, d.kind, c.vad_spans
              FROM audio_chunks c
              JOIN audio_segments s ON s.id = c.segment_id
              JOIN audio_devices d ON d.id = c.device_id
@@ -132,13 +133,23 @@ pub(crate) fn open_audio_chunk(
                     row.get(5)?,
                     row.get(6)?,
                     row.get(7)?,
+                    row.get(8)?,
                 ))
             },
         )
         .optional()
         .map_err(|err| statement_error(&err))?;
-    let Some((segment, Some(media_path), Some(blob), start_ts, end_ts, speech_ms, uid_hash, kind)) =
-        row
+    let Some((
+        segment,
+        Some(media_path),
+        Some(blob),
+        start_ts,
+        end_ts,
+        speech_ms,
+        uid_hash,
+        kind,
+        spans,
+    )) = row
     else {
         return Err(StatementError::Db(DbError::Invalid));
     };
@@ -152,6 +163,7 @@ pub(crate) fn open_audio_chunk(
         vad_speech_ms: speech_ms,
         device_uid_hash: uid_hash,
         device_kind: kind,
+        vad_spans: spans.as_deref().map_or_else(Vec::new, decode_spans),
     })
 }
 
@@ -193,6 +205,9 @@ pub(crate) fn validate_audio_chunk(chunk: &AudioChunkWrite) -> Result<(), DbErro
         return Err(DbError::Invalid);
     }
     require_text(&chunk.media_path, 1, 512)?;
+    if chunk.vad_spans.len() > MAX_SPANS || chunk.vad_spans.iter().any(|(start, end)| end < start) {
+        return Err(DbError::Invalid);
+    }
     let normal = chunk
         .media_path
         .split('/')
@@ -234,8 +249,9 @@ fn insert_one_chunk(
     let id: i64 = savepoint
         .query_row(
             "INSERT INTO audio_chunks (
-                id, device_id, segment_id, start_ts, end_ts, media_path, codec, vad_speech_ms, meeting_id
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'opus', ?7, ?8)
+                id, device_id, segment_id, start_ts, end_ts, media_path, codec, vad_speech_ms,
+                meeting_id, transcribe_state, vad_spans
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'opus', ?7, ?8, 'queued', ?9)
              RETURNING id",
             params![
                 chunk.id.as_raw(),
@@ -246,10 +262,147 @@ fn insert_one_chunk(
                 chunk.media_path,
                 chunk.vad_speech_ms,
                 chunk.meeting_id,
+                encode_spans(&chunk.vad_spans),
             ],
             |row| row.get(0),
         )
         .map_err(|err| statement_error(&err))?;
     savepoint.commit().map_err(|err| statement_error(&err))?;
     Ok(AudioChunkId::from_raw(id))
+}
+
+/// Most VAD spans stored per chunk (a 30 s chunk has at most 1,000 frames).
+const MAX_SPANS: usize = 1_000;
+/// Longest transcript segment text, bytes.
+const MAX_TRANSCRIPT_TEXT: usize = 16 * 1024;
+
+fn encode_spans(spans: &[(u32, u32)]) -> Vec<u8> {
+    spans
+        .iter()
+        .flat_map(|(start, end)| start.to_le_bytes().into_iter().chain(end.to_le_bytes()))
+        .collect()
+}
+
+fn decode_spans(bytes: &[u8]) -> Vec<(u32, u32)> {
+    bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|pair| {
+            let start = u32::from_le_bytes([pair[0], pair[1], pair[2], pair[3]]);
+            let end = u32::from_le_bytes([pair[4], pair[5], pair[6], pair[7]]);
+            (start, end)
+        })
+        .collect()
+}
+
+pub(crate) fn validate_transcript(transcript: &ChunkTranscriptWrite) -> Result<(), DbError> {
+    if transcript.chunk.as_raw() <= 0 || !matches!(transcript.engine, "whisper" | "parakeet") {
+        return Err(DbError::Invalid);
+    }
+    require_text(&transcript.model_id, 1, 128)?;
+    for segment in &transcript.segments {
+        require_text(&segment.text, 1, MAX_TRANSCRIPT_TEXT)?;
+        if segment.end_ts < segment.start_ts
+            || segment.avg_logprob.is_some_and(|value| !value.is_finite())
+        {
+            return Err(DbError::Invalid);
+        }
+    }
+    Ok(())
+}
+
+/// Stores a chunk's transcript: every segment and its `transcript_fts` row,
+/// and the chunk's `done` state, in one transaction. A chunk that is unknown
+/// or already done is refused, so a transcript is never stored twice.
+pub(crate) fn insert_transcript(
+    conn: &Connection,
+    transcript: &ChunkTranscriptWrite,
+) -> Result<Vec<i64>, StatementError> {
+    validate_transcript(transcript).map_err(StatementError::Db)?;
+    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    let changed = tx
+        .execute(
+            "UPDATE audio_chunks SET transcribe_state = 'done'
+             WHERE id = ?1 AND transcribe_state <> 'done'",
+            params![transcript.chunk.as_raw()],
+        )
+        .map_err(|err| statement_error(&err))?;
+    if changed != 1 {
+        return Err(StatementError::Db(DbError::Invalid));
+    }
+    let mut ids = Vec::with_capacity(transcript.segments.len());
+    for segment in &transcript.segments {
+        let id: i64 = tx
+            .query_row(
+                "INSERT INTO transcripts (
+                    chunk_id, start_ts, end_ts, text, engine, model_id, avg_logprob, redaction_count
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 RETURNING id",
+                params![
+                    transcript.chunk.as_raw(),
+                    segment.start_ts,
+                    segment.end_ts,
+                    segment.text,
+                    transcript.engine,
+                    transcript.model_id,
+                    segment.avg_logprob.map(f64::from),
+                    segment.redaction_count,
+                ],
+                |row| row.get(0),
+            )
+            .map_err(|err| statement_error(&err))?;
+        tx.execute(
+            "INSERT INTO transcript_fts (rowid, text) VALUES (?1, ?2)",
+            params![id, segment.text],
+        )
+        .map_err(|err| statement_error(&err))?;
+        ids.push(id);
+    }
+    tx.commit().map_err(|err| statement_error(&err))?;
+    Ok(ids)
+}
+
+/// Marks a chunk as waiting for the backfill, unless its transcript is stored.
+pub(crate) fn mark_pending(conn: &Connection, chunk: AudioChunkId) -> Result<(), StatementError> {
+    let changed = conn
+        .execute(
+            "UPDATE audio_chunks SET transcribe_state = 'pending'
+             WHERE id = ?1 AND transcribe_state <> 'done'",
+            params![chunk.as_raw()],
+        )
+        .map_err(|err| statement_error(&err))?;
+    if changed == 1 {
+        Ok(())
+    } else {
+        Err(StatementError::Db(DbError::Invalid))
+    }
+}
+
+/// Claims the oldest pending chunk for the backfill (it becomes `queued`, so
+/// a second worker cannot take it too).
+pub(crate) fn claim_pending(conn: &Connection) -> Result<Option<AudioChunkId>, StatementError> {
+    conn.query_row(
+        "UPDATE audio_chunks SET transcribe_state = 'queued'
+         WHERE id = (
+             SELECT id FROM audio_chunks WHERE transcribe_state = 'pending'
+             ORDER BY start_ts, id LIMIT 1
+         )
+         RETURNING id",
+        [],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(|id| id.map(AudioChunkId::from_raw))
+    .map_err(|err| statement_error(&err))
+}
+
+/// At startup: chunks left `queued` by a previous run go back to `pending`.
+pub(crate) fn requeue_queued(conn: &Connection) -> Result<u64, StatementError> {
+    conn.execute(
+        "UPDATE audio_chunks SET transcribe_state = 'pending' WHERE transcribe_state = 'queued'",
+        [],
+    )
+    .map(|count| count as u64)
+    .map_err(|err| statement_error(&err))
 }

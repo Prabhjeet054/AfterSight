@@ -13,7 +13,12 @@
 //! - persist ([`AudioPipeline::persist_ready`]): stores chunks and queues
 //!   them for STT, evicting the oldest to `transcribe_pending` when full;
 //! - STT ([`AudioPipeline::transcribe_next`]): transcribes the queue, or the
-//!   backfill of pending chunks when the queue is empty.
+//!   backfill of pending chunks when the queue is empty. Engine output goes
+//!   through the hallucination guards, then the spoken-secret scrubber, then
+//!   the overlap dedupe, and only then to the store. STT runs on its own
+//!   worker pool ([`PipelineConfig::stt_workers`], default 1), one chunk per
+//!   worker at a time, with a deadline of 4x the chunk length; a timeout is
+//!   counted and the chunk is left `transcribe_pending` for the backfill.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -33,6 +38,7 @@ use crate::gate::AudioGate;
 use crate::health::{DeviceHealth, DeviceState, HealthTracker, Transition};
 use crate::resample::Resampler16k;
 use crate::ring::{ring_for, RingConsumer};
+use crate::stt_guard::{dedupe_overlap, guard_segments, OverlapTail};
 use crate::stt_queue::{SttQueue, DEFAULT_STT_QUEUE};
 use crate::traits::{AudioSource, AudioStore, Diarizer, SttEngine, Vad};
 use crate::types::{
@@ -63,6 +69,9 @@ pub struct PipelineConfig {
     pub stt_deadline_factor: u32,
     /// Wait after a failed backfill before trying again.
     pub backfill_retry: Duration,
+    /// STT worker threads (the minimal ML pool; Prompt 14 moves it under the
+    /// governor). Each transcribes one chunk at a time.
+    pub stt_workers: usize,
 }
 
 impl Default for PipelineConfig {
@@ -76,6 +85,7 @@ impl Default for PipelineConfig {
             device_timeout: Duration::from_secs(2),
             stt_deadline_factor: 4,
             backfill_retry: Duration::from_secs(5),
+            stt_workers: 1,
         }
     }
 }
@@ -116,6 +126,16 @@ pub struct AudioStats {
     pub marked_pending: AtomicU64,
     /// STT or transcript-store failures (the chunk stays pending).
     pub stt_failed: AtomicU64,
+    /// Of those, transcriptions that ran past their deadline (4x the chunk).
+    pub stt_timeouts: AtomicU64,
+    /// Segments dropped: high no-speech probability and low log-probability.
+    pub dropped_low_confidence: AtomicU64,
+    /// Segments dropped: a known silence hallucination over little speech.
+    pub dropped_stock_phrase: AtomicU64,
+    /// Segments dropped: annotations such as `[BLANK_AUDIO]`, not words.
+    pub dropped_non_speech: AtomicU64,
+    /// Words removed as repeats of the previous chunk's overlap.
+    pub deduped_words: AtomicU64,
     /// Diarizer failures (the transcript is stored without speakers).
     pub diarize_failed: AtomicU64,
     /// Chunks dropped because persist was behind and its channel was full.
@@ -162,6 +182,8 @@ struct Inner {
     events: broadcast::Sender<AudioEvent>,
     stats: AudioStats,
     stopping: AtomicBool,
+    /// The end of each device's last stored transcript, for overlap dedupe.
+    tails: Mutex<HashMap<AudioDeviceId, OverlapTail>>,
 }
 
 /// The audio pipeline for every started device.
@@ -203,6 +225,7 @@ impl AudioPipeline {
                 events,
                 stats: AudioStats::default(),
                 stopping: AtomicBool::new(false),
+                tails: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -380,6 +403,7 @@ impl AudioPipeline {
                 kind: capture.info.kind,
                 start_ts: capture.base_ts.saturating_add(offset_ms),
                 speech_ms: speech.speech_samples / SAMPLES_PER_MS,
+                speech_spans: speech.speech_spans.into(),
                 samples: speech.samples.into(),
             };
             match self.inner.chunk_tx.try_send(chunk) {
@@ -492,14 +516,23 @@ impl AudioPipeline {
             chunk.duration_ms().max(250) * u64::from(parts.config.stt_deadline_factor.max(1)),
         );
         let deadline = Instant::now() + budget;
-        let Ok(segments) = parts.stt.transcribe(chunk, &parts.config.stt_options, deadline) else {
-            bump(&stats.stt_failed);
-            // A queued chunk goes to the backfill; a backfilled one stays pending.
-            if !backfill {
+        let segments = match parts.stt.transcribe(chunk, &parts.config.stt_options, deadline) {
+            Ok(segments) => segments,
+            Err(error) => {
+                bump(&stats.stt_failed);
+                if error == AudioError::Timeout {
+                    bump(&stats.stt_timeouts);
+                }
+                // Queued or claimed by the backfill: either way it goes back
+                // to `transcribe_pending`.
                 self.defer(id);
+                return false;
             }
-            return false;
         };
+        let (segments, dropped) = guard_segments(segments, &chunk.speech_spans);
+        stats.dropped_low_confidence.fetch_add(dropped.low_confidence, Ordering::Relaxed);
+        stats.dropped_stock_phrase.fetch_add(dropped.stock_phrase, Ordering::Relaxed);
+        stats.dropped_non_speech.fetch_add(dropped.non_speech, Ordering::Relaxed);
         let turns = match parts.diarizer.as_ref().map(|diarizer| diarizer.diarize(chunk, deadline))
         {
             Some(Ok(turns)) => turns,
@@ -509,32 +542,59 @@ impl AudioPipeline {
             }
             None => Vec::new(),
         };
+        // Scrubbed before anything else sees the text: the dedupe tail and
+        // the store only ever hold scrubbed text.
         let segments: Vec<ScrubbedSegment> = segments
             .into_iter()
-            .map(|segment| {
-                let scrubbed = aftersight_scrub::scrub(&segment.text, parts.config.scrub_level);
+            .filter_map(|segment| {
+                let scrubbed =
+                    aftersight_scrub::scrub_spoken(&segment.text, parts.config.scrub_level);
                 let redaction_count = scrubbed.redaction_count();
-                ScrubbedSegment {
+                let text = scrubbed.text.trim().to_owned();
+                (!text.is_empty()).then(|| ScrubbedSegment {
                     start_ts: chunk.start_ts.saturating_add(ms(segment.start_ms)),
                     end_ts: chunk.start_ts.saturating_add(ms(segment.end_ms)),
-                    text: scrubbed.text,
+                    text,
                     redaction_count,
                     avg_logprob: segment.avg_logprob,
                     no_speech_prob: segment.no_speech_prob,
                     local_speaker: speaker_for(&turns, segment.start_ms, segment.end_ms),
                     kind: chunk.kind,
                     is_self: chunk.kind == DeviceKind::Mic,
-                }
+                })
             })
             .collect();
+        let segments = {
+            let tails = lock(&self.inner.tails);
+            match tails.get(&chunk.device) {
+                Some(tail) => {
+                    let (kept, removed) = dedupe_overlap(tail, chunk.start_ts, segments);
+                    stats.deduped_words.fetch_add(removed as u64, Ordering::Relaxed);
+                    kept
+                }
+                None => segments,
+            }
+        };
         let count = u32::try_from(segments.len()).unwrap_or(u32::MAX);
-        let transcript = ChunkTranscript { chunk: id, segments, turns };
+        let transcript = ChunkTranscript {
+            chunk: id,
+            segments,
+            turns,
+            engine: parts.stt.name(),
+            model_id: parts.stt.model_id(),
+        };
         if parts.store.store_transcript(&transcript).is_err() {
             bump(&stats.stt_failed);
-            if !backfill {
-                self.defer(id);
-            }
+            self.defer(id);
             return false;
+        }
+        {
+            let mut tails = lock(&self.inner.tails);
+            let newer =
+                tails.get(&chunk.device).is_none_or(|tail| tail.chunk_end_ts <= chunk.end_ts());
+            if newer {
+                tails.insert(chunk.device, OverlapTail::of(chunk.end_ts(), &transcript.segments));
+            }
         }
         bump(&stats.transcribed);
         if backfill {
@@ -577,13 +637,31 @@ impl AudioPipeline {
             }
             persist.persist_ready();
         })?);
-        let stt = self.clone();
-        threads.push(spawn("aftersight-audio-stt", move || {
+        let workers = self.inner.parts.config.stt_workers.max(1);
+        for _ in 0..workers {
+            let stt = self.clone();
+            threads.push(spawn("aftersight-audio-stt", move || stt.stt_worker(poll, retry))?);
+        }
+        Ok(Workers { inner: Arc::clone(&self.inner), threads })
+    }
+
+    /// One STT worker: transcribes until the pipeline stops, then unloads the
+    /// model (audio is off), so it is in memory only while audio is enabled.
+    fn stt_worker(&self, poll: Duration, retry: Duration) {
+        let stt = self;
+        // Load now, so the first chunk does not wait. A failure is retried on
+        // the first chunk.
+        let _ = stt.inner.parts.stt.warm();
+        {
             while !stt.inner.stopping.load(Ordering::SeqCst) {
                 match stt.step() {
                     Step::Done => {}
-                    // Nothing queued or pending: wait for the next chunk.
-                    Step::Idle => stt.inner.queue.wait(poll),
+                    // Nothing queued or pending: wait for the next chunk, and
+                    // let the engine unload a model left unused too long.
+                    Step::Idle => {
+                        stt.inner.parts.stt.idle(Instant::now());
+                        stt.inner.queue.wait(poll);
+                    }
                     // A failure (often a timeout under load): new chunks still
                     // go first; the backfill is retried after `retry`.
                     Step::Failed => {
@@ -597,8 +675,8 @@ impl AudioPipeline {
                     }
                 }
             }
-        })?);
-        Ok(Workers { inner: Arc::clone(&self.inner), threads })
+        }
+        stt.inner.parts.stt.release();
     }
 
     /// Devices started now.

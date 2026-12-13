@@ -45,6 +45,7 @@ const KINDS: Readonly<Record<string, readonly [string, string]>> = {
   BEARER: ["Auth header token", "A token from an HTTP auth header."],
   CONNECTIONSTRING: ["Connection string", "A database URL with a password in it."],
   SEEDPHRASE: ["Seed phrase", "A wallet recovery phrase."],
+  NUMBER: ["Spoken number", "A long number said out loud, such as an account or ID number."],
 };
 
 /** A short name and a sentence for a redaction kind. */

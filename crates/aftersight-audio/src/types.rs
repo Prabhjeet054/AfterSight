@@ -144,6 +144,9 @@ pub struct AudioChunk16k {
     pub samples: Arc<[f32]>,
     /// Milliseconds the VAD marked as speech.
     pub speech_ms: u64,
+    /// Where the VAD heard speech: `(start, end)` milliseconds from the chunk
+    /// start. Timing only. The hallucination guard reads it.
+    pub speech_spans: Arc<[(u32, u32)]>,
 }
 
 impl AudioChunk16k {
@@ -282,4 +285,8 @@ pub struct ChunkTranscript {
     pub segments: Vec<ScrubbedSegment>,
     /// Speaker turns with embeddings, for the encrypted DB only.
     pub turns: Vec<Turn>,
+    /// The engine that made it: `"whisper"` or `"parakeet"`.
+    pub engine: &'static str,
+    /// The manifest id of the model, such as `whisper-small`.
+    pub model_id: String,
 }

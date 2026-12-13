@@ -93,7 +93,7 @@ Every Phase 0 budget above still applies, and it must still be met **while Phase
 | Budget | Target | Owner | Measured |
 | --- | --- | --- | --- |
 | Audio capture overhead, STT idle | under 2% CPU (one core) for `aftersightd` above the Phase 0 baseline, with mic and system audio captured and no speech being transcribed | P1-06, P1-07, P1-23 | — |
-| STT real-time factor | under 0.3 for `whisper-base` and `whisper-small` with Metal (30 s of speech transcribed in under 9 s) | P1-09 | — |
+| STT real-time factor | under 0.3 for `whisper-base` and `whisper-small` with Metal (30 s of speech transcribed in under 9 s) | P1-09 | 0.014–0.015 (`base.en`), 0.051–0.089 (`small`), M3 Pro; [eval](#stt-eval-results) |
 | Transcript available after speech ends | p95 under 20 s from the end of a spoken phrase to its transcript being searchable | P1-09, P1-23 | — |
 | Embedding backfill CPU | at most 1 core on average; paused when on battery below 30% | P1-14, P1-16 | — |
 | Hybrid search | p95 under 300 ms on 1M chunks (keyword + semantic + fusion, warm cache) | P1-17 | — |
@@ -128,6 +128,34 @@ Notes:
 | `InsertFrame` and `InsertAudioChunk` under ML load or retention | p99 under 50 ms | P1-14, P1-16, P1-29 | — |
 | Phase 0 capture-to-searchable under full ML load | p95 under 5 s | P1-14 | — |
 | Chat total | answer complete within 60 s (1,024 answer tokens max) | P1-20 | — |
-| STT idle unload | model unloaded after 10 minutes without speech | P1-09 | — |
+| STT idle unload | model unloaded after 10 minutes without speech | P1-09 | 10 min (`WarmSlot`, unit-tested) |
 
 ML quality numbers (WER, DER, VAD precision and recall, retrieval nDCG, injection-follow rate) are evals, not performance budgets. They are recorded by their prompts in `evals/` and summarized in the Phase 1 security review.
+
+### STT eval results
+
+Measured by `evals/stt` ([README](../evals/stt/README.md)) on 2026-12-13, on an Apple M3 Pro (6 performance and 6 efficiency cores, 18 GB) running macOS 27.2.1. The binary was built with `--profile eval` and `GGML_NATIVE=OFF`, as a release is.
+
+- **Sets.** LibriSpeech test-clean subset: 100 utterances from 40 speakers, 14.9 min, 2,317 words. Synthetic meetings: 20 two-speaker dialogues, 4.4 min.
+- **RTF** is engine time over audio time across both sets, after one warm-up clip. It is shown as the range over 2 or 3 runs (Parakeet: one run). It varied with background GPU work from macOS (`mediaanalysisd`) and a running VM. The word error rates were identical in every run.
+- **Load** is the time to load the model once its hashes have been verified.
+- **Engine only.** Each clip is one chunk, with no guards and no scrubbing.
+
+| Model | Engine | Backend | LibriSpeech WER | Meetings WER | RTF | Load |
+|---|---|---|---|---|---|---|
+| `whisper-base.en` | Whisper | Metal | 4.19% | 0.94% | 0.014–0.015 | 93–97 ms |
+| `whisper-small` (default) | Whisper | Metal | 3.67% | 0.81% | 0.051–0.089 | 177–183 ms |
+| `whisper-small.en` | Whisper | Metal | 3.15% | 0.67% | 0.035–0.087 | 179–842 ms |
+| `whisper-large-v3-turbo-q5` | Whisper | Metal | 2.50% | 0.67% | 0.169–0.341 | 200–203 ms |
+| `parakeet-tdt-0.6b-v3` | Parakeet | CPU (int8) | 2.59% | 0.94% | 0.056 | 4,997 ms |
+
+- **Targets.** `whisper-small` is within its targets: WER at most 8% (3.67%) and RTF under 0.3 (0.089 at worst). `large-v3-turbo` is recorded but not held to 0.3; one of its runs was above it.
+- **Meetings WER is a floor.** The synthetic voices are clean and evenly paced. Real meetings, with crosstalk, accents and laptop microphones, will be worse.
+- **Parakeet load time.** It is mostly ONNX Runtime optimising three int8 graphs on the CPU. It happens once per warm-up, not per chunk.
+- **The M1 and M2 Air have not been measured yet.** The budget is set for them (P1-30 bench); an M3 Pro has more GPU cores, so expect a higher RTF there.
+- **Real-engine tests** (`stt_real_tests`, Testing prompt P1-09) run real Silero, real `whisper-small`, and the encrypted store:
+  - 60 s of silence and 60 s of synthetic typing store no segments. On raw silence, past the VAD, Whisper produced one segment per 30 s, which the low-confidence guard dropped.
+  - A clause spoken across the 30 s cut is stored once.
+  - The spoken card number and code are stored redacted.
+  - A missing Parakeet model falls back to Whisper with `stt_fallback`.
+  - All of them also pass under `sandbox-exec` with the network denied.

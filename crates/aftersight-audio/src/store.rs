@@ -19,7 +19,8 @@ use std::time::{Duration, Instant};
 use aftersight_core::{format_utc_date, AudioChunkId};
 use aftersight_crypto::{decrypt_media_stream, encrypt_media_to_file, AsmReader, MediaObject};
 use aftersight_db::{
-    AudioChunkWrite, DbWriter, DirectoryMediaCleanup, MediaCleanup, OpenedAudioChunk, WriteError,
+    AudioChunkWrite, ChunkTranscriptWrite, DbWriter, DirectoryMediaCleanup, MediaCleanup,
+    OpenedAudioChunk, TranscriptWrite, WriteError,
 };
 use aftersight_fs::{ensure_private_dir, secure_open_read};
 use tokio::runtime::Handle;
@@ -156,6 +157,19 @@ impl DbAudioStore {
         open_sealed(&self.media_dir, &opened)
     }
 
+    /// Call once at startup, before the workers run: chunks a previous run
+    /// left queued for STT (its in-memory queue is gone) go back to
+    /// `transcribe_pending`, so the backfill transcribes them. Returns how many.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Store`] when the database cannot be updated, or when
+    /// called on an async thread.
+    pub fn requeue_after_restart(&self) -> Result<u64, AudioError> {
+        self.block(self.writer.requeue_audio())?
+            .map_err(|_| AudioError::Store("queued chunks could not be requeued"))
+    }
+
     /// Test seam: makes later chunks of `device` use `row` as their
     /// `audio_devices` id (an unknown row makes the insert fail).
     #[cfg(test)]
@@ -274,6 +288,7 @@ impl AudioStore for DbAudioStore {
             media_path: relative.clone(),
             vad_speech_ms: i64::try_from(chunk.speech_ms).unwrap_or(i64::MAX),
             meeting_id: None,
+            vad_spans: chunk.speech_spans.to_vec(),
         };
         self.insert_row(&row).inspect_err(|_| {
             // No row, no file: the file is useless without its row.
@@ -281,14 +296,15 @@ impl AudioStore for DbAudioStore {
         })
     }
 
-    fn mark_transcribe_pending(&self, _chunk: AudioChunkId) -> Result<(), AudioError> {
-        // Prompt 13 adds the pending mark with transcript storage.
-        Err(AudioError::Store("transcript storage is not available yet"))
+    fn mark_transcribe_pending(&self, chunk: AudioChunkId) -> Result<(), AudioError> {
+        self.block(self.writer.mark_audio_pending(chunk))?
+            .map_err(|_| AudioError::Store("the chunk could not be left for the backfill"))
     }
 
     fn next_pending(&self) -> Result<Option<AudioChunkId>, AudioError> {
-        // Nothing can be marked pending yet (see above), so nothing is.
-        Ok(None)
+        // Claims it (`queued`), so another worker does not take it too.
+        self.block(self.writer.claim_pending_audio())?
+            .map_err(|_| AudioError::Store("the backfill could not read pending chunks"))
     }
 
     fn load(&self, chunk: AudioChunkId) -> Result<AudioChunk16k, AudioError> {
@@ -314,10 +330,34 @@ impl AudioStore for DbAudioStore {
             start_ts: opened.start_ts,
             samples: Arc::from(samples),
             speech_ms: u64::try_from(opened.vad_speech_ms).unwrap_or(0),
+            speech_spans: opened.vad_spans.into(),
         })
     }
 
-    fn store_transcript(&self, _transcript: &ChunkTranscript) -> Result<(), AudioError> {
-        Err(AudioError::Store("transcript storage is not available yet"))
+    fn store_transcript(&self, transcript: &ChunkTranscript) -> Result<(), AudioError> {
+        if !matches!(transcript.engine, "whisper" | "parakeet") {
+            return Err(AudioError::Store("only on-device engines are stored"));
+        }
+        let segments = transcript
+            .segments
+            .iter()
+            .map(|segment| TranscriptWrite {
+                start_ts: segment.start_ts,
+                end_ts: segment.end_ts.max(segment.start_ts),
+                text: segment.text.clone(),
+                avg_logprob: segment.avg_logprob.is_finite().then_some(segment.avg_logprob),
+                redaction_count: u32::try_from(segment.redaction_count).unwrap_or(u32::MAX),
+            })
+            .collect();
+        let write = ChunkTranscriptWrite {
+            chunk: transcript.chunk,
+            engine: transcript.engine,
+            model_id: transcript.model_id.clone(),
+            segments,
+        };
+        // Diarization turns are stored by Prompt 10.
+        self.block(self.writer.insert_transcript(write))?
+            .map(drop)
+            .map_err(|_| AudioError::Store("the transcript could not be stored"))
     }
 }

@@ -349,6 +349,8 @@ pub struct AudioChunkWrite {
     pub vad_speech_ms: i64,
     /// The meeting in progress, when one is (Prompt 13 fills this in).
     pub meeting_id: Option<i64>,
+    /// VAD speech spans, milliseconds from the chunk start. Timing only.
+    pub vad_spans: Vec<(u32, u32)>,
 }
 
 impl std::fmt::Debug for AudioChunkWrite {
@@ -381,6 +383,50 @@ pub struct OpenedAudioChunk {
     pub device_uid_hash: String,
     /// `"mic"` or `"system"`.
     pub device_kind: String,
+    /// VAD speech spans, milliseconds from the chunk start.
+    pub vad_spans: Vec<(u32, u32)>,
+}
+
+/// One scrubbed transcript segment for `transcripts` (and `transcript_fts`).
+///
+/// The text must already be scrubbed. [`Debug`] prints its length only.
+#[derive(Clone, PartialEq)]
+pub struct TranscriptWrite {
+    /// Wall-clock start, Unix milliseconds.
+    pub start_ts: i64,
+    /// Wall-clock end, Unix milliseconds.
+    pub end_ts: i64,
+    /// Scrubbed text.
+    pub text: String,
+    /// Mean token log-probability, when the engine reports one.
+    pub avg_logprob: Option<f32>,
+    /// Spans the scrubber replaced.
+    pub redaction_count: u32,
+}
+
+impl std::fmt::Debug for TranscriptWrite {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TranscriptWrite")
+            .field("start_ts", &self.start_ts)
+            .field("end_ts", &self.end_ts)
+            .field("text_len", &self.text.len())
+            .field("redaction_count", &self.redaction_count)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A chunk's transcript: its segments, and the engine that made them.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ChunkTranscriptWrite {
+    /// The chunk transcribed.
+    pub chunk: AudioChunkId,
+    /// `"whisper"` or `"parakeet"`.
+    pub engine: &'static str,
+    /// The manifest id of the model, such as `whisper-small`.
+    pub model_id: String,
+    /// Segments in time order. May be empty: the chunk held no words.
+    pub segments: Vec<TranscriptWrite>,
 }
 
 impl std::fmt::Debug for OpenedAudioChunk {

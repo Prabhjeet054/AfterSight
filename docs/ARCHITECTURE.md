@@ -549,7 +549,7 @@ Prompt 01 created these as skeletons (crate header and unsafe-code attributes on
 | --- | --- | --- |
 | `aftersight-models` | 5 | forbidden |
 | `aftersight-governor` | 7 | forbidden |
-| `aftersight-audio` | 8 | only in the `ffi` module (whisper.cpp later); the crate root denies it and every other module has `#[forbid(unsafe_code)]`. ONNX Runtime (`ort`) and libopus (`opus`) come through safe wrappers, so `ffi` is still empty |
+| `aftersight-audio` | 8 | only in the `ffi` module; the crate root denies it and every other module has `#[forbid(unsafe_code)]`. ONNX Runtime (`ort`), libopus (`opus`) and whisper.cpp (`whisper-rs`) come through safe wrappers, so `ffi` is still empty |
 | `aftersight-embed` | 8 | forbidden (ONNX Runtime is used through the safe `ort` API) |
 | `aftersight-audio-macos` | 9 | allowed on macOS with `unsafe_op_in_unsafe_fn` and `undocumented_unsafe_blocks` denied; forbidden elsewhere (empty library) |
 | `aftersight-llm` | 10 | forbidden |
@@ -652,7 +652,7 @@ enum AudioEvent { ChunkPersisted, ChunkTranscribed, DeviceStalled, DeviceChanged
 struct WhisperEngine; struct ParakeetEngine; struct SileroVad; struct OnnxDiarizer;  // all load from VerifiedModelPath
 ```
 
-Implemented in Prompt 05 (traits, ring, resampler, chunker, STT queue and backfill, health, events, mocks in `aftersight_audio::mock`). `AudioPipeline` has three stages that tests drive step by step (`pump`, `persist_ready`, `transcribe_next`) or `spawn_workers` runs on threads; stages are joined by a bounded channel (capture to persist, full means a counted drop, never a wait) and the bounded STT queue. The ring is lock-free with exact overrun accounting: the producer moves the shared read index by compare-and-swap past the samples it overwrites and counts exactly those. Chunk timestamps follow the 16 kHz sample timeline from the device start, including discarded stretches (overrun, pause, lock); a discarded stretch also closes the open chunk and clears its pre-roll, so audio heard while paused or locked is never part of a chunk. Storage stays behind `AudioStore`; `transcribe_pending` is its state, not a column yet (Prompt 08/13 choose the storage).
+Implemented in Prompt 05 (traits, ring, resampler, chunker, STT queue and backfill, health, events, mocks in `aftersight_audio::mock`). `AudioPipeline` has three stages that tests drive step by step (`pump`, `persist_ready`, `transcribe_next`) or `spawn_workers` runs on threads; stages are joined by a bounded channel (capture to persist, full means a counted drop, never a wait) and the bounded STT queue. The ring is lock-free with exact overrun accounting: the producer moves the shared read index by compare-and-swap past the samples it overwrites and counts exactly those. Chunk timestamps follow the 16 kHz sample timeline from the device start, including discarded stretches (overrun, pause, lock); a discarded stretch also closes the open chunk and clears its pre-roll, so audio heard while paused or locked is never part of a chunk. Storage stays behind `AudioStore`; since Prompt 09, `transcribe_pending` is the `audio_chunks.transcribe_state` column.
 
 Implemented in Prompt 08 ([ADR 0031](adr/0031-vad-runtime-and-opus-storage.md)):
 - **`SileroVad`.** Runs through `ort` on pyke's static ONNX Runtime, `CoreML` first with CPU fallback. It is opened only from a `VerifiedModelPath` of kind `vad`. One session is shared by all devices; each device keeps its own recurrent state. The defaults come from `evals/vad`.
@@ -666,7 +666,15 @@ On the writer side:
 - `WriterSecrets.audio_root` wraps the audio segment keys.
 - The orphan sweep covers `audio_chunks`.
 
-`transcribe_pending` and transcript storage remain Prompt 13's work.
+Implemented in Prompt 09 ([ADR 0032](adr/0032-stt-engines-and-guards.md)):
+- **`WhisperEngine`.** whisper.cpp through `whisper-rs`, Metal on macOS, built with `GGML_NATIVE=OFF` (`.cargo/config.toml`) so a release runs on every Apple Silicon Mac. One decoding template per loaded model: no translation, temperature 0 with 0.2 fallback, token timestamps, blank and non-speech tokens suppressed, no initial prompt and no context between chunks. The 4x deadline is enforced inside whisper.cpp by its abort callback. whisper.cpp's logging is routed into `whisper-rs` and dropped.
+- **`ParakeetEngine`.** Parakeet TDT 0.6B v3 (sherpa-onnx int8 export) on the shared ONNX Runtime environment, CPU provider. `mel` is NeMo's log-mel front end (pre-emphasis, centred 512-point STFT, Slaney mel, per-feature normalization); decoding is TDT greedy search.
+- **`WarmSlot`.** Both engines load on first use or `warm()`, unload after 10 minutes idle (`idle()`, called by idle STT workers) and on `release()` (workers stopping = audio off).
+- **`select_stt`.** `audio.stt_engine` picks the engine; a missing or unusable Parakeet model falls back to Whisper with `SttFallback`, which maps to `HealthReason::SttFallback`. Nothing falls back off the device.
+- **`stt_guard`.** Drops segments with `no_speech_prob > 0.6` and `avg_logprob < -1.0`, stock silence hallucinations over under 300 ms of VAD speech (`AudioChunk16k.speech_spans`, stored as `audio_chunks.vad_spans` for the backfill), and annotations such as `[BLANK_AUDIO]`; `dedupe_overlap` removes words the next chunk repeats from the 500 ms overlap.
+- **Scrubbing.** `aftersight_scrub::scrub_spoken` adds `SpokenDetector` (digits said as words, said passwords and codes, spelled-out emails; label `NUMBER` for other long spoken numbers). It runs before the dedupe tail or the store sees any text.
+- **Worker pool.** `PipelineConfig.stt_workers` threads (default 1), one chunk each at a time. Timeouts count in `AudioStats.stt_timeouts`; failed and timed-out chunks go back to `transcribe_pending`.
+- **Storage.** Migration 0005 adds `audio_chunks.transcribe_state` (`queued`, `pending`, `done`) and `vad_spans`. `InsertTranscript` writes every segment, its `transcript_fts` row, and the chunk's `done` state in one transaction; `ClaimPendingAudio` hands the backfill the oldest pending chunk; `RequeueAudio` (`DbAudioStore::requeue_after_restart`) returns chunks a previous run left queued. `ChunkTranscribed` carries counts, never text. Diarization turns are stored by Prompt 10.
 
 Invariants: the producer side of the SPSC ring (sized for 10 s) runs inside the OS callback and never allocates, locks, logs, or makes a syscall; overflow overwrites the oldest samples and increments an atomic counter. Chunks are 1–30 s, cut at ≥ 600 ms of silence, with 500 ms overlap; non-speech is not stored. The STT queue is bounded (64); when full, audio stays encrypted on disk as `transcribe_pending`. Silence is not failure; no buffers for 10 s is `Stalled`. Transcripts and speaker labels are scrubbed before they reach the writer. The STT initial prompt is always empty.
 

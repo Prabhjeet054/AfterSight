@@ -53,6 +53,9 @@ pub enum Label {
     ConnectionString,
     /// A 12- or 24-word BIP-39 mnemonic with a valid checksum.
     SeedPhrase,
+    /// A long number read out loud (6 or more digits) that is not a card,
+    /// code, or phone number: an account or ID number. Speech transcripts only.
+    SpokenNumber,
 }
 
 impl Label {
@@ -80,6 +83,7 @@ impl Label {
             Self::GenericBearer => "BEARER",
             Self::ConnectionString => "CONNECTIONSTRING",
             Self::SeedPhrase => "SEEDPHRASE",
+            Self::SpokenNumber => "NUMBER",
         }
     }
 
@@ -107,6 +111,7 @@ impl Label {
             Self::Email => 18,
             Self::Phone => 19,
             Self::HighEntropy => 20,
+            Self::SpokenNumber => 21,
         }
     }
 }

@@ -63,6 +63,33 @@ pub trait SttEngine: Send + Sync {
         options: &SttOptions,
         deadline: Instant,
     ) -> Result<Vec<TranscriptSegment>, AudioError>;
+
+    /// Loads the model now (audio was turned on), so the first chunk does not
+    /// wait for it.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Engine`] when the model cannot be loaded.
+    fn warm(&self) -> Result<(), AudioError> {
+        Ok(())
+    }
+
+    /// Called when there is nothing to transcribe. An engine unloads its model
+    /// once it has gone unused for its idle limit (memory budget).
+    fn idle(&self, _now: Instant) {}
+
+    /// Unloads the model now (audio was turned off).
+    fn release(&self) {}
+
+    /// `"whisper"` or `"parakeet"`, as stored with each transcript.
+    fn name(&self) -> &'static str {
+        "whisper"
+    }
+
+    /// The manifest id of the model, as stored with each transcript.
+    fn model_id(&self) -> String {
+        String::new()
+    }
 }
 
 /// Speaker turns and embeddings for one chunk.

@@ -25,6 +25,10 @@ opus = "0.4"
 # ONNX Runtime for Silero VAD. Pinned: release candidate. The build downloads
 # pyke's static ONNX Runtime 1.31.0, SHA-256 pinned in ort-sys. ADR 0031.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native"] }
+# whisper.cpp through safe bindings; builds whisper.cpp from source with
+# CMake. Metal is enabled for macOS below. .cargo/config.toml turns off
+# -mcpu=native. ADR 0032.
+whisper-rs = { version = "=0.16.0", default-features = false }
 # Resampling to 16 kHz mono. No FFT backend: the sinc resampler needs none.
 rubato = { version = "5", default-features = false }
 sha2 = "0.10"
@@ -36,6 +40,8 @@ zeroize = { workspace = true }
 # Apple targets; elsewhere ort-sys downloads the plain CPU build.
 [target.'cfg(target_os = "macos")'.dependencies]
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["coreml"] }
+# whisper.cpp's Metal backend (the shader library is embedded in the binary).
+whisper-rs = { version = "=0.16.0", default-features = false, features = ["metal"] }
 
 [dev-dependencies]
 aftersight-models-testkit = { path = "../aftersight-models-testkit" }
@@ -44,3 +50,5 @@ aftersight-models-testkit = { path = "../aftersight-models-testkit" }
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 serde_json = { workspace = true }
 tempfile = "3"
+# The stt_eval example prints engine warnings (status codes only) to stderr.
+tracing-subscriber = "0.3"

@@ -144,14 +144,16 @@ async fn phase_0_data_dir_upgrades_in_place_with_every_row_intact() {
     let clock = TestClock::new(T0 + 10_000_000);
     let db = open(dir.path(), &clock).expect("upgrade opens");
 
-    // Schema: version 4, the three Phase 0 migrations untouched, 0004 added.
+    // Schema: the three Phase 0 migrations untouched, 0004 and 0005 added.
     let rows = applied(&db).await;
     let versions: Vec<i64> = rows.iter().map(|row| row.0).collect();
-    assert_eq!(versions, vec![1, 2, 3, 4]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5]);
     assert_eq!(rows[3].1, "0004_phase1");
+    assert_eq!(rows[4].1, "0005_transcription");
     assert!(rows[..3].iter().all(|row| row.3 < T0 + 10_000_000), "phase 0 rows were rewritten");
     assert_eq!(rows[3].3, T0 + 10_000_000);
-    assert_eq!(scalar_i64(&db, "SELECT schema_version FROM schema_meta WHERE id = 1").await, 4);
+    assert_eq!(rows[4].3, T0 + 10_000_000);
+    assert_eq!(scalar_i64(&db, "SELECT schema_version FROM schema_meta WHERE id = 1").await, 5);
     for table in PHASE1_TABLES {
         assert!(table_exists(&db, table).await, "{table}");
     }
@@ -234,7 +236,7 @@ async fn second_open_is_a_no_op() {
     clock.advance(86_400_000);
     let second = open(dir.path(), &clock).expect("reopen");
     assert_eq!(applied(&second).await, before);
-    assert_eq!(scalar_i64(&second, "SELECT schema_version FROM schema_meta WHERE id = 1").await, 4);
+    assert_eq!(scalar_i64(&second, "SELECT schema_version FROM schema_meta WHERE id = 1").await, 5);
     assert_eq!(scalar_i64(&second, "SELECT count(*) FROM frames").await, 3);
 }
 

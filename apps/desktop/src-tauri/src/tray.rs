@@ -112,6 +112,7 @@ pub const fn reason_text(reason: HealthReasonName) -> &'static str {
         HealthReasonName::NoAx => "Accessibility is off; using text recognition",
         HealthReasonName::CaptureWedge => "Screen capture stopped responding",
         HealthReasonName::KeyUnavailable => "The encryption key is not available",
+        HealthReasonName::SttFallback => "Parakeet is unavailable; transcribing with Whisper",
     }
 }
 
@@ -299,6 +300,7 @@ mod tests {
             HealthReasonName::NoAx,
             HealthReasonName::CaptureWedge,
             HealthReasonName::KeyUnavailable,
+            HealthReasonName::SttFallback,
         ] {
             assert_ne!(super::reason_text(reason), "");
         }

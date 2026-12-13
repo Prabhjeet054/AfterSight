@@ -383,6 +383,7 @@ fn chunk(kind: DeviceKind, seconds: f32) -> AudioChunk16k {
         start_ts: START_TS,
         samples: voiced(seconds).into(),
         speech_ms: (seconds * 900.0) as u64,
+        speech_spans: vec![(0, (seconds * 900.0) as u32)].into(),
     }
 }
 
@@ -429,6 +430,7 @@ fn a_stored_chunk_is_sealed_private_and_reads_back() {
     );
     assert_eq!(loaded.samples.len(), original.samples.len());
     assert_eq!(loaded.speech_ms, original.speech_ms);
+    assert_eq!(loaded.speech_spans, original.speech_spans, "VAD spans round-trip with the chunk");
 
     // The async form, as the API uses it.
     let writer = rig.db.writer().clone();
@@ -514,4 +516,104 @@ fn vad_settings_are_checked() {
     ] {
         assert!(bad.validate().is_err(), "{bad:?}");
     }
+}
+
+// ---------------------------------------------------------- transcripts --
+
+fn scrubbed_segment(start_ts: i64, text: &str) -> crate::types::ScrubbedSegment {
+    crate::types::ScrubbedSegment {
+        start_ts,
+        end_ts: start_ts + 1_500,
+        text: text.to_owned(),
+        redaction_count: usize::from(text.contains("[REDACTED:")),
+        avg_logprob: -0.25,
+        no_speech_prob: 0.05,
+        local_speaker: None,
+        kind: DeviceKind::Mic,
+        is_self: true,
+    }
+}
+
+fn transcript_state(rig: &StoreRig, id: aftersight_core::AudioChunkId) -> String {
+    let raw = id.as_raw();
+    rig.runtime
+        .block_on(rig.db.reader().read(move |conn| {
+            conn.query_row(
+                "SELECT transcribe_state FROM audio_chunks WHERE id = ?1",
+                [raw],
+                |row| row.get(0),
+            )
+            .map_err(|_| aftersight_db::DbError::Operation)
+        }))
+        .expect("state")
+}
+
+#[test]
+fn a_transcript_is_stored_searchable_with_its_engine_and_marks_the_chunk_done() {
+    let rig = store_rig();
+    let store = rig.store();
+    let original = chunk(DeviceKind::Mic, 3.0);
+    let id = store.persist(&original).expect("persist");
+    assert_eq!(transcript_state(&rig, id), "queued");
+    let transcript = crate::types::ChunkTranscript {
+        chunk: id,
+        segments: vec![
+            scrubbed_segment(original.start_ts, "the quarterly forecast is ready"),
+            scrubbed_segment(original.start_ts + 1_500, "my card number is [REDACTED:CREDITCARD]"),
+        ],
+        turns: Vec::new(),
+        engine: "whisper",
+        model_id: "whisper-small".to_owned(),
+    };
+    store.store_transcript(&transcript).expect("store");
+    assert_eq!(transcript_state(&rig, id), "done");
+    let rows: Vec<(String, String, String, i64)> = rig
+        .runtime
+        .block_on(rig.db.reader().read(|conn| {
+            let mut statement = conn
+                .prepare(
+                    "SELECT t.text, t.engine, t.model_id, t.redaction_count FROM transcript_fts f
+                     JOIN transcripts t ON t.id = f.rowid
+                     WHERE transcript_fts MATCH 'forecast OR card' ORDER BY t.start_ts",
+                )
+                .map_err(|_| aftersight_db::DbError::Operation)?;
+            let rows = statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+                .map_err(|_| aftersight_db::DbError::Operation)?;
+            rows.collect::<Result<_, _>>().map_err(|_| aftersight_db::DbError::Operation)
+        }))
+        .expect("search");
+    assert_eq!(rows.len(), 2, "both segments are searchable");
+    assert_eq!(rows[0].1, "whisper");
+    assert_eq!(rows[0].2, "whisper-small");
+    assert_eq!(rows[1].3, 1);
+    // Stored twice: refused, nothing duplicated.
+    assert!(store.store_transcript(&transcript).is_err());
+    // A cloud or unknown engine is never stored.
+    let other = store.persist(&chunk(DeviceKind::Mic, 2.0)).expect("persist");
+    let cloud = crate::types::ChunkTranscript { chunk: other, engine: "cloud", ..transcript };
+    assert!(matches!(store.store_transcript(&cloud), Err(AudioError::Store(_))));
+}
+
+#[test]
+fn pending_chunks_go_to_the_backfill_and_survive_a_restart() {
+    let rig = store_rig();
+    let store = rig.store();
+    let first = store.persist(&chunk(DeviceKind::Mic, 2.0)).expect("persist");
+    let second = store.persist(&chunk(DeviceKind::System, 2.0)).expect("persist");
+    assert_eq!(
+        store.next_pending().expect("pending"),
+        None,
+        "queued chunks belong to the STT queue"
+    );
+    store.mark_transcribe_pending(second).expect("mark");
+    assert_eq!(store.next_pending().expect("pending"), Some(second));
+    assert_eq!(transcript_state(&rig, second), "queued", "claimed by this backfill");
+    assert_eq!(store.next_pending().expect("pending"), None);
+    // A restart: the in-memory STT queue is gone; everything queued is pending again.
+    assert_eq!(store.requeue_after_restart().expect("requeue"), 2);
+    assert_eq!(store.next_pending().expect("pending"), Some(first), "oldest first");
+    // A loaded backfill chunk carries its VAD spans back.
+    let loaded = store.load(first).expect("load");
+    assert!(!loaded.speech_spans.is_empty());
 }

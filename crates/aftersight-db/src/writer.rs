@@ -16,8 +16,8 @@ use crate::media::MediaCleanup;
 use crate::open::connect_reader;
 use crate::reader::DbReader;
 use crate::rows::{
-    AudioChunkWrite, AuditWrite, ForgetOutcome, FrameWrite, OpenedAudioChunk, OpenedSegmentKey,
-    RetentionReport, ShredOutcome,
+    AudioChunkWrite, AuditWrite, ChunkTranscriptWrite, ForgetOutcome, FrameWrite, OpenedAudioChunk,
+    OpenedSegmentKey, RetentionReport, ShredOutcome,
 };
 use crate::write_sql::{self, validate_frame};
 use crate::{Db, DbError};
@@ -67,6 +67,20 @@ enum Command {
     OpenAudioChunk {
         chunk: AudioChunkId,
         reply: Reply<OpenedAudioChunk>,
+    },
+    InsertTranscript {
+        transcript: ChunkTranscriptWrite,
+        reply: Reply<Vec<i64>>,
+    },
+    MarkAudioPending {
+        chunk: AudioChunkId,
+        reply: Reply<()>,
+    },
+    ClaimPendingAudio {
+        reply: Reply<Option<AudioChunkId>>,
+    },
+    RequeueAudio {
+        reply: Reply<u64>,
     },
     UpsertApp {
         bundle_id: String,
@@ -312,6 +326,38 @@ impl DbWriter {
     ) -> Result<OpenedAudioChunk, WriteError> {
         let (reply, rx) = oneshot::channel();
         self.send_wait(Command::OpenAudioChunk { chunk, reply }, rx).await
+    }
+
+    /// Stores a chunk's scrubbed transcript with its full-text rows and marks
+    /// the chunk `done`, in one transaction. Returns the transcript row ids.
+    /// A chunk that is unknown or already done is [`DbError::Invalid`].
+    pub async fn insert_transcript(
+        &self,
+        transcript: ChunkTranscriptWrite,
+    ) -> Result<Vec<i64>, WriteError> {
+        audio_sql::validate_transcript(&transcript)?;
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::InsertTranscript { transcript, reply }, rx).await
+    }
+
+    /// Leaves a chunk for the transcription backfill (`pending`), unless its
+    /// transcript is already stored.
+    pub async fn mark_audio_pending(&self, chunk: AudioChunkId) -> Result<(), WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::MarkAudioPending { chunk, reply }, rx).await
+    }
+
+    /// Claims the oldest `pending` chunk for the backfill, if any.
+    pub async fn claim_pending_audio(&self) -> Result<Option<AudioChunkId>, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::ClaimPendingAudio { reply }, rx).await
+    }
+
+    /// At startup, before transcription starts: chunks a previous run left
+    /// `queued` (its in-memory queue is gone) become `pending`. Returns how many.
+    pub async fn requeue_audio(&self) -> Result<u64, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::RequeueAudio { reply }, rx).await
     }
 
     /// Inserts or updates an app. Waits up to 5 seconds for a queue slot.
@@ -1006,6 +1052,19 @@ impl Actor {
                 })
                 .await;
             }
+            Command::InsertTranscript { transcript, reply } => {
+                self.run_sql(reply, move |conn| audio_sql::insert_transcript(conn, &transcript))
+                    .await;
+            }
+            Command::MarkAudioPending { chunk, reply } => {
+                self.run_sql(reply, move |conn| audio_sql::mark_pending(conn, chunk)).await;
+            }
+            Command::ClaimPendingAudio { reply } => {
+                self.run_sql(reply, audio_sql::claim_pending).await;
+            }
+            Command::RequeueAudio { reply } => {
+                self.run_sql(reply, audio_sql::requeue_queued).await;
+            }
             Command::UpsertApp { bundle_id, display_name, reply } => {
                 self.run_sql(reply, move |conn| {
                     write_sql::upsert_app(conn, &bundle_id, &display_name)
@@ -1550,6 +1609,10 @@ fn reject(command: Command) {
         Command::UpsertAudioDevice { reply, .. } => fail(reply),
         Command::OpenAudioSegment { reply, .. } => fail(reply),
         Command::OpenAudioChunk { reply, .. } => fail(reply),
+        Command::InsertTranscript { reply, .. } => fail(reply),
+        Command::MarkAudioPending { reply, .. } => fail(reply),
+        Command::ClaimPendingAudio { reply } => fail(reply),
+        Command::RequeueAudio { reply } => fail(reply),
         Command::UpsertApp { reply, .. } => fail(reply),
         Command::RecordModel { reply, .. } => fail(reply),
         Command::InsertSegment { reply, .. } => fail(reply),

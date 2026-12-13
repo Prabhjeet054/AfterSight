@@ -1028,7 +1028,7 @@ export interface components {
          * @description Why health is not a plain running capture.
          * @enum {string}
          */
-        readonly HealthReasonName: "stalled" | "disk_low" | "disk_full" | "db_fault" | "crash_loop" | "permission_revoked" | "no_ax" | "capture_wedge" | "key_unavailable";
+        readonly HealthReasonName: "stalled" | "disk_low" | "disk_full" | "db_fault" | "crash_loop" | "permission_revoked" | "no_ax" | "capture_wedge" | "key_unavailable" | "stt_fallback";
         /**
          * @description Daemon state.
          * @enum {string}
@@ -5087,7 +5087,7 @@ export const audioModeValues: ReadonlyArray<FlattenedDeepRequired<components>["s
 export const checkStatusValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["CheckStatus"]> = ["ok", "warn", "fail"];
 export const doctorCheckIdValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["DoctorCheckId"]> = ["database", "audit_chain", "settings", "keychain", "disk", "screen_recording", "accessibility", "capture"];
 export const errorCodeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ErrorCode"]> = ["AS-API-400", "AS-API-401", "AS-API-403", "AS-API-404", "AS-API-408", "AS-API-409", "AS-API-413", "AS-API-415", "AS-API-421", "AS-API-429", "AS-API-500", "AS-API-501", "AS-API-503"];
-export const healthReasonNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthReasonName"]> = ["stalled", "disk_low", "disk_full", "db_fault", "crash_loop", "permission_revoked", "no_ax", "capture_wedge", "key_unavailable"];
+export const healthReasonNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthReasonName"]> = ["stalled", "disk_low", "disk_full", "db_fault", "crash_loop", "permission_revoked", "no_ax", "capture_wedge", "key_unavailable", "stt_fallback"];
 export const healthStateNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthStateName"]> = ["stopped", "starting", "running", "paused", "degraded", "faulted"];
 export const liveEventOneOf0KindValues: ReadonlyArray<Extract<FlattenedDeepRequired<components>["schemas"]["LiveEvent"], {
     kind: unknown;

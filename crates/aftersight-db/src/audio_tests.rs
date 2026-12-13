@@ -8,7 +8,7 @@ use aftersight_crypto::{
 };
 use std::io::Read;
 
-use crate::rows::AudioChunkWrite;
+use crate::rows::{AudioChunkWrite, ChunkTranscriptWrite, TranscriptWrite};
 use crate::{audio_key_id, CaptureDb, DbError, NopMediaCleanup, WriteError, WriterSecrets};
 
 const HOUR: i64 = 3_600_000;
@@ -52,6 +52,7 @@ fn chunk(id: i64, device: i64, segment: SegmentId, start: i64) -> AudioChunkWrit
         .concat(),
         vad_speech_ms: 4_200,
         meeting_id: None,
+        vad_spans: vec![(0, 1_200), (1_500, 4_800)],
     }
 }
 
@@ -205,4 +206,181 @@ async fn the_orphan_sweep_keeps_stored_audio_and_removes_the_rest() {
     assert_eq!(db.reconcile_media(media.path()).await.unwrap(), 1);
     assert!(media.path().join(&kept.media_path).exists());
     assert!(!media.path().join(&orphan).exists());
+}
+
+fn segment(start: i64, text: &str) -> TranscriptWrite {
+    TranscriptWrite {
+        start_ts: start,
+        end_ts: start + 900,
+        text: text.to_owned(),
+        avg_logprob: Some(-0.3),
+        redaction_count: 0,
+    }
+}
+
+async fn stored_chunk(db: &CaptureDb, id: i64) -> AudioChunkId {
+    let writer = db.writer();
+    let device = writer.upsert_audio_device(HASH, "mic", T0).await.unwrap();
+    let segment = writer.open_audio_segment_key(T0).await.unwrap().segment_id;
+    writer
+        .try_insert_audio_chunk(chunk(id, device, segment, T0 + id * 6_000))
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn state(db: &CaptureDb, id: AudioChunkId) -> String {
+    let raw = id.as_raw();
+    db.reader()
+        .read(move |conn| {
+            conn.query_row(
+                "SELECT transcribe_state FROM audio_chunks WHERE id = ?1",
+                [raw],
+                |row| row.get(0),
+            )
+            .map_err(|_| DbError::Operation)
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_transcript_is_stored_with_its_search_rows_in_one_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(dir.path());
+    let id = stored_chunk(&db, 1).await;
+    assert_eq!(state(&db, id).await, "queued", "a new chunk is on its way to the STT queue");
+    let transcript = ChunkTranscriptWrite {
+        chunk: id,
+        engine: "whisper",
+        model_id: "whisper-small".to_owned(),
+        segments: vec![
+            segment(T0 + 6_000, "the quarterly numbers look fine"),
+            segment(T0 + 7_000, "ship it on friday"),
+        ],
+    };
+    let ids = db.writer().insert_transcript(transcript.clone()).await.unwrap();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(state(&db, id).await, "done");
+    let hits: i64 = db
+        .reader()
+        .read(|conn| {
+            conn.query_row(
+                "SELECT count(*) FROM transcript_fts WHERE transcript_fts MATCH 'quarterly OR friday'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|_| DbError::Operation)
+        })
+        .await
+        .unwrap();
+    assert_eq!(hits, 2, "both segments are searchable as soon as they are stored");
+    let again = db.writer().insert_transcript(transcript).await;
+    assert!(
+        matches!(again, Err(WriteError::Db(DbError::Invalid))),
+        "never stored twice: {again:?}"
+    );
+    assert_eq!(scalar(&db, "SELECT count(*) FROM transcripts").await, 2);
+    assert_eq!(scalar(&db, "SELECT count(*) FROM transcripts WHERE engine = 'whisper' AND model_id = 'whisper-small'").await, 2);
+}
+
+#[tokio::test]
+async fn a_failed_transcript_write_leaves_no_rows_and_the_chunk_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(dir.path());
+    let id = stored_chunk(&db, 1).await;
+    // An unknown chunk: refused before anything is written.
+    let unknown = ChunkTranscriptWrite {
+        chunk: AudioChunkId::from_raw(999),
+        engine: "whisper",
+        model_id: "whisper-small".into(),
+        segments: vec![segment(T0, "x")],
+    };
+    assert!(db.writer().insert_transcript(unknown).await.is_err());
+    for bad in [
+        ChunkTranscriptWrite { chunk: id, engine: "cloud", model_id: "m".into(), segments: vec![] },
+        ChunkTranscriptWrite {
+            chunk: id,
+            engine: "whisper",
+            model_id: String::new(),
+            segments: vec![],
+        },
+        ChunkTranscriptWrite {
+            chunk: id,
+            engine: "whisper",
+            model_id: "m".into(),
+            segments: vec![segment(T0, "")],
+        },
+    ] {
+        assert!(matches!(
+            db.writer().insert_transcript(bad).await,
+            Err(WriteError::Db(DbError::Invalid))
+        ));
+    }
+    assert_eq!(scalar(&db, "SELECT count(*) FROM transcripts").await, 0);
+    assert_eq!(scalar(&db, "SELECT count(*) FROM transcript_fts").await, 0);
+    assert_eq!(state(&db, id).await, "queued");
+    // No words is still a transcript: the chunk is done, with no rows.
+    let empty = ChunkTranscriptWrite {
+        chunk: id,
+        engine: "parakeet",
+        model_id: "parakeet-tdt-0.6b-v3".into(),
+        segments: vec![],
+    };
+    assert_eq!(db.writer().insert_transcript(empty).await.unwrap(), Vec::<i64>::new());
+    assert_eq!(state(&db, id).await, "done");
+}
+
+#[tokio::test]
+async fn pending_chunks_are_claimed_oldest_first_and_survive_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(dir.path());
+    let writer = db.writer();
+    let (a, b, c) =
+        (stored_chunk(&db, 1).await, stored_chunk(&db, 2).await, stored_chunk(&db, 3).await);
+    assert_eq!(
+        writer.claim_pending_audio().await.unwrap(),
+        None,
+        "queued chunks are not the backfill's"
+    );
+    writer.mark_audio_pending(c).await.unwrap();
+    writer.mark_audio_pending(a).await.unwrap();
+    assert_eq!(writer.claim_pending_audio().await.unwrap(), Some(a), "oldest first");
+    assert_eq!(state(&db, a).await, "queued", "claimed, so a second worker cannot take it");
+    assert_eq!(writer.claim_pending_audio().await.unwrap(), Some(c));
+    assert_eq!(writer.claim_pending_audio().await.unwrap(), None);
+    // A restart loses the in-memory queue: every queued chunk becomes pending.
+    assert_eq!(writer.requeue_audio().await.unwrap(), 3);
+    assert_eq!(
+        (state(&db, a).await, state(&db, b).await),
+        ("pending".to_owned(), "pending".to_owned())
+    );
+    // A done chunk is never reopened.
+    let done = ChunkTranscriptWrite {
+        chunk: b,
+        engine: "whisper",
+        model_id: "whisper-small".into(),
+        segments: vec![],
+    };
+    writer.insert_transcript(done).await.unwrap();
+    assert!(writer.mark_audio_pending(b).await.is_err());
+    assert_eq!(state(&db, b).await, "done");
+}
+
+#[tokio::test]
+async fn vad_spans_round_trip_and_bad_spans_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(dir.path());
+    let id = stored_chunk(&db, 1).await;
+    let opened = db.writer().open_audio_chunk(id).await.unwrap();
+    assert_eq!(opened.vad_spans, vec![(0, 1_200), (1_500, 4_800)]);
+    let writer = db.writer();
+    let segment = writer.open_audio_segment_key(T0).await.unwrap().segment_id;
+    let mut backwards = chunk(9, 1, segment, T0);
+    backwards.vad_spans = vec![(500, 100)];
+    assert!(matches!(
+        writer.try_insert_audio_chunk(backwards),
+        Err(WriteError::Db(DbError::Invalid))
+    ));
 }

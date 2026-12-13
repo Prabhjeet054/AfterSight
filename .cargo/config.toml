@@ -1,0 +1,11 @@
+# Build settings every workspace build needs, including release builds.
+
+[env]
+# whisper.cpp (built by whisper-rs-sys through CMake) defaults to GGML_NATIVE=ON,
+# which compiles for the build machine's CPU (-mcpu=native). A release built
+# on a newer Apple chip could then crash with an illegal instruction on an M1.
+# OFF builds for the target's baseline. whisper-rs-sys passes GGML_* variables
+# to CMake. ADR 0032.
+GGML_NATIVE = "OFF"
+# No ccache: builds must not depend on a local compiler cache.
+GGML_CCACHE = "OFF"

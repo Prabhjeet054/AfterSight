@@ -250,7 +250,8 @@ export type HealthReason =
   | "permission_revoked"
   | "no_ax"
   | "capture_wedge"
-  | "key_unavailable";
+  | "key_unavailable"
+  | "stt_fallback";
 
 export interface Health {
   readonly state: HealthState;

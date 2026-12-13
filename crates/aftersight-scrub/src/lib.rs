@@ -18,6 +18,8 @@
 //!   not on the harmless-key allowlist.
 //! - [`scrub_title`] scrubs, then keeps at most 512 characters.
 //! - [`ScrubRedactor`] is the [`Redactor`] the tracing layer runs on string fields.
+//! - [`scrub_spoken`] adds the spoken detectors for speech transcripts: digits
+//!   said as words, said passwords and codes, and spelled-out emails.
 //!
 //! # Must never
 //!
@@ -37,11 +39,12 @@ mod label;
 mod patterns;
 mod pem;
 mod seed;
+mod spoken;
 mod url;
 
 pub use aftersight_config::ScrubLevel;
 pub use aftersight_core::Redactor;
-pub use apply::{scrub, scrub_title, scrub_title_at};
+pub use apply::{scrub, scrub_spoken, scrub_title, scrub_title_at};
 pub use card::CardDetector;
 pub use context::ContextDetector;
 pub use detect::Detector;
@@ -53,6 +56,7 @@ pub use label::{Label, Scrubbed, Span, TITLE_MAX_CHARS};
 pub use patterns::PatternDetector;
 pub use pem::PemDetector;
 pub use seed::SeedDetector;
+pub use spoken::SpokenDetector;
 pub use url::scrub_url;
 
 /// Builds the compiled patterns and the BIP-39 word list now.

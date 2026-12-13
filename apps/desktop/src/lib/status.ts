@@ -38,6 +38,7 @@ export const REASON_TEXT: Readonly<Record<HealthReason, string>> = {
   no_ax: "Accessibility permission is off, so text comes from text recognition only.",
   capture_wedge: "Screen capture stopped responding.",
   key_unavailable: "The encryption key could not be read from the Keychain.",
+  stt_fallback: "The Parakeet model is missing or could not be used, so speech is transcribed with Whisper on this Mac.",
 };
 
 /** 1536 → "1.5 KB". Decimal units, as Finder shows them. */

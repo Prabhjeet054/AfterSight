@@ -149,6 +149,9 @@ pub enum HealthReasonName {
     CaptureWedge,
     /// The media key could not be unwrapped.
     KeyUnavailable,
+    /// Parakeet was chosen but its model is missing or unusable; transcription
+    /// runs on Whisper, on the device.
+    SttFallback,
 }
 
 impl HealthReasonName {
@@ -165,6 +168,7 @@ impl HealthReasonName {
             Self::NoAx => "no_ax",
             Self::CaptureWedge => "capture_wedge",
             Self::KeyUnavailable => "key_unavailable",
+            Self::SttFallback => "stt_fallback",
         }
     }
 }
@@ -181,6 +185,7 @@ impl From<HealthReason> for HealthReasonName {
             HealthReason::NoAx => Self::NoAx,
             HealthReason::CaptureWedge => Self::CaptureWedge,
             HealthReason::KeyUnavailable => Self::KeyUnavailable,
+            HealthReason::SttFallback => Self::SttFallback,
         }
     }
 }
@@ -788,6 +793,7 @@ mod tests {
             HealthReason::NoAx,
             HealthReason::CaptureWedge,
             HealthReason::KeyUnavailable,
+            HealthReason::SttFallback,
         ] {
             let name = HealthReasonName::from(reason);
             assert_eq!(serde_json::to_value(name).expect("reason").as_str(), Some(name.as_str()));

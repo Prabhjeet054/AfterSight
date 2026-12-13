@@ -63,3 +63,11 @@ zeroize = { version = "1", features = ["derive"] }
 secrecy = "0.10"
 # Dev-only. Crates reference this from `[dev-dependencies]`, never `[dependencies]`.
 proptest = "1"
+
+# Evals (`--profile eval`): optimized like release, but with debug assertions
+# on, so the test-only model key that installs eval models still compiles
+# (a release build refuses it). Never used for shipped binaries.
+[profile.eval]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true

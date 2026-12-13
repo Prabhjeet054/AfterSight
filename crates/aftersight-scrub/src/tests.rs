@@ -246,3 +246,132 @@ proptest! {
         prop_assert_eq!(title.clone(), scrub_title(&title));
     }
 }
+
+// ---- Spoken detectors (speech transcripts) ----
+
+fn spoken(text: &str) -> String {
+    crate::scrub_spoken(text, ScrubLevel::Standard).text
+}
+
+#[test]
+fn a_card_number_read_out_digit_by_digit_is_a_card() {
+    let text =
+        "my card number is four one one one, one one one one, one one one one, one one one one";
+    let out = spoken(text);
+    assert_eq!(out, "my card number is [REDACTED:CREDITCARD]");
+    // Grouped words and numerals mixed, as Whisper sometimes writes them.
+    assert_eq!(
+        spoken("it's 4111 one one one one, 1111, double one double one."),
+        "it's [REDACTED:CREDITCARD]."
+    );
+    // Forty-one eleven: tens with their unit.
+    assert_eq!(
+        spoken("card forty-one eleven, eleven eleven, eleven eleven, eleven eleven"),
+        "card [REDACTED:CREDITCARD]"
+    );
+    // Not Luhn-valid: a long number, not a card, at standard.
+    assert_eq!(
+        spoken("four one one one one one one one one one one one one one one two"),
+        "[REDACTED:NUMBER]"
+    );
+    assert_eq!(
+        crate::scrub_spoken(
+            "four one one one one one one one one one one one one one one two",
+            ScrubLevel::Strict
+        )
+        .text,
+        "[REDACTED:CREDITCARD]"
+    );
+}
+
+#[test]
+fn a_spoken_or_spaced_code_after_a_code_cue_is_a_one_time_code() {
+    assert_eq!(
+        spoken("the verification code is 4 8 2 9 1 3"),
+        "the verification code is [REDACTED:OTP]"
+    );
+    assert_eq!(spoken("The code is four eight two nine one three."), "The code is [REDACTED:OTP].");
+    assert_eq!(spoken("my pin is one two three four"), "my pin is [REDACTED:OTP]");
+    assert_eq!(spoken("the code was A 7 K 2"), "the code was [REDACTED:OTP]");
+    // A code cue in an earlier sentence does not reach this number.
+    assert_eq!(spoken("Use the code. Four five six seven."), "Use the code. Four five six seven.");
+}
+
+#[test]
+fn a_said_password_is_redacted_to_the_end_of_the_sentence() {
+    assert_eq!(
+        spoken("my password is hunter two. Then log in"),
+        "my password is [REDACTED:PASSWORD]. Then log in"
+    );
+    assert_eq!(
+        spoken("the passphrase was correct horse battery staple, all lowercase"),
+        "the passphrase was [REDACTED:PASSWORD], all lowercase"
+    );
+    assert_eq!(spoken("password's tango seven"), "password's [REDACTED:PASSWORD]");
+    // At most eight words go.
+    let long = spoken("my password is a b c d e f g h i j");
+    assert!(long.ends_with("[REDACTED:PASSWORD] i j"), "{long}");
+}
+
+#[test]
+fn a_spelled_out_email_is_an_email() {
+    assert_eq!(
+        spoken("email me at john dot smith at gmail dot com"),
+        "email me at [REDACTED:EMAIL]"
+    );
+    assert_eq!(spoken("it's j o h n at example dot co dot uk"), "it's [REDACTED:EMAIL]");
+    assert_eq!(spoken("write to jane_doe at corp.io please"), "write to [REDACTED:EMAIL] please");
+    assert_eq!(spoken("ping first underscore last at acme dot dev"), "ping [REDACTED:EMAIL]");
+}
+
+#[test]
+fn spoken_detectors_leave_ordinary_speech_alone() {
+    for text in [
+        "we met at the office at noon",
+        "see you at nine thirty",
+        "one or two people, maybe three",
+        "in twenty twenty four we shipped version two",
+        "the code is in the repo",
+        "my password is wrong, can you reset it",
+        "let's meet at google dot",
+        "page 12 and page 14",
+    ] {
+        let out = spoken(text);
+        if text == "my password is wrong, can you reset it" {
+            // Over-redaction is accepted after a password cue.
+            assert_eq!(out, "my password is [REDACTED:PASSWORD], can you reset it");
+        } else {
+            assert_eq!(out, text);
+        }
+    }
+    // Written-text scrubbing does not run the spoken detectors.
+    let said =
+        "my card number is four one one one, one one one one, one one one one, one one one one";
+    assert_eq!(scrub(said, ScrubLevel::Standard).text, said);
+}
+
+#[test]
+fn spoken_scrubbing_is_stable_and_safe_on_hostile_text() {
+    let once = spoken("the code is 4 8 2 9 1 3 and my password is x y z");
+    assert_eq!(
+        crate::scrub_spoken(&once, ScrubLevel::Standard).text,
+        once,
+        "a second pass changes nothing"
+    );
+    assert!(!once.contains("482913") && !once.contains("4 8 2 9"));
+    for text in [
+        "at",
+        "dot at dot",
+        "password is",
+        "code is ",
+        "double",
+        "four-",
+        "ʼ’at’ʼ",
+        "١٢٣ ٤٥٦ ٧٨٩",
+        "\u{0}one two three four five six",
+    ] {
+        let _ = spoken(text);
+    }
+    let huge = "one ".repeat(5_000);
+    assert!(spoken(&huge).contains("[REDACTED:NUMBER]"));
+}

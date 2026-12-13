@@ -1,0 +1,124 @@
+{
+  "about": "Twenty short two-speaker meeting dialogues, written for this eval (no captured text). fixtures.py speaks them with two macOS system voices, alternating, with a 400 ms pause between turns, as 16 kHz mono WAV. The audio is generated on the machine running the eval and is not committed or redistributed. Numbers are written as words so the reference is unambiguous.",
+  "voices": ["Samantha", "Daniel"],
+  "dialogues": [
+    {"id": "meeting_01", "turns": [
+      "Morning. Did the release candidate pass the overnight tests?",
+      "Mostly. Two flaky tests failed on the build machine, but they passed when I ran them again.",
+      "Let's file a ticket for both and ship the candidate this afternoon."
+    ]},
+    {"id": "meeting_02", "turns": [
+      "I looked at the customer feedback from last week.",
+      "What stood out?",
+      "People like the new search, but they want filters by date and by application.",
+      "That sounds reasonable. Can you write up a short proposal for Thursday?"
+    ]},
+    {"id": "meeting_03", "turns": [
+      "The database migration took longer than we planned.",
+      "How much longer?",
+      "About forty minutes instead of ten, because the index rebuild was slow on large tables.",
+      "Then we should run it during the weekend maintenance window."
+    ]},
+    {"id": "meeting_04", "turns": [
+      "Can you share your screen so we can walk through the design?",
+      "Sure. This is the settings page with the new privacy section at the top.",
+      "I like it. Maybe move the delete button further away from the export button."
+    ]},
+    {"id": "meeting_05", "turns": [
+      "We need to decide on the hiring plan for next quarter.",
+      "I think we need one more engineer and a designer.",
+      "The budget allows for one of them now and the other in the summer.",
+      "Then let's start with the designer."
+    ]},
+    {"id": "meeting_06", "turns": [
+      "The battery drain report came back from the beta testers.",
+      "Is it as bad as we feared?",
+      "No. Most of the drain came from one background task that never went to sleep.",
+      "Good. Fixing that should be straightforward."
+    ]},
+    {"id": "meeting_07", "turns": [
+      "Did you get a chance to review my pull request?",
+      "I did. The logic is fine, but the error messages could be clearer.",
+      "Fair point. I will rewrite them and add a few tests before lunch."
+    ]},
+    {"id": "meeting_08", "turns": [
+      "Our support queue has grown over the last two weeks.",
+      "Is there a common theme in the tickets?",
+      "Yes, many people cannot find where to change the retention setting.",
+      "Let's add a link to it from the storage warning."
+    ]},
+    {"id": "meeting_09", "turns": [
+      "The conference talk was accepted.",
+      "Congratulations! When is it?",
+      "In early October. I will need help with the slides and a short demo.",
+      "Happy to help. Send me the outline when you have it."
+    ]},
+    {"id": "meeting_10", "turns": [
+      "I want to talk about the on-call rotation.",
+      "Is something wrong with the current schedule?",
+      "It puts the same three people on weekends every month.",
+      "Then let's rebuild it so the weekends are shared evenly."
+    ]},
+    {"id": "meeting_11", "turns": [
+      "The translation files for French and German are ready.",
+      "Did anyone check the longer strings in the menus?",
+      "A few labels overflow on small windows, so I shortened them.",
+      "Great, please attach screenshots to the ticket."
+    ]},
+    {"id": "meeting_12", "turns": [
+      "How did the security review go yesterday?",
+      "Better than expected. They found one medium issue in the update checker.",
+      "What do they recommend?",
+      "Verifying the signature before reading anything else in the file."
+    ]},
+    {"id": "meeting_13", "turns": [
+      "We should plan the team offsite.",
+      "Somewhere near the coast would be nice.",
+      "I will look for a place with good meeting rooms and quiet evenings.",
+      "And please check that it is easy to reach by train."
+    ]},
+    {"id": "meeting_14", "turns": [
+      "The new onboarding flow cut setup time in half.",
+      "That's excellent. Do we know where people still get stuck?",
+      "Mostly on the permission screens, where they have to open system settings.",
+      "Let's add a short animation that shows exactly where to click."
+    ]},
+    {"id": "meeting_15", "turns": [
+      "I need a decision on the logging format today.",
+      "What are the options?",
+      "Plain text, which is easy to read, or structured lines, which are easier to search.",
+      "Structured lines, as long as nothing private ends up in them."
+    ]},
+    {"id": "meeting_16", "turns": [
+      "The cloud bill went down this month.",
+      "Why?",
+      "We moved the nightly reports off the large machines and deleted old snapshots.",
+      "Nice work. Let's keep an eye on it for another month."
+    ]},
+    {"id": "meeting_17", "turns": [
+      "Can we push the launch by one week?",
+      "What would we gain from the extra week?",
+      "Time to finish the accessibility fixes and test with a screen reader.",
+      "That is worth it. I will tell the marketing team."
+    ]},
+    {"id": "meeting_18", "turns": [
+      "The partner team asked for access to our test environment.",
+      "Do they need real data?",
+      "No, synthetic data is enough for their integration tests.",
+      "Then give them a separate account with read access only."
+    ]},
+    {"id": "meeting_19", "turns": [
+      "I finished the performance profile of the indexing service.",
+      "Where is the time going?",
+      "Most of it is spent decoding images that we could skip entirely.",
+      "Let's skip them and measure again before we change anything else."
+    ]},
+    {"id": "meeting_20", "turns": [
+      "Thanks everyone for joining the retrospective.",
+      "What went well this sprint?",
+      "We shipped every planned feature and kept the bug count low.",
+      "And what should we change next time?",
+      "Smaller pull requests, so reviews do not pile up on Fridays."
+    ]}
+  ]
+}

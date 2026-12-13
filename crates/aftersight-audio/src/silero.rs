@@ -91,7 +91,7 @@ fn execution_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
 /// another even after the first is dropped. Every model shares this one.
 static ENVIRONMENT: OnceLock<Option<Environment>> = OnceLock::new();
 
-fn environment() -> Result<Environment, AudioError> {
+pub(crate) fn environment() -> Result<Environment, AudioError> {
     ENVIRONMENT
         .get_or_init(|| {
             ort::init()
