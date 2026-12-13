@@ -11,53 +11,15 @@
 //!
 //! The detector is checked on synthetic audio in a normal test.
 
+mod common;
+
 use aftersight_audio::Resampler16k;
+use common::peaks;
 
 const TONE_HZ: f32 = 1_000.0;
 
-/// Goertzel power at `hz` over `window` (16 kHz samples).
-fn power(window: &[f32], hz: f32) -> f32 {
-    let coefficient = 2.0 * (2.0 * std::f32::consts::PI * hz / 16_000.0).cos();
-    let (mut previous, mut before) = (0.0_f32, 0.0_f32);
-    for &sample in window {
-        let current = sample + coefficient * previous - before;
-        before = previous;
-        previous = current;
-    }
-    before.mul_add(before, previous * previous - coefficient * previous * before)
-}
-
-/// For each 1 s window: the strongest frequency on a 10 Hz grid from 200 Hz
-/// to 4 kHz, and how many times stronger it is than the median bin.
-fn peaks(mono16: &[f32]) -> Vec<(f32, f32)> {
-    mono16
-        .as_chunks::<16_000>()
-        .0
-        .iter()
-        .map(|window| {
-            let mut bins: Vec<(f32, f32)> = (20..=400)
-                .map(|step| {
-                    #[allow(clippy::cast_precision_loss)]
-                    let hz = step as f32 * 10.0;
-                    (hz, power(window, hz))
-                })
-                .collect();
-            let (peak_hz, peak) =
-                bins.iter().copied().fold((0.0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
-            bins.sort_by(|a, b| a.1.total_cmp(&b.1));
-            let median = bins[bins.len() / 2].1.max(f32::MIN_POSITIVE);
-            (peak_hz, peak / median)
-        })
-        .collect()
-}
-
 fn tone(rate: u32, seconds: f32, amplitude: f32) -> Vec<f32> {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
-    let frames = (rate as f32 * seconds) as usize;
-    #[allow(clippy::cast_precision_loss)]
-    (0..frames)
-        .map(|i| amplitude * (2.0 * std::f32::consts::PI * TONE_HZ * i as f32 / rate as f32).sin())
-        .collect()
+    common::tone(rate, TONE_HZ, seconds, amplitude)
 }
 
 #[test]

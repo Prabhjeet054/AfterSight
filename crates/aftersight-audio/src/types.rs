@@ -233,6 +233,13 @@ pub struct ScrubbedSegment {
     pub no_speech_prob: f32,
     /// The turn's local speaker with the most overlap, if diarization ran.
     pub local_speaker: Option<u32>,
+    /// The chunk's source: microphone chunks are the user (default
+    /// `is_self`), system-audio chunks are remote participants. The two
+    /// streams are never mixed, so this is known for every segment.
+    pub kind: DeviceKind,
+    /// True for microphone segments until diarization (Prompt 10) says
+    /// otherwise; false for system audio.
+    pub is_self: bool,
 }
 
 impl fmt::Debug for ScrubbedSegment {
@@ -243,6 +250,8 @@ impl fmt::Debug for ScrubbedSegment {
             .field("end_ts", &self.end_ts)
             .field("redaction_count", &self.redaction_count)
             .field("local_speaker", &self.local_speaker)
+            .field("kind", &self.kind)
+            .field("is_self", &self.is_self)
             .finish_non_exhaustive()
     }
 }

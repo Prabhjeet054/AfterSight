@@ -13,23 +13,30 @@ use aftersight_audio::{AudioDeviceId, AudioDeviceInfo, DeviceKind};
 use objc2_core_audio::{
     kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioDevicePropertyDeviceUID,
     kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyStreamConfiguration,
-    kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDevices,
-    kAudioObjectPropertyElementMain, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
-    kAudioObjectPropertyScopeInput, kAudioObjectSystemObject, AudioObjectAddPropertyListener,
-    AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectID,
-    AudioObjectPropertyAddress, AudioObjectRemovePropertyListener,
+    kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice,
+    kAudioHardwarePropertyDevices, kAudioHardwarePropertyProcessObjectList,
+    kAudioHardwarePropertyTapList, kAudioObjectPropertyElementMain, kAudioObjectPropertyName,
+    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput, kAudioObjectSystemObject,
+    kAudioProcessPropertyBundleID, kAudioProcessPropertyIsRunningOutput, kAudioProcessPropertyPID,
+    AudioObjectAddPropertyListener, AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize,
+    AudioObjectID, AudioObjectPropertyAddress, AudioObjectRemovePropertyListener,
 };
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList};
 use objc2_core_foundation::{CFRetained, CFString};
 
 use crate::supervisor::Wake;
+use crate::system::AudioProcess;
 
 /// The HAL's system object.
 const SYSTEM: AudioObjectID = 1;
 const _: () = assert!(kAudioObjectSystemObject == 1);
 
 /// Selectors that mean "the devices or the default input changed".
-const WATCHED: [u32; 2] = [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice];
+pub const INPUT_CHANGES: [u32; 2] =
+    [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice];
+/// Selectors that mean "the audio processes or the default output changed".
+pub const OUTPUT_CHANGES: [u32; 2] =
+    [kAudioHardwarePropertyProcessObjectList, kAudioHardwarePropertyDefaultOutputDevice];
 
 /// An input device and its HAL object id (valid until it is unplugged).
 pub struct HalDevice {
@@ -48,6 +55,7 @@ fn address(selector: u32, scope: u32) -> AudioObjectPropertyAddress {
 /// Plain values every bit pattern of which is valid.
 trait Pod: Copy + Default {}
 impl Pod for u32 {}
+impl Pod for i32 {}
 impl Pod for f64 {}
 
 fn get<T: Pod>(object: AudioObjectID, selector: u32, scope: u32) -> Option<T> {
@@ -107,7 +115,7 @@ fn get_bytes(object: AudioObjectID, selector: u32, scope: u32) -> Option<Vec<u8>
     Some(storage.iter().flat_map(|word| word.to_ne_bytes()).take(length).collect())
 }
 
-fn get_string(object: AudioObjectID, selector: u32) -> Option<String> {
+pub(super) fn get_string(object: AudioObjectID, selector: u32) -> Option<String> {
     let address = address(selector, kAudioObjectPropertyScopeGlobal);
     let mut raw: *const CFString = ptr::null();
     let mut size = u32::try_from(size_of::<*const CFString>()).ok()?;
@@ -194,6 +202,63 @@ pub fn input_devices() -> Vec<HalDevice> {
         .collect()
 }
 
+/// (devices, taps) on the system object, as this process sees them.
+pub fn object_counts() -> (usize, usize) {
+    let count = |selector| {
+        get_bytes(SYSTEM, selector, kAudioObjectPropertyScopeGlobal)
+            .map_or(0, |bytes| bytes.len() / 4)
+    };
+    (count(kAudioHardwarePropertyDevices), count(kAudioHardwarePropertyTapList))
+}
+
+/// Audio client processes the HAL knows (each has a process object).
+pub fn audio_processes() -> Vec<AudioProcess> {
+    let Some(bytes) =
+        get_bytes(SYSTEM, kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyScopeGlobal)
+    else {
+        return Vec::new();
+    };
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|word| u32::from_ne_bytes(*word))
+        .filter_map(|object| {
+            let pid =
+                get::<i32>(object, kAudioProcessPropertyPID, kAudioObjectPropertyScopeGlobal)?;
+            let bundle_id =
+                get_string(object, kAudioProcessPropertyBundleID).filter(|id| !id.is_empty());
+            let running_output = get::<u32>(
+                object,
+                kAudioProcessPropertyIsRunningOutput,
+                kAudioObjectPropertyScopeGlobal,
+            )
+            .is_some_and(|running| running != 0);
+            Some(AudioProcess { object, pid, bundle_id, running_output })
+        })
+        .collect()
+}
+
+/// The default output device. `uid` is needed to build the tap's aggregate
+/// device and is not kept beyond that call.
+pub struct Output {
+    pub uid: String,
+    pub sample_rate: u32,
+}
+
+pub fn default_output() -> Option<Output> {
+    let object = get::<u32>(
+        SYSTEM,
+        kAudioHardwarePropertyDefaultOutputDevice,
+        kAudioObjectPropertyScopeGlobal,
+    )
+    .filter(|&object| object != 0)?;
+    Some(Output {
+        uid: get_string(object, kAudioDevicePropertyDeviceUID)?,
+        sample_rate: sample_rate(object)?,
+    })
+}
+
 /// The raw UID, for the hashing test only.
 #[cfg(test)]
 pub fn raw_uid(object: AudioObjectID) -> Option<String> {
@@ -227,14 +292,14 @@ pub struct Listeners {
 }
 
 impl Listeners {
-    pub fn install(wake: Arc<Wake>) -> Self {
+    pub fn install(wake: Arc<Wake>, selectors: &[u32]) -> Self {
         // Leaked on purpose (one small box per microphone backend): the HAL
         // may still be inside the callback while the listener is removed, so
         // the data must outlive removal.
         let data: *mut Arc<Wake> = Box::into_raw(Box::new(wake));
         let data = data.cast::<c_void>();
         let mut installed = Vec::new();
-        for selector in WATCHED {
+        for &selector in selectors {
             let address = address(selector, kAudioObjectPropertyScopeGlobal);
             // SAFETY: `on_change` matches `AudioObjectPropertyListenerProc`
             // and only reads `data`, a leaked `Arc<Wake>` that is never freed.

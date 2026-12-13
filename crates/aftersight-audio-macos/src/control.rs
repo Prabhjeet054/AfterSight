@@ -97,12 +97,12 @@ impl<S> Clone for ControlHandle<S> {
 }
 
 impl<S: Send + 'static> ControlHandle<S> {
-    /// Starts the control thread. `make` builds the backend on that thread.
+    /// Starts a control thread named `name`. `make` builds the backend on it.
     ///
     /// # Errors
     ///
     /// [`AudioError::Device`] when the thread cannot be spawned.
-    pub fn spawn<B, F>(make: F) -> Result<Self, AudioError>
+    pub fn spawn<B, F>(name: &str, make: F) -> Result<Self, AudioError>
     where
         B: StreamBackend<Snapshot = S>,
         F: FnOnce() -> B + Send + 'static,
@@ -111,7 +111,7 @@ impl<S: Send + 'static> ControlHandle<S> {
         let stats = Arc::new(ControlStats::default());
         let thread_stats = Arc::clone(&stats);
         std::thread::Builder::new()
-            .name("aftersight-audio-ctl".to_owned())
+            .name(name.to_owned())
             .spawn(move || run(make(), &receiver, &thread_stats))
             .map_err(|_| AudioError::Device("could not start the audio control thread"))?;
         Ok(Self { commands, stats })
@@ -313,7 +313,7 @@ mod tests {
     fn handle() -> (ControlHandle<u32>, Arc<Probe>) {
         let probe = Arc::new(Probe::default());
         let backend_probe = Arc::clone(&probe);
-        (ControlHandle::spawn(move || Fake(backend_probe)).unwrap(), probe)
+        (ControlHandle::spawn("test-ctl", move || Fake(backend_probe)).unwrap(), probe)
     }
 
     fn soon(ms: u64) -> Instant {

@@ -223,7 +223,7 @@ The Phase 1 plan names its ADRs 0011–0018, but those numbers were already used
 | ADR 0017 | [0027-local-llm-via-ollama.md](adr/0027-local-llm-via-ollama.md) |
 | ADR 0018 | [0028-image-region-redaction.md](adr/0028-image-region-redaction.md) |
 
-New ADRs written during Phase 1 take the next free number from 0029: [0029](adr/0029-microphone-capture-via-auhal.md) is the microphone capture choice (P1-06).
+New ADRs written during Phase 1 take the next free number from 0029: [0029](adr/0029-microphone-capture-via-auhal.md) is the microphone capture choice (P1-06); [0030](adr/0030-system-audio-via-process-taps.md) is system audio through process taps (P1-07).
 
 ## Dependency direction
 
@@ -683,6 +683,8 @@ Invariants: device changes restart each capture stream (microphone, system audio
 Never: prompt for Microphone permission at daemon start; allocate, lock, or log in the audio callback; capture Aftersight's own process; mix mic and system streams.
 
 Implemented in Prompt 06 (microphone): `MacMicrophone` is both the pipeline's `AudioSource` and the supervisor's `MicPlatform`; every Core Audio call goes through a control thread with deadlines (a timed-out start is never opened late, a late open is closed at once, a stop always runs). `MicSupervisor` is portable and tested with mocks: it follows the default input or a pinned device, restarts the stream for device changes at most once per 10 s (per stream, so 20 changes in 2 s are one restart), stops the stream on lock and pause, needs `Authorized` before any open (opening while undetermined would prompt), and reports `MicHealth` (`Faulted(PermissionRevoked)`, `Degraded(NoDevice | StartFailed | RestartDeferred | Wedged)`, `Paused(Locked | Paused)`), separate from screen health. Wiring into the daemon supervisor and `/health` comes with the consent flow (Prompt 12). [ADR 0029](adr/0029-microphone-capture-via-auhal.md) records the AUHAL choice.
+
+Implemented in Prompt 07 (system audio): `MacSystemAudio` creates a private, unmuted, mono Core Audio process tap in a private aggregate device on its own control thread (`aftersight-tap-ctl`), with the tap functions resolved by `dlsym` so the app still launches on macOS 14.0 (system audio is `Unavailable` below 14.2; the microphone is unaffected). The portable `SystemSupervisor` builds the tap plan (global minus our processes and `audio.excluded_bundle_ids_audio` with their helpers, or only the meeting app's processes in `meetings_only`), applies narrowing changes at once and other changes at most once per 10 s, destroys the tap on lock and pause, and reports `SystemHealth` (`Faulted(PermissionDenied)` by a documented heuristic, since macOS has no status API). `SplitSource` keeps microphone and system audio as separate pipeline devices; segments carry `kind` and `is_self`. [ADR 0030](adr/0030-system-audio-via-process-taps.md) records the verified API surface.
 
 Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-audio` (traits), and ranks 0–7 as needed. External: `objc2`, `block2`, `objc2-audio-toolbox`, `objc2-core-audio`, `objc2-core-audio-types`, `objc2-av-foundation`, `objc2-core-foundation`, `objc2-foundation` ([ADR 0029](adr/0029-microphone-capture-via-auhal.md); not cpal or `coreaudio-sys`).
 

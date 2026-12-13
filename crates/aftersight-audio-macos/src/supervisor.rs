@@ -163,7 +163,7 @@ impl Wake {
         self.signal.notify_all();
     }
 
-    fn wait(&self, timeout: Duration) {
+    pub(crate) fn wait(&self, timeout: Duration) {
         let pending = lock(&self.pending);
         let (mut pending, _) = self
             .signal

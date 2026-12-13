@@ -506,6 +506,8 @@ impl AudioPipeline {
                     avg_logprob: segment.avg_logprob,
                     no_speech_prob: segment.no_speech_prob,
                     local_speaker: speaker_for(&turns, segment.start_ms, segment.end_ms),
+                    kind: chunk.kind,
+                    is_self: chunk.kind == DeviceKind::Mic,
                 }
             })
             .collect();

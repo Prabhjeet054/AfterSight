@@ -77,6 +77,12 @@ audit already covers. All four are generated bindings from the `objc2`
 project the screen backend already ships; no build scripts. The choice over
 cpal and `coreaudio-sys` is [ADR 0029](adr/0029-microphone-capture-via-auhal.md).
 
+Phase 1 Prompt 07 (system audio) added no crates: only more features of
+`objc2-core-audio` (`objc2`, `objc2-foundation`), `objc2-core-foundation`
+(`CFArray`, `CFDictionary`, `CFNumber`), and `objc2-foundation` (`NSArray`,
+`NSProcessInfo`, `NSValue`). See
+[ADR 0030](adr/0030-system-audio-via-process-taps.md).
+
 ```
 Vetting Succeeded (121 fully audited, 4 partially audited, 326 exempted)
 ```

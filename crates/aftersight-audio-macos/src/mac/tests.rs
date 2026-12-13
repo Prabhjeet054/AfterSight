@@ -1,5 +1,7 @@
-//! macOS microphone tests. None of them can show the permission prompt: the
-//! live test opens the microphone only when permission is already granted.
+//! macOS microphone and system-audio tests. None of them can show a
+//! permission prompt: the live microphone test opens the microphone only
+//! when permission is already granted, and no test creates a process tap or
+//! starts an aggregate device (that is what shows the system-audio prompt).
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -7,8 +9,11 @@ use std::time::{Duration, Instant};
 
 use aftersight_audio::{ring_for, AudioDeviceId, AudioSource};
 
-use super::{hal, microphone_permission, MacMicrophone};
+use super::{
+    hal, microphone_permission, system_audio_availability, tap, MacMicrophone, MacSystemAudio,
+};
 use crate::supervisor::{MicPermission, MicPlatform, Wake};
+use crate::system::{system_audio_device, SystemPlatform, Unavailable};
 
 #[test]
 fn the_permission_check_never_prompts() {
@@ -121,4 +126,95 @@ fn the_input_callback_uses_no_allocation_lock_or_logging() {
 #[ignore = "shows the microphone prompt; the audio consent button only"]
 fn request_microphone_access_is_manual() {
     let _ = super::request_microphone_access(|_| {});
+}
+
+#[test]
+fn availability_follows_the_os_version_and_the_tap_symbols() {
+    let (major, minor) = tap::os_version();
+    assert!(major >= 14, "the app's minimum is macOS 14.0, got {major}.{minor}");
+    let expected =
+        if (major, minor) < (14, 2) { Err(Unavailable::OsTooOld { major, minor }) } else { Ok(()) };
+    // Resolving the symbols only looks them up in loaded images.
+    assert_eq!(tap::tap_api().is_some(), expected.is_ok());
+    assert_eq!(system_audio_availability(), expected);
+}
+
+#[test]
+fn the_system_audio_snapshot_reads_processes_without_creating_a_tap() {
+    let audio = MacSystemAudio::new(Arc::new(Wake::default())).unwrap();
+    let started = Instant::now();
+    let snapshot = audio
+        .snapshot(Instant::now() + Duration::from_secs(2))
+        .expect("answer inside the deadline");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(snapshot.own_pid, i32::try_from(std::process::id()).unwrap());
+    assert_eq!(snapshot.tap_rate, None, "no tap was created");
+    for process in &snapshot.processes {
+        assert!(process.object != 0 && process.pid > 0, "{process:?}");
+    }
+    assert_eq!(audio.tap_callbacks(), (0, 0));
+    assert_eq!(audio.list_devices().len(), 0);
+}
+
+#[test]
+fn starting_system_audio_without_a_plan_fails_before_creating_a_tap() {
+    let audio = MacSystemAudio::new(Arc::new(Wake::default())).unwrap();
+    let (producer, _consumer) = ring_for(48_000, 1);
+    let result =
+        audio.start(&system_audio_device(), producer, Instant::now() + Duration::from_secs(2));
+    assert!(result.is_err());
+    assert_eq!(audio.tap_callbacks(), (0, 0));
+}
+
+#[test]
+fn every_tap_is_unmuted_and_private() {
+    let source = include_str!("tap.rs");
+    assert!(source.contains("setMuteBehavior(CATapMuteBehavior::Unmuted)"));
+    assert!(source.contains("tap.setPrivate(true)"));
+    assert!(
+        source.contains("&*cf_key(kAudioAggregateDeviceIsPrivateKey)")
+            || source.contains("cf_key(kAudioAggregateDeviceIsPrivateKey)")
+    );
+    for banned in
+        ["CATapMuteBehavior::Muted", "MutedWhenTapped", "setMuteBehavior(CATapMuteBehavior(1"]
+    {
+        assert!(!source.contains(banned), "a muting tap: {banned}");
+    }
+    // No virtual audio driver: nothing installs or talks to an AudioServerPlugIn.
+    for banned in ["AudioServerPlugIn", "/Library/Audio/Plug-Ins/HAL", "BlackHole", "Soundflower"] {
+        assert!(!source.contains(banned), "{banned}");
+    }
+}
+
+#[test]
+fn the_tap_callback_uses_no_allocation_lock_or_logging() {
+    let source = include_str!("tap.rs");
+    let start = source.find("unsafe extern \"C-unwind\" fn io_proc").expect("callback");
+    let body = &source[start..];
+    for banned in [
+        "Vec",
+        "vec!",
+        "Box::new",
+        "String",
+        "format!",
+        "to_vec",
+        "collect",
+        "clone(",
+        "lock(",
+        "Mutex",
+        "println",
+        "eprintln",
+        "tracing",
+        "log::",
+        "sleep",
+        "Instant",
+        "SystemTime",
+        "unwrap",
+        "expect(",
+        "panic!",
+        "[..",
+        "send(",
+    ] {
+        assert!(!body.contains(banned), "the tap callback mentions {banned}");
+    }
 }
