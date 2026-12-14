@@ -723,3 +723,113 @@ pub struct ModelInstalledRow {
     /// When the files were last fully verified, Unix milliseconds.
     pub verified_at: i64,
 }
+
+/// Why a meeting was detected (`meetings.detection_reason`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MeetingReason {
+    /// A known meeting app is using the microphone.
+    App,
+    /// A browser on a meeting site (by scrubbed URL host) is using the microphone.
+    Browser,
+    /// A window title names a meeting and its app is using the microphone.
+    Title,
+    /// The user started it.
+    Manual,
+}
+
+impl MeetingReason {
+    /// The stored label.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Browser => "browser",
+            Self::Title => "title",
+            Self::Manual => "manual",
+        }
+    }
+
+    /// The reason a stored label names.
+    #[must_use]
+    pub fn parse(label: &str) -> Option<Self> {
+        [Self::App, Self::Browser, Self::Title, Self::Manual]
+            .into_iter()
+            .find(|reason| reason.as_str() == label)
+    }
+}
+
+/// A meeting to record (`StartMeeting`).
+#[derive(Clone, Eq, PartialEq)]
+pub struct MeetingStart {
+    /// The meeting app (or browser) bundle id.
+    pub app_bundle_id: Option<String>,
+    /// The window title. Scrubbed by the writer before it is stored.
+    pub title: Option<String>,
+    /// When the meeting began, Unix milliseconds.
+    pub started_at: i64,
+    /// Why it was detected.
+    pub reason: MeetingReason,
+    /// The meeting consent notice acknowledgement in force, if any.
+    pub consent_ack_id: Option<i64>,
+}
+
+impl std::fmt::Debug for MeetingStart {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("MeetingStart")
+            .field("started_at", &self.started_at)
+            .field("reason", &self.reason)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One `meetings` row.
+#[derive(Clone, Eq, PartialEq)]
+pub struct MeetingRow {
+    /// The row.
+    pub id: MeetingId,
+    /// The meeting app (or browser) bundle id.
+    pub app_bundle_id: Option<String>,
+    /// The scrubbed window title.
+    pub title: Option<String>,
+    /// Unix milliseconds.
+    pub started_at: i64,
+    /// Unix milliseconds; `None` while it is in progress.
+    pub ended_at: Option<i64>,
+    /// The consent notice acknowledgement it was recorded under.
+    pub consent_ack_id: Option<i64>,
+    /// Why it was detected.
+    pub reason: MeetingReason,
+}
+
+impl std::fmt::Debug for MeetingRow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("MeetingRow")
+            .field("id", &self.id)
+            .field("started_at", &self.started_at)
+            .field("ended_at", &self.ended_at)
+            .field("reason", &self.reason)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Kinds of `consent_acks` rows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConsentKind {
+    /// The audio enable flow (Prompt 12).
+    AudioEnable,
+    /// The meeting consent notice.
+    MeetingNotice,
+}
+
+impl ConsentKind {
+    /// The stored label.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AudioEnable => "audio_enable",
+            Self::MeetingNotice => "meeting_notice",
+        }
+    }
+}

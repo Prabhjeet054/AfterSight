@@ -1,0 +1,859 @@
+{
+ "_comment": "Meeting detection eval (Prompt 11). One poll per second; a segment covers [from, to) seconds; uncovered time is 'quiet'. Expected meetings are [start, end] in seconds; a detected meeting matches when both boundaries are within 30 s. Run: cargo run -p aftersight-audio --example meeting_eval",
+ "tolerance_s": 30,
+ "states": {
+  "zoom_open": {
+   "frontmost": "us.zoom.xos",
+   "running": [
+    "us.zoom.xos",
+    "com.apple.Safari"
+   ],
+   "mic_in_use_by_others": false
+  },
+  "zoom_call": {
+   "frontmost": "us.zoom.xos",
+   "running": [
+    "us.zoom.xos",
+    "com.apple.Safari"
+   ],
+   "mic_in_use_by_others": true,
+   "mic_users": [
+    "us.zoom.xos"
+   ],
+   "windows": [
+    [
+     "us.zoom.xos",
+     "Zoom Meeting"
+    ]
+   ]
+  },
+  "zoom_call_no_process_info": {
+   "frontmost": "us.zoom.xos",
+   "running": [
+    "us.zoom.xos"
+   ],
+   "mic_in_use_by_others": true,
+   "mic_users": []
+  },
+  "teams_call": {
+   "frontmost": "com.microsoft.teams2",
+   "running": [
+    "com.microsoft.teams2",
+    "us.zoom.xos"
+   ],
+   "mic_in_use_by_others": true,
+   "mic_users": [
+    "com.microsoft.teams2"
+   ],
+   "windows": [
+    [
+     "com.microsoft.teams2",
+     "Weekly sync | Microsoft Teams"
+    ]
+   ]
+  },
+  "youtube": {
+   "frontmost": "com.apple.Safari",
+   "running": [
+    "com.apple.Safari",
+    "us.zoom.xos"
+   ],
+   "mic_in_use_by_others": false,
+   "windows": [
+    [
+     "com.apple.Safari",
+     "Funny cats - YouTube"
+    ]
+   ],
+   "urls": [
+    [
+     "com.apple.Safari",
+     "https://www.youtube.com/watch?v=x"
+    ]
+   ]
+  },
+  "youtube_dictation": {
+   "frontmost": "com.apple.Safari",
+   "running": [
+    "com.apple.Safari",
+    "com.apple.VoiceMemos"
+   ],
+   "mic_in_use_by_others": true,
+   "mic_users": [
+    "com.apple.VoiceMemos"
+   ],
+   "windows": [
+    [
+     "com.apple.Safari",
+     "Funny cats - YouTube"
+    ]
+   ],
+   "urls": [
+    [
+     "com.apple.Safari",
+     "https://www.youtube.com/watch?v=x"
+    ]
+   ]
+  },
+  "meet_safari": {
+   "frontmost": "com.apple.Safari",
+   "running": [
+    "com.apple.Safari"
+   ],
+   "mic_in_use_by_others": true,
+   "mic_users": [
+    "com.apple.WebKit.GPU"
+   ],
+   "windows": [
+    [
+     "com.apple.Safari",
+     "Meet - abc-defg-hij"
+    ]
+   ],
+   "urls": [
+    [
+     "com.apple.Safari",
+     "https://meet.google.com/abc-defg-hij"
+    ]
+   ]
+  },
+  "meet_safari_tab_away": {
+   "frontmost": "com.apple.Notes",
+   "running": [
+    "com.apple.Safari",
+    "com.apple.Notes"
+   ],
+   "mic_in_use_by_others": true,
+   "mic_users": [
+    "com.apple.WebKit.GPU"
+   ],
+   "urls": [
+    [
+     "com.apple.Safari",
+     "https://meet.google.com/abc-defg-hij"
+    ]
+   ]
+  },
+  "safari_idle": {
+   "frontmost": "com.apple.Safari",
+   "running": [
+    "com.apple.Safari"
+   ],
+   "mic_in_use_by_others": false,
+   "urls": [
+    [
+     "com.apple.Safari",
+     "https://meet.google.com/abc-defg-hij"
+    ]
+   ]
+  },
+  "meet_chrome": {
+   "frontmost": "com.google.Chrome",
+   "running": [
+    "com.google.Chrome"
+   ],
+   "mic_in_use_by_others": true,
+   "mic_users": [
+    "com.google.Chrome.helper"
+   ],
+   "urls": [
+    [
+     "com.google.Chrome",
+     "https://meet.google.com/xyz-abcd-efg"
+    ]
+   ]
+  },
+  "teams_web": {
+   "frontmost": "com.google.Chrome",
+   "running": [
+    "com.google.Chrome"
+   ],
+   "mic_in_use_by_others": true,
+   "mic_users": [
+    "com.google.Chrome.helper"
+   ],
+   "urls": [
+    [
+     "com.google.Chrome",
+     "https://teams.microsoft.com/v2/"
+    ]
+   ]
+  },
+  "zoom_web": {
+   "frontmost": "com.google.Chrome",
+   "running": [
+    "com.google.Chrome"
+   ],
+   "mic_in_use_by_others": true,
+   "mic_users": [
+    "com.google.Chrome.helper"
+   ],
+   "urls": [
+    [
+     "com.google.Chrome",
+     "https://acme.zoom.us/wc/81234567890/join"
+    ]
+   ]
+  },
+  "slack_open": {
+   "frontmost": "com.tinyspeck.slackmacgap",
+   "running": [
+    "com.tinyspeck.slackmacgap"
+   ],
+   "mic_in_use_by_others": false
+  },
+  "slack_huddle": {
+   "frontmost": "com.tinyspeck.slackmacgap",
+   "running": [
+    "com.tinyspeck.slackmacgap"
+   ],
+   "mic_in_use_by_others": true,
+   "mic_users": [
+    "com.tinyspeck.slackmacgap"
+   ]
+  },
+  "facetime_call": {
+   "frontmost": "com.apple.FaceTime",
+   "running": [
+    "com.apple.FaceTime"
+   ],
+   "mic_in_use_by_others": true,
+   "mic_users": [
+    "com.apple.FaceTime"
+   ],
+   "windows": [
+    [
+     "com.apple.FaceTime",
+     "FaceTime"
+    ]
+   ]
+  },
+  "titled_call": {
+   "frontmost": "com.example.Chat",
+   "running": [
+    "com.example.Chat"
+   ],
+   "mic_in_use_by_others": true,
+   "mic_users": [
+    "com.example.Chat"
+   ],
+   "windows": [
+    [
+     "com.example.Chat",
+     "Meeting with Dana"
+    ]
+   ]
+  },
+  "quiet": {}
+ },
+ "scenarios": [
+  {
+   "name": "short_call",
+   "description": "A two-minute Zoom call.",
+   "duration_s": 600,
+   "segments": [
+    {
+     "from": 0,
+     "to": 120,
+     "state": "zoom_open"
+    },
+    {
+     "from": 120,
+     "to": 240,
+     "state": "zoom_call"
+    },
+    {
+     "from": 240,
+     "to": 600,
+     "state": "zoom_open"
+    }
+   ],
+   "expected": [
+    [
+     120,
+     240
+    ]
+   ]
+  },
+  {
+   "name": "long_call",
+   "description": "A fifty-minute Zoom call.",
+   "duration_s": 4200,
+   "segments": [
+    {
+     "from": 0,
+     "to": 60,
+     "state": "zoom_open"
+    },
+    {
+     "from": 60,
+     "to": 3060,
+     "state": "zoom_call"
+    },
+    {
+     "from": 3060,
+     "to": 4200,
+     "state": "zoom_open"
+    }
+   ],
+   "expected": [
+    [
+     60,
+     3060
+    ]
+   ]
+  },
+  {
+   "name": "mic_blip_4s",
+   "description": "Zoom takes the mic for 4 s (audio settings check): not a meeting.",
+   "duration_s": 300,
+   "segments": [
+    {
+     "from": 0,
+     "to": 100,
+     "state": "zoom_open"
+    },
+    {
+     "from": 100,
+     "to": 104,
+     "state": "zoom_call"
+    },
+    {
+     "from": 104,
+     "to": 300,
+     "state": "zoom_open"
+    }
+   ],
+   "expected": []
+  },
+  {
+   "name": "thirty_second_call",
+   "description": "A 30-second call is still a meeting.",
+   "duration_s": 300,
+   "segments": [
+    {
+     "from": 0,
+     "to": 100,
+     "state": "zoom_open"
+    },
+    {
+     "from": 100,
+     "to": 130,
+     "state": "zoom_call"
+    },
+    {
+     "from": 130,
+     "to": 300,
+     "state": "zoom_open"
+    }
+   ],
+   "expected": [
+    [
+     100,
+     130
+    ]
+   ]
+  },
+  {
+   "name": "back_to_back_same_app_10s",
+   "description": "Two Zoom calls 10 s apart: one meeting (gap under 60 s).",
+   "duration_s": 1200,
+   "segments": [
+    {
+     "from": 0,
+     "to": 60,
+     "state": "zoom_open"
+    },
+    {
+     "from": 60,
+     "to": 500,
+     "state": "zoom_call"
+    },
+    {
+     "from": 500,
+     "to": 510,
+     "state": "zoom_open"
+    },
+    {
+     "from": 510,
+     "to": 900,
+     "state": "zoom_call"
+    },
+    {
+     "from": 900,
+     "to": 1200,
+     "state": "zoom_open"
+    }
+   ],
+   "expected": [
+    [
+     60,
+     900
+    ]
+   ]
+  },
+  {
+   "name": "back_to_back_same_app_90s",
+   "description": "Two Zoom calls 90 s apart: two meetings.",
+   "duration_s": 1200,
+   "segments": [
+    {
+     "from": 0,
+     "to": 60,
+     "state": "zoom_open"
+    },
+    {
+     "from": 60,
+     "to": 500,
+     "state": "zoom_call"
+    },
+    {
+     "from": 500,
+     "to": 590,
+     "state": "zoom_open"
+    },
+    {
+     "from": 590,
+     "to": 900,
+     "state": "zoom_call"
+    },
+    {
+     "from": 900,
+     "to": 1200,
+     "state": "zoom_open"
+    }
+   ],
+   "expected": [
+    [
+     60,
+     500
+    ],
+    [
+     590,
+     900
+    ]
+   ]
+  },
+  {
+   "name": "back_to_back_other_app",
+   "description": "Zoom, then Teams 10 s later: two meetings.",
+   "duration_s": 1200,
+   "segments": [
+    {
+     "from": 0,
+     "to": 60,
+     "state": "zoom_open"
+    },
+    {
+     "from": 60,
+     "to": 500,
+     "state": "zoom_call"
+    },
+    {
+     "from": 500,
+     "to": 510,
+     "state": "zoom_open"
+    },
+    {
+     "from": 510,
+     "to": 900,
+     "state": "teams_call"
+    },
+    {
+     "from": 900,
+     "to": 1200,
+     "state": "quiet"
+    }
+   ],
+   "expected": [
+    [
+     60,
+     500
+    ],
+    [
+     510,
+     900
+    ]
+   ]
+  },
+  {
+   "name": "mic_glitch_3s",
+   "description": "A 3 s mic drop in the middle of a call.",
+   "duration_s": 900,
+   "segments": [
+    {
+     "from": 0,
+     "to": 30,
+     "state": "zoom_open"
+    },
+    {
+     "from": 30,
+     "to": 400,
+     "state": "zoom_call"
+    },
+    {
+     "from": 400,
+     "to": 403,
+     "state": "zoom_open"
+    },
+    {
+     "from": 403,
+     "to": 700,
+     "state": "zoom_call"
+    },
+    {
+     "from": 700,
+     "to": 900,
+     "state": "zoom_open"
+    }
+   ],
+   "expected": [
+    [
+     30,
+     700
+    ]
+   ]
+  },
+  {
+   "name": "repeated_glitches",
+   "description": "Drops of 5, 20 and 45 s (reconnects): one meeting.",
+   "duration_s": 1800,
+   "segments": [
+    {
+     "from": 0,
+     "to": 30,
+     "state": "zoom_open"
+    },
+    {
+     "from": 30,
+     "to": 300,
+     "state": "zoom_call"
+    },
+    {
+     "from": 300,
+     "to": 305,
+     "state": "zoom_open"
+    },
+    {
+     "from": 305,
+     "to": 700,
+     "state": "zoom_call"
+    },
+    {
+     "from": 700,
+     "to": 720,
+     "state": "zoom_open"
+    },
+    {
+     "from": 720,
+     "to": 1100,
+     "state": "zoom_call"
+    },
+    {
+     "from": 1100,
+     "to": 1145,
+     "state": "zoom_open"
+    },
+    {
+     "from": 1145,
+     "to": 1500,
+     "state": "zoom_call"
+    },
+    {
+     "from": 1500,
+     "to": 1800,
+     "state": "zoom_open"
+    }
+   ],
+   "expected": [
+    [
+     30,
+     1500
+    ]
+   ]
+  },
+  {
+   "name": "screen_share_only",
+   "description": "Zoom in front sharing the screen, nobody on the mic.",
+   "duration_s": 1800,
+   "segments": [
+    {
+     "from": 0,
+     "to": 1800,
+     "state": "zoom_open"
+    }
+   ],
+   "expected": []
+  },
+  {
+   "name": "youtube_mic_off",
+   "description": "YouTube in Safari with the mic unused.",
+   "duration_s": 1800,
+   "segments": [
+    {
+     "from": 0,
+     "to": 1800,
+     "state": "youtube"
+    }
+   ],
+   "expected": []
+  },
+  {
+   "name": "youtube_with_dictation",
+   "description": "YouTube in Safari while a dictation app uses the mic.",
+   "duration_s": 900,
+   "segments": [
+    {
+     "from": 0,
+     "to": 900,
+     "state": "youtube_dictation"
+    }
+   ],
+   "expected": []
+  },
+  {
+   "name": "google_meet_safari",
+   "description": "Google Meet in Safari (mic through WebKit's GPU process); the user switches tabs mid-call.",
+   "duration_s": 1500,
+   "segments": [
+    {
+     "from": 0,
+     "to": 60,
+     "state": "safari_idle"
+    },
+    {
+     "from": 60,
+     "to": 600,
+     "state": "meet_safari"
+    },
+    {
+     "from": 600,
+     "to": 900,
+     "state": "meet_safari_tab_away"
+    },
+    {
+     "from": 900,
+     "to": 1200,
+     "state": "meet_safari"
+    },
+    {
+     "from": 1200,
+     "to": 1500,
+     "state": "safari_idle"
+    }
+   ],
+   "expected": [
+    [
+     60,
+     1200
+    ]
+   ]
+  },
+  {
+   "name": "google_meet_chrome",
+   "description": "Google Meet in Chrome (mic through a Chrome helper).",
+   "duration_s": 1200,
+   "segments": [
+    {
+     "from": 0,
+     "to": 100,
+     "state": "quiet"
+    },
+    {
+     "from": 100,
+     "to": 1000,
+     "state": "meet_chrome"
+    },
+    {
+     "from": 1000,
+     "to": 1200,
+     "state": "quiet"
+    }
+   ],
+   "expected": [
+    [
+     100,
+     1000
+    ]
+   ]
+  },
+  {
+   "name": "teams_web",
+   "description": "Microsoft Teams in Chrome.",
+   "duration_s": 1200,
+   "segments": [
+    {
+     "from": 0,
+     "to": 100,
+     "state": "quiet"
+    },
+    {
+     "from": 100,
+     "to": 800,
+     "state": "teams_web"
+    },
+    {
+     "from": 800,
+     "to": 1200,
+     "state": "quiet"
+    }
+   ],
+   "expected": [
+    [
+     100,
+     800
+    ]
+   ]
+  },
+  {
+   "name": "zoom_web_client",
+   "description": "The Zoom web client (*.zoom.us/wc) in Chrome.",
+   "duration_s": 1200,
+   "segments": [
+    {
+     "from": 0,
+     "to": 100,
+     "state": "quiet"
+    },
+    {
+     "from": 100,
+     "to": 700,
+     "state": "zoom_web"
+    },
+    {
+     "from": 700,
+     "to": 1200,
+     "state": "quiet"
+    }
+   ],
+   "expected": [
+    [
+     100,
+     700
+    ]
+   ]
+  },
+  {
+   "name": "slack_huddle",
+   "description": "Slack open all day; one 15-minute huddle.",
+   "duration_s": 3600,
+   "segments": [
+    {
+     "from": 0,
+     "to": 600,
+     "state": "slack_open"
+    },
+    {
+     "from": 600,
+     "to": 1500,
+     "state": "slack_huddle"
+    },
+    {
+     "from": 1500,
+     "to": 3600,
+     "state": "slack_open"
+    }
+   ],
+   "expected": [
+    [
+     600,
+     1500
+    ]
+   ]
+  },
+  {
+   "name": "facetime_call",
+   "description": "A FaceTime call.",
+   "duration_s": 900,
+   "segments": [
+    {
+     "from": 0,
+     "to": 60,
+     "state": "quiet"
+    },
+    {
+     "from": 60,
+     "to": 600,
+     "state": "facetime_call"
+    },
+    {
+     "from": 600,
+     "to": 900,
+     "state": "quiet"
+    }
+   ],
+   "expected": [
+    [
+     60,
+     600
+    ]
+   ]
+  },
+  {
+   "name": "no_process_info",
+   "description": "An OS that cannot say who uses the mic: Zoom running and the input busy.",
+   "duration_s": 900,
+   "segments": [
+    {
+     "from": 0,
+     "to": 60,
+     "state": "zoom_open"
+    },
+    {
+     "from": 60,
+     "to": 500,
+     "state": "zoom_call_no_process_info"
+    },
+    {
+     "from": 500,
+     "to": 900,
+     "state": "zoom_open"
+    }
+   ],
+   "expected": [
+    [
+     60,
+     500
+    ]
+   ]
+  },
+  {
+   "name": "manual_override",
+   "description": "The user starts a meeting by hand with no signals, then stops it; a Zoom call during it does not split or end it.",
+   "duration_s": 1500,
+   "segments": [
+    {
+     "from": 0,
+     "to": 300,
+     "state": "quiet"
+    },
+    {
+     "from": 300,
+     "to": 600,
+     "state": "zoom_call"
+    },
+    {
+     "from": 600,
+     "to": 1500,
+     "state": "zoom_open"
+    }
+   ],
+   "expected": [
+    [
+     100,
+     1000
+    ]
+   ],
+   "manual": [
+    {
+     "at": 100,
+     "action": "start"
+    },
+    {
+     "at": 1000,
+     "action": "stop"
+    }
+   ]
+  }
+ ]
+}

@@ -111,6 +111,7 @@ impl Rig {
                 permission: MicPermission::Authorized,
                 devices: vec![mic_device.clone()],
                 default_input: Some(mic_device.uid_hash),
+                default_input_running: None,
             })),
             system: state.clone(),
             clock: clock.clone(),
@@ -393,4 +394,95 @@ fn twenty_lock_and_pause_cycles_leave_no_tap_or_aggregate_behind() {
     println!("final release showed in the object lists after {settle:?}");
     println!("after: {:?}; system_profiler devices {}", after.0, after.1);
     assert_eq!(after, before, "a tap or aggregate device leaked");
+}
+
+// ----------------------------------------------------------------------------
+// Live (#[ignore]): meeting detection on a real call (Testing P1-11 item 6)
+// ----------------------------------------------------------------------------
+
+/// Join a real Zoom (app) call within the first minute, stay about 3
+/// minutes, leave, and let the test run on. It reads the real signals once
+/// a second (snapshots only: no stream, no tap, no prompt) and checks that
+/// the meeting starts within 15 s of another app taking the microphone and
+/// ends within 90 s of it letting go. Prints bundle ids and times only,
+/// never window titles.
+///
+/// For a browser call, give the meeting URL screen capture would have seen:
+/// `AFTERSIGHT_MEETING_URL=https://meet.google.com/... AFTERSIGHT_MEETING_BROWSER=com.google.Chrome`.
+/// Length: `AFTERSIGHT_MEETING_LIVE_SECS` (default 360).
+///
+/// ```text
+/// cargo test -p aftersight-audio-macos --test system_live meeting_detection_on_a_real_call -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore = "needs a person to join and leave a real call"]
+fn meeting_detection_on_a_real_call() {
+    use aftersight_audio::{
+        MeetingApps, MeetingSignalSource, MeetingStateMachine, MeetingTimings, MeetingTransition,
+    };
+    use aftersight_audio_macos::{BrowserUrls, MacMeetingPlatform, MacMicrophone, PlatformSignals};
+
+    let seconds: u64 = std::env::var("AFTERSIGHT_MEETING_LIVE_SECS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(360);
+    let wake = Arc::new(Wake::default());
+    let mic = MacMicrophone::new(Arc::clone(&wake)).expect("mic control thread");
+    let system = MacSystemAudio::new(wake).expect("tap control thread");
+    let apps = MeetingApps::builtin();
+    let urls = BrowserUrls::default();
+    let browser_url = std::env::var("AFTERSIGHT_MEETING_URL").ok();
+    let browser = std::env::var("AFTERSIGHT_MEETING_BROWSER").unwrap_or_default();
+    let mut source =
+        PlatformSignals::new(MacMeetingPlatform::new(mic, system), apps.clone(), urls.clone());
+    let mut machine = MeetingStateMachine::new(apps.clone(), MeetingTimings::default());
+
+    let begin = Instant::now();
+    let mut mic_first: Option<u64> = None;
+    let mut mic_last: Option<u64> = None;
+    let mut started: Option<u64> = None;
+    let mut ended: Option<u64> = None;
+    println!("join a call now; polling for {seconds} s");
+    for second in 0..seconds {
+        if let Some(url) = &browser_url {
+            urls.note(&apps, &browser, url, Instant::now());
+        }
+        let signals = source.poll();
+        let context = aftersight_audio::classify(&apps, &signals);
+        if context.is_some() {
+            mic_first.get_or_insert(second);
+            mic_last = Some(second);
+        }
+        let now = i64::try_from(second * 1_000).expect("ms");
+        for transition in machine.observe(now, &signals) {
+            match transition {
+                MeetingTransition::Started { context, .. } => {
+                    started.get_or_insert(second);
+                    println!("{second:>4} s  started: {:?} by {:?}", context.app, context.reason);
+                }
+                MeetingTransition::Ended { .. } => {
+                    ended.get_or_insert(second);
+                    println!("{second:>4} s  ended");
+                }
+                other => println!("{second:>4} s  {other:?}"),
+            }
+        }
+        if second % 15 == 0 {
+            println!(
+                "{second:>4} s  phase {:?}; mic by others {}; mic users {:?}",
+                machine.phase(),
+                signals.mic_in_use_by_others,
+                signals.mic_users
+            );
+        }
+        let next = begin + Duration::from_secs(second + 1);
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+    }
+    let first = mic_first.expect("a meeting context was seen (did you join a call?)");
+    let start = started.expect("a meeting started");
+    println!("meeting signals from {first} s to {mic_last:?} s; started at {start} s, ended at {ended:?} s");
+    assert!(start - first <= 15, "detected {} s after the call took the mic", start - first);
+    let last = mic_last.expect("last sighting");
+    let end = ended.expect("the meeting ended (leave the call at least 90 s before the end)");
+    assert!(end - last <= 90, "ended {} s after leaving", end - last);
 }

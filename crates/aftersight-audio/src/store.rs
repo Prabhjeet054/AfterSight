@@ -16,11 +16,12 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use aftersight_core::{format_utc_date, AudioChunkId};
+use aftersight_core::{format_utc_date, AudioChunkId, MeetingId, TokenId};
 use aftersight_crypto::{decrypt_media_stream, encrypt_media_to_file, AsmReader, MediaObject};
 use aftersight_db::{
-    AudioChunkWrite, ChunkSpeakerWrite, ChunkTranscriptWrite, DbWriter, DirectoryMediaCleanup,
-    MediaCleanup, OpenedAudioChunk, SpeakerRef, SpeakerSource, TranscriptWrite, WriteError,
+    AudioChunkWrite, ChunkSpeakerWrite, ChunkTranscriptWrite, ConsentKind, DbWriter,
+    DirectoryMediaCleanup, MediaCleanup, MeetingStart, OpenedAudioChunk, SpeakerRef, SpeakerSource,
+    TranscriptWrite, WriteError,
 };
 use aftersight_fs::{ensure_private_dir, secure_open_read};
 use tokio::runtime::Handle;
@@ -28,7 +29,7 @@ use tokio::runtime::Handle;
 use crate::codec::{decode_ogg_opus, encode_ogg_opus, BufferPool};
 use crate::error::AudioError;
 use crate::gate::AudioGate;
-use crate::traits::AudioStore;
+use crate::traits::{AudioStore, MeetingStore};
 use crate::types::{
     AudioChunk16k, AudioDeviceId, ChunkTranscript, DeviceKind, RememberedVoice, SpeakerKey,
 };
@@ -267,7 +268,7 @@ impl AudioStore for DbAudioStore {
             .map_err(|_| AudioError::Store("the audio directory could not be made"))?;
         // Last check before anything is written: a pause between the cut and
         // here still keeps the chunk off the disk.
-        if !self.gate.admit(chunk.kind, chunk.duration_ms()) {
+        if !self.gate.admit_chunk(chunk.kind, chunk.meeting, chunk.duration_ms()) {
             return Err(AudioError::Gated);
         }
         encrypt_media_to_file(
@@ -289,7 +290,7 @@ impl AudioStore for DbAudioStore {
                 .saturating_add(i64::try_from(chunk.duration_ms()).unwrap_or(i64::MAX)),
             media_path: relative.clone(),
             vad_speech_ms: i64::try_from(chunk.speech_ms).unwrap_or(i64::MAX),
-            meeting_id: None,
+            meeting_id: chunk.meeting.map(MeetingId::as_raw),
             vad_spans: chunk.speech_spans.to_vec(),
         };
         self.insert_row(&row).inspect_err(|_| {
@@ -409,6 +410,52 @@ impl AudioStore for DbAudioStore {
     fn forget_speaker_embeddings(&self, all: bool) -> Result<u64, AudioError> {
         self.block(self.writer.forget_speaker_embeddings(all))?
             .map_err(|_| AudioError::Store("voiceprints could not be deleted"))
+    }
+}
+
+impl MeetingStore for DbAudioStore {
+    fn close_open_meetings(&self) -> Result<u64, AudioError> {
+        self.block(self.writer.close_open_meetings())?
+            .map_err(|_| AudioError::Store("open meetings could not be closed"))
+    }
+
+    fn meeting_consent(
+        &self,
+        jurisdiction: &str,
+        min_version: u32,
+    ) -> Result<Option<i64>, AudioError> {
+        self.block(self.writer.consent_ack(ConsentKind::MeetingNotice, jurisdiction, min_version))?
+            .map_err(|_| AudioError::Store("consent could not be read"))
+    }
+
+    fn start_meeting(&self, start: MeetingStart) -> Result<MeetingId, AudioError> {
+        self.block(self.writer.start_meeting(start))?
+            .map_err(|_| AudioError::Store("the meeting could not be stored"))
+    }
+
+    fn end_meeting(&self, meeting: MeetingId, ended_at: i64) -> Result<(), AudioError> {
+        self.block(self.writer.end_meeting(meeting, ended_at))?
+            .map(drop)
+            .map_err(|_| AudioError::Store("the meeting could not be ended"))
+    }
+
+    fn set_meeting_consent(&self, meeting: MeetingId, ack: i64) -> Result<(), AudioError> {
+        self.block(self.writer.set_meeting_consent(meeting, ack))?
+            .map_err(|_| AudioError::Store("the meeting consent could not be stored"))
+    }
+
+    fn audit_meeting(
+        &self,
+        at: i64,
+        actor: Option<TokenId>,
+        action: &'static str,
+        meeting: Option<MeetingId>,
+        result: &'static str,
+    ) -> Result<(), AudioError> {
+        let target = meeting.map(|meeting| meeting.as_raw().to_string());
+        self.block(self.writer.append_chained_audit(at, actor, action, target.as_deref(), result))?
+            .map(drop)
+            .map_err(|_| AudioError::Store("the audit row could not be written"))
     }
 }
 

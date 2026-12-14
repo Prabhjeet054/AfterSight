@@ -39,7 +39,7 @@ pub use phase1::{
     is_loopback_http_url, valid_jurisdiction, AudioDevices, AudioMode, AudioSettings,
     ConsentSettings, GovernorSettings, LlmProvider, LlmSettings, SearchSettings, SttEngine,
     BIOMETRIC_NOTICE_VERSION, DEFAULT_OLLAMA_URL, DEFAULT_STT_MODEL, JURISDICTION_UNSET,
-    MAX_AUDIO_EXCLUDED_BUNDLE_IDS,
+    MAX_AUDIO_EXCLUDED_BUNDLE_IDS, MEETING_NOTICE_VERSION,
 };
 pub use settings::{
     valid_shortcut, ApiSettings, CaptureSettings, McpSettings, Monitors, PrivacySettings,

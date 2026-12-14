@@ -23,11 +23,14 @@ pub enum AudioDropReason {
     NoMeeting,
     /// System audio in `mic_only` mode.
     MicOnly,
+    /// System audio in a meeting whose consent notice is not acknowledged
+    /// for the user's jurisdiction (other people's voices).
+    NoMeetingConsent,
 }
 
 impl AudioDropReason {
     /// Every reason, in counter order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::NoConsent,
         Self::Paused,
         Self::Locked,
@@ -35,6 +38,7 @@ impl AudioDropReason {
         Self::Excluded,
         Self::NoMeeting,
         Self::MicOnly,
+        Self::NoMeetingConsent,
     ];
 
     const fn slot(self) -> usize {
@@ -46,6 +50,7 @@ impl AudioDropReason {
             Self::Excluded => 4,
             Self::NoMeeting => 5,
             Self::MicOnly => 6,
+            Self::NoMeetingConsent => 7,
         }
     }
 }
@@ -62,7 +67,7 @@ pub struct Metrics {
     scrub_hits: AtomicU64,
     db_write_errors: AtomicU64,
     gate_skips: [AtomicU64; GATE_SKIP_SLOTS],
-    audio_dropped_ms: [AtomicU64; 7],
+    audio_dropped_ms: [AtomicU64; 8],
 }
 
 /// A point-in-time copy of [`Metrics`].
@@ -96,6 +101,9 @@ pub struct MetricsSnapshot {
     pub audio_dropped_no_meeting: u64,
     /// System audio dropped in `mic_only` mode (ms).
     pub audio_dropped_mic_only: u64,
+    /// System audio dropped in a meeting before its consent notice was
+    /// acknowledged, in milliseconds.
+    pub audio_dropped_no_meeting_consent: u64,
 }
 
 impl Metrics {
@@ -109,7 +117,7 @@ impl Metrics {
             scrub_hits: AtomicU64::new(0),
             db_write_errors: AtomicU64::new(0),
             gate_skips: [const { AtomicU64::new(0) }; GATE_SKIP_SLOTS],
-            audio_dropped_ms: [const { AtomicU64::new(0) }; 7],
+            audio_dropped_ms: [const { AtomicU64::new(0) }; 8],
         }
     }
 
@@ -173,6 +181,7 @@ impl Metrics {
             audio_dropped_excluded: self.audio(AudioDropReason::Excluded),
             audio_dropped_no_meeting: self.audio(AudioDropReason::NoMeeting),
             audio_dropped_mic_only: self.audio(AudioDropReason::MicOnly),
+            audio_dropped_no_meeting_consent: self.audio(AudioDropReason::NoMeetingConsent),
         }
     }
 

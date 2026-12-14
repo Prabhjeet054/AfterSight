@@ -52,6 +52,10 @@ mod gate;
 #[forbid(unsafe_code)]
 mod health;
 #[forbid(unsafe_code)]
+mod meeting;
+#[forbid(unsafe_code)]
+mod meeting_ctl;
+#[forbid(unsafe_code)]
 mod mel;
 #[forbid(unsafe_code)]
 pub mod mock;
@@ -92,6 +96,13 @@ pub use error::AudioError;
 pub use event::{AudioEvent, DeviceChange};
 pub use gate::{AudioGate, GatePolicy};
 pub use health::{DeviceHealth, DeviceState, STALL_AFTER_MS};
+pub use meeting::{
+    bundle_family, classify, BadMeetingApps, BrowserUrl, MeetingApps, MeetingContext, MeetingPhase,
+    MeetingSignals, MeetingStateMachine, MeetingTimings, MeetingTransition, WindowSignal,
+};
+pub use meeting_ctl::{
+    MeetingConfig, MeetingController, MeetingPoller, MeetingStats, MEETING_POLL,
+};
 pub use parakeet::{ParakeetConfig, ParakeetEngine, PARAKEET_FILES};
 pub use pipeline::{AudioParts, AudioPipeline, AudioStats, PipelineConfig, VadFactory, Workers};
 pub use resample::Resampler16k;
@@ -105,7 +116,10 @@ pub use stt_guard::{
 };
 pub use stt_queue::{SttQueue, DEFAULT_STT_QUEUE};
 pub use stt_select::{select_stt, EngineConfigs, SttFallback, SttSelection, PARAKEET_MODEL};
-pub use traits::{AudioSource, AudioStore, AudioSystemState, Diarizer, SttEngine, Vad};
+pub use traits::{
+    AudioSource, AudioStore, AudioSystemState, Diarizer, MeetingCapture, MeetingSignalSource,
+    MeetingStore, SttEngine, Vad,
+};
 pub use types::{
     AudioChunk16k, AudioDeviceId, AudioDeviceInfo, ChunkSpeaker, ChunkTranscript, DeviceKind,
     RememberedVoice, ScrubbedSegment, SpeakerKey, SttOptions, TranscriptSegment, Turn, VadDecision,
@@ -116,6 +130,16 @@ pub use whisper::{WhisperConfig, WhisperEngine, WHISPER_LANGUAGES};
 #[cfg(test)]
 #[forbid(unsafe_code)]
 mod diarize_real_tests;
+// Lets the shared eval code name the crate as its examples do.
+#[cfg(test)]
+extern crate self as aftersight_audio;
+#[cfg(test)]
+#[path = "../examples/support/meeting_eval.rs"]
+#[forbid(unsafe_code)]
+mod meeting_eval;
+#[cfg(test)]
+#[forbid(unsafe_code)]
+mod meeting_tests;
 #[cfg(test)]
 #[forbid(unsafe_code)]
 mod persist_tests;

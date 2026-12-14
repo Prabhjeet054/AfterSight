@@ -145,6 +145,7 @@ fn mock_soak(minutes: u64) {
             permission: MicPermission::Authorized,
             devices: vec![device.clone()],
             default_input: Some(device.uid_hash),
+            default_input_running: None,
         })),
         system: Arc::new(Unlocked),
         clock: clock.clone(),

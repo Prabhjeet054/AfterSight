@@ -65,6 +65,20 @@ Speech is turned into text on your Mac by a speech model that runs locally. Befo
 
 Audio is never recorded while you are paused, while the screen is locked, while the Mac sleeps, or while audio is muted. Press ⌥⌘M, or use the menu bar, to mute audio. While audio can be recorded, the menu bar icon shows an audio badge. You cannot hide it while audio is on.
 
+### How meetings are detected
+
+Aftersight checks once a second, on your Mac, whether:
+- another app is using your microphone;
+- a meeting app such as Zoom or Teams is running;
+- a browser shows a meeting site such as Google Meet;
+- a window title names a meeting.
+
+A meeting starts after about 5 seconds of these signals. It ends a minute after they stop, so a dropped connection does not split one call into two. Two calls in the same app less than a minute apart are saved as one meeting.
+
+To do this, Aftersight reads the titles of open windows. It keeps only the titles of meeting apps and browsers, and titles that name a meeting. The title of a detected meeting is saved with the meeting, after the same scrubbing as other captured text. Window titles are never written to logs.
+
+You can also start and stop a meeting yourself. Your choice always wins over detection, and it is recorded in the audit log.
+
 ## Other people's voices
 
 Audio recording is different from screen recording, because it captures other people who have not installed Aftersight and have not agreed to anything. This includes the other people on a call and anyone near your microphone.

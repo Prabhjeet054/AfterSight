@@ -17,9 +17,10 @@ use objc2_core_audio::{
     kAudioHardwarePropertyDevices, kAudioHardwarePropertyProcessObjectList,
     kAudioHardwarePropertyTapList, kAudioObjectPropertyElementMain, kAudioObjectPropertyName,
     kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput, kAudioObjectSystemObject,
-    kAudioProcessPropertyBundleID, kAudioProcessPropertyIsRunningOutput, kAudioProcessPropertyPID,
-    AudioObjectAddPropertyListener, AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize,
-    AudioObjectID, AudioObjectPropertyAddress, AudioObjectRemovePropertyListener,
+    kAudioProcessPropertyBundleID, kAudioProcessPropertyIsRunningInput,
+    kAudioProcessPropertyIsRunningOutput, kAudioProcessPropertyPID, AudioObjectAddPropertyListener,
+    AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectID,
+    AudioObjectPropertyAddress, AudioObjectRemovePropertyListener,
 };
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList};
 use objc2_core_foundation::{CFRetained, CFString};
@@ -234,7 +235,13 @@ pub fn audio_processes() -> Vec<AudioProcess> {
                 kAudioObjectPropertyScopeGlobal,
             )
             .is_some_and(|running| running != 0);
-            Some(AudioProcess { object, pid, bundle_id, running_output })
+            let running_input = get::<u32>(
+                object,
+                kAudioProcessPropertyIsRunningInput,
+                kAudioObjectPropertyScopeGlobal,
+            )
+            .is_some_and(|running| running != 0);
+            Some(AudioProcess { object, pid, bundle_id, running_output, running_input })
         })
         .collect()
 }
@@ -271,6 +278,17 @@ pub fn running_somewhere(id: &AudioDeviceId) -> Option<bool> {
     let device = input_devices().into_iter().find(|found| found.info.uid_hash == *id)?;
     get::<u32>(
         device.object,
+        kAudioDevicePropertyDeviceIsRunningSomewhere,
+        kAudioObjectPropertyScopeGlobal,
+    )
+    .map(|running| running != 0)
+}
+
+/// Whether any process has the system default input running.
+pub fn default_input_running() -> Option<bool> {
+    let device = default_input()?;
+    get::<u32>(
+        device,
         kAudioDevicePropertyDeviceIsRunningSomewhere,
         kAudioObjectPropertyScopeGlobal,
     )

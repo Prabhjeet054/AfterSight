@@ -38,8 +38,8 @@ use crate::{
 };
 
 /// 2023-11-14T22:13:20Z.
-const START_TS: i64 = 1_700_000_000_000;
-const RATE: usize = 16_000;
+pub(crate) const START_TS: i64 = 1_700_000_000_000;
+pub(crate) const RATE: usize = 16_000;
 
 // ------------------------------------------------------------- watcher --
 
@@ -151,9 +151,9 @@ pub(crate) struct Env {
     pub(crate) db: CaptureDb,
     pub(crate) data: PathBuf,
     pub(crate) media: PathBuf,
-    gate: AudioGate,
+    pub(crate) gate: AudioGate,
     system: Arc<MockSystemState>,
-    metrics: Arc<Metrics>,
+    pub(crate) metrics: Arc<Metrics>,
     watch: Watch,
     _dir: tempfile::TempDir,
 }
@@ -474,7 +474,7 @@ fn ten_minutes_of_fixture_speech_leave_only_sealed_opus_that_decodes_cleanly() {
 // ---------------------------------------------------------- item 4: gate --
 
 /// 0.3 square wave for speech, zeros for silence, at 16 kHz.
-fn script(runs: &[(bool, u64)]) -> Vec<f32> {
+pub(crate) fn script(runs: &[(bool, u64)]) -> Vec<f32> {
     let mut out = Vec::new();
     for &(speech, ms) in runs {
         for i in 0..RATE as u64 * ms / 1_000 {

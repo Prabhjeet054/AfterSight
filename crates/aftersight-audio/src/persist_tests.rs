@@ -51,6 +51,9 @@ fn every_reason_closes_the_gate_in_order_and_is_counted() {
     assert_eq!(check(DeviceKind::Mic), Err(AudioDropReason::NoMeeting));
     gate.set_policy(|policy| policy.in_meeting = true);
     assert_eq!(check(DeviceKind::Mic), Ok(()));
+    // Other people's voices wait for the meeting consent notice.
+    assert_eq!(check(DeviceKind::System), Err(AudioDropReason::NoMeetingConsent));
+    gate.set_policy(|policy| policy.meeting_notice = true);
     assert_eq!(check(DeviceKind::System), Ok(()));
     gate.set_policy(|policy| policy.excluded = true);
     assert_eq!(check(DeviceKind::Mic), Err(AudioDropReason::Excluded));
@@ -86,7 +89,25 @@ fn every_reason_closes_the_gate_in_order_and_is_counted() {
     assert_eq!(counted(AudioDropReason::Excluded).audio_dropped_excluded, 40);
     assert_eq!(counted(AudioDropReason::NoMeeting).audio_dropped_no_meeting, 40);
     assert_eq!(counted(AudioDropReason::MicOnly).audio_dropped_mic_only, 40);
+    let notice = counted(AudioDropReason::NoMeetingConsent);
+    assert_eq!(notice.audio_dropped_no_meeting_consent, 40);
     assert_eq!(metrics.snapshot().audio_dropped_mic_only, 100);
+}
+
+#[test]
+fn a_chunk_heard_in_a_meeting_is_kept_after_it_ends_unless_another_reason_holds() {
+    let (gate, system, _) = gate(GatePolicy::recording(AudioMode::MeetingsOnly));
+    let meeting = Some(aftersight_core::MeetingId::from(1));
+    assert_eq!(gate.check_chunk(DeviceKind::Mic, None), Err(AudioDropReason::NoMeeting));
+    assert_eq!(gate.check_chunk(DeviceKind::Mic, meeting), Ok(()));
+    gate.set_policy(|policy| policy.muted = true);
+    assert_eq!(gate.check_chunk(DeviceKind::Mic, meeting), Err(AudioDropReason::Muted));
+    gate.set_policy(|policy| policy.muted = false);
+    system.set_paused(true);
+    assert_eq!(gate.check_chunk(DeviceKind::Mic, meeting), Err(AudioDropReason::Paused));
+    system.set_paused(false);
+    gate.set_policy(|policy| policy.mode = AudioMode::MicOnly);
+    assert_eq!(gate.check_chunk(DeviceKind::System, meeting), Err(AudioDropReason::MicOnly));
 }
 
 fn gate_for(reason: AudioDropReason) -> (AudioGate, Arc<MockSystemState>, Arc<Metrics>) {
@@ -101,6 +122,7 @@ fn gate_for(reason: AudioDropReason) -> (AudioGate, Arc<MockSystemState>, Arc<Me
         }
         AudioDropReason::MicOnly => gate.set_policy(|policy| policy.mode = AudioMode::MicOnly),
         AudioDropReason::NoConsent => gate.set_policy(|policy| policy.consent = false),
+        AudioDropReason::NoMeetingConsent => gate.set_policy(|policy| policy.in_meeting = true),
     }
     (gate, system, metrics)
 }

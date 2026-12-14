@@ -12,7 +12,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use aftersight_config::AudioMode;
-use aftersight_core::{AudioDropReason, Metrics};
+use aftersight_core::{AudioDropReason, MeetingId, Metrics};
 
 use crate::traits::AudioSystemState;
 use crate::types::DeviceKind;
@@ -28,6 +28,10 @@ pub struct GatePolicy {
     pub mode: AudioMode,
     /// A meeting is in progress (Prompt 11).
     pub in_meeting: bool,
+    /// The meeting consent notice is acknowledged for the user's
+    /// jurisdiction. Until then a meeting's system audio (other people's
+    /// voices) is not kept; the microphone is.
+    pub meeting_notice: bool,
     /// The user muted audio recording.
     pub muted: bool,
     /// An excluded state, such as an excluded app in front.
@@ -41,6 +45,7 @@ impl Default for GatePolicy {
             consent: false,
             mode: AudioMode::MeetingsOnly,
             in_meeting: false,
+            meeting_notice: false,
             muted: false,
             excluded: false,
         }
@@ -105,8 +110,29 @@ impl AudioGate {
     ///
     /// The first reason that applies, in this order: no consent, paused,
     /// locked, muted, excluded, `mic_only` for system audio, no meeting in
-    /// `meetings_only`.
+    /// `meetings_only`, system audio in a meeting whose notice is not
+    /// acknowledged.
     pub fn check(&self, kind: DeviceKind) -> Result<(), AudioDropReason> {
+        self.check_heard(kind, false)
+    }
+
+    /// [`AudioGate::check`] for a finished chunk about to be written.
+    /// A chunk heard during a meeting (`meeting` is set) may be written
+    /// after the meeting ended in `meetings_only` mode: the gate was open
+    /// when it was heard. Every other reason still applies.
+    ///
+    /// # Errors
+    ///
+    /// As [`AudioGate::check`].
+    pub fn check_chunk(
+        &self,
+        kind: DeviceKind,
+        meeting: Option<MeetingId>,
+    ) -> Result<(), AudioDropReason> {
+        self.check_heard(kind, meeting.is_some())
+    }
+
+    fn check_heard(&self, kind: DeviceKind, heard_in_meeting: bool) -> Result<(), AudioDropReason> {
         let policy = self.policy();
         if !policy.consent {
             return Err(AudioDropReason::NoConsent);
@@ -124,17 +150,35 @@ impl AudioGate {
             return Err(AudioDropReason::Excluded);
         }
         match policy.mode {
-            AudioMode::MicOnly if kind == DeviceKind::System => Err(AudioDropReason::MicOnly),
-            AudioMode::MeetingsOnly if !policy.in_meeting => Err(AudioDropReason::NoMeeting),
-            _ => Ok(()),
+            AudioMode::MicOnly if kind == DeviceKind::System => {
+                return Err(AudioDropReason::MicOnly);
+            }
+            AudioMode::MeetingsOnly if !policy.in_meeting && !heard_in_meeting => {
+                return Err(AudioDropReason::NoMeeting);
+            }
+            _ => {}
         }
+        if kind == DeviceKind::System && policy.in_meeting && !policy.meeting_notice {
+            return Err(AudioDropReason::NoMeetingConsent);
+        }
+        Ok(())
     }
 
     /// [`AudioGate::check`], counting `ms` milliseconds of dropped audio under
     /// the reason when closed. Returns whether the audio may be kept.
     #[must_use]
     pub fn admit(&self, kind: DeviceKind, ms: u64) -> bool {
-        match self.check(kind) {
+        self.count(self.check(kind), ms)
+    }
+
+    /// [`AudioGate::check_chunk`], counting like [`AudioGate::admit`].
+    #[must_use]
+    pub fn admit_chunk(&self, kind: DeviceKind, meeting: Option<MeetingId>, ms: u64) -> bool {
+        self.count(self.check_chunk(kind, meeting), ms)
+    }
+
+    fn count(&self, verdict: Result<(), AudioDropReason>, ms: u64) -> bool {
+        match verdict {
             Ok(()) => true,
             Err(reason) => {
                 self.metrics.record_audio_dropped(reason, ms);

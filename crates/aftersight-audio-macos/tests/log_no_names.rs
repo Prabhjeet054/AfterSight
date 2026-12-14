@@ -45,6 +45,7 @@ fn snapshot(devices: &[AudioDeviceInfo], default: &AudioDeviceInfo) -> MicSnapsh
         permission: MicPermission::Authorized,
         devices: devices.to_vec(),
         default_input: Some(default.uid_hash),
+        default_input_running: None,
     }
 }
 

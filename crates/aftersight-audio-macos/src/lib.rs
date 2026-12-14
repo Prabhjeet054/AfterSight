@@ -40,6 +40,10 @@
 //!   launch on macOS 14.0; below 14.2 system audio is `Unavailable` and the
 //!   microphone is unaffected.
 //! - Microphone and system audio are separate pipeline devices, never mixed.
+//! - Meeting signals (Prompt 11) read Core Audio through the control
+//!   threads, and apps and window titles on the meeting poller thread. A
+//!   window title is kept only when it can matter for detection, and is
+//!   never logged.
 //!
 //! # Must never
 //!
@@ -62,6 +66,8 @@
 #[forbid(unsafe_code)]
 mod control;
 #[forbid(unsafe_code)]
+mod meeting_signals;
+#[forbid(unsafe_code)]
 mod supervisor;
 #[forbid(unsafe_code)]
 mod system;
@@ -72,6 +78,9 @@ mod system;
 mod mac;
 
 pub use control::ControlStats;
+pub use meeting_signals::{
+    mic_users, AppUse, AudioUse, BrowserUrls, MeetingPlatform, PlatformSignals, BROWSER_URL_TTL,
+};
 pub use supervisor::{
     MicConfig, MicHealth, MicParts, MicPermission, MicPlatform, MicReason, MicSnapshot,
     MicSupervisor, MicTarget, MicWorker, Wake, RESTART_GUARD_MS,
@@ -87,6 +96,6 @@ pub use system::{
 #[cfg(target_os = "macos")]
 pub use mac::{
     audio_object_counts, device_is_running_somewhere, microphone_permission,
-    request_microphone_access, system_audio_availability, MacMicrophone, MacSystemAudio,
-    StreamCounters, TapCounters,
+    request_microphone_access, system_audio_availability, MacMeetingPlatform, MacMicrophone,
+    MacSystemAudio, StreamCounters, TapCounters,
 };

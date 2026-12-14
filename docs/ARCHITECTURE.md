@@ -223,7 +223,7 @@ The Phase 1 plan names its ADRs 0011–0018, but those numbers were already used
 | ADR 0017 | [0027-local-llm-via-ollama.md](adr/0027-local-llm-via-ollama.md) |
 | ADR 0018 | [0028-image-region-redaction.md](adr/0028-image-region-redaction.md) |
 
-New ADRs written during Phase 1 take the next free number from 0029: [0029](adr/0029-microphone-capture-via-auhal.md) is the microphone capture choice (P1-06); [0030](adr/0030-system-audio-via-process-taps.md) is system audio through process taps (P1-07).
+New ADRs written during Phase 1 take the next free number from 0029: [0029](adr/0029-microphone-capture-via-auhal.md) is the microphone capture choice (P1-06); [0030](adr/0030-system-audio-via-process-taps.md) is system audio through process taps (P1-07); [0034](adr/0034-meeting-detection.md) is meeting detection (P1-11).
 
 ## Dependency direction
 
@@ -683,6 +683,17 @@ Implemented in Prompt 10 ([ADR 0033](adr/0033-local-diarization-and-speakers.md)
 - **`SpeakerTracker`.** One scope per meeting plus an ambient one, each with a random token. Speakers are matched greedily across chunks (cosine 0.6), with mic and system-audio speakers kept apart. The one voice of a mic chunk is the user. With `audio.remember_speakers`, scopes start from the remembered speakers.
 - **Pipeline.** Diarization runs after STT with a 2x-chunk deadline. Failure or timeout stores the transcript with speakers unknown (`diarize_failed`, `diarize_timeouts`). `AudioChunk16k.meeting` comes from `AudioPipeline::set_meeting`. Idle STT workers end over scopes and delete their voiceprints; workers stopping ends them all; every start deletes leftovers.
 
+Implemented in Prompt 11 ([ADR 0034](adr/0034-meeting-detection.md)):
+- **`meeting`.** `classify` (meeting app, meeting site by scrubbed URL host, or meeting title, each with another process on the microphone) and the pure `MeetingStateMachine`: Idle, Candidate (5 s), Active, Ending (60 s grace), Idle. The manual start and stop win. The app list is `data/meeting_apps.txt`.
+- **`meeting_ctl`.** `MeetingController` applies the transitions in this order:
+  - it checks the `meeting_notice` acknowledgement first;
+  - it writes the `meetings` row, stamps the pipeline, and opens the gate (`in_meeting`, and `meeting_notice` only when acknowledged);
+  - it opens or releases the devices through `MeetingCapture` in `meetings_only`;
+  - it audits manual overrides.
+  `MeetingPoller` is the `aftersight-meetings` thread.
+- **Gate.** Without the notice, a meeting's system audio is dropped as `NoMeetingConsent`. `check_chunk` keeps a chunk heard during a meeting after the meeting ends. `AudioPipeline::cut` ends chunks in progress when a meeting pauses or ends.
+- **Storage.** `audio_chunks.meeting_id` is set from the chunk's stamp. Frames belong to a meeting by time range (`DbReader::meeting_frames`). `close_open_meetings` ends meetings a crash left open.
+
 Invariants: the producer side of the SPSC ring (sized for 10 s) runs inside the OS callback and never allocates, locks, logs, or makes a syscall; overflow overwrites the oldest samples and increments an atomic counter. Chunks are 1–30 s, cut at ≥ 600 ms of silence, with 500 ms overlap; non-speech is not stored. The STT queue is bounded (64); when full, audio stays encrypted on disk as `transcribe_pending`. Silence is not failure; no buffers for 10 s is `Stalled`. Transcripts and speaker labels are scrubbed before they reach the writer. The STT initial prompt is always empty.
 
 Never: call macOS APIs; persist audio while the gate is closed; write plaintext audio to disk; send audio or text off the device; put transcript text into `AudioEvent`, logs, or errors; expose speaker embeddings outside the DB.
@@ -694,6 +705,11 @@ Dependencies forbidden: `aftersight-capture`, `aftersight-embed` (siblings), `af
 #### aftersight-audio-macos
 
 Responsibility: macOS implementations of the audio traits. CoreAudio microphone capture, Core Audio process taps for system audio (macOS 14.2+), device-change listeners, Microphone permission, meeting-app and mic-in-use signals. Compiles to an empty library on other platforms.
+
+Meeting signals (Prompt 11): `PlatformSignals` over `MacMeetingPlatform`.
+- Process input state and the default input's `IsRunningSomewhere` are read through the control threads. The process's own pid never counts.
+- Running apps come from `NSWorkspace`. Front app and window titles come from `CGWindowListCopyWindowInfo`; only meeting-relevant titles are kept.
+- `BrowserUrls` holds screen capture's scrubbed browser URLs for 10 minutes.
 
 Public API sketch:
 

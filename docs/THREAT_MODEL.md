@@ -412,6 +412,12 @@ Prompt numbers below are Phase 1 prompts (`P1-NN`). Each threat's proving test i
 - **Likelihood:** High without controls. Meetings with people in other jurisdictions are routine, and most users do not know their local rule.
 - **Mitigation:** Audio is off by default and settings validation refuses `audio.enabled = true` with jurisdiction `unset`; env cannot turn audio on (P1-03). The consent flow explains the law for the chosen jurisdiction and requests Microphone and system-audio permission only after "I understand" (P1-06, P1-07, P1-12, P1-27). Default mode is `meetings_only`, which releases the mic and tap between meetings (P1-08, P1-11). In all-party and mixed jurisdictions each meeting shows a notice with a copyable consent message; until "Recording OK" only the user's own microphone is persisted, never system audio (P1-12). "Don't record this meeting" deletes everything captured for it (P1-12, P1-13). The menu-bar audio indicator cannot be hidden; ⌥⌘M mutes within 500 ms (P1-12, P1-27). The CLI never acknowledges consent (P1-26). Every audio-enable, mode, jurisdiction, and consent change is audited (P1-12). Lock and pause release the devices (P1-06, P1-07). The daemon starts the audio pipeline only when `audio.enabled`, a consent ack, and Microphone permission all exist, and three crashes in the audio stack disable audio on the next start (P1-23). The jurisdiction rules come from [LEGAL_AUDIO.md](LEGAL_AUDIO.md), one sourced row per jurisdiction (P1-02). See [ADR 0021](adr/0021-audio-off-by-default-and-consent.md).
 - **Prompt:** P1-02, P1-03, P1-06, P1-07, P1-08, P1-11, P1-12, P1-13, P1-23, P1-26, P1-27
+- **Evidence (Prompt P1-11, [ADR 0034](adr/0034-meeting-detection.md)):**
+  - At each meeting start the consent acknowledgement is looked up before anything opens. Without one, the gate drops the meeting's system audio (`NoMeetingConsent`, counted) and `MeetingStarted { notice_required: true }` asks the UI for the notice.
+  - `consent_changed` re-reads the store rather than trusting the caller.
+  - An end-to-end test on the encrypted store: with the notice acknowledged mid-meeting, no system-audio chunk starts before the acknowledgement.
+  - In `meetings_only`, every chunk lies inside its meeting's time range and links to it. Devices are released when the meeting ends.
+  - Manual start and stop are audited with the actor.
 - **Residual risk:** Software cannot verify consent, the other participants' locations, or which law applies. A user can click "Recording OK" without asking anyone. In-person conversations in `always` mode are recorded without a per-conversation notice. The jurisdiction table can be out of date or wrong for an edge case. The user carries the legal responsibility, and [PRIVACY.md](PRIVACY.md#other-peoples-voices) says so.
 
 ### T32. Speaker identification as biometric data
@@ -487,7 +493,12 @@ Prompt numbers below are Phase 1 prompts (`P1-NN`). Each threat's proving test i
   - The store never writes over an existing chunk file.
   - Audio paths are confined to `media/` and opened without following symlinks.
   - Device rows hold a hash and a generic label, never the device's name.
-- **Residual risk:** Decrypted audio exists in process memory during encode, STT, and playback. A user export with audio is plaintext by request (T28).
+- **Implemented (P1-11):**
+  - A meeting starts only after 5 s of signals, and its row must be written before the gate opens: no row, no recording.
+  - In the 60 s grace after the signals stop, the gate is closed. The chunk in progress is cut, with what was heard before.
+  - The meeting state machine is pure and tested on scripted timelines (`evals/meetings`, 20 scenarios). Screen sharing alone, and video with the microphone off, are not meetings.
+  - Window titles read for detection are dropped unless they can matter, never logged, and stored only scrubbed, for a detected meeting.
+- **Residual risk:** Decrypted audio exists in process memory during encode, STT, and playback. A user export with audio is plaintext by request (T28). When the OS cannot name the processes on the microphone, a running meeting app plus any busy input counts as a meeting. Two calls in one app less than 60 s apart are recorded as one meeting.
 
 ### T37. Malicious or tampered model files
 

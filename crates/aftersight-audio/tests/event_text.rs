@@ -44,6 +44,10 @@ fn fields(event: AudioEvent) {
         AudioEvent::DeviceStalled { device: _ } => {}
         AudioEvent::DeviceChanged { device: _, change: _ } => {}
         AudioEvent::Overrun { device: _, samples: _ } => {}
+        // Meeting events: ids and flags, never a window title.
+        AudioEvent::MeetingStarted { meeting: _, notice_required: _, manual: _ } => {}
+        AudioEvent::MeetingPaused { meeting: _ } | AudioEvent::MeetingResumed { meeting: _ } => {}
+        AudioEvent::MeetingEnded { meeting: _, manual: _ } => {}
     }
 }
 

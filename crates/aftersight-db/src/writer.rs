@@ -19,12 +19,13 @@ use crate::rows::{
     AudioChunkWrite, AuditWrite, ChunkTranscriptWrite, ForgetOutcome, FrameWrite, OpenedAudioChunk,
     OpenedSegmentKey, RetentionReport, ShredOutcome,
 };
-use crate::speaker_sql;
 use crate::write_sql::{self, validate_frame};
+use crate::{meeting_sql, speaker_sql};
 use crate::{Db, DbError};
 use aftersight_config::{KEEP_DAYS_RANGE, MAX_STORAGE_GB_RANGE};
 use aftersight_core::{
-    AppId, AudioChunkId, Clock, FrameId, Metrics, SegmentId, SessionId, SpeakerId, TokenId, TurnId,
+    AppId, AudioChunkId, Clock, FrameId, MeetingId, Metrics, SegmentId, SessionId, SpeakerId,
+    TokenId, TurnId,
 };
 use aftersight_crypto::DerivedKey;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -112,6 +113,36 @@ enum Command {
     },
     RequeueAudio {
         reply: Reply<u64>,
+    },
+    StartMeeting {
+        start: crate::MeetingStart,
+        reply: Reply<MeetingId>,
+    },
+    EndMeeting {
+        meeting: MeetingId,
+        ended_at: i64,
+        reply: Reply<bool>,
+    },
+    SetMeetingConsent {
+        meeting: MeetingId,
+        ack: i64,
+        reply: Reply<()>,
+    },
+    CloseOpenMeetings {
+        reply: Reply<u64>,
+    },
+    RecordConsentAck {
+        kind: crate::ConsentKind,
+        jurisdiction: String,
+        text_version: u32,
+        acked_at: i64,
+        reply: Reply<i64>,
+    },
+    ConsentAck {
+        kind: crate::ConsentKind,
+        jurisdiction: String,
+        min_version: u32,
+        reply: Reply<Option<i64>>,
     },
     UpsertApp {
         bundle_id: String,
@@ -445,6 +476,65 @@ impl DbWriter {
     pub async fn remembered_speakers(&self) -> Result<Vec<crate::RememberedSpeaker>, WriteError> {
         let (reply, rx) = oneshot::channel();
         self.send_wait(Command::RememberedSpeakers { reply }, rx).await
+    }
+
+    /// Records a meeting in progress. Its title is scrubbed before it is
+    /// stored.
+    pub async fn start_meeting(&self, start: crate::MeetingStart) -> Result<MeetingId, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::StartMeeting { start, reply }, rx).await
+    }
+
+    /// Ends a meeting in progress at `ended_at`. Returns whether it was in
+    /// progress.
+    pub async fn end_meeting(&self, meeting: MeetingId, ended_at: i64) -> Result<bool, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::EndMeeting { meeting, ended_at, reply }, rx).await
+    }
+
+    /// Records the consent acknowledgement a meeting is recorded under.
+    pub async fn set_meeting_consent(
+        &self,
+        meeting: MeetingId,
+        ack: i64,
+    ) -> Result<(), WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::SetMeetingConsent { meeting, ack, reply }, rx).await
+    }
+
+    /// At startup: meetings a crash left open end at their last audio chunk.
+    pub async fn close_open_meetings(&self) -> Result<u64, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::CloseOpenMeetings { reply }, rx).await
+    }
+
+    /// Records a consent acknowledgement. Returns its id.
+    pub async fn record_consent_ack(
+        &self,
+        kind: crate::ConsentKind,
+        jurisdiction: &str,
+        text_version: u32,
+        acked_at: i64,
+    ) -> Result<i64, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        let jurisdiction = jurisdiction.to_owned();
+        let command =
+            Command::RecordConsentAck { kind, jurisdiction, text_version, acked_at, reply };
+        self.send_wait(command, rx).await
+    }
+
+    /// The latest acknowledgement of `kind` for `jurisdiction` at
+    /// `min_version` or later, read on the writer's connection so a new one
+    /// is seen at once.
+    pub async fn consent_ack(
+        &self,
+        kind: crate::ConsentKind,
+        jurisdiction: &str,
+        min_version: u32,
+    ) -> Result<Option<i64>, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        let jurisdiction = jurisdiction.to_owned();
+        self.send_wait(Command::ConsentAck { kind, jurisdiction, min_version, reply }, rx).await
     }
 
     /// At startup, before transcription starts: chunks a previous run left
@@ -1189,6 +1279,41 @@ impl Actor {
             Command::RequeueAudio { reply } => {
                 self.run_sql(reply, audio_sql::requeue_queued).await;
             }
+            Command::StartMeeting { start, reply } => {
+                self.run_sql(reply, move |conn| meeting_sql::start_meeting(conn, &start)).await;
+            }
+            Command::EndMeeting { meeting, ended_at, reply } => {
+                self.run_sql(reply, move |conn| meeting_sql::end_meeting(conn, meeting, ended_at))
+                    .await;
+            }
+            Command::SetMeetingConsent { meeting, ack, reply } => {
+                self.run_sql(reply, move |conn| {
+                    meeting_sql::set_meeting_consent(conn, meeting, ack)
+                })
+                .await;
+            }
+            Command::CloseOpenMeetings { reply } => {
+                self.run_sql(reply, meeting_sql::close_open_meetings).await;
+            }
+            Command::RecordConsentAck { kind, jurisdiction, text_version, acked_at, reply } => {
+                self.run_sql(reply, move |conn| {
+                    meeting_sql::record_consent_ack(
+                        conn,
+                        kind,
+                        &jurisdiction,
+                        text_version,
+                        acked_at,
+                    )
+                })
+                .await;
+            }
+            Command::ConsentAck { kind, jurisdiction, min_version, reply } => {
+                self.run_sql(reply, move |conn| {
+                    meeting_sql::consent_ack(conn, kind, &jurisdiction, min_version)
+                        .map_err(StatementError::Db)
+                })
+                .await;
+            }
             Command::UpsertApp { bundle_id, display_name, reply } => {
                 self.run_sql(reply, move |conn| {
                     write_sql::upsert_app(conn, &bundle_id, &display_name)
@@ -1744,6 +1869,12 @@ fn reject(command: Command) {
         Command::ForgetSpeakerEmbeddings { reply, .. } => fail(reply),
         Command::RememberedSpeakers { reply } => fail(reply),
         Command::RequeueAudio { reply } => fail(reply),
+        Command::StartMeeting { reply, .. } => fail(reply),
+        Command::EndMeeting { reply, .. } => fail(reply),
+        Command::SetMeetingConsent { reply, .. } => fail(reply),
+        Command::CloseOpenMeetings { reply } => fail(reply),
+        Command::RecordConsentAck { reply, .. } => fail(reply),
+        Command::ConsentAck { reply, .. } => fail(reply),
         Command::UpsertApp { reply, .. } => fail(reply),
         Command::RecordModel { reply, .. } => fail(reply),
         Command::InsertSegment { reply, .. } => fail(reply),

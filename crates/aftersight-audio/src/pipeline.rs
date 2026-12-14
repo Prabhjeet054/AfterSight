@@ -280,7 +280,7 @@ impl AudioPipeline {
         lock(&self.inner.health).get(device).copied()
     }
 
-    fn emit(&self, event: AudioEvent) {
+    pub(crate) fn emit(&self, event: AudioEvent) {
         let _ = self.inner.events.send(event);
     }
 
@@ -352,6 +352,19 @@ impl AudioPipeline {
         let mut devices = lock(&self.inner.devices);
         for capture in devices.values_mut() {
             self.pump_device(capture);
+        }
+    }
+
+    /// Ends every chunk in progress now and hands it over, stamped with the
+    /// meeting in progress. A meeting that ends calls this after closing the
+    /// gate and before [`Self::set_meeting`]`(None)`, so its last words are
+    /// kept and nothing heard after it is.
+    pub fn cut(&self) {
+        let mut devices = lock(&self.inner.devices);
+        for capture in devices.values_mut() {
+            self.pump_device(capture);
+            capture.chunker.flush(&mut capture.out);
+            self.hand_over(capture);
         }
     }
 
@@ -464,7 +477,7 @@ impl AudioPipeline {
         let parts = &self.inner.parts;
         let stats = &self.inner.stats;
         // A chunk cut before the gate closed is not written after it closed.
-        if !parts.gate.admit(chunk.kind, chunk.duration_ms()) {
+        if !parts.gate.admit_chunk(chunk.kind, chunk.meeting, chunk.duration_ms()) {
             bump(&stats.dropped_gated_chunks);
             return;
         }

@@ -64,6 +64,9 @@ pub struct MicSnapshot {
     pub devices: Vec<AudioDeviceInfo>,
     /// The system default input, when there is one.
     pub default_input: Option<AudioDeviceId>,
+    /// Some process (this one included) has the default input running
+    /// (`kAudioDevicePropertyDeviceIsRunningSomewhere`). `None` when unknown.
+    pub default_input_running: Option<bool>,
 }
 
 /// The OS side of the supervisor.
@@ -565,6 +568,7 @@ mod tests {
                 permission,
                 devices: devices.to_vec(),
                 default_input: default.map(|info| info.uid_hash),
+                default_input_running: None,
             });
         }
 

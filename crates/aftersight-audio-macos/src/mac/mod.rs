@@ -4,6 +4,7 @@
 mod auhal;
 mod hal;
 mod permission;
+mod signals;
 mod tap;
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -21,6 +22,7 @@ use crate::system::{
 
 pub use auhal::StreamCounters;
 pub use permission::{microphone_permission, request_microphone_access};
+pub use signals::MacMeetingPlatform;
 pub use tap::TapCounters;
 
 /// Deadline for `list_devices`, which has none of its own.
@@ -73,6 +75,7 @@ impl StreamBackend for MacBackend {
             permission: microphone_permission(),
             devices: devices.into_iter().map(|found| found.info).collect(),
             default_input,
+            default_input_running: hal::default_input_running(),
         }
     }
 }

@@ -15,6 +15,12 @@ pub const JURISDICTION_UNSET: &str = "unset";
 /// are kept again.
 pub const BIOMETRIC_NOTICE_VERSION: u32 = 1;
 
+/// Version of the meeting consent notice in `docs/LEGAL_AUDIO.md`. A
+/// meeting's system audio (other people's voices) is kept only under a
+/// `meeting_notice` acknowledgement of this version or later for the user's
+/// jurisdiction. Raise it when the notice text changes.
+pub const MEETING_NOTICE_VERSION: u32 = 1;
+
 /// The default Ollama address. Only loopback addresses are accepted.
 pub const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
 

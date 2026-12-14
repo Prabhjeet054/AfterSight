@@ -104,6 +104,21 @@ impl DbReader {
         self.read(crate::speaker_sql::speakers).await
     }
 
+    /// Meetings that overlap `[from, to)`, oldest first.
+    pub async fn meetings(&self, from: i64, to: i64) -> Result<Vec<crate::MeetingRow>, DbError> {
+        self.read(move |conn| crate::meeting_sql::meetings(conn, from, to)).await
+    }
+
+    /// Frames captured during `meeting`, by time range (to `now` while it
+    /// is in progress).
+    pub async fn meeting_frames(
+        &self,
+        meeting: aftersight_core::MeetingId,
+        now: i64,
+    ) -> Result<Vec<aftersight_core::FrameId>, DbError> {
+        self.read(move |conn| crate::meeting_sql::meeting_frames(conn, meeting, now)).await
+    }
+
     /// Remembered speakers and the mean of their voiceprints, for the
     /// diarizer in this process only. Biometric data: never serialize it.
     pub async fn remembered_speakers(&self) -> Result<Vec<crate::RememberedSpeaker>, DbError> {

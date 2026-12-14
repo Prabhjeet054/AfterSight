@@ -48,6 +48,7 @@ mod error;
 mod guard;
 mod lifecycle;
 mod media;
+mod meeting_sql;
 mod migrate;
 mod open;
 mod reader;
@@ -64,6 +65,7 @@ pub use audit::{verify_audit_chain, AuditChainBreak};
 pub use error::{DbError, FaultKind, WriteError};
 pub use lifecycle::SEGMENT_MS;
 pub use media::{sweep_orphan_files, DirectoryMediaCleanup, MediaCleanup, NopMediaCleanup};
+pub use meeting_sql::MEETING_TITLE_MAX_CHARS;
 pub use reader::{DbReader, DEFAULT_READER_COUNT};
 pub use rows::{
     ApiTokenRow, AppRow, AudioChunkWrite, AuditLogRow, AuditWrite, CaptureSessionRow,
@@ -75,6 +77,7 @@ pub use rows::{
     ChunkSpeakerWrite, RememberedSpeaker, SpeakerRef, SpeakerRow, SpeakerSource,
     SPEAKER_EMBEDDING_DIM,
 };
+pub use rows::{ConsentKind, MeetingReason, MeetingRow, MeetingStart};
 pub use search::{SearchCursor, SearchHit, SearchPage, SearchQuery, SEARCH_TIMEOUT};
 pub use speaker_sql::SPEAKER_LABEL_MAX_CHARS;
 pub use store::{Db, OperatingPragmas};

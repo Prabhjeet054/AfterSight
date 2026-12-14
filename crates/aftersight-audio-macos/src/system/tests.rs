@@ -14,7 +14,13 @@ use crate::supervisor::{
 const OWN_PID: i32 = 4_242;
 
 fn process(object: u32, pid: i32, bundle: &str, playing: bool) -> AudioProcess {
-    AudioProcess { object, pid, bundle_id: Some(bundle.to_owned()), running_output: playing }
+    AudioProcess {
+        object,
+        pid,
+        bundle_id: Some(bundle.to_owned()),
+        running_output: playing,
+        running_input: false,
+    }
 }
 
 fn snapshot(processes: Vec<AudioProcess>, output: Option<(u8, u32)>) -> SystemSnapshot {
@@ -180,6 +186,7 @@ impl Rig {
                 permission: MicPermission::Authorized,
                 devices: vec![mic_device.clone()],
                 default_input: Some(mic_device.uid_hash),
+                default_input_running: None,
             }))),
             system: state.clone(),
             clock: clock.clone(),

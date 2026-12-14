@@ -108,6 +108,8 @@ pub struct AudioProcess {
     pub bundle_id: Option<String>,
     /// It is sending audio to an output device now.
     pub running_output: bool,
+    /// It is reading from an input device now (a meeting signal).
+    pub running_input: bool,
 }
 
 /// The default output device.

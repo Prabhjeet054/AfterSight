@@ -912,3 +912,127 @@ fn only_speaker_sql_touches_voiceprints() {
         &std::fs::read_to_string(root.join("crates/aftersight-db/src/speaker_sql.rs")).unwrap()
     ));
 }
+
+/// Meetings, consent acknowledgements, and what belongs to a meeting
+/// (Prompt 11).
+mod meetings {
+    use aftersight_core::{AppId, MeetingId};
+
+    use super::*;
+    use crate::rows::{FrameWrite, TextSource};
+    use crate::{ConsentKind, MeetingReason, MeetingStart};
+
+    fn start(at: i64, title: Option<&str>) -> MeetingStart {
+        MeetingStart {
+            app_bundle_id: Some("us.zoom.xos".to_owned()),
+            title: title.map(str::to_owned),
+            started_at: at,
+            reason: MeetingReason::App,
+            consent_ack_id: None,
+        }
+    }
+
+    fn frame(app: AppId, segment: SegmentId, ts: i64) -> FrameWrite {
+        FrameWrite {
+            id: None,
+            ts,
+            segment_id: segment,
+            monitor_id: 1,
+            app_id: app,
+            window_title: None,
+            url: None,
+            media_path: None,
+            phash: None,
+            text_source: TextSource::None,
+            redaction_count: 0,
+            text: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_meeting_row_has_a_scrubbed_title_and_ends_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(dir.path());
+        let writer = db.writer();
+        let key = "sk-live-4f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c";
+        let title = ["Zoom Meeting with bob@example.com ", key].concat();
+        let meeting = writer.start_meeting(start(T0, Some(&title))).await.unwrap();
+        assert!(writer.end_meeting(meeting, T0 + 60_000).await.unwrap());
+        assert!(!writer.end_meeting(meeting, T0 + 90_000).await.unwrap(), "ends once");
+        let rows = db.reader().meetings(T0, T0 + HOUR).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!((row.started_at, row.ended_at), (T0, Some(T0 + 60_000)));
+        assert_eq!(row.reason, MeetingReason::App);
+        let stored = row.title.as_deref().unwrap();
+        assert!(stored.starts_with("Zoom Meeting with"), "{stored:?}");
+        assert!(!stored.contains("bob@example.com") && !stored.contains(key), "{stored:?}");
+        assert!(!format!("{row:?}").contains("Zoom"), "Debug prints no title");
+
+        // Bad rows are refused before anything is written.
+        let mut bad = start(T0, None);
+        bad.app_bundle_id = Some("not a bundle; DROP TABLE".to_owned());
+        assert!(writer.start_meeting(bad).await.is_err());
+        let mut nul = start(T0, Some("a\0b"));
+        nul.app_bundle_id = None;
+        assert!(writer.start_meeting(nul).await.is_err());
+        assert_eq!(scalar(&db, "SELECT count(*) FROM meetings").await, 1);
+    }
+
+    #[tokio::test]
+    async fn the_meeting_notice_is_looked_up_by_kind_jurisdiction_and_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(dir.path());
+        let writer = db.writer();
+        let notice = ConsentKind::MeetingNotice;
+        assert_eq!(writer.consent_ack(notice, "US-CA", 1).await.unwrap(), None);
+        writer.record_consent_ack(ConsentKind::AudioEnable, "US-CA", 1, T0).await.unwrap();
+        writer.record_consent_ack(notice, "US-NY", 1, T0).await.unwrap();
+        assert_eq!(writer.consent_ack(notice, "US-CA", 1).await.unwrap(), None, "other kind/place");
+        let ack = writer.record_consent_ack(notice, "US-CA", 1, T0 + 1).await.unwrap();
+        assert_eq!(writer.consent_ack(notice, "US-CA", 1).await.unwrap(), Some(ack));
+        assert_eq!(writer.consent_ack(notice, "US-CA", 2).await.unwrap(), None, "old text");
+        assert!(writer.record_consent_ack(notice, "US-CA'; --", 1, T0).await.is_err());
+        assert!(writer.record_consent_ack(notice, "US-CA", 0, T0).await.is_err());
+
+        let meeting = writer.start_meeting(start(T0, None)).await.unwrap();
+        writer.set_meeting_consent(meeting, ack).await.unwrap();
+        let rows = db.reader().meetings(T0, T0 + 1).await.unwrap();
+        assert_eq!(rows[0].consent_ack_id, Some(ack));
+    }
+
+    #[tokio::test]
+    async fn chunks_link_to_their_meeting_and_frames_belong_by_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(dir.path());
+        let writer = db.writer();
+        let meeting = writer.start_meeting(start(T0 + 10_000, None)).await.unwrap();
+        let device = writer.upsert_audio_device(HASH, "mic", T0).await.unwrap();
+        let segment = writer.open_audio_segment_key(T0).await.unwrap().segment_id;
+        for (id, at, linked) in [(1, T0, false), (2, T0 + 12_000, true), (3, T0 + 20_000, true)] {
+            let mut row = chunk(id, device, segment, at);
+            row.meeting_id = linked.then_some(meeting.as_raw());
+            writer.try_insert_audio_chunk(row).unwrap().await.unwrap().unwrap();
+        }
+        let linked = "SELECT count(*) FROM audio_chunks WHERE meeting_id IS NOT NULL";
+        assert_eq!(scalar(&db, linked).await, 2);
+
+        // A crash leaves it open: the next start ends it at its last chunk.
+        assert_eq!(writer.close_open_meetings().await.unwrap(), 1);
+        let row = db.reader().meetings(T0, T0 + HOUR).await.unwrap().remove(0);
+        assert_eq!(row.ended_at, Some(T0 + 25_000));
+
+        // Frames inside [started_at, ended_at] belong to it; no column needed.
+        let app = writer.upsert_app("us.zoom.xos", "Zoom").await.unwrap();
+        let screen = writer.insert_segment(T0, None, Some("seg")).await.unwrap();
+        let mut ids = Vec::new();
+        for ts in [T0 + 5_000, T0 + 10_000, T0 + 18_000, T0 + 25_000, T0 + 40_000] {
+            ids.push(
+                writer.try_insert_frame(frame(app, screen, ts)).unwrap().await.unwrap().unwrap(),
+            );
+        }
+        let frames = db.reader().meeting_frames(row.id, T0 + HOUR).await.unwrap();
+        assert_eq!(frames, ids[1..4].to_vec());
+        assert_eq!(db.reader().meeting_frames(MeetingId::from(99), T0).await.unwrap(), []);
+    }
+}

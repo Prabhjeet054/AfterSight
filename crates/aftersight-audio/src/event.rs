@@ -1,7 +1,7 @@
 //! Pipeline events for the supervisor and the websocket. Ids, times, and
 //! counts only: an event can never carry transcript text.
 
-use aftersight_core::AudioChunkId;
+use aftersight_core::{AudioChunkId, MeetingId};
 
 use crate::types::AudioDeviceId;
 
@@ -52,6 +52,35 @@ pub enum AudioEvent {
         device: AudioDeviceId,
         /// What changed.
         change: DeviceChange,
+    },
+    /// A meeting started. With `notice_required`, the meeting consent
+    /// notice must be shown, and its system audio is not kept until it is
+    /// acknowledged.
+    MeetingStarted {
+        /// The meeting.
+        meeting: MeetingId,
+        /// The consent notice is not acknowledged for the jurisdiction.
+        notice_required: bool,
+        /// The user started it.
+        manual: bool,
+    },
+    /// A meeting's signals stopped; it ends after the grace period unless
+    /// they come back. No audio is kept meanwhile.
+    MeetingPaused {
+        /// The meeting.
+        meeting: MeetingId,
+    },
+    /// A paused meeting's signals came back: same meeting.
+    MeetingResumed {
+        /// The meeting.
+        meeting: MeetingId,
+    },
+    /// A meeting ended.
+    MeetingEnded {
+        /// The meeting.
+        meeting: MeetingId,
+        /// The user stopped it.
+        manual: bool,
     },
     /// The ring buffer overwrote unread samples.
     Overrun {

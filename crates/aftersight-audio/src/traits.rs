@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use aftersight_core::AudioChunkId;
+use aftersight_core::{AudioChunkId, MeetingId, TokenId};
 
 use crate::error::AudioError;
 use crate::ring::RingProducer;
@@ -200,4 +200,78 @@ pub trait AudioStore: Send + Sync {
     fn forget_speaker_embeddings(&self, _all: bool) -> Result<u64, AudioError> {
         Ok(0)
     }
+}
+
+/// Where meetings are recorded. Calls block; they come from the meeting
+/// poller thread or a blocking task, never the audio callback.
+pub trait MeetingStore: Send + Sync {
+    /// At startup: meetings a crash left open end at their last chunk.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Store`].
+    fn close_open_meetings(&self) -> Result<u64, AudioError>;
+
+    /// The meeting consent notice acknowledgement for `jurisdiction` at
+    /// `min_version` or later, if there is one.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Store`]. Treated as not acknowledged.
+    fn meeting_consent(
+        &self,
+        jurisdiction: &str,
+        min_version: u32,
+    ) -> Result<Option<i64>, AudioError>;
+
+    /// Records a meeting in progress (its title is scrubbed by the store).
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Store`]. No audio is kept for the meeting.
+    fn start_meeting(&self, start: aftersight_db::MeetingStart) -> Result<MeetingId, AudioError>;
+
+    /// Ends a meeting at `ended_at`.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Store`]. The next start closes it.
+    fn end_meeting(&self, meeting: MeetingId, ended_at: i64) -> Result<(), AudioError>;
+
+    /// Records the acknowledgement a meeting is recorded under.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Store`].
+    fn set_meeting_consent(&self, meeting: MeetingId, ack: i64) -> Result<(), AudioError>;
+
+    /// Appends a chained audit row (`meeting.manual_start`, ...).
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Store`].
+    fn audit_meeting(
+        &self,
+        at: i64,
+        actor: Option<TokenId>,
+        action: &'static str,
+        meeting: Option<MeetingId>,
+        result: &'static str,
+    ) -> Result<(), AudioError>;
+}
+
+/// Opens and releases audio devices for meetings in `meetings_only` mode.
+/// The daemon implements it with the microphone and system supervisors.
+pub trait MeetingCapture: Send + Sync {
+    /// A meeting started: open the microphone and the system-audio tap
+    /// (scoped to `app`'s processes when it is known).
+    fn start(&self, app: Option<&str>);
+    /// The meeting ended: release the microphone and the tap.
+    fn stop(&self);
+}
+
+/// Meeting signals, polled off the audio hot path.
+pub trait MeetingSignalSource: Send {
+    /// A fresh snapshot. Must return within about a second.
+    fn poll(&mut self) -> crate::meeting::MeetingSignals;
 }
