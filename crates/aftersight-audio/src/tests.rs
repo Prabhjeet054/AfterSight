@@ -175,8 +175,13 @@ fn transcripts_are_scrubbed_and_assigned_speakers() {
     assert!(!segment.text.contains(SECRET));
     assert!(segment.text.contains("[REDACTED:"));
     assert_eq!(segment.redaction_count, 1);
-    assert_eq!(segment.local_speaker, Some(0));
-    assert_eq!(transcripts[0].turns.len(), 2);
+    assert_eq!(segment.speaker, Some(0));
+    assert_eq!(transcripts[0].speakers.len(), 2);
+    // Two voices at the mic: the device prior does not guess which is the user.
+    assert!(transcripts[0].speakers.iter().all(|speaker| !speaker.is_self));
+    assert!(!segment.is_self);
+    let printed = format!("{transcripts:?}");
+    assert!(!printed.contains("embedding"), "{printed}");
     // Segment times are wall-clock, inside the chunk.
     let (_, chunk) = &rig.store.chunks()[0];
     assert_eq!(segment.start_ts, chunk.start_ts);
@@ -357,8 +362,25 @@ fn a_diarizer_failure_still_stores_the_transcript() {
     rig.play(&script(&[(true, 2_000), (false, 1_000)]));
     assert_eq!(rig.transcribe_all(), 1);
     let transcript = &rig.store.transcripts()[0];
-    assert_eq!(transcript.turns.len(), 0);
-    assert_eq!(transcript.segments[0].local_speaker, None);
+    assert_eq!(transcript.speakers.len(), 0);
+    assert_eq!(transcript.segments[0].speaker, None);
+    assert_eq!(transcript.segments[0].speaker_confidence, None);
+    assert!(transcript.segments[0].is_self, "a mic segment defaults to the user");
+}
+
+#[test]
+fn a_diarizer_timeout_still_stores_the_transcript_with_the_speaker_unknown() {
+    let rig = rig();
+    // Far past the 2x-chunk diarization deadline.
+    rig.diarizer.set_delay(Duration::from_mins(10));
+    rig.play(&script(&[(true, 2_000), (false, 1_000)]));
+    assert_eq!(rig.transcribe_all(), 1);
+    let transcript = &rig.store.transcripts()[0];
+    assert_eq!(transcript.speakers.len(), 0);
+    assert_eq!(transcript.segments[0].speaker, None);
+    let stats = rig.pipeline.stats();
+    assert_eq!(stats.diarize_timeouts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(stats.stt_failed.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
 #[test]

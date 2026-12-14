@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use aftersight_core::{AudioChunkId, Clock};
+use aftersight_core::{AudioChunkId, Clock, MeetingId};
 use aftersight_scrub::ScrubLevel;
 use tokio::sync::broadcast;
 
@@ -38,6 +38,7 @@ use crate::gate::AudioGate;
 use crate::health::{DeviceHealth, DeviceState, HealthTracker, Transition};
 use crate::resample::Resampler16k;
 use crate::ring::{ring_for, RingConsumer};
+use crate::speakers::{Assignment, SpeakerTracker, TrackerConfig};
 use crate::stt_guard::{dedupe_overlap, guard_segments, OverlapTail};
 use crate::stt_queue::{SttQueue, DEFAULT_STT_QUEUE};
 use crate::traits::{AudioSource, AudioStore, Diarizer, SttEngine, Vad};
@@ -72,6 +73,10 @@ pub struct PipelineConfig {
     /// STT worker threads (the minimal ML pool; Prompt 14 moves it under the
     /// governor). Each transcribes one chunk at a time.
     pub stt_workers: usize,
+    /// Diarization deadline, after STT, as a multiple of the chunk length.
+    pub diarize_deadline_factor: u32,
+    /// Cross-chunk speaker matching.
+    pub speakers: TrackerConfig,
 }
 
 impl Default for PipelineConfig {
@@ -86,6 +91,8 @@ impl Default for PipelineConfig {
             stt_deadline_factor: 4,
             backfill_retry: Duration::from_secs(5),
             stt_workers: 1,
+            diarize_deadline_factor: 2,
+            speakers: TrackerConfig::default(),
         }
     }
 }
@@ -138,6 +145,10 @@ pub struct AudioStats {
     pub deduped_words: AtomicU64,
     /// Diarizer failures (the transcript is stored without speakers).
     pub diarize_failed: AtomicU64,
+    /// Of those, diarizations that ran past their deadline (2x the chunk).
+    pub diarize_timeouts: AtomicU64,
+    /// Voiceprint deletions that failed (retried at the next start).
+    pub speaker_cleanup_failed: AtomicU64,
     /// Chunks dropped because persist was behind and its channel was full.
     pub dropped_backpressure: AtomicU64,
     /// Native samples discarded because the gate was closed.
@@ -184,6 +195,10 @@ struct Inner {
     stopping: AtomicBool,
     /// The end of each device's last stored transcript, for overlap dedupe.
     tails: Mutex<HashMap<AudioDeviceId, OverlapTail>>,
+    /// The meeting in progress, stamped on each new chunk.
+    meeting: Mutex<Option<MeetingId>>,
+    /// Speakers across chunks.
+    tracker: SpeakerTracker,
 }
 
 /// The audio pipeline for every started device.
@@ -214,6 +229,7 @@ impl AudioPipeline {
         let (chunk_tx, chunk_rx) = sync_channel(parts.config.chunk_channel.max(1));
         let queue = SttQueue::new(parts.config.stt_queue);
         let (events, _) = broadcast::channel(1_024);
+        let tracker = SpeakerTracker::new(parts.config.speakers.clone());
         Self {
             inner: Arc::new(Inner {
                 parts,
@@ -226,8 +242,18 @@ impl AudioPipeline {
                 stats: AudioStats::default(),
                 stopping: AtomicBool::new(false),
                 tails: Mutex::new(HashMap::new()),
+                meeting: Mutex::new(None),
+                tracker,
             }),
         }
+    }
+
+    /// Sets the meeting in progress (`None` when none). New chunks carry it,
+    /// and speakers are clustered per meeting. A meeting's speaker scope ends
+    /// once its chunks are transcribed; with `audio.remember_speakers` off its
+    /// voiceprints are then deleted.
+    pub fn set_meeting(&self, meeting: Option<MeetingId>) {
+        *lock(&self.inner.meeting) = meeting;
     }
 
     /// Subscribes to events. Slow subscribers lag; the pipeline never waits.
@@ -404,6 +430,7 @@ impl AudioPipeline {
                 start_ts: capture.base_ts.saturating_add(offset_ms),
                 speech_ms: speech.speech_samples / SAMPLES_PER_MS,
                 speech_spans: speech.speech_spans.into(),
+                meeting: *lock(&self.inner.meeting),
                 samples: speech.samples.into(),
             };
             match self.inner.chunk_tx.try_send(chunk) {
@@ -533,15 +560,8 @@ impl AudioPipeline {
         stats.dropped_low_confidence.fetch_add(dropped.low_confidence, Ordering::Relaxed);
         stats.dropped_stock_phrase.fetch_add(dropped.stock_phrase, Ordering::Relaxed);
         stats.dropped_non_speech.fetch_add(dropped.non_speech, Ordering::Relaxed);
-        let turns = match parts.diarizer.as_ref().map(|diarizer| diarizer.diarize(chunk, deadline))
-        {
-            Some(Ok(turns)) => turns,
-            Some(Err(_)) => {
-                bump(&stats.diarize_failed);
-                Vec::new()
-            }
-            None => Vec::new(),
-        };
+        // No words, no speakers to name: diarization is skipped.
+        let (turns, assignment) = self.speakers(chunk, !segments.is_empty());
         // Scrubbed before anything else sees the text: the dedupe tail and
         // the store only ever hold scrubbed text.
         let segments: Vec<ScrubbedSegment> = segments
@@ -551,6 +571,12 @@ impl AudioPipeline {
                     aftersight_scrub::scrub_spoken(&segment.text, parts.config.scrub_level);
                 let redaction_count = scrubbed.redaction_count();
                 let text = scrubbed.text.trim().to_owned();
+                let found = speaker_for(&turns, segment.start_ms, segment.end_ms);
+                let speaker = found.and_then(|(local, _)| assignment.local.get(&local).copied());
+                let is_self = match speaker {
+                    Some(index) => assignment.speakers[index].is_self,
+                    None => chunk.kind == DeviceKind::Mic,
+                };
                 (!text.is_empty()).then(|| ScrubbedSegment {
                     start_ts: chunk.start_ts.saturating_add(ms(segment.start_ms)),
                     end_ts: chunk.start_ts.saturating_add(ms(segment.end_ms)),
@@ -558,9 +584,10 @@ impl AudioPipeline {
                     redaction_count,
                     avg_logprob: segment.avg_logprob,
                     no_speech_prob: segment.no_speech_prob,
-                    local_speaker: speaker_for(&turns, segment.start_ms, segment.end_ms),
+                    speaker,
+                    speaker_confidence: speaker.and(found.map(|(_, share)| share)),
                     kind: chunk.kind,
-                    is_self: chunk.kind == DeviceKind::Mic,
+                    is_self,
                 })
             })
             .collect();
@@ -579,7 +606,7 @@ impl AudioPipeline {
         let transcript = ChunkTranscript {
             chunk: id,
             segments,
-            turns,
+            speakers: assignment.speakers,
             engine: parts.stt.name(),
             model_id: parts.stt.model_id(),
         };
@@ -609,6 +636,38 @@ impl AudioPipeline {
         true
     }
 
+    /// Diarizes a chunk (when it has words) and matches its speakers across
+    /// chunks. Diarization has its own deadline, from when STT finished; if
+    /// it fails or runs out of time the transcript is stored without speakers.
+    fn speakers(&self, chunk: &AudioChunk16k, has_words: bool) -> (Vec<Turn>, Assignment) {
+        let parts = &self.inner.parts;
+        let stats = &self.inner.stats;
+        let budget = Duration::from_millis(
+            chunk.duration_ms().max(250) * u64::from(parts.config.diarize_deadline_factor.max(1)),
+        );
+        let turns = match parts
+            .diarizer
+            .as_ref()
+            .filter(|_| has_words)
+            .map(|diarizer| diarizer.diarize(chunk, Instant::now() + budget))
+        {
+            Some(Ok(turns)) => turns,
+            Some(Err(error)) => {
+                bump(&stats.diarize_failed);
+                if error == AudioError::Timeout {
+                    bump(&stats.diarize_timeouts);
+                }
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
+        let assignment =
+            self.inner.tracker.assign(chunk.kind, chunk.meeting, &turns, Instant::now(), || {
+                parts.store.remembered_speakers().unwrap_or_default()
+            });
+        (turns, assignment)
+    }
+
     /// Runs capture, persist, and STT on their own threads until the returned
     /// [`Workers`] is dropped.
     ///
@@ -617,6 +676,12 @@ impl AudioPipeline {
     /// [`AudioError::Stopped`] when a thread cannot be spawned.
     pub fn spawn_workers(&self) -> Result<Workers, AudioError> {
         self.inner.stopping.store(false, Ordering::SeqCst);
+        // Voiceprints a previous run did not get to delete (it stopped
+        // mid-meeting, or crashed); all of them when remembering is off.
+        let forget_all = !self.inner.tracker.remembers();
+        if self.inner.parts.store.forget_speaker_embeddings(forget_all).is_err() {
+            bump(&self.inner.stats.speaker_cleanup_failed);
+        }
         let poll = self.inner.parts.config.poll;
         let retry = self.inner.parts.config.backfill_retry;
         let mut threads = Vec::new();
@@ -652,6 +717,9 @@ impl AudioPipeline {
         // Load now, so the first chunk does not wait. A failure is retried on
         // the first chunk.
         let _ = stt.inner.parts.stt.warm();
+        if let Some(diarizer) = &stt.inner.parts.diarizer {
+            let _ = diarizer.warm();
+        }
         {
             while !stt.inner.stopping.load(Ordering::SeqCst) {
                 match stt.step() {
@@ -659,7 +727,7 @@ impl AudioPipeline {
                     // Nothing queued or pending: wait for the next chunk, and
                     // let the engine unload a model left unused too long.
                     Step::Idle => {
-                        stt.inner.parts.stt.idle(Instant::now());
+                        stt.idle_tick(Instant::now());
                         stt.inner.queue.wait(poll);
                     }
                     // A failure (often a timeout under load): new chunks still
@@ -677,6 +745,32 @@ impl AudioPipeline {
             }
         }
         stt.inner.parts.stt.release();
+        if let Some(diarizer) = &stt.inner.parts.diarizer {
+            diarizer.release();
+        }
+        stt.end_scopes(stt.inner.tracker.end_all());
+    }
+
+    /// Nothing to transcribe: models may unload, and since no chunk waits,
+    /// every chunk of an ended meeting has been tracked, so its speaker scope
+    /// ends (as does the ambient one after its idle limit).
+    pub(crate) fn idle_tick(&self, now: Instant) {
+        self.inner.parts.stt.idle(now);
+        if let Some(diarizer) = &self.inner.parts.diarizer {
+            diarizer.idle(now);
+        }
+        let current = *lock(&self.inner.meeting);
+        self.end_scopes(self.inner.tracker.end_stale(current, now));
+    }
+
+    /// Deletes the voiceprints of ended scopes that are not remembered. A
+    /// failure is retried at the next start ([`Self::spawn_workers`]).
+    fn end_scopes(&self, scopes: Vec<i64>) {
+        for scope in scopes {
+            if self.inner.parts.store.end_speaker_scope(scope).is_err() {
+                bump(&self.inner.stats.speaker_cleanup_failed);
+            }
+        }
     }
 
     /// Devices started now.
@@ -704,8 +798,9 @@ fn ms(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
-/// The local speaker whose turns overlap `start..end` the most.
-fn speaker_for(turns: &[Turn], start: u64, end: u64) -> Option<u32> {
+/// The local speaker whose turns overlap `start..end` the most, and the share
+/// of the span they cover.
+fn speaker_for(turns: &[Turn], start: u64, end: u64) -> Option<(u32, f32)> {
     let mut overlap: Vec<(u32, u64)> = Vec::new();
     for turn in turns {
         let shared = end.min(turn.end_ms).saturating_sub(start.max(turn.start_ms));
@@ -717,8 +812,11 @@ fn speaker_for(turns: &[Turn], start: u64, end: u64) -> Option<u32> {
             None => overlap.push((turn.local_speaker, shared)),
         }
     }
-    overlap
-        .into_iter()
-        .max_by_key(|&(speaker, shared)| (shared, std::cmp::Reverse(speaker)))
-        .map(|(speaker, _)| speaker)
+    overlap.into_iter().max_by_key(|&(speaker, shared)| (shared, std::cmp::Reverse(speaker))).map(
+        |(speaker, shared)| {
+            #[allow(clippy::cast_precision_loss)] // At most 30 000 ms.
+            let share = shared as f32 / end.saturating_sub(start).max(1) as f32;
+            (speaker, share.clamp(0.0, 1.0))
+        },
+    )
 }

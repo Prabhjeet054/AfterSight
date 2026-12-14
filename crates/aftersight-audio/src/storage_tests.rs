@@ -306,6 +306,19 @@ pub(crate) fn play_with(
     store: Arc<dyn AudioStore>,
     audio: &[f32],
 ) -> AudioPipeline {
+    play_parts(env, vad, stt, None, PipelineConfig::default(), store, audio)
+}
+
+/// [`play_with`] with a diarizer and settings.
+pub(crate) fn play_parts(
+    env: &Env,
+    vad: VadFactory,
+    stt: Arc<dyn crate::SttEngine>,
+    diarizer: Option<Arc<dyn crate::Diarizer>>,
+    config: PipelineConfig,
+    store: Arc<dyn AudioStore>,
+    audio: &[f32],
+) -> AudioPipeline {
     let device = MockAudioSource::device("fixture-mic", DeviceKind::Mic, RATE as u32, 1);
     let source = Arc::new(MockAudioSource::new(vec![device.clone()]));
     let clock = Arc::new(TestClock::new(START_TS));
@@ -313,11 +326,11 @@ pub(crate) fn play_with(
         source: source.clone(),
         vad,
         stt,
-        diarizer: None,
+        diarizer,
         gate: env.gate.clone(),
         store,
         clock: clock.clone(),
-        config: PipelineConfig::default(),
+        config,
     });
     pipeline.start_device(&device).expect("start");
     for block in audio.chunks(RATE / 10) {
@@ -559,6 +572,7 @@ fn short_chunk(seconds: f32) -> AudioChunk16k {
         samples: samples.into(),
         speech_ms: (seconds * 1_000.0) as u64,
         speech_spans: vec![(0, (seconds * 1_000.0) as u32)].into(),
+        meeting: None,
     }
 }
 
@@ -648,6 +662,7 @@ fn an_hour_of_continuous_speech_is_under_12_mb_on_disk() {
                 samples: samples.into(),
                 speech_ms: 30_000,
                 speech_spans: vec![(0, 30_000)].into(),
+                meeting: None,
             })
             .expect("persist");
         chunks += 1;
@@ -672,4 +687,92 @@ fn an_hour_of_continuous_speech_is_under_12_mb_on_disk() {
     assert!(bytes < 12_000_000, "{bytes} bytes");
     assert!(allocated < 12_000_000, "{allocated} bytes allocated");
     env.assert_only_sealed_files();
+}
+
+// ------------------------------------------------- speakers (Prompt 10) --
+
+fn speaker_counts(env: &Env) -> (i64, i64) {
+    env.runtime
+        .block_on(env.db.reader().read(|conn| {
+            let count = |sql: &str| conn.query_row(sql, [], |row| row.get::<_, i64>(0));
+            Ok((
+                count("SELECT count(*) FROM speakers").map_err(|_| DbError::Operation)?,
+                count("SELECT count(*) FROM speaker_embeddings").map_err(|_| DbError::Operation)?,
+            ))
+        }))
+        .expect("count")
+}
+
+/// One run: two chunks, two voices each, through the encrypted store.
+fn speaker_session(env: &Env, remember: bool) -> AudioPipeline {
+    let vad: VadFactory = Arc::new(|| Box::new(EnergyVad::default()));
+    let config = PipelineConfig {
+        speakers: crate::TrackerConfig { remember, ..crate::TrackerConfig::default() },
+        ..PipelineConfig::default()
+    };
+    let speech = script(&[(true, 3_000), (false, 1_000), (true, 3_000), (false, 1_000)]);
+    let pipeline = play_parts(
+        env,
+        vad,
+        Arc::new(CannedStt::new(&["shall we start"])),
+        Some(Arc::new(crate::mock::CannedDiarizer::new(2))),
+        config,
+        Arc::new(env.store()),
+        &speech,
+    );
+    let mut stored = 0;
+    while pipeline.transcribe_next() {
+        stored += 1;
+    }
+    assert_eq!(stored, 2, "{:?}", pipeline.stats());
+    pipeline
+}
+
+#[test]
+fn without_remember_speakers_voiceprints_go_when_the_scope_ends_and_labels_do_not_carry_over() {
+    let env = Env::new(GatePolicy::recording(AudioMode::Always));
+    let pipeline = speaker_session(&env, false);
+    assert_eq!(speaker_counts(&env), (2, 4), "two speakers, one voiceprint per chunk each");
+    // Ambient audio: its scope ends after 10 idle minutes.
+    pipeline.idle_tick(std::time::Instant::now());
+    assert_eq!(speaker_counts(&env).1, 4, "not idle long enough yet");
+    pipeline.idle_tick(std::time::Instant::now() + Duration::from_mins(11));
+    assert_eq!(speaker_counts(&env), (2, 0), "labels stay, voiceprints are gone");
+
+    // The next scope does not reuse them: two new "Speaker 1" and "Speaker 2".
+    let _next = speaker_session(&env, false);
+    assert_eq!(speaker_counts(&env).0, 4);
+    let rows = env.runtime.block_on(env.db.reader().speakers()).expect("speakers");
+    let labels: Vec<String> = rows.iter().map(aftersight_db::SpeakerRow::display_label).collect();
+    assert_eq!(labels, ["Speaker 1", "Speaker 2", "Speaker 1", "Speaker 2"]);
+    assert!(rows.iter().all(|row| !row.remembered));
+}
+
+#[test]
+fn with_remember_speakers_voices_are_matched_in_the_next_scope() {
+    let env = Env::new(GatePolicy::recording(AudioMode::Always));
+    let pipeline = speaker_session(&env, true);
+    pipeline.idle_tick(std::time::Instant::now() + Duration::from_mins(11));
+    assert_eq!(speaker_counts(&env), (2, 4), "remembered voiceprints are kept");
+    let _next = speaker_session(&env, true);
+    assert_eq!(speaker_counts(&env), (2, 8), "the same two speakers, matched again");
+}
+
+#[test]
+fn turning_remember_speakers_off_forgets_every_voiceprint_at_the_next_start() {
+    let env = Env::new(GatePolicy::recording(AudioMode::Always));
+    let _first = speaker_session(&env, true);
+    assert_eq!(speaker_counts(&env).1, 4);
+    let vad: VadFactory = Arc::new(|| Box::new(EnergyVad::default()));
+    let off = play_parts(
+        &env,
+        vad,
+        Arc::new(CannedStt::new(&["unused"])),
+        None,
+        PipelineConfig::default(),
+        Arc::new(env.store()),
+        &[],
+    );
+    drop(off.spawn_workers().expect("workers"));
+    assert_eq!(speaker_counts(&env).1, 0);
 }

@@ -96,6 +96,7 @@ dependencies = [
  "aftersight-config",
  "aftersight-core",
  "aftersight-crypto",
+ "aftersight-scrub",
  "hmac",
  "rusqlite",
  "rustix",

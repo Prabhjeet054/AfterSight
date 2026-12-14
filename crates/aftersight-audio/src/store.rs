@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use aftersight_core::{format_utc_date, AudioChunkId};
 use aftersight_crypto::{decrypt_media_stream, encrypt_media_to_file, AsmReader, MediaObject};
 use aftersight_db::{
-    AudioChunkWrite, ChunkTranscriptWrite, DbWriter, DirectoryMediaCleanup, MediaCleanup,
-    OpenedAudioChunk, TranscriptWrite, WriteError,
+    AudioChunkWrite, ChunkSpeakerWrite, ChunkTranscriptWrite, DbWriter, DirectoryMediaCleanup,
+    MediaCleanup, OpenedAudioChunk, SpeakerRef, SpeakerSource, TranscriptWrite, WriteError,
 };
 use aftersight_fs::{ensure_private_dir, secure_open_read};
 use tokio::runtime::Handle;
@@ -29,7 +29,9 @@ use crate::codec::{decode_ogg_opus, encode_ogg_opus, BufferPool};
 use crate::error::AudioError;
 use crate::gate::AudioGate;
 use crate::traits::AudioStore;
-use crate::types::{AudioChunk16k, AudioDeviceId, ChunkTranscript, DeviceKind};
+use crate::types::{
+    AudioChunk16k, AudioDeviceId, ChunkTranscript, DeviceKind, RememberedVoice, SpeakerKey,
+};
 
 /// Directory under the media directory that holds audio.
 pub const AUDIO_MEDIA_DIR: &str = "audio";
@@ -331,6 +333,7 @@ impl AudioStore for DbAudioStore {
             samples: Arc::from(samples),
             speech_ms: u64::try_from(opened.vad_speech_ms).unwrap_or(0),
             speech_spans: opened.vad_spans.into(),
+            meeting: None,
         })
     }
 
@@ -347,6 +350,8 @@ impl AudioStore for DbAudioStore {
                 text: segment.text.clone(),
                 avg_logprob: segment.avg_logprob.is_finite().then_some(segment.avg_logprob),
                 redaction_count: u32::try_from(segment.redaction_count).unwrap_or(u32::MAX),
+                speaker: segment.speaker,
+                speaker_confidence: segment.speaker.and(segment.speaker_confidence),
             })
             .collect();
         let write = ChunkTranscriptWrite {
@@ -354,10 +359,62 @@ impl AudioStore for DbAudioStore {
             engine: transcript.engine,
             model_id: transcript.model_id.clone(),
             segments,
+            speakers: transcript
+                .speakers
+                .iter()
+                .map(|speaker| ChunkSpeakerWrite {
+                    speaker: match speaker.key {
+                        SpeakerKey::Known(id) => SpeakerRef::Existing(id),
+                        SpeakerKey::Scoped { scope, ordinal } => {
+                            SpeakerRef::Scoped { scope, ordinal }
+                        }
+                    },
+                    meeting: speaker.meeting,
+                    source: source_of(speaker.kind),
+                    is_self: speaker.is_self,
+                    remembered: speaker.remembered,
+                    embedding: Some(speaker.embedding.to_vec()),
+                })
+                .collect(),
         };
-        // Diarization turns are stored by Prompt 10.
         self.block(self.writer.insert_transcript(write))?
             .map(drop)
             .map_err(|_| AudioError::Store("the transcript could not be stored"))
+    }
+
+    fn remembered_speakers(&self) -> Result<Vec<RememberedVoice>, AudioError> {
+        let rows = self
+            .block(self.writer.remembered_speakers())?
+            .map_err(|_| AudioError::Store("remembered speakers could not be read"))?;
+        Ok(rows
+            .into_iter()
+            .map(|row| RememberedVoice {
+                id: row.id,
+                kind: match row.source {
+                    SpeakerSource::Mic => DeviceKind::Mic,
+                    SpeakerSource::System => DeviceKind::System,
+                },
+                is_self: row.is_self,
+                ordinal: row.ordinal,
+                centroid: row.centroid,
+            })
+            .collect())
+    }
+
+    fn end_speaker_scope(&self, scope: i64) -> Result<u64, AudioError> {
+        self.block(self.writer.end_speaker_scope(scope))?
+            .map_err(|_| AudioError::Store("voiceprints could not be deleted"))
+    }
+
+    fn forget_speaker_embeddings(&self, all: bool) -> Result<u64, AudioError> {
+        self.block(self.writer.forget_speaker_embeddings(all))?
+            .map_err(|_| AudioError::Store("voiceprints could not be deleted"))
+    }
+}
+
+const fn source_of(kind: DeviceKind) -> SpeakerSource {
+    match kind {
+        DeviceKind::Mic => SpeakerSource::Mic,
+        DeviceKind::System => SpeakerSource::System,
     }
 }

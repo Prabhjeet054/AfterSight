@@ -79,10 +79,12 @@ language = "auto"
 stt_engine = "whisper"
 stt_model = "whisper-small"
 keep_audio_days = 7
+remember_speakers = false
 
 [consent]
 jurisdiction = "unset"
 notice_text_version = 0
+biometric_notice_version = 0
 
 [search]
 semantic_enabled = true

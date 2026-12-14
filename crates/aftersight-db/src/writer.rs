@@ -19,11 +19,12 @@ use crate::rows::{
     AudioChunkWrite, AuditWrite, ChunkTranscriptWrite, ForgetOutcome, FrameWrite, OpenedAudioChunk,
     OpenedSegmentKey, RetentionReport, ShredOutcome,
 };
+use crate::speaker_sql;
 use crate::write_sql::{self, validate_frame};
 use crate::{Db, DbError};
 use aftersight_config::{KEEP_DAYS_RANGE, MAX_STORAGE_GB_RANGE};
 use aftersight_core::{
-    AppId, AudioChunkId, Clock, FrameId, Metrics, SegmentId, SessionId, TokenId,
+    AppId, AudioChunkId, Clock, FrameId, Metrics, SegmentId, SessionId, SpeakerId, TokenId, TurnId,
 };
 use aftersight_crypto::DerivedKey;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -78,6 +79,36 @@ enum Command {
     },
     ClaimPendingAudio {
         reply: Reply<Option<AudioChunkId>>,
+    },
+    RenameSpeaker {
+        speaker: SpeakerId,
+        name: Option<String>,
+        reply: Reply<Option<String>>,
+    },
+    MergeSpeakers {
+        keep: SpeakerId,
+        merge: SpeakerId,
+        reply: Reply<()>,
+    },
+    ReassignTurn {
+        turn: TurnId,
+        speaker: Option<SpeakerId>,
+        reply: Reply<()>,
+    },
+    DeleteSpeaker {
+        speaker: SpeakerId,
+        reply: Reply<()>,
+    },
+    EndSpeakerScope {
+        scope: i64,
+        reply: Reply<u64>,
+    },
+    ForgetSpeakerEmbeddings {
+        all: bool,
+        reply: Reply<u64>,
+    },
+    RememberedSpeakers {
+        reply: Reply<Vec<crate::RememberedSpeaker>>,
     },
     RequeueAudio {
         reply: Reply<u64>,
@@ -351,6 +382,69 @@ impl DbWriter {
     pub async fn claim_pending_audio(&self) -> Result<Option<AudioChunkId>, WriteError> {
         let (reply, rx) = oneshot::channel();
         self.send_wait(Command::ClaimPendingAudio { reply }, rx).await
+    }
+
+    /// Names a speaker, or clears the name with `None`. The name is scrubbed
+    /// at strict level (`scrub_title`) and cut to
+    /// [`SPEAKER_LABEL_MAX_CHARS`](crate::SPEAKER_LABEL_MAX_CHARS); returns
+    /// what was stored. Names come from the user only, never from screen
+    /// content or calendars. An unknown speaker is [`DbError::Invalid`].
+    pub async fn rename_speaker(
+        &self,
+        speaker: SpeakerId,
+        name: Option<String>,
+    ) -> Result<Option<String>, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::RenameSpeaker { speaker, name, reply }, rx).await
+    }
+
+    /// Merges `merge` into `keep`: turns and voiceprints move, `merge` is
+    /// deleted, `keep` keeps its name (or takes `merge`'s if it has none).
+    pub async fn merge_speakers(
+        &self,
+        keep: SpeakerId,
+        merge: SpeakerId,
+    ) -> Result<(), WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::MergeSpeakers { keep, merge, reply }, rx).await
+    }
+
+    /// Says who said one turn; `None` makes it unknown.
+    pub async fn reassign_turn(
+        &self,
+        turn: TurnId,
+        speaker: Option<SpeakerId>,
+    ) -> Result<(), WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::ReassignTurn { turn, speaker, reply }, rx).await
+    }
+
+    /// Deletes a speaker and its voiceprints; its turns become unknown.
+    pub async fn delete_speaker(&self, speaker: SpeakerId) -> Result<(), WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::DeleteSpeaker { speaker, reply }, rx).await
+    }
+
+    /// A clustering scope ended: deletes the voiceprints of its speakers that
+    /// are not remembered. Returns how many.
+    pub async fn end_speaker_scope(&self, scope: i64) -> Result<u64, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::EndSpeakerScope { scope, reply }, rx).await
+    }
+
+    /// Deletes the voiceprints of every speaker not remembered (at startup), or
+    /// of every speaker (`all`: `audio.remember_speakers` was turned off).
+    pub async fn forget_speaker_embeddings(&self, all: bool) -> Result<u64, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::ForgetSpeakerEmbeddings { all, reply }, rx).await
+    }
+
+    /// Remembered speakers and their mean voiceprints, read on the writer's
+    /// connection so it sees every write before it. For the diarizer in this
+    /// process only: biometric data, never serialized.
+    pub async fn remembered_speakers(&self) -> Result<Vec<crate::RememberedSpeaker>, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::RememberedSpeakers { reply }, rx).await
     }
 
     /// At startup, before transcription starts: chunks a previous run left
@@ -1062,6 +1156,36 @@ impl Actor {
             Command::ClaimPendingAudio { reply } => {
                 self.run_sql(reply, audio_sql::claim_pending).await;
             }
+            Command::RenameSpeaker { speaker, name, reply } => {
+                self.run_sql(reply, move |conn| {
+                    speaker_sql::rename_speaker(conn, speaker, name.as_deref())
+                })
+                .await;
+            }
+            Command::MergeSpeakers { keep, merge, reply } => {
+                self.run_sql(reply, move |conn| speaker_sql::merge_speakers(conn, keep, merge))
+                    .await;
+            }
+            Command::ReassignTurn { turn, speaker, reply } => {
+                self.run_sql(reply, move |conn| speaker_sql::reassign_turn(conn, turn, speaker))
+                    .await;
+            }
+            Command::DeleteSpeaker { speaker, reply } => {
+                self.run_sql(reply, move |conn| speaker_sql::delete_speaker(conn, speaker)).await;
+            }
+            Command::EndSpeakerScope { scope, reply } => {
+                self.run_sql(reply, move |conn| speaker_sql::end_speaker_scope(conn, scope)).await;
+            }
+            Command::RememberedSpeakers { reply } => {
+                self.run_sql(reply, |conn| {
+                    speaker_sql::remembered_speakers(conn).map_err(StatementError::Db)
+                })
+                .await;
+            }
+            Command::ForgetSpeakerEmbeddings { all, reply } => {
+                self.run_sql(reply, move |conn| speaker_sql::forget_speaker_embeddings(conn, all))
+                    .await;
+            }
             Command::RequeueAudio { reply } => {
                 self.run_sql(reply, audio_sql::requeue_queued).await;
             }
@@ -1612,6 +1736,13 @@ fn reject(command: Command) {
         Command::InsertTranscript { reply, .. } => fail(reply),
         Command::MarkAudioPending { reply, .. } => fail(reply),
         Command::ClaimPendingAudio { reply } => fail(reply),
+        Command::RenameSpeaker { reply, .. } => fail(reply),
+        Command::MergeSpeakers { reply, .. } => fail(reply),
+        Command::ReassignTurn { reply, .. } => fail(reply),
+        Command::DeleteSpeaker { reply, .. } => fail(reply),
+        Command::EndSpeakerScope { reply, .. } => fail(reply),
+        Command::ForgetSpeakerEmbeddings { reply, .. } => fail(reply),
+        Command::RememberedSpeakers { reply } => fail(reply),
         Command::RequeueAudio { reply } => fail(reply),
         Command::UpsertApp { reply, .. } => fail(reply),
         Command::RecordModel { reply, .. } => fail(reply),

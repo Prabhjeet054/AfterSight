@@ -85,9 +85,9 @@ Aftersight can tell different voices apart in a recording and label them "Speake
 
 To tell voices apart, Aftersight makes a numeric "voiceprint" of each voice. A voiceprint can identify a person, so in some laws (the EU's GDPR, Illinois's BIPA, and others) it counts as biometric data. Because of that:
 
-- By default, voiceprints are kept only during a meeting and deleted when it ends. Speaker labels then apply to that meeting only.
+- By default, voiceprints are kept only during a meeting and deleted when it ends. Speaker labels then apply to that meeting only. For audio recorded outside a meeting, voiceprints are deleted after 10 minutes of quiet. If Aftersight stops unexpectedly, any left over are deleted the next time it starts.
 - You can turn on **Remember speakers across meetings**. The app first shows a notice about biometric data. Turn it on only if you are allowed to keep voiceprints of the people you talk to.
-- Names are only what you type. Aftersight never guesses names from your screen, contacts, or calendar.
+- Names are only what you type. Aftersight never guesses names from your screen, contacts, or calendar. A name is checked for secrets, like any window title, before it is saved, and is at most 64 characters.
 - Voiceprints never leave the encrypted database. They are not in exports, not in the local API, not given to AI assistants, and not in logs.
 - You can rename, merge, or delete a speaker. Deleting a speaker deletes the voiceprint and removes the name from every transcript.
 - AI assistants connected with `aftersight mcp` see "Speaker 1", not the names you gave, unless you turn on sharing speaker names.

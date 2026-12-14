@@ -108,6 +108,8 @@ Federal law is one-party. Most states follow it; the states below marked all-par
 
 Speaker identification creates voiceprints. Aftersight keeps them only for the length of a meeting unless the user turns on `audio.remember_speakers`, which first shows this notice ([PRIVACY.md](PRIVACY.md#speaker-names)).
 
+This notice is version 1. Acknowledging it sets `consent.biometric_notice_version` to 1; `audio.remember_speakers` cannot be turned on below that (AS-CONFIG-050). A change to this section that changes what the user agrees to must raise `BIOMETRIC_NOTICE_VERSION` in `aftersight-config`, which asks again.
+
 | Law | Where | What it requires | Source |
 | --- | --- | --- | --- |
 | GDPR Art. 9 | EU / EEA | Biometric data processed to uniquely identify a person is special-category data; processing needs explicit consent or another Art. 9(2) ground. Purely personal or household activity is outside the GDPR (Art. 2(2)(c)); work use may not be. | <https://eur-lex.europa.eu/eli/reg/2016/679/oj>† |

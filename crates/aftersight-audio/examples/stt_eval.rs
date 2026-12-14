@@ -96,6 +96,7 @@ fn main() {
                 start_ts: 0,
                 speech_ms: wav.samples.len() as u64 / 16,
                 speech_spans: vec![(0, (wav.samples.len() / 16) as u32)].into(),
+                meeting: None,
                 samples: Arc::from(wav.samples),
             };
             (name, chunk)

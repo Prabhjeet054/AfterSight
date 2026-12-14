@@ -327,6 +327,16 @@ fn apply_phase1_env_var(
             Some(_) => rejections.push(Rejection::Weakening { field: "audio.mode" }),
             None => rejections.push(Rejection::InvalidValue { key: key.to_string() }),
         },
+        "AFTERSIGHT_AUDIO_REMEMBER_SPEAKERS" => {
+            if let Some(parsed) = parse_bool(key, value, rejections) {
+                settings.audio.remember_speakers = tighten_off(
+                    settings.audio.remember_speakers,
+                    parsed,
+                    "audio.remember_speakers",
+                    rejections,
+                );
+            }
+        }
         "AFTERSIGHT_AUDIO_EXCLUDED_BUNDLE_IDS_AUDIO" => {
             union_strings(&mut settings.audio.excluded_bundle_ids_audio, split_list(value));
         }
@@ -381,6 +391,9 @@ fn apply_phase1_env_var(
         }
         "AFTERSIGHT_CONSENT_NOTICE_TEXT_VERSION" => {
             rejections.push(Rejection::FileOnly { field: "consent.notice_text_version" });
+        }
+        "AFTERSIGHT_CONSENT_BIOMETRIC_NOTICE_VERSION" => {
+            rejections.push(Rejection::FileOnly { field: "consent.biometric_notice_version" });
         }
         _ => rejections.push(Rejection::UnknownEnv { key: key.to_string() }),
     }

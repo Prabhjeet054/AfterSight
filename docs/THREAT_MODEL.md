@@ -423,7 +423,14 @@ Prompt numbers below are Phase 1 prompts (`P1-NN`). Each threat's proving test i
 - **Likelihood:** Medium. Diarization produces embeddings for every meeting; naming speakers is a natural user action.
 - **Mitigation:** Speakers are unnamed by default and never auto-named from screen content or calendars (P1-10). `audio.remember_speakers` defaults to `false`: embeddings exist only for the duration of a meeting and are deleted at meeting end; turning it on requires acknowledging the biometric notice from LEGAL_AUDIO.md (P1-10, P1-27). Embeddings are stored only in SQLCipher and never serialized by any route, MCP tool, log, or export; a serde test and a float-array scan enforce it (P1-10, P1-13, P1-25, P1-29). MCP shares only "Speaker N" unless `mcp.share_speaker_names` is on (P1-25). `delete_speaker` removes embeddings and anonymizes turns; delete-all and forget cover speakers (P1-10, P1-29).
 - **Prompt:** P1-10, P1-13, P1-25, P1-27, P1-29
-- **Residual risk:** With `remember_speakers` on, the database holds voiceprints of people who did not consent; whether that is lawful depends on the user's jurisdiction and purpose, and the household exemption may not apply to work use. Within a meeting, embeddings exist even when the setting is off. Transcripts plus user-given names identify people without any embedding.
+- **Evidence (Prompt P1-10, [ADR 0033](adr/0033-local-diarization-and-speakers.md)):**
+  - Config validation refuses `remember_speakers` without the notice version (AS-CONFIG-050). `TrackerConfig::from_settings` checks it again. Environment variables can only turn it off.
+  - With it off, a scope's voiceprints are deleted when the scope ends: a meeting's once its chunks are transcribed, ambient audio after 10 idle minutes, all of them when audio stops. Every start deletes any left over. DB and pipeline tests show zero rows after a scope ends, and new "Speaker N" rows in the next one.
+  - Only `speaker_sql.rs` has SQL naming `speaker_embeddings`; a test scans the workspace. Every type carrying a voiceprint leaves it out of `Debug`.
+  - The real-model test finds no float array over 32 values in TRACE logs or `Debug` output, and no voiceprint bytes in any file under the data directory.
+  - Speaker names go through `scrub_title`: a fake API key in a name is stored redacted. Markup is stored as text.
+  - `delete_speaker` deletes voiceprints by cascade and leaves the turns unknown.
+- **Residual risk:** With `remember_speakers` on, the database holds voiceprints of people who did not consent; whether that is lawful depends on the user's jurisdiction and purpose, and the household exemption may not apply to work use. Within a meeting, embeddings exist even when the setting is off; after a crash they remain on disk, encrypted, until the next start. Merging or deleting a speaker mid-meeting can be partly undone by a later chunk of the same meeting. Transcripts plus user-given names identify people without any embedding.
 
 ### T33. Spoken secrets persisted in transcripts
 
@@ -438,7 +445,7 @@ Prompt numbers below are Phase 1 prompts (`P1-NN`). Each threat's proving test i
   - `scrub_spoken` runs on every segment before the overlap dedupe or the store sees it. Its `SpokenDetector` reads digit words, "double"/"triple", tens and teens, and spaced numerals as one number: a card at 13 to 19 Luhn-valid digits, a one-time code after a code cue, a password after a password cue, an SSN after an SSN cue, a phone number at 10 to 12 digits, and `[REDACTED:NUMBER]` for any other run of 6 or more digits. It also redacts the words after "password is" (to the end of the sentence, at most 8) and spelled-out emails ("john dot smith at gmail dot com").
   - A cue only counts inside the same sentence, so over-redaction stays local; a redaction marker is never re-read as a new value.
   - The pipeline test checks that neither "4111" nor "482913", in digits or words, reaches the store.
-  - With real Whisper (`stt_real_tests`), spoken clips of the test card number and a six-digit code are stored as `[REDACTED:CREDITCARD]` and `[REDACTED:OTP]`. Neither number is in the decrypted text, nor in the search index, nor in the raw bytes of the database, its WAL, shared memory, or the sealed audio.
+  - With real Whisper (`stt_real_tests`), spoken clips of the test card number and a six-digit code are stored as `[REDACTED:CREDITCARD]` and `[REDACTED:OTPCODE]`. Neither number is in the decrypted text, nor in the search index, nor in the raw bytes of the database, its WAL, shared memory, or the sealed audio.
 - **Residual risk:** The **audio** still contains the spoken secret for `keep_audio_days`; anyone who can play it back hears it. Pattern matching misses paraphrased, mis-transcribed, or non-English secrets. A secret split across two chunks may escape both.
 
 ### T34. Prompt injection via screen text or speech reaching the local LLM or MCP agents

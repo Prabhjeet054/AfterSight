@@ -215,6 +215,8 @@ fn segment(start: i64, text: &str) -> TranscriptWrite {
         text: text.to_owned(),
         avg_logprob: Some(-0.3),
         redaction_count: 0,
+        speaker: None,
+        speaker_confidence: None,
     }
 }
 
@@ -259,6 +261,7 @@ async fn a_transcript_is_stored_with_its_search_rows_in_one_step() {
             segment(T0 + 6_000, "the quarterly numbers look fine"),
             segment(T0 + 7_000, "ship it on friday"),
         ],
+        speakers: Vec::new(),
     };
     let ids = db.writer().insert_transcript(transcript.clone()).await.unwrap();
     assert_eq!(ids.len(), 2);
@@ -296,21 +299,30 @@ async fn a_failed_transcript_write_leaves_no_rows_and_the_chunk_open() {
         engine: "whisper",
         model_id: "whisper-small".into(),
         segments: vec![segment(T0, "x")],
+        speakers: Vec::new(),
     };
     assert!(db.writer().insert_transcript(unknown).await.is_err());
     for bad in [
-        ChunkTranscriptWrite { chunk: id, engine: "cloud", model_id: "m".into(), segments: vec![] },
+        ChunkTranscriptWrite {
+            chunk: id,
+            engine: "cloud",
+            model_id: "m".into(),
+            segments: vec![],
+            speakers: Vec::new(),
+        },
         ChunkTranscriptWrite {
             chunk: id,
             engine: "whisper",
             model_id: String::new(),
             segments: vec![],
+            speakers: Vec::new(),
         },
         ChunkTranscriptWrite {
             chunk: id,
             engine: "whisper",
             model_id: "m".into(),
             segments: vec![segment(T0, "")],
+            speakers: Vec::new(),
         },
     ] {
         assert!(matches!(
@@ -327,6 +339,7 @@ async fn a_failed_transcript_write_leaves_no_rows_and_the_chunk_open() {
         engine: "parakeet",
         model_id: "parakeet-tdt-0.6b-v3".into(),
         segments: vec![],
+        speakers: Vec::new(),
     };
     assert_eq!(db.writer().insert_transcript(empty).await.unwrap(), Vec::<i64>::new());
     assert_eq!(state(&db, id).await, "done");
@@ -362,6 +375,7 @@ async fn pending_chunks_are_claimed_oldest_first_and_survive_a_restart() {
         engine: "whisper",
         model_id: "whisper-small".into(),
         segments: vec![],
+        speakers: Vec::new(),
     };
     writer.insert_transcript(done).await.unwrap();
     assert!(writer.mark_audio_pending(b).await.is_err());
@@ -382,5 +396,519 @@ async fn vad_spans_round_trip_and_bad_spans_are_refused() {
     assert!(matches!(
         writer.try_insert_audio_chunk(backwards),
         Err(WriteError::Db(DbError::Invalid))
+    ));
+}
+
+// ------------------------------------------------------------ speakers --
+
+mod speakers {
+    use aftersight_core::{MeetingId, SpeakerId, TurnId};
+
+    use super::*;
+    use crate::rows::{ChunkSpeakerWrite, SpeakerRef, SpeakerSource, SPEAKER_EMBEDDING_DIM};
+
+    const SCOPE: i64 = 0x5eed_0001;
+
+    fn voice(seed: f32) -> Vec<f32> {
+        (0..SPEAKER_EMBEDDING_DIM)
+            .map(|index| seed + f32::from(u16::try_from(index).unwrap()) * 1e-3)
+            .collect()
+    }
+
+    fn scoped(ordinal: u32, source: SpeakerSource, seed: f32) -> ChunkSpeakerWrite {
+        ChunkSpeakerWrite {
+            speaker: SpeakerRef::Scoped { scope: SCOPE, ordinal },
+            meeting: None,
+            source,
+            is_self: false,
+            remembered: false,
+            embedding: Some(voice(seed)),
+        }
+    }
+
+    fn said(start: i64, text: &str, speaker: Option<usize>) -> TranscriptWrite {
+        TranscriptWrite {
+            speaker,
+            speaker_confidence: speaker.map(|_| 0.9),
+            ..segment(start, text)
+        }
+    }
+
+    async fn store(
+        db: &CaptureDb,
+        chunk: AudioChunkId,
+        segments: Vec<TranscriptWrite>,
+        speakers: Vec<ChunkSpeakerWrite>,
+    ) {
+        db.writer()
+            .insert_transcript(ChunkTranscriptWrite {
+                chunk,
+                engine: "whisper",
+                model_id: "whisper-small".into(),
+                segments,
+                speakers,
+            })
+            .await
+            .unwrap();
+    }
+
+    /// (transcript text, speaker id) for every turn, in order.
+    async fn turns(db: &CaptureDb) -> Vec<(String, Option<i64>)> {
+        db.reader()
+            .read(|conn| {
+                let mut statement = conn
+                    .prepare(
+                        "SELECT t.text, d.speaker_id FROM diarization_turns d
+                         JOIN transcripts t ON t.id = d.transcript_id ORDER BY d.id",
+                    )
+                    .map_err(|_| DbError::Operation)?;
+                let rows = statement
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .map_err(|_| DbError::Operation)?;
+                rows.collect::<Result<Vec<_>, _>>().map_err(|_| DbError::Operation)
+            })
+            .await
+            .unwrap()
+    }
+
+    async fn first_turn(db: &CaptureDb) -> TurnId {
+        TurnId::from(scalar(db, "SELECT min(id) FROM diarization_turns").await)
+    }
+
+    #[tokio::test]
+    async fn speakers_turns_and_voiceprints_are_stored_with_the_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(dir.path());
+        let one = stored_chunk(&db, 1).await;
+        let two = stored_chunk(&db, 2).await;
+        let mut me = scoped(1, SpeakerSource::Mic, 0.1);
+        me.is_self = true;
+        store(
+            &db,
+            one,
+            vec![
+                said(T0 + 6_000, "shall we start", Some(0)),
+                said(T0 + 7_000, "yes please", Some(1)),
+                said(T0 + 8_000, "mumble", None),
+            ],
+            vec![me, scoped(2, SpeakerSource::Mic, 0.2)],
+        )
+        .await;
+        // The next chunk of the same scope names the same rows, and one new one.
+        store(
+            &db,
+            two,
+            vec![said(T0 + 12_000, "agreed", Some(0)), said(T0 + 13_000, "next item", Some(1))],
+            vec![scoped(2, SpeakerSource::Mic, 0.21), scoped(3, SpeakerSource::Mic, 0.3)],
+        )
+        .await;
+
+        let speakers = db.reader().speakers().await.unwrap();
+        assert_eq!(speakers.len(), 3, "{speakers:?}");
+        let labels: Vec<String> = speakers.iter().map(crate::SpeakerRow::display_label).collect();
+        assert_eq!(labels, ["You", "Speaker 2", "Speaker 3"]);
+        assert_eq!(speakers.iter().map(|row| row.embeddings).collect::<Vec<_>>(), [1, 2, 1]);
+        let ids: Vec<i64> = speakers.iter().map(|row| row.id.as_raw()).collect();
+        assert_eq!(
+            turns(&db).await,
+            vec![
+                ("shall we start".to_owned(), Some(ids[0])),
+                ("yes please".to_owned(), Some(ids[1])),
+                ("mumble".to_owned(), None),
+                ("agreed".to_owned(), Some(ids[1])),
+                ("next item".to_owned(), Some(ids[2])),
+            ]
+        );
+        assert_eq!(
+            scalar(&db, "SELECT count(*) FROM diarization_turns WHERE speaker_id IS NULL AND confidence IS NULL").await,
+            1,
+            "an unknown speaker has no confidence"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_diarization_stores_the_transcript_with_the_speaker_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(dir.path());
+        let chunk = stored_chunk(&db, 1).await;
+        store(&db, chunk, vec![said(T0 + 6_000, "no speakers here", None)], Vec::new()).await;
+        assert_eq!(turns(&db).await, vec![("no speakers here".to_owned(), None)]);
+        assert_eq!(state(&db, chunk).await, "done");
+        assert_eq!(scalar(&db, "SELECT count(*) FROM speakers").await, 0);
+    }
+
+    #[tokio::test]
+    async fn bad_speakers_are_refused_and_nothing_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(dir.path());
+        let chunk = stored_chunk(&db, 1).await;
+        let mut short = scoped(1, SpeakerSource::Mic, 0.1);
+        short.embedding = Some(vec![0.5; 16]);
+        let mut nan = scoped(1, SpeakerSource::Mic, 0.1);
+        nan.embedding.as_mut().unwrap()[3] = f32::NAN;
+        let zero = ChunkSpeakerWrite {
+            speaker: SpeakerRef::Scoped { scope: SCOPE, ordinal: 0 },
+            ..scoped(1, SpeakerSource::Mic, 0.1)
+        };
+        for (segments, speakers) in [
+            (vec![said(T0, "x", Some(0))], vec![short]),
+            (vec![said(T0, "x", Some(0))], vec![nan]),
+            (vec![said(T0, "x", Some(0))], vec![zero]),
+            (vec![said(T0, "x", Some(1))], vec![scoped(1, SpeakerSource::Mic, 0.1)]),
+        ] {
+            let write = ChunkTranscriptWrite {
+                chunk,
+                engine: "whisper",
+                model_id: "whisper-small".into(),
+                segments,
+                speakers,
+            };
+            assert!(db.writer().insert_transcript(write).await.is_err());
+        }
+        for table in ["transcripts", "speakers", "speaker_embeddings", "diarization_turns"] {
+            let sql: &'static str = match table {
+                "transcripts" => "SELECT count(*) FROM transcripts",
+                "speakers" => "SELECT count(*) FROM speakers",
+                "speaker_embeddings" => "SELECT count(*) FROM speaker_embeddings",
+                _ => "SELECT count(*) FROM diarization_turns",
+            };
+            assert_eq!(scalar(&db, sql).await, 0, "{table}");
+        }
+        assert_eq!(state(&db, chunk).await, "queued");
+    }
+
+    #[tokio::test]
+    async fn the_end_of_a_meeting_deletes_voiceprints_that_are_not_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(dir.path());
+        let chunk = stored_chunk(&db, 1).await;
+        let mut kept = scoped(2, SpeakerSource::System, 0.5);
+        kept.remembered = true;
+        store(
+            &db,
+            chunk,
+            vec![said(T0 + 6_000, "hello", Some(0)), said(T0 + 7_000, "hi", Some(1))],
+            vec![scoped(1, SpeakerSource::System, 0.4), kept],
+        )
+        .await;
+        assert_eq!(scalar(&db, "SELECT count(*) FROM speaker_embeddings").await, 2);
+        assert_eq!(db.writer().end_speaker_scope(SCOPE).await.unwrap(), 1);
+        let speakers = db.reader().speakers().await.unwrap();
+        assert_eq!(
+            speakers.iter().map(|row| (row.remembered, row.embeddings)).collect::<Vec<_>>(),
+            [(false, 0), (true, 1)],
+            "only the remembered voiceprint survives"
+        );
+        // Rows, labels, and turns stay; only the biometric data went.
+        assert_eq!(turns(&db).await.iter().filter(|turn| turn.1.is_some()).count(), 2);
+
+        let remembered = db.reader().remembered_speakers().await.unwrap();
+        assert_eq!(remembered.len(), 1);
+        assert_eq!(remembered[0].centroid, voice(0.5));
+        let printed = format!("{remembered:?}");
+        assert!(!printed.contains("0.5") && !printed.contains("centroid"), "{printed}");
+
+        // Turning remember_speakers off forgets the rest.
+        assert_eq!(db.writer().forget_speaker_embeddings(true).await.unwrap(), 1);
+        assert_eq!(scalar(&db, "SELECT count(*) FROM speaker_embeddings").await, 0);
+        assert_eq!(scalar(&db, "SELECT count(*) FROM speakers WHERE remembered = 1").await, 0);
+        assert_eq!(db.reader().remembered_speakers().await.unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn at_startup_unremembered_voiceprints_from_an_earlier_run_are_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(dir.path());
+        let chunk = stored_chunk(&db, 1).await;
+        let mut kept = scoped(2, SpeakerSource::Mic, 0.6);
+        kept.remembered = true;
+        store(
+            &db,
+            chunk,
+            vec![said(T0 + 6_000, "a", Some(0)), said(T0 + 7_000, "b", Some(1))],
+            vec![scoped(1, SpeakerSource::Mic, 0.7), kept],
+        )
+        .await;
+        assert_eq!(db.writer().forget_speaker_embeddings(false).await.unwrap(), 1);
+        assert_eq!(scalar(&db, "SELECT count(*) FROM speaker_embeddings").await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_remembered_speaker_is_named_again_and_a_deleted_one_becomes_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(dir.path());
+        let one = stored_chunk(&db, 1).await;
+        let two = stored_chunk(&db, 2).await;
+        let three = stored_chunk(&db, 3).await;
+        let mut kept = scoped(1, SpeakerSource::Mic, 0.6);
+        kept.remembered = true;
+        store(&db, one, vec![said(T0 + 6_000, "first meeting", Some(0))], vec![kept]).await;
+        let id = db.reader().speakers().await.unwrap()[0].id;
+        let existing = ChunkSpeakerWrite {
+            speaker: SpeakerRef::Existing(id),
+            is_self: true,
+            remembered: true,
+            ..scoped(9, SpeakerSource::Mic, 0.61)
+        };
+        store(&db, two, vec![said(T0 + 12_000, "next meeting", Some(0))], vec![existing.clone()])
+            .await;
+        let rows = db.reader().speakers().await.unwrap();
+        assert_eq!(rows.len(), 1, "matched, not created");
+        assert!(rows[0].is_self && rows[0].embeddings == 2);
+
+        db.writer().delete_speaker(id).await.unwrap();
+        // A chunk still naming the deleted speaker is stored with it unknown.
+        store(&db, three, vec![said(T0 + 18_000, "after the delete", Some(0))], vec![existing])
+            .await;
+        assert_eq!(scalar(&db, "SELECT count(*) FROM speakers").await, 0);
+        assert_eq!(scalar(&db, "SELECT count(*) FROM speaker_embeddings").await, 0);
+        assert!(turns(&db).await.iter().all(|turn| turn.1.is_none()));
+    }
+
+    #[tokio::test]
+    async fn merge_reassign_and_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(dir.path());
+        let chunk = stored_chunk(&db, 1).await;
+        store(
+            &db,
+            chunk,
+            vec![
+                said(T0 + 6_000, "from a", Some(0)),
+                said(T0 + 7_000, "from b", Some(1)),
+                said(T0 + 8_000, "from c", Some(2)),
+            ],
+            vec![
+                scoped(1, SpeakerSource::System, 0.1),
+                scoped(2, SpeakerSource::System, 0.2),
+                scoped(3, SpeakerSource::System, 0.3),
+            ],
+        )
+        .await;
+        let ids: Vec<SpeakerId> =
+            db.reader().speakers().await.unwrap().iter().map(|row| row.id).collect();
+        let writer = db.writer();
+        writer.rename_speaker(ids[1], Some("Priya".into())).await.unwrap();
+
+        // Merge b into a: a takes b's turn, voiceprint, and (having none) name.
+        writer.merge_speakers(ids[0], ids[1]).await.unwrap();
+        assert!(writer.merge_speakers(ids[0], ids[0]).await.is_err(), "not into itself");
+        assert!(writer.merge_speakers(ids[0], ids[1]).await.is_err(), "b is gone");
+        let rows = db.reader().speakers().await.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].label.as_deref(), rows[0].embeddings), (Some("Priya"), 2));
+        let a = ids[0].as_raw();
+        let c = ids[2].as_raw();
+        assert_eq!(
+            turns(&db).await.iter().map(|turn| turn.1).collect::<Vec<_>>(),
+            [Some(a), Some(a), Some(c)]
+        );
+
+        // Reassign: to c, to unknown; an unknown speaker id is refused.
+        let turn = first_turn(&db).await;
+        writer.reassign_turn(turn, Some(ids[2])).await.unwrap();
+        assert_eq!(turns(&db).await[0].1, Some(c));
+        writer.reassign_turn(turn, None).await.unwrap();
+        assert_eq!(turns(&db).await[0].1, None);
+        assert!(writer.reassign_turn(turn, Some(ids[1])).await.is_err());
+        assert!(writer.reassign_turn(TurnId::from(9_999), None).await.is_err());
+
+        // Delete c: its voiceprints go and its turns no longer name it.
+        writer.rename_speaker(ids[2], Some("Carol".into())).await.unwrap();
+        writer.delete_speaker(ids[2]).await.unwrap();
+        assert!(writer.delete_speaker(ids[2]).await.is_err());
+        assert_eq!(
+            scalar(&db, "SELECT count(*) FROM speaker_embeddings WHERE speaker_id NOT IN (SELECT id FROM speakers)").await,
+            0
+        );
+        assert_eq!(turns(&db).await[2].1, None);
+        let labels: Vec<String> = db
+            .reader()
+            .speakers()
+            .await
+            .unwrap()
+            .iter()
+            .map(crate::SpeakerRow::display_label)
+            .collect();
+        assert!(!labels.contains(&"Carol".to_owned()));
+    }
+
+    /// Testing P1-10 item 3, with real meeting rows (Prompt 11 creates them
+    /// in the product; here a second keyed connection inserts two).
+    #[tokio::test]
+    async fn after_a_meeting_ends_it_has_no_voiceprints_and_its_labels_do_not_carry_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let master = MasterKey::generate().expect("os rng");
+        let key = |class| derive_key(&master, class, b"").expect("key class");
+        let db = CaptureDb::open(
+            dir.path(),
+            &key(KeyClass::Db),
+            WriterSecrets {
+                media_root: key(KeyClass::MediaRoot),
+                audio_root: key(KeyClass::AudioRoot),
+                audit_key: key(KeyClass::Audit),
+            },
+            Arc::new(NopMediaCleanup),
+            "0.2.0-audio-test",
+            &TestClock::new(T0),
+            Arc::new(Metrics::new()),
+            2,
+        )
+        .expect("open");
+        {
+            let conn = crate::open::connect(&dir.path().join("capture.db"), &key(KeyClass::Db))
+                .expect("second connection");
+            for (id, started, ended) in [(1, T0, Some(T0 + 60_000)), (2, T0 + 120_000, None)] {
+                conn.execute(
+                    "INSERT INTO meetings (id, started_at, ended_at, detection_reason)
+                     VALUES (?1, ?2, ?3, 'test')",
+                    rusqlite::params![id, started, ended],
+                )
+                .expect("meeting");
+            }
+        }
+        let one = MeetingId::from(1);
+        let two = MeetingId::from(2);
+        let (first_scope, second_scope) = (0x0001_0001, 0x0001_0002);
+        let in_meeting =
+            |scope: i64, ordinal: u32, meeting: MeetingId, seed: f32| ChunkSpeakerWrite {
+                speaker: SpeakerRef::Scoped { scope, ordinal },
+                meeting: Some(meeting),
+                ..scoped(ordinal, SpeakerSource::System, seed)
+            };
+        // Meeting 1: two chunks, two speakers.
+        for (id, start) in [(1, T0 + 6_000), (2, T0 + 12_000)] {
+            let chunk = stored_chunk(&db, id).await;
+            store(
+                &db,
+                chunk,
+                vec![
+                    said(start, "first meeting a", Some(0)),
+                    said(start + 1_000, "first meeting b", Some(1)),
+                ],
+                vec![in_meeting(first_scope, 1, one, 0.1), in_meeting(first_scope, 2, one, 0.2)],
+            )
+            .await;
+        }
+        let in_one = "SELECT count(*) FROM speaker_embeddings e JOIN speakers s
+                      ON s.id = e.speaker_id WHERE s.meeting_id = 1";
+        assert_eq!(scalar(&db, in_one).await, 4);
+        // Meeting 1 ends (the tracker ends its scope).
+        assert_eq!(db.writer().end_speaker_scope(first_scope).await.unwrap(), 4);
+        assert_eq!(scalar(&db, in_one).await, 0, "meeting 1 has no voiceprints left");
+        assert_eq!(scalar(&db, "SELECT count(*) FROM speaker_embeddings").await, 0);
+
+        // Meeting 2: the same voices, a new scope: new rows, numbered from 1.
+        let chunk = stored_chunk(&db, 3).await;
+        store(
+            &db,
+            chunk,
+            vec![said(T0 + 126_000, "second meeting", Some(0))],
+            vec![in_meeting(second_scope, 1, two, 0.1)],
+        )
+        .await;
+        let rows = db.reader().speakers().await.unwrap();
+        let summary: Vec<(Option<i64>, String)> =
+            rows.iter().map(|row| (row.meeting.map(i64::from), row.display_label())).collect();
+        assert_eq!(
+            summary,
+            [
+                (Some(1), "Speaker 1".to_owned()),
+                (Some(1), "Speaker 2".to_owned()),
+                (Some(2), "Speaker 1".to_owned()),
+            ]
+        );
+        assert_ne!(rows[0].id, rows[2].id, "meeting 2's Speaker 1 is not meeting 1's");
+        let turn_meetings: Vec<(String, Option<i64>)> = turns(&db).await;
+        assert_eq!(turn_meetings.last().unwrap().1, Some(rows[2].id.as_raw()));
+    }
+
+    #[tokio::test]
+    async fn speaker_names_are_scrubbed_before_they_are_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(dir.path());
+        let chunk = stored_chunk(&db, 1).await;
+        store(
+            &db,
+            chunk,
+            vec![said(T0 + 6_000, "hi", Some(0))],
+            vec![scoped(1, SpeakerSource::System, 0.1)],
+        )
+        .await;
+        let id = db.reader().speakers().await.unwrap()[0].id;
+        let writer = db.writer();
+        let key = concat!("sk-proj-", "FAKESECRETFAKESECRETFAKE");
+
+        let stored = writer.rename_speaker(id, Some(format!("Bob {key}"))).await.unwrap();
+        let stored = stored.expect("a name");
+        assert!(!stored.contains("FAKESECRET"), "{stored}");
+        assert!(stored.starts_with("Bob") && stored.contains("[REDACTED:"), "{stored}");
+
+        // Markup is kept as plain text: the UI renders names as text, never HTML.
+        let stored = writer.rename_speaker(id, Some("Bob <script>".into())).await.unwrap();
+        assert_eq!(stored.as_deref(), Some("Bob <script>"));
+
+        let long = "x".repeat(500);
+        let stored = writer.rename_speaker(id, Some(long)).await.unwrap().unwrap();
+        assert_eq!(stored.chars().count(), crate::SPEAKER_LABEL_MAX_CHARS);
+        assert_eq!(writer.rename_speaker(id, Some("   ".into())).await.unwrap(), None);
+        assert_eq!(writer.rename_speaker(id, None).await.unwrap(), None);
+        assert!(writer.rename_speaker(id, Some("a\0b".into())).await.is_err());
+        assert!(writer.rename_speaker(SpeakerId::from(9_999), Some("x".into())).await.is_err());
+
+        let raw: Option<String> = db
+            .reader()
+            .read(|conn| {
+                conn.query_row("SELECT label FROM speakers", [], |row| row.get(0))
+                    .map_err(|_| DbError::Operation)
+            })
+            .await
+            .unwrap();
+        assert_eq!(raw, None);
+    }
+}
+
+/// Voiceprints are read and written in `speaker_sql.rs` only: no other
+/// source in the workspace (the API, MCP, export, CLI, daemon, app) has SQL
+/// naming their table, so none can serialize or log one. Tests may.
+#[test]
+fn only_speaker_sql_touches_voiceprints() {
+    fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
+            if path.is_dir() {
+                if !matches!(name.as_deref(), Some("target" | "node_modules" | "tests")) {
+                    sources(&path, out);
+                }
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    fn names_the_table(text: &str) -> bool {
+        let upper = text.to_ascii_uppercase();
+        ["FROM", "INTO", "UPDATE", "JOIN", "TABLE"]
+            .iter()
+            .any(|verb| upper.contains(&format!("{verb} SPEAKER_EMBEDDINGS")))
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    sources(&root.join("crates"), &mut files);
+    sources(&root.join("apps/desktop/src-tauri/src"), &mut files);
+    assert!(files.len() > 100, "the workspace sources were found");
+    let offenders: Vec<String> = files
+        .iter()
+        .filter(|path| {
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
+            let allowed = name.as_deref() == Some("speaker_sql.rs")
+                || name.as_deref().is_some_and(|name| name.ends_with("tests.rs"));
+            !allowed && std::fs::read_to_string(path).is_ok_and(|text| names_the_table(&text))
+        })
+        .map(|path| path.display().to_string())
+        .collect();
+    assert_eq!(offenders, Vec::<String>::new());
+    assert!(names_the_table(
+        &std::fs::read_to_string(root.join("crates/aftersight-db/src/speaker_sql.rs")).unwrap()
     ));
 }

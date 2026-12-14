@@ -35,7 +35,7 @@ Accepted (Phase 1, Prompt 09). Implements [ADR 0022](0022-on-device-stt.md).
 
   The engine passes the closure already boxed as `Box<dyn FnMut() -> bool>`, so the stored value has exactly type `F` and the cast is right. There is still no `unsafe` of our own. After the fix: 400 `large-v3-turbo` transcriptions and the real-engine tests, with no failure.
   - `stt_real_tests::the_abort_callback_reads_the_real_deadline` fails with the plain closure and passes with the fix: whisper.cpp must be stopped by this engine's own deadline flag.
-  - The bug should be reported upstream before `whisper-rs` is upgraded. An upgrade must keep that test.
+  - The bug is still on upstream `master` (checked 2026-12-14, at `129b982`). An issue and a fix with regression tests are ready to file in [docs/upstream/whisper-rs-abort-callback](../upstream/whisper-rs-abort-callback/README.md). The pre-boxed closure stays correct after that fix, so no change is needed here when it lands. An upgrade must keep that test.
 - **Retries.** A failed `whisper_full` is retried twice, each time on a fresh state, within the deadline. After that, the chunk returns to `transcribe_pending` for the backfill. Only the status code is logged. No failure is known since the fix; the retry is a cheap guard.
 
 ### Parakeet
@@ -83,7 +83,7 @@ Accepted (Phase 1, Prompt 09). Implements [ADR 0022](0022-on-device-stt.md).
   |---|---|---|
   | 13–19, Luhn-valid (any 13–19 at strict) | — | `CREDITCARD` |
   | 3 or more | after a password cue in the same sentence | `PASSWORD` |
-  | 4–8 | after a code cue | `OTP` |
+  | 4–8 | after a code cue | `OTPCODE` |
   | 9 | after an SSN cue | `SSN` |
   | 10–12 | — | `PHONE` |
   | 6 or more, none of the above | — | `NUMBER` (new) |

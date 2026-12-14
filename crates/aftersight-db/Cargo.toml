@@ -11,6 +11,7 @@ description = "SQLCipher storage, migrations, the single writer, FTS5, and reten
 aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-config = { path = "../aftersight-config" }
+aftersight-scrub = { path = "../aftersight-scrub" }
 hmac = "0.12"
 rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
 subtle = "2"
@@ -22,7 +23,6 @@ zeroize = { workspace = true }
 
 [dev-dependencies]
 aftersight-crypto = { path = "../aftersight-crypto", features = ["test-keystore"] }
-aftersight-scrub = { path = "../aftersight-scrub" }
 tempfile = "3"
 
 [lints]

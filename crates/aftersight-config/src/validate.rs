@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 use crate::migrate::CURRENT_SCHEMA_VERSION;
 use crate::phase1::{
     is_loopback_http_url, valid_jurisdiction, valid_language, valid_model_id, valid_uid_hash,
-    AudioDevices, JURISDICTION_UNSET, MAX_AUDIO_EXCLUDED_BUNDLE_IDS,
+    AudioDevices, BIOMETRIC_NOTICE_VERSION, JURISDICTION_UNSET, MAX_AUDIO_EXCLUDED_BUNDLE_IDS,
 };
 use crate::settings::{Monitors, Settings};
 
@@ -278,6 +278,15 @@ impl Settings {
                 "consent.notice_text_version",
                 "AS-CONFIG-041",
                 "audio cannot be enabled until the consent notice is acknowledged",
+            ));
+        }
+        if audio.remember_speakers
+            && self.consent.biometric_notice_version < BIOMETRIC_NOTICE_VERSION
+        {
+            violations.push(Violation::new(
+                "consent.biometric_notice_version",
+                "AS-CONFIG-050",
+                "remember_speakers keeps voiceprints (biometric data): acknowledge the biometric notice first",
             ));
         }
         if !valid_model_id(&self.search.embed_model) {

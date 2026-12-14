@@ -117,7 +117,8 @@ fn scrubbed(start_ts: i64, end_ts: i64, text: &str) -> ScrubbedSegment {
         redaction_count: 0,
         avg_logprob: -0.2,
         no_speech_prob: 0.0,
-        local_speaker: None,
+        speaker: None,
+        speaker_confidence: None,
         kind: DeviceKind::Mic,
         is_self: true,
     }
@@ -404,7 +405,7 @@ fn spoken_secrets_are_scrubbed_before_the_store_sees_them() {
     assert_eq!(rig.transcribe_all(), 1);
     let transcript = &rig.store.transcripts()[0];
     assert_eq!(transcript.segments[0].text, "my card number is [REDACTED:CREDITCARD]");
-    assert_eq!(transcript.segments[1].text, "the verification code is [REDACTED:OTP]");
+    assert_eq!(transcript.segments[1].text, "the verification code is [REDACTED:OTPCODE]");
     assert_eq!(transcript.segments.iter().map(|s| s.redaction_count).sum::<usize>(), 2);
     let stored = format!("{:?}", rig.store.transcripts()) + &rig.stored_texts().join(" ");
     for digits in ["4111", "482913", "four one one one", "4 8 2 9"] {

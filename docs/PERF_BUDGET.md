@@ -159,3 +159,23 @@ Measured by `evals/stt` ([README](../evals/stt/README.md)) on 2026-12-13, on an 
   - The spoken card number and code are stored redacted.
   - A missing Parakeet model falls back to Whisper with `stt_fallback`.
   - All of them also pass under `sandbox-exec` with the network denied.
+
+### Diarization eval results
+
+Measured by `evals/diarization` ([README](../evals/diarization/README.md)) on 2026-12-14, on the same M3 Pro, built with `--profile eval`. Pipeline-shaped: 30 s chunks with 500 ms overlap, then `LocalDiarizer` and `SpeakerTracker` with their defaults ([ADR 0033](adr/0033-local-diarization-and-speakers.md)).
+
+| Set | Clips | Audio | DER, no collar | DER, 0.25 s collar | Miss / false alarm / confusion (no collar) | Speakers found |
+|---|---|---|---|---|---|---|
+| Two speakers | 10 | 15.4 min | **14.7%** | 6.9% | 0.3% / 7.8% / 6.5% | exactly 2 in 5 of 10 clips |
+| Four speakers | 6 | 12.8 min | **17.4%** | 8.2% | 0.7% / 7.1% / 9.7% | 4 in 1 clip, 5 in 5 |
+
+- **Target.** DER at most 20% on the two-speaker set: met (14.7%). The four-speaker DER is recorded, not held to a target.
+- **Tuning.** Thresholds were tuned on 4 separate dev clips only (14.0% / 5.2% there). The test sets were scored once, with the settings frozen.
+- **What is left.** The false alarm is almost all at turn edges (the collar removes it). The confusion is concentrated in pairs of similar voices: the two male voices (Fred and Rishi, 30–36% on their clips) and the two US/AU female voices (Karen and Samantha, 26%). Mixed pairs score 4–8%.
+- **Speed.** 0.027× real time for diarization of a chunk (slowest chunk 0.032×), against a deadline of 2×. The models load in about 200 ms.
+- **Synthetic voices are a floor.** Real meetings, with crosstalk, accents and laptop microphones, will be worse.
+- **Real-model test** (`diarize_real_tests`, ignored by default) runs both models through the pipeline and the encrypted store on a two-speaker clip. It checks:
+  - speakers and turns are stored;
+  - no stored voiceprint's bytes appear in any file under the data directory;
+  - no log line at TRACE, and no `Debug` output, holds a float array longer than 32 values;
+  - the scope's voiceprints are gone once it ends.

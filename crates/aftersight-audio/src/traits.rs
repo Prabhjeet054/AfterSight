@@ -7,8 +7,8 @@ use aftersight_core::AudioChunkId;
 use crate::error::AudioError;
 use crate::ring::RingProducer;
 use crate::types::{
-    AudioChunk16k, AudioDeviceId, AudioDeviceInfo, ChunkTranscript, SttOptions, TranscriptSegment,
-    Turn, VadDecision,
+    AudioChunk16k, AudioDeviceId, AudioDeviceInfo, ChunkTranscript, RememberedVoice, SttOptions,
+    TranscriptSegment, Turn, VadDecision,
 };
 
 /// A source of device audio (`aftersight-audio-macos` implements it).
@@ -101,6 +101,22 @@ pub trait Diarizer: Send + Sync {
     /// [`AudioError::Timeout`] or [`AudioError::Engine`]. The transcript is
     /// still stored, without speakers.
     fn diarize(&self, chunk: &AudioChunk16k, deadline: Instant) -> Result<Vec<Turn>, AudioError>;
+
+    /// Loads the models now (audio was turned on).
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Engine`] when a model cannot be loaded.
+    fn warm(&self) -> Result<(), AudioError> {
+        Ok(())
+    }
+
+    /// Called when there is nothing to do. Unloads the models after their
+    /// idle limit (memory budget).
+    fn idle(&self, _now: Instant) {}
+
+    /// Unloads the models now (audio was turned off).
+    fn release(&self) {}
 }
 
 /// System state the pipeline checks before it keeps audio.
@@ -154,4 +170,34 @@ pub trait AudioStore: Send + Sync {
     ///
     /// [`AudioError::Store`]. The chunk stays pending.
     fn store_transcript(&self, transcript: &ChunkTranscript) -> Result<(), AudioError>;
+
+    /// Remembered speakers and their mean voiceprints (only read with
+    /// `audio.remember_speakers` on). A store without speakers has none.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Store`]. New speakers are then numbered from scratch.
+    fn remembered_speakers(&self) -> Result<Vec<RememberedVoice>, AudioError> {
+        Ok(Vec::new())
+    }
+
+    /// A speaker scope (a meeting) ended: deletes the voiceprints of its
+    /// speakers that are not remembered. Returns how many.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Store`]. The next start deletes them instead.
+    fn end_speaker_scope(&self, _scope: i64) -> Result<u64, AudioError> {
+        Ok(0)
+    }
+
+    /// At start: deletes voiceprints a previous run left behind; with `all`
+    /// (`audio.remember_speakers` off), remembered ones too.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Store`].
+    fn forget_speaker_embeddings(&self, _all: bool) -> Result<u64, AudioError> {
+        Ok(0)
+    }
 }

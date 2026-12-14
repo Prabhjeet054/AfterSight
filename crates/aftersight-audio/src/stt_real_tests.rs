@@ -238,6 +238,7 @@ fn a_minute_of_silence_or_typing_stores_no_transcript() {
                 samples: Arc::from(piece),
                 speech_ms: 0,
                 speech_spans: Arc::from(Vec::new()),
+                meeting: None,
             };
             let segments = stt
                 .transcribe(
@@ -345,7 +346,7 @@ fn spoken_card_numbers_and_codes_are_redacted_before_they_are_stored() {
     }
     let text = stored.iter().map(|row| row.2.as_str()).collect::<Vec<_>>().join(" ");
     assert!(text.contains("[REDACTED:CREDITCARD]"), "card redacted: {text}");
-    assert!(text.contains("[REDACTED:OTP]"), "code redacted: {text}");
+    assert!(text.contains("[REDACTED:OTPCODE]"), "code redacted: {text}");
     assert!(stored.iter().map(|row| row.3).sum::<i64>() >= 2);
 
     // Not in the decrypted text in any spelling...
@@ -430,6 +431,7 @@ fn as_chunk(samples: &[f32]) -> AudioChunk16k {
         samples: Arc::from(samples),
         speech_ms: u64::try_from(samples.len() / 16).expect("ms"),
         speech_spans: Arc::from(Vec::new()),
+        meeting: None,
     }
 }
 

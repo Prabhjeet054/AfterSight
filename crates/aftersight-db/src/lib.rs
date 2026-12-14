@@ -53,6 +53,7 @@ mod open;
 mod reader;
 mod rows;
 mod search;
+mod speaker_sql;
 mod store;
 mod write_sql;
 mod writer;
@@ -70,7 +71,12 @@ pub use rows::{
     ModelInstalledRow, NewAudit, NewFrame, OpenedAudioChunk, OpenedSegmentKey, RetentionReport,
     SchemaMeta, SegmentRow, ShredOutcome, TextSource, TranscriptWrite,
 };
+pub use rows::{
+    ChunkSpeakerWrite, RememberedSpeaker, SpeakerRef, SpeakerRow, SpeakerSource,
+    SPEAKER_EMBEDDING_DIM,
+};
 pub use search::{SearchCursor, SearchHit, SearchPage, SearchQuery, SEARCH_TIMEOUT};
+pub use speaker_sql::SPEAKER_LABEL_MAX_CHARS;
 pub use store::{Db, OperatingPragmas};
 pub use writer::{CaptureDb, DbWriter, WriterSecrets, WRITE_CHANNEL_CAPACITY};
 

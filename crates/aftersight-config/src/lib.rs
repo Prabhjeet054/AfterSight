@@ -38,7 +38,8 @@ pub use migrate::{Migration, Migrator, CURRENT_SCHEMA_VERSION};
 pub use phase1::{
     is_loopback_http_url, valid_jurisdiction, AudioDevices, AudioMode, AudioSettings,
     ConsentSettings, GovernorSettings, LlmProvider, LlmSettings, SearchSettings, SttEngine,
-    DEFAULT_OLLAMA_URL, DEFAULT_STT_MODEL, JURISDICTION_UNSET, MAX_AUDIO_EXCLUDED_BUNDLE_IDS,
+    BIOMETRIC_NOTICE_VERSION, DEFAULT_OLLAMA_URL, DEFAULT_STT_MODEL, JURISDICTION_UNSET,
+    MAX_AUDIO_EXCLUDED_BUNDLE_IDS,
 };
 pub use settings::{
     valid_shortcut, ApiSettings, CaptureSettings, McpSettings, Monitors, PrivacySettings,

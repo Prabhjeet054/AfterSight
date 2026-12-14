@@ -1,6 +1,8 @@
 //! Owned rows. `Debug` prints identifiers only, never captured text or token hashes.
 
-use aftersight_core::{AppId, AudioChunkId, FrameId, SegmentId, SessionId, TokenId};
+use aftersight_core::{
+    AppId, AudioChunkId, FrameId, MeetingId, SegmentId, SessionId, SpeakerId, TokenId,
+};
 use aftersight_crypto::{MediaKeyId, SegmentKey};
 
 use crate::error::DbError;
@@ -402,6 +404,11 @@ pub struct TranscriptWrite {
     pub avg_logprob: Option<f32>,
     /// Spans the scrubber replaced.
     pub redaction_count: u32,
+    /// Index into [`ChunkTranscriptWrite::speakers`]; `None` when the
+    /// speaker is unknown (diarization failed, timed out, or heard no one).
+    pub speaker: Option<usize>,
+    /// Share of the segment the speaker's turns cover, 0.0 to 1.0.
+    pub speaker_confidence: Option<f32>,
 }
 
 impl std::fmt::Debug for TranscriptWrite {
@@ -412,7 +419,157 @@ impl std::fmt::Debug for TranscriptWrite {
             .field("end_ts", &self.end_ts)
             .field("text_len", &self.text.len())
             .field("redaction_count", &self.redaction_count)
+            .field("speaker", &self.speaker)
             .finish_non_exhaustive()
+    }
+}
+
+/// Which stream a speaker was heard on. Microphone and system audio are
+/// never mixed, so every speaker has exactly one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpeakerSource {
+    /// The user's microphone: the user, or someone in the room.
+    Mic,
+    /// What the Mac played: remote participants.
+    System,
+}
+
+impl SpeakerSource {
+    /// The `speakers.source` value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Mic => "mic",
+            Self::System => "system",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "mic" => Some(Self::Mic),
+            "system" => Some(Self::System),
+            _ => None,
+        }
+    }
+}
+
+/// Which `speakers` row a chunk's speaker is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpeakerRef {
+    /// A speaker already stored: one remembered from an earlier meeting.
+    Existing(SpeakerId),
+    /// The `ordinal`th speaker of a clustering scope (a meeting, or audio
+    /// outside meetings until it goes quiet). Created on first use; later
+    /// chunks of the scope name the same row.
+    Scoped {
+        /// Random per-scope token, never reused.
+        scope: i64,
+        /// Shown as "Speaker {ordinal}"; at least 1.
+        ordinal: u32,
+    },
+}
+
+/// One speaker heard in a chunk.
+///
+/// `embedding` is a voiceprint: biometric data. It is written only to
+/// `speaker_embeddings` inside `SQLCipher`. [`Debug`] never prints it.
+#[derive(Clone, PartialEq)]
+pub struct ChunkSpeakerWrite {
+    /// The row.
+    pub speaker: SpeakerRef,
+    /// The meeting, when the chunk belongs to one.
+    pub meeting: Option<MeetingId>,
+    /// Microphone or system audio.
+    pub source: SpeakerSource,
+    /// The user (a microphone chunk with one voice).
+    pub is_self: bool,
+    /// Kept after the meeting (`audio.remember_speakers` was on).
+    pub remembered: bool,
+    /// This chunk's voiceprint for the speaker, [`SPEAKER_EMBEDDING_DIM`] values.
+    pub embedding: Option<Vec<f32>>,
+}
+
+impl std::fmt::Debug for ChunkSpeakerWrite {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ChunkSpeakerWrite")
+            .field("speaker", &self.speaker)
+            .field("meeting", &self.meeting)
+            .field("source", &self.source)
+            .field("is_self", &self.is_self)
+            .field("remembered", &self.remembered)
+            .field("has_embedding", &self.embedding.is_some())
+            .finish()
+    }
+}
+
+/// Values in one speaker embedding (CAM++).
+pub const SPEAKER_EMBEDDING_DIM: usize = 512;
+
+/// A speaker kept across meetings, for recognising them in the next one.
+///
+/// `centroid` is the mean of their stored voiceprints: biometric data, read
+/// only by the diarizer in this process. [`Debug`] never prints it.
+#[derive(Clone, PartialEq)]
+pub struct RememberedSpeaker {
+    /// The row.
+    pub id: SpeakerId,
+    /// Microphone or system audio.
+    pub source: SpeakerSource,
+    /// The user.
+    pub is_self: bool,
+    /// "Speaker {ordinal}" when unnamed.
+    pub ordinal: u32,
+    /// Mean voiceprint, [`SPEAKER_EMBEDDING_DIM`] values.
+    pub centroid: Vec<f32>,
+}
+
+impl std::fmt::Debug for RememberedSpeaker {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RememberedSpeaker")
+            .field("id", &self.id)
+            .field("source", &self.source)
+            .field("is_self", &self.is_self)
+            .field("ordinal", &self.ordinal)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A speaker as the UI and API see it. Never carries a voiceprint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpeakerRow {
+    /// The row.
+    pub id: SpeakerId,
+    /// The user's name for them, scrubbed. `None` until named.
+    pub label: Option<String>,
+    /// The user.
+    pub is_self: bool,
+    /// Microphone or system audio.
+    pub source: SpeakerSource,
+    /// The meeting they were first heard in.
+    pub meeting: Option<MeetingId>,
+    /// "Speaker {ordinal}" when unnamed.
+    pub ordinal: u32,
+    /// Kept across meetings.
+    pub remembered: bool,
+    /// Stored voiceprints (a count only).
+    pub embeddings: u32,
+}
+
+impl SpeakerRow {
+    /// What to show: the user's name, "You", or "Speaker N".
+    #[must_use]
+    pub fn display_label(&self) -> String {
+        match (&self.label, self.is_self) {
+            (Some(label), _) => label.clone(),
+            (None, true) => "You".to_owned(),
+            (None, false) => {
+                let mut label = "Speaker ".to_owned();
+                label.push_str(&self.ordinal.to_string());
+                label
+            }
+        }
     }
 }
 
@@ -427,6 +584,8 @@ pub struct ChunkTranscriptWrite {
     pub model_id: String,
     /// Segments in time order. May be empty: the chunk held no words.
     pub segments: Vec<TranscriptWrite>,
+    /// Speakers the segments name, by index.
+    pub speakers: Vec<ChunkSpeakerWrite>,
 }
 
 impl std::fmt::Debug for OpenedAudioChunk {

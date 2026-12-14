@@ -49,7 +49,7 @@ export const APPS: readonly FixtureApp[] = [
     lines: [
       "Sam: can you send the staging key? → here: [REDACTED:SLACKTOKEN]",
       "Release train leaves at 3pm, please merge before then.",
-      "Your verification code is [REDACTED:OTP]",
+      "Your verification code is [REDACTED:OTPCODE]",
     ],
   },
   {

@@ -38,9 +38,13 @@ mod chunker;
 #[forbid(unsafe_code)]
 pub mod codec;
 #[forbid(unsafe_code)]
+mod diarize;
+#[forbid(unsafe_code)]
 mod error;
 #[forbid(unsafe_code)]
 mod event;
+#[forbid(unsafe_code)]
+mod fbank;
 #[allow(unsafe_code)]
 mod ffi;
 #[forbid(unsafe_code)]
@@ -62,6 +66,8 @@ mod ring;
 #[forbid(unsafe_code)]
 mod silero;
 #[forbid(unsafe_code)]
+mod speakers;
+#[forbid(unsafe_code)]
 mod store;
 #[forbid(unsafe_code)]
 mod stt_guard;
@@ -81,6 +87,7 @@ pub mod wav;
 mod whisper;
 
 pub use chunker::{Chunker, SpeechChunk, MAX_CHUNK_MS, MIN_CHUNK_MS, OVERLAP_MS, SILENCE_CUT_MS};
+pub use diarize::{DiarizerConfig, LocalDiarizer};
 pub use error::AudioError;
 pub use event::{AudioEvent, DeviceChange};
 pub use gate::{AudioGate, GatePolicy};
@@ -90,6 +97,7 @@ pub use pipeline::{AudioParts, AudioPipeline, AudioStats, PipelineConfig, VadFac
 pub use resample::Resampler16k;
 pub use ring::{ring_for, ring_with_frames, Drained, RingConsumer, RingProducer, RING_SECONDS};
 pub use silero::{SileroModel, SileroVad, VadConfig, SILERO_WINDOW};
+pub use speakers::{Assignment, SpeakerTracker, TrackerConfig};
 pub use store::{audio_relative, decrypt_audio_stream, DbAudioStore, AUDIO_MEDIA_DIR};
 pub use stt_guard::{
     dedupe_overlap, guard_segments, judge, speech_in, GuardCounts, GuardDrop, OverlapTail,
@@ -99,12 +107,15 @@ pub use stt_queue::{SttQueue, DEFAULT_STT_QUEUE};
 pub use stt_select::{select_stt, EngineConfigs, SttFallback, SttSelection, PARAKEET_MODEL};
 pub use traits::{AudioSource, AudioStore, AudioSystemState, Diarizer, SttEngine, Vad};
 pub use types::{
-    AudioChunk16k, AudioDeviceId, AudioDeviceInfo, ChunkTranscript, DeviceKind, ScrubbedSegment,
-    SttOptions, TranscriptSegment, Turn, VadDecision, SAMPLES_PER_MS, SAMPLE_RATE,
-    SPEAKER_EMBEDDING_DIM, VAD_FRAME_SAMPLES,
+    AudioChunk16k, AudioDeviceId, AudioDeviceInfo, ChunkSpeaker, ChunkTranscript, DeviceKind,
+    RememberedVoice, ScrubbedSegment, SpeakerKey, SttOptions, TranscriptSegment, Turn, VadDecision,
+    SAMPLES_PER_MS, SAMPLE_RATE, SPEAKER_EMBEDDING_DIM, VAD_FRAME_SAMPLES,
 };
 pub use whisper::{WhisperConfig, WhisperEngine, WHISPER_LANGUAGES};
 
+#[cfg(test)]
+#[forbid(unsafe_code)]
+mod diarize_real_tests;
 #[cfg(test)]
 #[forbid(unsafe_code)]
 mod persist_tests;

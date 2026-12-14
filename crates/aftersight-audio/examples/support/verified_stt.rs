@@ -57,7 +57,15 @@ pub fn files(id: &str) -> Vec<(String, String)> {
 
 /// Where `fetch_models.py` keeps `id`'s files.
 pub fn fetched_dir(id: &str) -> PathBuf {
-    repo().join("evals/stt/.cache/models").join(id)
+    // STT and VAD models are fetched by evals/stt, diarization models by
+    // evals/diarization.
+    let stt = repo().join("evals/stt/.cache/models").join(id);
+    let diarization = repo().join("evals/diarization/.cache/models").join(id);
+    if !stt.exists() && diarization.exists() {
+        diarization
+    } else {
+        stt
+    }
 }
 
 /// Whether every file of `id` has been fetched.

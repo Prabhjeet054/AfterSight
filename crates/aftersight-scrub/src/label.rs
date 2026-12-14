@@ -71,7 +71,8 @@ impl Label {
             Self::Email => "EMAIL",
             Self::Phone => "PHONE",
             Self::Ssn => "SSN",
-            Self::OtpCode => "OTP",
+            // `OTP` before 0.2: text stored earlier keeps the old token.
+            Self::OtpCode => "OTPCODE",
             Self::HighEntropy => "HIGHENTROPY",
             Self::AwsKey => "AWSKEY",
             Self::GcpKey => "GCPKEY",

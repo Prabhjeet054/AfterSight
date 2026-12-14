@@ -183,7 +183,7 @@ Master Key (256-bit, random)  ── macOS Keychain (kSecAttrAccessibleWhenUnloc
 
 ### Phase 1 data model
 
-Migration `0004_phase1` (schema version 4) adds these tables to the SQLCipher capture database. Phase 0 already uses 0001–0003 (`0001_phase0`, `0002_fts`, `0003_lifecycle`). `chunk_vec` is migration `0005` (Prompt P1-16). Child rows of Phase 0 tables (`ocr_boxes`) cascade on delete so forget and retention keep working; `transcripts.chunk_id` is set to NULL when audio is pruned, because transcripts outlive audio. A Phase 0 v0.1.0 data directory fixture (`crates/aftersight-db/tests/fixtures/phase0-v0.1.0`) is upgraded in place by `tests/upgrade_v0_1_0.rs`.
+Migration `0004_phase1` (schema version 4) adds these tables to the SQLCipher capture database. Phase 0 already uses 0001–0003 (`0001_phase0`, `0002_fts`, `0003_lifecycle`). `chunk_vec` is migration `0005` (Prompt P1-16). Migration `0006_speakers` (Prompt P1-10, [ADR 0033](adr/0033-local-diarization-and-speakers.md)) adds speaker scopes to `speakers`. Child rows of Phase 0 tables (`ocr_boxes`) cascade on delete so forget and retention keep working; `transcripts.chunk_id` is set to NULL when audio is pruned, because transcripts outlive audio. A Phase 0 v0.1.0 data directory fixture (`crates/aftersight-db/tests/fixtures/phase0-v0.1.0`) is upgraded in place by `tests/upgrade_v0_1_0.rs`.
 
 | Table | Purpose |
 |---|---|
@@ -193,7 +193,7 @@ Migration `0004_phase1` (schema version 4) adds these tables to the SQLCipher ca
 | `audio_chunks` | id, device_id, segment_id, start_ts, end_ts, media_path, codec, vad_speech_ms, meeting_id (nullable) |
 | `transcripts` | id, chunk_id, start_ts, end_ts, text (scrubbed), engine, model_id, avg_logprob, redaction_count |
 | `transcript_fts` | FTS5 external-content index over `transcripts.text` |
-| `speakers` | id, label (user-given, scrubbed, nullable), is_self, created_at |
+| `speakers` | id, label (user-given, scrubbed, nullable), is_self, created_at; from `0006_speakers`: meeting_id, source (`mic` / `system`), scope, ordinal ("Speaker N"), remembered |
 | `speaker_embeddings` | speaker_id, vector (BLOB, inside SQLCipher), source_chunk_id |
 | `diarization_turns` | transcript_id, speaker_id, start_ts, end_ts, confidence |
 | `meetings` | id, app_bundle_id, title (scrubbed), started_at, ended_at, consent_ack_id, detection_reason |
@@ -430,7 +430,9 @@ Migrations are embedded SQL, forward-only, transactional, and checksummed. SQL u
 
 Search never passes raw user text to FTS5 `MATCH`. A forget writes `forget_requests` first so a crash can resume, then deletes rows, FTS entries, and media, and shreds a segment key when the whole segment is covered.
 
-Dependencies allowed: ranks 0 through 4, except `aftersight-secrets` (stricter ban).
+Speakers ([ADR 0033](adr/0033-local-diarization-and-speakers.md)): a transcript is stored with its speakers, their voiceprints, and one `diarization_turns` row per segment, in one transaction. The writer has `rename_speaker` (names scrubbed with `aftersight-scrub`'s `scrub_title`), `merge_speakers`, `reassign_turn`, `delete_speaker`, `end_speaker_scope`, and `forget_speaker_embeddings`. Only `speaker_sql.rs` has SQL naming `speaker_embeddings`, and a test enforces it.
+
+Dependencies allowed: ranks 0 through 4, except `aftersight-secrets` (stricter ban). It uses `aftersight-scrub` (rank 4) for speaker names.
 
 Dependencies forbidden: `aftersight-secrets`, `aftersight-capture`, and everything above capture.
 
@@ -674,7 +676,12 @@ Implemented in Prompt 09 ([ADR 0032](adr/0032-stt-engines-and-guards.md)):
 - **`stt_guard`.** Drops segments with `no_speech_prob > 0.6` and `avg_logprob < -1.0`, stock silence hallucinations over under 300 ms of VAD speech (`AudioChunk16k.speech_spans`, stored as `audio_chunks.vad_spans` for the backfill), and annotations such as `[BLANK_AUDIO]`; `dedupe_overlap` removes words the next chunk repeats from the 500 ms overlap.
 - **Scrubbing.** `aftersight_scrub::scrub_spoken` adds `SpokenDetector` (digits said as words, said passwords and codes, spelled-out emails; label `NUMBER` for other long spoken numbers). It runs before the dedupe tail or the store sees any text.
 - **Worker pool.** `PipelineConfig.stt_workers` threads (default 1), one chunk each at a time. Timeouts count in `AudioStats.stt_timeouts`; failed and timed-out chunks go back to `transcribe_pending`.
-- **Storage.** Migration 0005 adds `audio_chunks.transcribe_state` (`queued`, `pending`, `done`) and `vad_spans`. `InsertTranscript` writes every segment, its `transcript_fts` row, and the chunk's `done` state in one transaction; `ClaimPendingAudio` hands the backfill the oldest pending chunk; `RequeueAudio` (`DbAudioStore::requeue_after_restart`) returns chunks a previous run left queued. `ChunkTranscribed` carries counts, never text. Diarization turns are stored by Prompt 10.
+- **Storage.** Migration 0005 adds `audio_chunks.transcribe_state` (`queued`, `pending`, `done`) and `vad_spans`. `InsertTranscript` writes every segment, its `transcript_fts` row, and the chunk's `done` state in one transaction; `ClaimPendingAudio` hands the backfill the oldest pending chunk; `RequeueAudio` (`DbAudioStore::requeue_after_restart`) returns chunks a previous run left queued. `ChunkTranscribed` carries counts, never text.
+
+Implemented in Prompt 10 ([ADR 0033](adr/0033-local-diarization-and-speakers.md)):
+- **`LocalDiarizer`.** pyannote segmentation-3.0 and CAM++ (VoxCeleb) on the shared ONNX Runtime, CPU, both from a `VerifiedModelPath`, in a `WarmSlot`. `fbank` is Kaldi's filterbank front end. Per chunk: 10 s windows every 2.5 s, a voiceprint per piece of each local speaker's solo speech, average-linkage clustering (cosine 0.55), small clusters absorbed, turns rebuilt from the windows' votes.
+- **`SpeakerTracker`.** One scope per meeting plus an ambient one, each with a random token. Speakers are matched greedily across chunks (cosine 0.6), with mic and system-audio speakers kept apart. The one voice of a mic chunk is the user. With `audio.remember_speakers`, scopes start from the remembered speakers.
+- **Pipeline.** Diarization runs after STT with a 2x-chunk deadline. Failure or timeout stores the transcript with speakers unknown (`diarize_failed`, `diarize_timeouts`). `AudioChunk16k.meeting` comes from `AudioPipeline::set_meeting`. Idle STT workers end over scopes and delete their voiceprints; workers stopping ends them all; every start deletes leftovers.
 
 Invariants: the producer side of the SPSC ring (sized for 10 s) runs inside the OS callback and never allocates, locks, logs, or makes a syscall; overflow overwrites the oldest samples and increments an atomic counter. Chunks are 1–30 s, cut at ≥ 600 ms of silence, with 500 ms overlap; non-speech is not stored. The STT queue is bounded (64); when full, audio stays encrypted on disk as `transcribe_pending`. Silence is not failure; no buffers for 10 s is `Stalled`. Transcripts and speaker labels are scrubbed before they reach the writer. The STT initial prompt is always empty.
 

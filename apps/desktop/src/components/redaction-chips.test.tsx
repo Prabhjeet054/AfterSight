@@ -36,7 +36,7 @@ test("snippets mark search terms and turn markers into chips, all as text", () =
   const { container } = render(
     <p>
       <Highlighted
-        text={'Owner: [REDACTED:EMAIL] · Plan <b>bold</b> [REDACTED:OTP] plan'}
+        text={'Owner: [REDACTED:EMAIL] · Plan <b>bold</b> [REDACTED:OTPCODE] plan'}
         terms={["plan"]}
       />
     </p>,

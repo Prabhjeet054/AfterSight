@@ -161,7 +161,7 @@ fn slaney_filters(mels: usize, rate: f64, low: f64, high: f64) -> Vec<f32> {
 }
 
 /// An in-place iterative radix-2 complex FFT of a fixed power-of-two size.
-struct Fft {
+pub(crate) struct Fft {
     size: usize,
     cos: Vec<f32>,
     sin: Vec<f32>,
@@ -169,7 +169,7 @@ struct Fft {
 }
 
 impl Fft {
-    fn new(size: usize) -> Self {
+    pub(crate) fn new(size: usize) -> Self {
         debug_assert!(size.is_power_of_two());
         let bits = size.trailing_zeros();
         let reversed =
@@ -183,7 +183,7 @@ impl Fft {
         Self { size, cos, sin, reversed }
     }
 
-    fn run(&self, real: &mut [f32], imag: &mut [f32]) {
+    pub(crate) fn run(&self, real: &mut [f32], imag: &mut [f32]) {
         for (index, &target) in self.reversed.iter().enumerate() {
             if target > index {
                 real.swap(index, target);

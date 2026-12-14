@@ -603,6 +603,14 @@ export interface components {
              */
             readonly mode: components["schemas"]["AudioMode"];
             /**
+             * @description Keep speaker voiceprints (embeddings) after a meeting, so a voice is
+             *     recognised in later meetings. Off: voiceprints are deleted when the
+             *     meeting ends and speaker labels are per meeting. Biometric data: on
+             *     needs `consent.biometric_notice_version` acknowledged.
+             * @default false
+             */
+            readonly remember_speakers: boolean;
+            /**
              * @description Speech-to-text engine. Both run on the device.
              * @default whisper
              */
@@ -699,6 +707,13 @@ export interface components {
         };
         /** @description What the user acknowledged before audio was turned on. */
         readonly ConsentSettings: {
+            /**
+             * Format: int32
+             * @description Version of the biometric (voiceprint) notice the user acknowledged
+             *     before turning on `audio.remember_speakers`. `0` means none.
+             * @default 0
+             */
+            readonly biometric_notice_version: number;
             /**
              * @description ISO 3166-1 or 3166-2 code from `docs/LEGAL_AUDIO.md` (such as `US-CA`), or `"unset"`.
              * @default unset
@@ -1732,6 +1747,7 @@ export interface components {
              *       "keep_audio_days": 7,
              *       "language": "auto",
              *       "mode": "meetings_only",
+             *       "remember_speakers": false,
              *       "stt_engine": "whisper",
              *       "stt_model": "whisper-small",
              *       "system_audio": true
@@ -1753,6 +1769,7 @@ export interface components {
             /**
              * @description The jurisdiction and notice the user acknowledged for audio.
              * @default {
+             *       "biometric_notice_version": 0,
              *       "jurisdiction": "unset",
              *       "notice_text_version": 0
              *     }

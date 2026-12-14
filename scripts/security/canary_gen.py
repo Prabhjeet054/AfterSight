@@ -94,7 +94,7 @@ def build() -> list[dict]:
     core = rand(ALNUM, 14) + "!7"; add("password_cue", "PASSWORD", "safari", "password: " + core, core)
     core = rand(ALNUM, 32); add("api_key_assignment", "APIKEY", "textedit", "api_key = " + core, core)
     otp = rand("123456789", 6) + rand(DIGITS, 2)
-    add("otp", "OTP", "terminal", f"Your verification code is {otp}", otp)
+    add("otp", "OTPCODE", "terminal", f"Your verification code is {otp}", otp)
     core = rand(ALNUM, 28); add("client_secret", "APIKEY", "safari", "client_secret=" + core, core)
     core = rand(ALNUM, 36); add("github_oauth", "GITHUBTOKEN", "terminal", "gho_" + core, core)
     core = rand(ALNUM + "+/", 44); add("high_entropy", "HIGHENTROPY", "textedit", core, core)

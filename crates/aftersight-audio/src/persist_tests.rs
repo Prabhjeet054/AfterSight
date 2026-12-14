@@ -384,6 +384,7 @@ fn chunk(kind: DeviceKind, seconds: f32) -> AudioChunk16k {
         samples: voiced(seconds).into(),
         speech_ms: (seconds * 900.0) as u64,
         speech_spans: vec![(0, (seconds * 900.0) as u32)].into(),
+        meeting: None,
     }
 }
 
@@ -528,7 +529,8 @@ fn scrubbed_segment(start_ts: i64, text: &str) -> crate::types::ScrubbedSegment 
         redaction_count: usize::from(text.contains("[REDACTED:")),
         avg_logprob: -0.25,
         no_speech_prob: 0.05,
-        local_speaker: None,
+        speaker: None,
+        speaker_confidence: None,
         kind: DeviceKind::Mic,
         is_self: true,
     }
@@ -561,7 +563,7 @@ fn a_transcript_is_stored_searchable_with_its_engine_and_marks_the_chunk_done() 
             scrubbed_segment(original.start_ts, "the quarterly forecast is ready"),
             scrubbed_segment(original.start_ts + 1_500, "my card number is [REDACTED:CREDITCARD]"),
         ],
-        turns: Vec::new(),
+        speakers: Vec::new(),
         engine: "whisper",
         model_id: "whisper-small".to_owned(),
     };

@@ -38,7 +38,10 @@ pub use health::{
     progress_is_stale, HealthObservation, HealthReason, HealthReport, HealthState, Permissions,
     PipelineTotals, PIPELINE_DROP_REASONS, PIPELINE_SKIP_REASONS, STALL_AFTER_MS,
 };
-pub use id::{AppId, AudioChunkId, FrameId, IdParseError, SegmentId, SessionId, TokenId};
+pub use id::{
+    AppId, AudioChunkId, FrameId, IdParseError, MeetingId, SegmentId, SessionId, SpeakerId,
+    TokenId, TurnId,
+};
 pub use metrics::{AudioDropReason, Metrics, MetricsSnapshot, GATE_SKIP_SLOTS};
 pub use model_event::{ModelEvent, ModelPhase, ModelTag, MAX_MODEL_TAG_LEN};
 pub use redact::{Redactor, StubRedactor, REDACTED_FIELDS};

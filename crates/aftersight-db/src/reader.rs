@@ -99,6 +99,17 @@ impl DbReader {
         self.read(move |conn| map_statement(crate::api_read::select_frame(conn, id))).await
     }
 
+    /// Every speaker, oldest first. No voiceprints: a count only.
+    pub async fn speakers(&self) -> Result<Vec<crate::SpeakerRow>, DbError> {
+        self.read(crate::speaker_sql::speakers).await
+    }
+
+    /// Remembered speakers and the mean of their voiceprints, for the
+    /// diarizer in this process only. Biometric data: never serialize it.
+    pub async fn remembered_speakers(&self) -> Result<Vec<crate::RememberedSpeaker>, DbError> {
+        self.read(crate::speaker_sql::remembered_speakers).await
+    }
+
     /// Installed model records, by id.
     pub async fn models_installed(&self) -> Result<Vec<crate::ModelInstalledRow>, DbError> {
         self.read(|conn| map_statement(crate::write_sql::select_models_installed(conn))).await

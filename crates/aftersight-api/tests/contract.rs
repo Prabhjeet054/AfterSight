@@ -23,12 +23,15 @@ use aftersight_api::{
     MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY, MAX_TOKEN_NAME, ROUTES,
 };
 use aftersight_config::Settings;
+use aftersight_core::AudioChunkId;
 use aftersight_core::{
     Clock, FrameId, HealthObservation, HealthReport, HealthState, Metrics, Permissions, SystemClock,
 };
 use aftersight_crypto::{derive_key, encrypt_to_file, KeyClass, MasterKey};
 use aftersight_db::{
-    CaptureDb, FrameWrite, NopMediaCleanup, TextSource, WriterSecrets, DEFAULT_READER_COUNT,
+    AudioChunkWrite, CaptureDb, ChunkSpeakerWrite, ChunkTranscriptWrite, FrameWrite,
+    NopMediaCleanup, SpeakerRef, SpeakerSource, TextSource, TranscriptWrite, WriterSecrets,
+    DEFAULT_READER_COUNT,
 };
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -660,6 +663,7 @@ async fn every_operation_matches_the_openapi_document() {
     assert!(limited, "the anonymous rate limit never tripped");
 
     contract.assert_complete();
+    contract.assert_no_voiceprints();
     world.stop().await;
 }
 
@@ -667,11 +671,13 @@ async fn every_operation_matches_the_openapi_document() {
 struct Contract {
     doc: &'static Value,
     seen: BTreeSet<(String, u16)>,
+    /// Every response body, to check that no voiceprint left the database.
+    bodies: Vec<(String, Vec<u8>)>,
 }
 
 impl Contract {
     fn new() -> Self {
-        Self { doc: openapi_document(), seen: BTreeSet::new() }
+        Self { doc: openapi_document(), seen: BTreeSet::new(), bodies: Vec::new() }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -740,7 +746,40 @@ impl Contract {
                 }
             }
         }
+        self.bodies.push((format!("{method} {template} {status}"), reply.body.clone()));
         self.seen.insert((pointer, reply.status));
+    }
+
+    /// Testing P1-10 item 5: no response (API, MCP, or the export endpoint
+    /// the CLI exports through) holds a float array longer than 32 values,
+    /// the seeded voiceprints' marker value, or their raw bytes.
+    fn assert_no_voiceprints(&self) {
+        // The scan would see a voiceprint printed as JSON or Debug.
+        let printed = serde_json::to_string(&voiceprint(1)).expect("json");
+        assert_eq!(longest_float_run(&printed), 512);
+        assert!(printed.contains("0.7312"));
+        // Raw bytes of both seeded voiceprints (speakers 1 and 2).
+        let needles: Vec<Vec<u8>> = [1, 2]
+            .iter()
+            .map(|speaker| {
+                let raw: Vec<u8> =
+                    voiceprint(*speaker).iter().flat_map(|value| value.to_le_bytes()).collect();
+                raw[64..96].to_vec()
+            })
+            .collect();
+        let mut scanned = 0;
+        for (what, body) in &self.bodies {
+            let text = String::from_utf8_lossy(body);
+            let run = longest_float_run(&text);
+            assert!(run <= 32, "{what}: a run of {run} floats");
+            assert!(!text.contains("0.7312"), "{what}: a voiceprint value");
+            for needle in &needles {
+                let found = body.windows(needle.len()).any(|window| window == needle.as_slice());
+                assert!(!found, "{what}: raw voiceprint bytes");
+            }
+            scanned += body.len();
+        }
+        println!("voiceprint scan: {} responses, {scanned} bytes, none found", self.bodies.len());
     }
 
     fn record_upgrade(&mut self, template: &str) {
@@ -1129,7 +1168,87 @@ async fn seed(db: &CaptureDb, media: &Path, now: i64) {
         };
         db.writer().try_insert_frame(write).expect("queue").await.expect("reply").expect("insert");
     }
+    seed_speakers(db, now).await;
     db.writer().flush_and_checkpoint().await.expect("flush");
+}
+
+/// A seeded voiceprint: 512 values that all print as 0.7312..., distinct per
+/// speaker.
+fn voiceprint(speaker: u8) -> Vec<f32> {
+    (0_u16..512).map(|index| 0.7312 + f32::from(speaker) * 1e-5 + f32::from(index) * 1e-7).collect()
+}
+
+/// An audio chunk whose transcript names two speakers, with voiceprints,
+/// so every route runs against a database that holds biometric data.
+async fn seed_speakers(db: &CaptureDb, now: i64) {
+    let writer = db.writer();
+    let hash = "5d8f0e1c2b3a49586776a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
+    let device = writer.upsert_audio_device(hash, "mic", now).await.expect("device");
+    let segment = writer.open_audio_segment_key(now).await.expect("audio segment").segment_id;
+    let chunk = writer
+        .try_insert_audio_chunk(AudioChunkWrite {
+            id: AudioChunkId::from_raw(7),
+            device_id: device,
+            segment_id: segment,
+            start_ts: now - 5_000,
+            end_ts: now,
+            media_path: format!("audio/contract/{}/7.asm", segment.as_raw()),
+            vad_speech_ms: 4_000,
+            meeting_id: None,
+            vad_spans: vec![(0, 4_000)],
+        })
+        .expect("queue")
+        .await
+        .expect("reply")
+        .expect("chunk");
+    let speaker = |ordinal: u32| ChunkSpeakerWrite {
+        speaker: SpeakerRef::Scoped { scope: 0x00c0_ffee, ordinal },
+        meeting: None,
+        source: SpeakerSource::Mic,
+        is_self: ordinal == 1,
+        remembered: true,
+        embedding: Some(voiceprint(u8::try_from(ordinal).expect("small"))),
+    };
+    let said = |offset: i64, text: &str, index: usize| TranscriptWrite {
+        start_ts: now - 5_000 + offset,
+        end_ts: now - 4_000 + offset,
+        text: text.to_owned(),
+        avg_logprob: Some(-0.2),
+        redaction_count: 0,
+        speaker: Some(index),
+        speaker_confidence: Some(0.9),
+    };
+    writer
+        .insert_transcript(ChunkTranscriptWrite {
+            chunk,
+            engine: "whisper",
+            model_id: "whisper-small".to_owned(),
+            segments: vec![
+                said(0, "alpha from the first", 0),
+                said(2_000, "alpha from the second", 1),
+            ],
+            speakers: vec![speaker(1), speaker(2)],
+        })
+        .await
+        .expect("transcript");
+}
+
+/// The longest run of decimal numbers in `text`: a printed float array.
+fn longest_float_run(text: &str) -> usize {
+    let mut longest = 0;
+    let mut run = 0;
+    for token in text.split(|c: char| c.is_whitespace() || "[](),;{}\"".contains(c)) {
+        if token.is_empty() {
+            continue;
+        }
+        if token.contains('.') && token.parse::<f64>().is_ok() {
+            run += 1;
+            longest = longest.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    longest
 }
 
 fn health() -> tokio::sync::watch::Receiver<HealthReport> {

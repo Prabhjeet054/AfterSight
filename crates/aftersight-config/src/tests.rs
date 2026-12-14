@@ -531,6 +531,41 @@ fn audio_enabled_with_jurisdiction_unset_fails() {
 }
 
 #[test]
+fn remembering_speakers_needs_the_biometric_notice() {
+    let settings = Settings::defaults();
+    assert!(!settings.audio.remember_speakers, "voiceprints are not kept by default");
+    assert_eq!(settings.consent.biometric_notice_version, 0);
+
+    let mut remember = audio_ready();
+    remember.audio.remember_speakers = true;
+    assert!(codes(&remember).contains(&"AS-CONFIG-050"));
+    // Acknowledging the audio consent notice is not enough.
+    assert!(remember.consent.notice_text_version >= 1);
+    remember.consent.biometric_notice_version = crate::BIOMETRIC_NOTICE_VERSION;
+    assert!(remember.validate().is_empty(), "{:?}", remember.validate());
+    // An older notice version no longer counts.
+    remember.consent.biometric_notice_version = crate::BIOMETRIC_NOTICE_VERSION - 1;
+    assert!(codes(&remember).contains(&"AS-CONFIG-050"));
+
+    let file = "schema_version = 2\n[audio]\nremember_speakers = true\n";
+    assert!(matches!(load_with_env(Some(file), &[]), Err(ConfigError::Rejected { .. })));
+}
+
+#[test]
+fn env_can_stop_remembering_speakers_but_never_start() {
+    assert!(weakened(
+        load_with_env(None, &[("AFTERSIGHT_AUDIO_REMEMBER_SPEAKERS", "true")]),
+        "audio.remember_speakers"
+    ));
+    let on = "schema_version = 2\n[audio]\nremember_speakers = true\n\
+              [consent]\nbiometric_notice_version = 1\n";
+    let loaded =
+        load_with_env(Some(on), &[("AFTERSIGHT_AUDIO_REMEMBER_SPEAKERS", "false")]).unwrap();
+    assert!(!loaded.audio.remember_speakers);
+    assert!(load_with_env(Some(on), &[]).unwrap().audio.remember_speakers);
+}
+
+#[test]
 fn ollama_url_must_be_loopback() {
     for (url, ok) in [
         ("http://127.0.0.1:11434", true),
@@ -606,6 +641,7 @@ fn env_cannot_set_ollama_url_or_consent() {
         ("AFTERSIGHT_CONSENT_JURISDICTION", "US-NY", "consent.jurisdiction"),
         ("AFTERSIGHT_CONSENT_JURISDICTION", "unset", "consent.jurisdiction"),
         ("AFTERSIGHT_CONSENT_NOTICE_TEXT_VERSION", "1", "consent.notice_text_version"),
+        ("AFTERSIGHT_CONSENT_BIOMETRIC_NOTICE_VERSION", "1", "consent.biometric_notice_version"),
     ] {
         let result = load_with_env(None, &[(key, value)]);
         let display = result.as_ref().err().map(ToString::to_string).unwrap_or_default();

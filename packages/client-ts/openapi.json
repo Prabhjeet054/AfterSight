@@ -191,6 +191,11 @@
             "default": "meetings_only",
             "description": "When audio may be recorded."
           },
+          "remember_speakers": {
+            "default": false,
+            "description": "Keep speaker voiceprints (embeddings) after a meeting, so a voice is\nrecognised in later meetings. Off: voiceprints are deleted when the\nmeeting ends and speaker labels are per meeting. Biometric data: on\nneeds `consent.biometric_notice_version` acknowledged.",
+            "type": "boolean"
+          },
           "stt_engine": {
             "$ref": "#/components/schemas/SttEngine",
             "default": "whisper",
@@ -376,6 +381,13 @@
         "additionalProperties": false,
         "description": "What the user acknowledged before audio was turned on.",
         "properties": {
+          "biometric_notice_version": {
+            "default": 0,
+            "description": "Version of the biometric (voiceprint) notice the user acknowledged\nbefore turning on `audio.remember_speakers`. `0` means none.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "jurisdiction": {
             "default": "unset",
             "description": "ISO 3166-1 or 3166-2 code from `docs/LEGAL_AUDIO.md` (such as `US-CA`), or `\"unset\"`.",
@@ -2556,6 +2568,7 @@
               "keep_audio_days": 7,
               "language": "auto",
               "mode": "meetings_only",
+              "remember_speakers": false,
               "stt_engine": "whisper",
               "stt_model": "whisper-small",
               "system_audio": true
@@ -2577,6 +2590,7 @@
           "consent": {
             "$ref": "#/components/schemas/ConsentSettings",
             "default": {
+              "biometric_notice_version": 0,
               "jurisdiction": "unset",
               "notice_text_version": 0
             },

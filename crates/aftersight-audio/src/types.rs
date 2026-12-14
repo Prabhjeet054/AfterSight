@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use aftersight_core::AudioChunkId;
+use aftersight_core::{AudioChunkId, MeetingId, SpeakerId};
 use sha2::{Digest, Sha256};
 
 /// The pipeline's sample rate after resampling.
@@ -147,6 +147,9 @@ pub struct AudioChunk16k {
     /// Where the VAD heard speech: `(start, end)` milliseconds from the chunk
     /// start. Timing only. The hallucination guard reads it.
     pub speech_spans: Arc<[(u32, u32)]>,
+    /// The meeting in progress when the chunk was cut, if any. Speakers are
+    /// clustered per meeting.
+    pub meeting: Option<MeetingId>,
 }
 
 impl AudioChunk16k {
@@ -172,6 +175,7 @@ impl fmt::Debug for AudioChunk16k {
             .field("start_ts", &self.start_ts)
             .field("duration_ms", &self.duration_ms())
             .field("speech_ms", &self.speech_ms)
+            .field("meeting", &self.meeting)
             .finish_non_exhaustive()
     }
 }
@@ -251,14 +255,18 @@ pub struct ScrubbedSegment {
     pub avg_logprob: f32,
     /// Probability the span holds no speech.
     pub no_speech_prob: f32,
-    /// The turn's local speaker with the most overlap, if diarization ran.
-    pub local_speaker: Option<u32>,
+    /// Index into [`ChunkTranscript::speakers`] of the speaker whose turns
+    /// overlap the segment most; `None` when unknown (no diarizer, or it
+    /// failed or timed out).
+    pub speaker: Option<usize>,
+    /// The share of the segment that speaker's turns cover, 0 to 1.
+    pub speaker_confidence: Option<f32>,
     /// The chunk's source: microphone chunks are the user (default
     /// `is_self`), system-audio chunks are remote participants. The two
     /// streams are never mixed, so this is known for every segment.
     pub kind: DeviceKind,
-    /// True for microphone segments until diarization (Prompt 10) says
-    /// otherwise; false for system audio.
+    /// The speaker is the user: the speaker's own flag when known, else true
+    /// for microphone segments (device prior); never for system audio.
     pub is_self: bool,
 }
 
@@ -269,7 +277,8 @@ impl fmt::Debug for ScrubbedSegment {
             .field("start_ts", &self.start_ts)
             .field("end_ts", &self.end_ts)
             .field("redaction_count", &self.redaction_count)
-            .field("local_speaker", &self.local_speaker)
+            .field("speaker", &self.speaker)
+            .field("speaker_confidence", &self.speaker_confidence)
             .field("kind", &self.kind)
             .field("is_self", &self.is_self)
             .finish_non_exhaustive()
@@ -283,10 +292,86 @@ pub struct ChunkTranscript {
     pub chunk: AudioChunkId,
     /// Scrubbed segments in time order.
     pub segments: Vec<ScrubbedSegment>,
-    /// Speaker turns with embeddings, for the encrypted DB only.
-    pub turns: Vec<Turn>,
+    /// The chunk's speakers, with their voiceprints for the encrypted DB
+    /// only. Empty when diarization did not run, failed, or timed out.
+    pub speakers: Vec<ChunkSpeaker>,
     /// The engine that made it: `"whisper"` or `"parakeet"`.
     pub engine: &'static str,
     /// The manifest id of the model, such as `whisper-small`.
     pub model_id: String,
+}
+
+/// Which `speakers` row a chunk speaker is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SpeakerKey {
+    /// A remembered speaker, matched again.
+    Known(SpeakerId),
+    /// A speaker of one clustering scope (a meeting, or audio outside one):
+    /// the row is created on first use.
+    Scoped {
+        /// The scope's token.
+        scope: i64,
+        /// "Speaker N" within the scope, from 1.
+        ordinal: u32,
+    },
+}
+
+/// One speaker of one chunk, after cross-chunk tracking.
+#[derive(Clone, PartialEq)]
+pub struct ChunkSpeaker {
+    /// The speaker.
+    pub key: SpeakerKey,
+    /// Mic speakers and system-audio ("remote") speakers are never the same.
+    pub kind: DeviceKind,
+    /// The meeting, if any.
+    pub meeting: Option<MeetingId>,
+    /// The user (device prior: the one voice of a mic chunk).
+    pub is_self: bool,
+    /// Kept across meetings (`audio.remember_speakers`).
+    pub remembered: bool,
+    /// This chunk's voiceprint. Biometric data: written only to the
+    /// encrypted DB, never logged or serialized.
+    pub embedding: Box<[f32; SPEAKER_EMBEDDING_DIM]>,
+}
+
+impl fmt::Debug for ChunkSpeaker {
+    // Never prints the embedding.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ChunkSpeaker")
+            .field("key", &self.key)
+            .field("kind", &self.kind)
+            .field("meeting", &self.meeting)
+            .field("is_self", &self.is_self)
+            .field("remembered", &self.remembered)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A remembered speaker and the mean of its voiceprints, to match again.
+#[derive(Clone, PartialEq)]
+pub struct RememberedVoice {
+    /// Its row.
+    pub id: SpeakerId,
+    /// Mic or system audio.
+    pub kind: DeviceKind,
+    /// The user.
+    pub is_self: bool,
+    /// Its "Speaker N" number.
+    pub ordinal: u32,
+    /// Mean voiceprint. Biometric data.
+    pub centroid: Vec<f32>,
+}
+
+impl fmt::Debug for RememberedVoice {
+    // Never prints the centroid.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RememberedVoice")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .field("is_self", &self.is_self)
+            .field("ordinal", &self.ordinal)
+            .finish_non_exhaustive()
+    }
 }

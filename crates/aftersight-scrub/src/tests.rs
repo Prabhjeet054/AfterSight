@@ -113,7 +113,7 @@ fn visa_luhn_connection_url_pem_and_otp() {
 
     let otp = "Your code is 482913";
     let scrubbed = scrub(otp, ScrubLevel::Standard);
-    assert!(scrubbed.text.contains("[REDACTED:OTP]"), "{}", scrubbed.text);
+    assert!(scrubbed.text.contains("[REDACTED:OTPCODE]"), "{}", scrubbed.text);
     assert!(!scrubbed.text.contains("482913"));
 }
 
@@ -288,11 +288,14 @@ fn a_card_number_read_out_digit_by_digit_is_a_card() {
 fn a_spoken_or_spaced_code_after_a_code_cue_is_a_one_time_code() {
     assert_eq!(
         spoken("the verification code is 4 8 2 9 1 3"),
-        "the verification code is [REDACTED:OTP]"
+        "the verification code is [REDACTED:OTPCODE]"
     );
-    assert_eq!(spoken("The code is four eight two nine one three."), "The code is [REDACTED:OTP].");
-    assert_eq!(spoken("my pin is one two three four"), "my pin is [REDACTED:OTP]");
-    assert_eq!(spoken("the code was A 7 K 2"), "the code was [REDACTED:OTP]");
+    assert_eq!(
+        spoken("The code is four eight two nine one three."),
+        "The code is [REDACTED:OTPCODE]."
+    );
+    assert_eq!(spoken("my pin is one two three four"), "my pin is [REDACTED:OTPCODE]");
+    assert_eq!(spoken("the code was A 7 K 2"), "the code was [REDACTED:OTPCODE]");
     // A code cue in an earlier sentence does not reach this number.
     assert_eq!(spoken("Use the code. Four five six seven."), "Use the code. Four five six seven.");
 }

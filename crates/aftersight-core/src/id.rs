@@ -82,6 +82,18 @@ id_newtype! {
     SessionId
 }
 id_newtype! {
+    /// One row of `meetings` (Phase 1).
+    MeetingId
+}
+id_newtype! {
+    /// One row of `speakers`: a voice heard in a meeting, local only.
+    SpeakerId
+}
+id_newtype! {
+    /// One row of `diarization_turns`: who said one transcript segment.
+    TurnId
+}
+id_newtype! {
     /// An application identity stored with captured frames.
     AppId
 }

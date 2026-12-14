@@ -32,6 +32,8 @@ const KINDS: Readonly<Record<string, readonly [string, string]>> = {
   EMAIL: ["Email address", "An email address."],
   PHONE: ["Phone number", "A phone number."],
   SSN: ["ID number", "A US Social Security number."],
+  OTPCODE: ["One-time code", "A verification code next to words like “code” or “OTP”."],
+  // The same label before 0.2, in text stored earlier.
   OTP: ["One-time code", "A verification code next to words like “code” or “OTP”."],
   HIGHENTROPY: ["Random-looking string", "A long random string that is probably a secret."],
   AWSKEY: ["AWS key", "An Amazon Web Services access key."],

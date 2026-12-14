@@ -89,6 +89,13 @@ The restricted low-delay mode (CELT only) and the `Music` hint both scored lower
 
 **The limit at 24 kbps.** Opus reproduces a noise or music bed by its spectrum, not its waveform. So the "SNR > 20 dB versus the fixture" check of Testing Prompt 08 holds for clean speech: 22.7 dB overall across the ten-minute run's chunks. It cannot hold for noisy mixes at the bitrate this plan fixes; even 32 kbps reaches only 15.1 dB there. Waveform SNR is the wrong measure of what such chunks sound like, and transcription quality is judged in Prompt 09's evals.
 
+**Decision (confirmed by the maintainer, 2026-12-14).** The Testing Prompt 08 check stays as built:
+- clean speech must decode above 20 dB overall;
+- every chunk of every fixture must beat the floor set by the wrong-comparison control (the fixture shifted by 10 ms, at most −1.8 dB);
+- the speech + music and speech + noise mixes are measured and reported, not held to 20 dB.
+
+The bitrate stays at 24 kbps, inside the 12 MB per hour budget.
+
 **Size.** An hour of continuous fixture speech, sealed, came to 11.08 MB (24.6 kbit/s), under the 12 MB budget.
 
 ### Ogg: `ogg` 0.9 (pure Rust), RFC 7845 framing

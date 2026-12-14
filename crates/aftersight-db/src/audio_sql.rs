@@ -276,6 +276,9 @@ const MAX_SPANS: usize = 1_000;
 /// Longest transcript segment text, bytes.
 const MAX_TRANSCRIPT_TEXT: usize = 16 * 1024;
 
+/// Most speakers one chunk may name.
+const MAX_CHUNK_SPEAKERS: usize = 32;
+
 fn encode_spans(spans: &[(u32, u32)]) -> Vec<u8> {
     spans
         .iter()
@@ -301,10 +304,20 @@ pub(crate) fn validate_transcript(transcript: &ChunkTranscriptWrite) -> Result<(
         return Err(DbError::Invalid);
     }
     require_text(&transcript.model_id, 1, 128)?;
+    if transcript.speakers.len() > MAX_CHUNK_SPEAKERS {
+        return Err(DbError::Invalid);
+    }
+    for speaker in &transcript.speakers {
+        crate::speaker_sql::validate_speaker(speaker)?;
+    }
     for segment in &transcript.segments {
         require_text(&segment.text, 1, MAX_TRANSCRIPT_TEXT)?;
         if segment.end_ts < segment.start_ts
             || segment.avg_logprob.is_some_and(|value| !value.is_finite())
+            || segment.speaker.is_some_and(|index| index >= transcript.speakers.len())
+            || segment
+                .speaker_confidence
+                .is_some_and(|value| !value.is_finite() || !(0.0..=1.0).contains(&value))
         {
             return Err(DbError::Invalid);
         }
@@ -312,9 +325,11 @@ pub(crate) fn validate_transcript(transcript: &ChunkTranscriptWrite) -> Result<(
     Ok(())
 }
 
-/// Stores a chunk's transcript: every segment and its `transcript_fts` row,
-/// and the chunk's `done` state, in one transaction. A chunk that is unknown
-/// or already done is refused, so a transcript is never stored twice.
+/// Stores a chunk's transcript in one transaction: every segment, its
+/// `transcript_fts` row, and its `diarization_turns` row (speaker `NULL` when
+/// unknown); the chunk's speakers (created on first use) and their
+/// voiceprints; and the chunk's `done` state. A chunk that is unknown or
+/// already done is refused, so a transcript is never stored twice.
 pub(crate) fn insert_transcript(
     conn: &Connection,
     transcript: &ChunkTranscriptWrite,
@@ -331,6 +346,19 @@ pub(crate) fn insert_transcript(
     if changed != 1 {
         return Err(StatementError::Db(DbError::Invalid));
     }
+    let chunk_start: i64 = tx
+        .query_row(
+            "SELECT start_ts FROM audio_chunks WHERE id = ?1",
+            params![transcript.chunk.as_raw()],
+            |row| row.get(0),
+        )
+        .map_err(|err| statement_error(&err))?;
+    let speakers = crate::speaker_sql::resolve_speakers(
+        &tx,
+        &transcript.speakers,
+        transcript.chunk.as_raw(),
+        chunk_start,
+    )?;
     let mut ids = Vec::with_capacity(transcript.segments.len());
     for segment in &transcript.segments {
         let id: i64 = tx
@@ -355,6 +383,19 @@ pub(crate) fn insert_transcript(
         tx.execute(
             "INSERT INTO transcript_fts (rowid, text) VALUES (?1, ?2)",
             params![id, segment.text],
+        )
+        .map_err(|err| statement_error(&err))?;
+        let speaker = segment.speaker.and_then(|index| speakers[index]);
+        tx.execute(
+            "INSERT INTO diarization_turns (transcript_id, speaker_id, start_ts, end_ts, confidence)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                id,
+                speaker,
+                segment.start_ts,
+                segment.end_ts,
+                speaker.and(segment.speaker_confidence).map(f64::from),
+            ],
         )
         .map_err(|err| statement_error(&err))?;
         ids.push(id);

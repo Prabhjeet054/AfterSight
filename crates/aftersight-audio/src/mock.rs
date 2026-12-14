@@ -305,6 +305,10 @@ impl SttEngine for CannedStt {
             no_speech_prob: 0.01,
         }])
     }
+
+    fn model_id(&self) -> String {
+        "canned-stt".to_owned()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -312,17 +316,28 @@ impl SttEngine for CannedStt {
 // ---------------------------------------------------------------------------
 
 /// Canned diarizer: splits each chunk in `speakers` equal turns, speaker 0,
-/// 1, ... The embedding is filled with the speaker number.
+/// 1, ... Speaker `n`'s embedding is the unit vector along axis `n`.
 pub struct CannedDiarizer {
     speakers: u32,
     fail: AtomicBool,
+    delay: Mutex<Duration>,
 }
 
 impl CannedDiarizer {
     /// `speakers` turns per chunk (at least 1).
     #[must_use]
     pub fn new(speakers: u32) -> Self {
-        Self { speakers: speakers.max(1), fail: AtomicBool::new(false) }
+        Self {
+            speakers: speakers.max(1),
+            fail: AtomicBool::new(false),
+            delay: Mutex::new(Duration::ZERO),
+        }
+    }
+
+    /// Each call takes `delay`. One that would end past its deadline gives up
+    /// at once with a timeout, as a real engine checking its deadline would.
+    pub fn set_delay(&self, delay: Duration) {
+        *self.delay.lock().unwrap_or_else(PoisonError::into_inner) = delay;
     }
 
     /// Makes every call fail (the transcript is then stored without speakers).
@@ -332,24 +347,24 @@ impl CannedDiarizer {
 }
 
 impl Diarizer for CannedDiarizer {
-    fn diarize(&self, chunk: &AudioChunk16k, _deadline: Instant) -> Result<Vec<Turn>, AudioError> {
+    fn diarize(&self, chunk: &AudioChunk16k, deadline: Instant) -> Result<Vec<Turn>, AudioError> {
         if self.fail.load(Ordering::SeqCst) {
             return Err(AudioError::Engine("the mock diarizer failed"));
         }
+        let delay = *self.delay.lock().unwrap_or_else(PoisonError::into_inner);
+        if Instant::now() + delay >= deadline {
+            return Err(AudioError::Timeout);
+        }
+        std::thread::sleep(delay);
         let length = chunk.duration_ms();
         let step = length / u64::from(self.speakers);
         Ok((0..self.speakers)
             .map(|speaker| {
                 let start = step * u64::from(speaker);
                 let end = if speaker + 1 == self.speakers { length } else { start + step };
-                #[allow(clippy::cast_precision_loss)]
-                let value = speaker as f32;
-                Turn {
-                    start_ms: start,
-                    end_ms: end,
-                    local_speaker: speaker,
-                    embedding: Box::new([value; SPEAKER_EMBEDDING_DIM]),
-                }
+                let mut embedding = Box::new([0.0; SPEAKER_EMBEDDING_DIM]);
+                embedding[speaker as usize % SPEAKER_EMBEDDING_DIM] = 1.0;
+                Turn { start_ms: start, end_ms: end, local_speaker: speaker, embedding }
             })
             .collect())
     }

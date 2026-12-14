@@ -9,6 +9,12 @@ use serde::{Deserialize, Serialize};
 /// Jurisdiction value meaning the user has not picked one. Audio cannot be on.
 pub const JURISDICTION_UNSET: &str = "unset";
 
+/// Version of the biometric (voiceprint) notice in `docs/LEGAL_AUDIO.md`
+/// that `audio.remember_speakers` needs acknowledged. Raise it when the
+/// notice text changes, so the user sees the new text before voiceprints
+/// are kept again.
+pub const BIOMETRIC_NOTICE_VERSION: u32 = 1;
+
 /// The default Ollama address. Only loopback addresses are accepted.
 pub const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
 
@@ -48,6 +54,11 @@ pub struct AudioSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(minimum = 1, maximum = 3_650))]
     pub keep_transcripts_days: Option<u32>,
+    /// Keep speaker voiceprints (embeddings) after a meeting, so a voice is
+    /// recognised in later meetings. Off: voiceprints are deleted when the
+    /// meeting ends and speaker labels are per meeting. Biometric data: on
+    /// needs `consent.biometric_notice_version` acknowledged.
+    pub remember_speakers: bool,
 }
 
 impl Default for AudioSettings {
@@ -63,6 +74,7 @@ impl Default for AudioSettings {
             stt_model: DEFAULT_STT_MODEL.to_owned(),
             keep_audio_days: 7,
             keep_transcripts_days: None,
+            remember_speakers: false,
         }
     }
 }
@@ -132,11 +144,18 @@ pub struct ConsentSettings {
     pub jurisdiction: String,
     /// Version of the consent notice text the user acknowledged. `0` means none.
     pub notice_text_version: u32,
+    /// Version of the biometric (voiceprint) notice the user acknowledged
+    /// before turning on `audio.remember_speakers`. `0` means none.
+    pub biometric_notice_version: u32,
 }
 
 impl Default for ConsentSettings {
     fn default() -> Self {
-        Self { jurisdiction: JURISDICTION_UNSET.to_owned(), notice_text_version: 0 }
+        Self {
+            jurisdiction: JURISDICTION_UNSET.to_owned(),
+            notice_text_version: 0,
+            biometric_notice_version: 0,
+        }
     }
 }
 

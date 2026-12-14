@@ -1,0 +1,70 @@
+diff --git a/src/whisper_params.rs b/src/whisper_params.rs
+index 597495c..8de905a 100644
+--- a/src/whisper_params.rs
++++ b/src/whisper_params.rs
+@@ -642,7 +642,11 @@ impl<'a, 'b> FullParams<'a, 'b> {
+                 // Raw pointer
+                 let closure = Box::into_raw(closure);
+ 
+-                self.fp.abort_callback = Some(trampoline::<F>);
++                // `user_data` points at a `Box<dyn FnMut() -> bool>`, so the
++                // trampoline must be instantiated for that type, not for `F`
++                // (as `set_progress_callback_safe` does). With `F`, a
++                // capturing closure was read from the wrong memory.
++                self.fp.abort_callback = Some(trampoline::<Box<dyn FnMut() -> bool>>);
+                 self.fp.abort_callback_user_data = closure as *mut c_void;
+                 self.abort_callback_safe = None;
+             }
+@@ -958,3 +962,52 @@ mod test_whisper_params_initial_prompt {
+         );
+     }
+ }
++
++#[cfg(test)]
++mod test_whisper_params_abort_callback_safe {
++    use super::*;
++    use std::cell::Cell;
++    use std::rc::Rc;
++
++    /// Calls the installed C callback the way whisper.cpp does.
++    fn fire(params: &FullParams) -> bool {
++        let callback = params.fp.abort_callback.expect("a callback is installed");
++        // SAFETY: the callback and its user data were installed together by
++        // `set_abort_callback_safe` and are still alive.
++        unsafe { callback(params.fp.abort_callback_user_data) }
++    }
++
++    #[test]
++    fn a_capturing_closure_sees_its_own_state() {
++        let calls = Rc::new(Cell::new(0_u32));
++        let seen = Rc::clone(&calls);
++        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
++        // Aborts on the third call: the result depends on captured state, so
++        // reading the closure from the wrong memory changes it.
++        params.set_abort_callback_safe(move || {
++            seen.set(seen.get() + 1);
++            seen.get() >= 3
++        });
++        assert!(!fire(&params));
++        assert!(!fire(&params));
++        assert!(fire(&params));
++        assert_eq!(calls.get(), 3);
++    }
++
++    #[test]
++    fn a_large_capture_is_read_intact() {
++        let flags = [false, false, false, false, true, false, false, false];
++        let mut index = 0_usize;
++        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
++        params.set_abort_callback_safe(move || {
++            let abort = flags[index % flags.len()];
++            index += 1;
++            abort
++        });
++        let fired: Vec<bool> = (0..8).map(|_| fire(&params)).collect();
++        assert_eq!(
++            fired,
++            [false, false, false, false, true, false, false, false]
++        );
++    }
++}
