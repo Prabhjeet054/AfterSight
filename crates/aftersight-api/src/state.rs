@@ -106,6 +106,8 @@ pub struct AppState {
     pub media_dir: PathBuf,
     /// One in-flight image decrypt per token id.
     pub image_slots: Arc<Mutex<HashMap<i64, Arc<Semaphore>>>>,
+    /// One open audio stream per token id.
+    pub stream_slots: Arc<Mutex<HashMap<i64, Arc<Semaphore>>>>,
     /// CLI session bearers.
     pub sessions: SessionBearers,
     /// Permission prompts and the test capture.
@@ -132,6 +134,7 @@ impl AppState {
             settings: deps.settings,
             media_dir: deps.media_dir,
             image_slots: Arc::new(Mutex::new(HashMap::new())),
+            stream_slots: Arc::new(Mutex::new(HashMap::new())),
             sessions: deps.sessions,
             onboarding: deps.onboarding,
             eraser: deps.eraser,

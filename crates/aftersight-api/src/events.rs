@@ -1,4 +1,7 @@
-//! Websocket payloads. Reasons are static labels. Captured text is not a field.
+//! Websocket payloads. Reasons are static labels. Captured text is not a field:
+//! no variant has a field that could hold a transcript, a title, a speaker
+//! name, or an embedding. Audio and meeting events go only to callers that hold
+//! `read_audio` (ADR 0026).
 
 use serde::Serialize;
 
@@ -61,4 +64,68 @@ pub enum LiveEvent {
         /// Total bytes the model needs.
         total_bytes: u64,
     },
+    /// An audio chunk was stored (encrypted). Ids and times only.
+    AudioChunk {
+        /// The chunk.
+        chunk: i64,
+        /// Start, Unix milliseconds.
+        start_ts: i64,
+        /// Length in milliseconds.
+        duration_ms: u64,
+    },
+    /// A chunk's transcript was stored. A count, never the text.
+    AudioTranscribed {
+        /// The chunk.
+        chunk: i64,
+        /// Segments stored.
+        segments: u32,
+        /// It came from the backlog of pending chunks.
+        backfill: bool,
+    },
+    /// An audio device started, stopped, stalled, or recovered.
+    AudioDevice {
+        /// `started`, `stopped`, `stalled`, or `recovered`.
+        #[schema(max_length = 16)]
+        change: &'static str,
+    },
+    /// The audio ring buffer overwrote unread samples.
+    AudioOverrun {
+        /// Samples lost since the previous one.
+        samples: u64,
+    },
+    /// Audio recording was muted or unmuted.
+    AudioMuted {
+        /// Muted now.
+        muted: bool,
+    },
+    /// A meeting changed state. No title or app.
+    Meeting {
+        /// The meeting.
+        meeting: i64,
+        /// `started`, `paused`, `resumed`, `ended`, `consented`, or `declined`.
+        #[schema(max_length = 16)]
+        state: &'static str,
+        /// Started or ended by the user, for `started` and `ended`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        manual: Option<bool>,
+        /// The consent banner is shown, for `started`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        notice_required: Option<bool>,
+    },
+}
+
+impl LiveEvent {
+    /// An audio or meeting event: sent only to callers holding `read_audio`.
+    #[must_use]
+    pub const fn is_audio(&self) -> bool {
+        matches!(
+            self,
+            Self::AudioChunk { .. }
+                | Self::AudioTranscribed { .. }
+                | Self::AudioDevice { .. }
+                | Self::AudioOverrun { .. }
+                | Self::AudioMuted { .. }
+                | Self::Meeting { .. }
+        )
+    }
 }

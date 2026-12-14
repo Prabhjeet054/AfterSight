@@ -219,8 +219,11 @@ async fn create_token(name: &str, scope: &str, json: bool) -> Result<(), Failure
     {
         return Err(Failure::usage("--name must be 1 to 64 characters with no control characters"));
     }
-    let scope = Scope::parse(scope)
-        .ok_or_else(|| Failure::usage("--scope must be read, control, or admin"))?;
+    let scope = aftersight_api::Grant::parse(scope).ok_or_else(|| {
+        Failure::usage(
+            "--scope must be admin, or scopes joined by commas in the order read, read_audio, chat, control (such as read,read_audio)",
+        )
+    })?;
     let base = auth::anonymous()?;
     let client = match auth::env_token()? {
         Some(token) => base.with_token(token),
@@ -232,17 +235,13 @@ async fn create_token(name: &str, scope: &str, json: bool) -> Result<(), Failure
             version: JSON_VERSION,
             id: created.id,
             name: created.name,
-            scope: created.scope.as_str(),
+            scope: created.scope.as_string(),
             token: created.token,
         });
     }
     // The bearer alone on stdout, once, so it can be piped into a secret store.
     println!("{}", created.token);
-    eprintln!(
-        "Token {} ({}) created. It is shown once; store it now.",
-        created.id,
-        created.scope.as_str()
-    );
+    eprintln!("Token {} ({}) created. It is shown once; store it now.", created.id, created.scope);
     Ok(())
 }
 

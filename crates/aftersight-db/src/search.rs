@@ -584,7 +584,7 @@ fn page_rank(mut hits: Vec<SearchHit>, fetch: i64) -> SearchPage {
     SearchPage { hits, next }
 }
 
-fn preview(text: &str) -> String {
+pub(crate) fn preview(text: &str) -> String {
     let mut out = String::new();
     for (count, token) in text.split_whitespace().enumerate() {
         if count == PREVIEW_TOKENS {
@@ -616,7 +616,7 @@ fn explain(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<
     Ok(plan)
 }
 
-enum Parsed {
+pub(crate) enum Parsed {
     Timeline,
     Empty,
     Match(String),
@@ -629,7 +629,7 @@ enum Clause {
     Prefix(String),
 }
 
-fn parse_query(input: &str) -> Result<Parsed, DbError> {
+pub(crate) fn parse_query(input: &str) -> Result<Parsed, DbError> {
     if input.contains('\0') || input.chars().count() > MAX_CHARS {
         return Err(DbError::Invalid);
     }

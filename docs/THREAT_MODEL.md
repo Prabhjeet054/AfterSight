@@ -570,6 +570,10 @@ Prompt numbers below are Phase 1 prompts (`P1-NN`). Each threat's proving test i
 - **Likelihood:** High if `read` were reused. It is the easiest implementation.
 - **Mitigation:** New scopes `read_audio` and `chat`; `read` stays screen-only; existing tokens keep exactly their Phase 0 scope on upgrade (fixture test); `admin` implies all ([ADR 0026](adr/0026-token-scope-split.md)) (P1-13). Read-only callers get no audio source in search and 403 on audio routes; chat retrieval honours the caller's scopes (P1-13, P1-17, P1-21). OpenAPI lists required scopes per operation and the contract test covers all of them (P1-24). MCP lists audio tools only for a `read_audio` token (P1-25).
 - **Prompt:** P1-13, P1-17, P1-21, P1-24, P1-25
+- **Evidence (Prompt P1-13, [ADR 0026](adr/0026-token-scope-split.md#implementation-prompt-p1-13)):**
+  - A token's grant is stored in the existing `api_tokens.scope` column as a canonical list; the Phase 0 values `read`, `control`, and `admin` are valid grants with their Phase 0 meaning, so no row is rewritten. `phase_0_tokens_keep_their_scope_through_the_phase_1_migrations` builds a Phase 0 database, runs the Phase 1 migrations, and compares every stored scope; `phase_0_scopes_keep_exactly_their_meaning` checks `read` and `control` gain neither `read_audio` nor `chat`.
+  - Through the server (`crates/aftersight-daemon/tests/audio_api.rs`, item 2): a Phase 0 `read` token gets the same 403 body on every audio route whether or not the meeting or chunk exists, and `/v1/search` with `sources=audio` returns byte-for-byte the plain screen answer. The contract test's scope sweep asserts 403 for a `read` token on every `read_audio` operation.
+  - Audio and meeting websocket events go only to callers holding `read_audio`.
 - **Residual risk:** A user who creates a `read_audio` token for an agent gives it transcripts of other people; the setup docs warn about this, but the choice is the user's. `admin` tokens see everything, as in T18.
 
 ### T43. Transcripts, speaker names, prompts, or answers leak through logs, events, errors, or audit rows
@@ -592,6 +596,7 @@ Prompt numbers below are Phase 1 prompts (`P1-NN`). Each threat's proving test i
 - **Likelihood:** Medium. Custom URL protocols and streaming routes are a classic place for id-parsing bugs.
 - **Mitigation:** `GET /v1/audio/chunks/{id}/stream` requires `read_audio`, sends `no-store`, allows one concurrent stream per token, and writes an audit row (P1-13). `aftersight-audio://<chunk_id>` is a Rust protocol handler that accepts only a positive integer id, resolves the path from the DB (never from the URL), and sets `no-store`; traversal, non-numeric, and negative ids are rejected by tests (P1-27). MCP has no audio tool (P1-25). The webview CSP and capabilities stay as in Phase 0, with no new remote hosts (P1-28).
 - **Prompt:** P1-13, P1-25, P1-27, P1-28
+- **Evidence (Prompt P1-13):** `audio_api.rs` item 3 streams a stored chunk and gets back exactly the stored Ogg/Opus, which decodes; `Cache-Control: no-store`; an `audio.stream` audit row names the token and chunk; a second stream on the same token while the first is unread is 429 (the permit lives in the response body, so it is held until the body is finished or dropped), another token is not held up, and the token streams again once the first is read. The chunk path comes from the database and is contained under the media directory; the file must be at most 4 MiB and start with the Ogg capture pattern.
 - **Residual risk:** A `read_audio` or `admin` token can play back every stored chunk, one at a time. That is the scope working as designed; the audit log records it.
 
 ### T45. Captured content leaves the device through a cloud path

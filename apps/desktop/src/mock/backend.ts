@@ -383,7 +383,7 @@ export class MockDaemon {
         this.audio = { ...this.audio, muted: args["muted"] === true };
         this.audioAudit.push(this.audio.muted ? "audio.mute" : "audio.unmute");
         this.emit("health", this.status());
-        return { muted: this.audio.muted, at: Date.now() };
+        return { muted: this.audio.muted, at: Date.now(), until: null };
       case "meeting_decision": {
         const meeting = this.audio.meeting;
         if (meeting === null) {

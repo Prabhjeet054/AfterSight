@@ -103,6 +103,14 @@ impl AudioRuntime for FakeRuntime {
             shredded_segments: 1,
         })
     }
+    fn start_meeting(&self, actor: Option<TokenId>) -> Option<i64> {
+        self.calls.lock().unwrap().push(("start", actor));
+        Some(9)
+    }
+    fn stop_meeting(&self, actor: Option<TokenId>) -> Option<i64> {
+        self.calls.lock().unwrap().push(("stop", actor));
+        Some(9)
+    }
 }
 
 struct Rig {

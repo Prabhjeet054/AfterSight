@@ -12,6 +12,8 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 pub const TEST_CAPTURE_TIMEOUT: Duration = Duration::from_secs(20);
 /// An audio permission prompt waits for the user's answer.
 pub const AUDIO_PERMISSION_TIMEOUT: Duration = Duration::from_secs(90);
+/// An audio stream: a 30 s chunk at most 4 MiB, read by a player.
+pub const AUDIO_STREAM_TIMEOUT: Duration = Duration::from_secs(60);
 /// Search is shorter than the general request timeout.
 pub const SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
 /// Maximum JSON body.
@@ -112,6 +114,26 @@ pub enum RouteId {
     AudioMute,
     /// `POST /v1/meetings/current/decision`.
     MeetingDecision,
+    /// `GET /v1/meetings`.
+    Meetings,
+    /// `GET /v1/meetings/{id}`.
+    Meeting,
+    /// `GET /v1/transcripts/search`.
+    TranscriptSearch,
+    /// `GET /v1/audio/chunks/{id}/stream`.
+    AudioStream,
+    /// `POST /v1/meetings/{id}/forget`.
+    ForgetMeeting,
+    /// `POST /v1/meetings/start`.
+    StartMeeting,
+    /// `POST /v1/meetings/stop`.
+    StopMeeting,
+    /// `PATCH /v1/speakers/{id}`.
+    RenameSpeaker,
+    /// `POST /v1/speakers/merge`.
+    MergeSpeakers,
+    /// `DELETE /v1/speakers/{id}`.
+    DeleteSpeaker,
 }
 
 impl RouteId {
@@ -485,6 +507,86 @@ pub const ROUTES: &[RouteSpec] = &[
         scope: Some(Scope::Control),
         timeout: REQUEST_TIMEOUT,
         audit: None,
+    },
+    RouteSpec {
+        id: RouteId::Meetings,
+        method: &Method::GET,
+        path: "/v1/meetings",
+        scope: Some(Scope::ReadAudio),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::Meeting,
+        method: &Method::GET,
+        path: "/v1/meetings/{id}",
+        scope: Some(Scope::ReadAudio),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::TranscriptSearch,
+        method: &Method::GET,
+        path: "/v1/transcripts/search",
+        scope: Some(Scope::ReadAudio),
+        timeout: SEARCH_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::AudioStream,
+        method: &Method::GET,
+        path: "/v1/audio/chunks/{id}/stream",
+        scope: Some(Scope::ReadAudio),
+        timeout: AUDIO_STREAM_TIMEOUT,
+        audit: Some("audio.stream"),
+    },
+    RouteSpec {
+        id: RouteId::ForgetMeeting,
+        method: &Method::POST,
+        path: "/v1/meetings/{id}/forget",
+        scope: Some(Scope::Control),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("meetings.forget"),
+    },
+    RouteSpec {
+        id: RouteId::StartMeeting,
+        method: &Method::POST,
+        path: "/v1/meetings/start",
+        scope: Some(Scope::Control),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::StopMeeting,
+        method: &Method::POST,
+        path: "/v1/meetings/stop",
+        scope: Some(Scope::Control),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::RenameSpeaker,
+        method: &Method::PATCH,
+        path: "/v1/speakers/{id}",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("speakers.rename"),
+    },
+    RouteSpec {
+        id: RouteId::MergeSpeakers,
+        method: &Method::POST,
+        path: "/v1/speakers/merge",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("speakers.merge"),
+    },
+    RouteSpec {
+        id: RouteId::DeleteSpeaker,
+        method: &Method::DELETE,
+        path: "/v1/speakers/{id}",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("speakers.delete"),
     },
 ];
 

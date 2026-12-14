@@ -14,7 +14,7 @@ use utoipa::openapi::RefOr;
 use utoipa::{PartialSchema, ToSchema};
 
 use crate::client::{SearchHit, TokenSummary};
-use crate::scope::Scope;
+use crate::scope::{Grant, Scope};
 
 /// Longest `q`, in bytes.
 pub const MAX_QUERY: usize = 512;
@@ -333,9 +333,14 @@ pub struct HealthMetrics {
 pub struct SearchPage {
     /// Always `true`.
     pub untrusted: Untrusted,
-    /// Hits, best first for search and newest first for the timeline.
+    /// Screen hits, best first for search and newest first for the timeline.
     #[schema(max_items = 200)]
     pub hits: Vec<SearchHit>,
+    /// Transcript hits, only when `sources` includes `audio` (which needs
+    /// `read_audio`). Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(max_items = 200)]
+    pub transcripts: Option<Vec<crate::meeting_routes::TranscriptHitBody>>,
     /// Cursor for the next page. `null` on the last page.
     #[schema(required = true, min_length = 1, max_length = 512)]
     pub next: Option<String>,
@@ -442,10 +447,10 @@ pub struct CreatedToken {
     /// Label.
     #[schema(min_length = 1, max_length = 64)]
     pub name: String,
-    /// Granted scope.
-    pub scope: Scope,
+    /// Granted scopes.
+    pub scope: Grant,
     /// The bearer. Store it now: it cannot be read again.
-    #[schema(pattern = "^as_(read|control|admin)_[1-9][0-9]{0,18}_[A-Za-z0-9_-]{43}$")]
+    #[schema(pattern = "^as_(read|audio|chat|control|admin)_[1-9][0-9]{0,18}_[A-Za-z0-9_-]{43}$")]
     pub token: String,
 }
 
@@ -518,8 +523,10 @@ pub struct CreateTokenRequest {
     /// Label, 1 to 64 bytes of UTF-8, with no control characters.
     #[schema(min_length = 1, max_length = 64, pattern = "^[^\\u0000-\\u001f\\u007f-\\u009f]+$")]
     pub name: String,
-    /// Scope to grant.
-    #[schema(value_type = Scope)]
+    /// Scopes to grant: `read`, `control`, `admin`, or a canonical list
+    /// such as `read,read_audio`. `read_audio` and `chat` are granted only
+    /// by name.
+    #[schema(value_type = Grant)]
     pub scope: String,
 }
 

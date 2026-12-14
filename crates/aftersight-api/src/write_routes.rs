@@ -15,7 +15,7 @@ use crate::control::MAX_PAUSE_MINUTES;
 use crate::error::{bad_request, conflict, invalid, missing, unavailable};
 use crate::http_util::{json_or_empty, path_token_id};
 use crate::middleware::Caller;
-use crate::scope::Scope;
+use crate::scope::Grant;
 use crate::settings_handle::SettingsStoreError;
 use crate::state::AppState;
 use crate::token::issue_token;
@@ -160,7 +160,7 @@ pub async fn create_token(state: AppState, request: Request<Body>) -> Response {
     if !valid_name(&body.name) {
         return invalid("the token name is invalid");
     }
-    let Some(scope) = Scope::parse(&body.scope) else {
+    let Some(scope) = Grant::parse(&body.scope) else {
         return invalid("the token scope is invalid");
     };
     match issue_token(

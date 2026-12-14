@@ -474,17 +474,22 @@ pub async fn serve() -> Result<(), Failure> {
     Ok(())
 }
 
-/// `AFTERSIGHT_TOKEN`, refused unless it is read-scoped.
+/// `AFTERSIGHT_TOKEN`, refused unless it is read-only (`read`, optionally with
+/// `read_audio`).
 fn read_scoped_env_token() -> Result<Option<String>, Failure> {
     let Some(token) = auth::env_token()? else {
         return Ok(None);
     };
+    // `audio` is the prefix of a `read,read_audio` token: still read-only,
+    // and only ever created by the user on purpose (ADR 0026). The daemon
+    // refuses any MCP call from a token that can change something.
     match parse_token(&token).map(|parsed| parsed.scope) {
-        Some(Scope::Read) => Ok(Some(token)),
-        _ => Err(Failure::new(Exit::Usage, "aftersight mcp accepts only a read-scoped token")
+        Some(Scope::Read | Scope::ReadAudio) => Ok(Some(token)),
+        _ => Err(Failure::new(Exit::Usage, "aftersight mcp accepts only a read-only token")
             .with_fix(
-                "Unset AFTERSIGHT_TOKEN to use the daemon's read session, or create one with \
-                 `aftersight token create --name mcp --scope read`.",
+                "Unset AFTERSIGHT_TOKEN to use the daemon's read session (screen only), or \
+                 create one with `aftersight token create --name mcp --scope read`. Add \
+                 `,read_audio` to that scope only if the AI client should read transcripts.",
             )),
     }
 }

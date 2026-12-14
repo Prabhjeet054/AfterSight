@@ -40,6 +40,7 @@ mod http_util;
 mod listen;
 mod mcp_routes;
 mod mcp_wire;
+mod meeting_routes;
 mod middleware;
 mod onboarding;
 mod openapi;
@@ -68,6 +69,7 @@ pub use audio_routes::{
     AudioStatus, CurrentMeeting, JurisdictionEntry, JurisdictionList, JurisdictionRequest,
     MeetingDecision, MeetingDecisionRequest, MeetingDecisionResult, MeetingNoticeRequest, MicGrant,
     ModelsState, MuteRequest, MuteState, SystemAudioGrant, CONSENT_MESSAGE, CONSENT_WINDOW_MS,
+    MAX_MUTE_MINUTES,
 };
 pub use client::{
     create_token_local, default_socket_path, ClientError, FrameMeta, LocalClient, SearchHit,
@@ -88,6 +90,11 @@ pub use mcp_wire::{
     McpWindow, MCP_DEFAULT_LIMIT, MCP_DEFAULT_WINDOW_MS, MCP_MAX_APP, MCP_MAX_APPS, MCP_MAX_LIMIT,
     MCP_MAX_MINUTES, MCP_MAX_QUERY, MCP_MAX_TEXT_BYTES, MCP_MAX_TITLES, MCP_MAX_WINDOW_MS,
 };
+pub use meeting_routes::{
+    Meeting, MeetingDetailBody, MeetingList, MeetingOverride, SpeakerDeleted, SpeakerMerge,
+    SpeakerRef, SpeakerRename, SpeakerRenamed, SpeakersMerged, TranscriptHitBody,
+    TranscriptSearchPage, Turn, MAX_SPEAKER_LABEL,
+};
 pub use middleware::{require_loopback, Caller, Transport};
 pub use onboarding::{
     Onboarding, PermissionGrants, PermissionKind, PermissionRequest, TestCapture,
@@ -101,8 +108,8 @@ pub use route::{
     HEADER_READ_TIMEOUT, RATE_BURST, RATE_PER_SECOND, REQUEST_TIMEOUT, ROUTES, SEARCH_TIMEOUT,
     TEST_CAPTURE_TIMEOUT,
 };
-pub use scope::Scope;
-pub use session::{session_secret_name, session_token_name, SessionBearers};
+pub use scope::{Grant, Scope, ALL_SCOPES, GRANT_MAX_CHARS};
+pub use session::{session_secret_name, session_token_name, SessionBearers, CLI_SESSION_SCOPES};
 pub use settings_handle::{SettingsHandle, SettingsStoreError};
 pub use start_failure::{
     read_start_failure, StartFailure, StartFailureKind, MAX_START_DETAIL, START_FAILURE_FILE,

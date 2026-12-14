@@ -485,6 +485,9 @@ fn finish_forget(
     job: &mut ForgetJob,
     ctx: &StepCtx<'_>,
 ) -> Result<Progress, StatementError> {
+    // An FTS5 delete leaves the words in older index segments until they
+    // merge; a user's forget merges them now, before the checkpoint.
+    crate::write_sql::purge_frame_index(conn)?;
     checkpoint(conn)?;
     let id = job.request_id.ok_or(StatementError::Db(DbError::Operation))?;
     let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
@@ -662,6 +665,24 @@ fn media_left(conn: &Connection) -> Result<u64, StatementError> {
         .query_row("SELECT COUNT(*) FROM media_deletions", [], |row| row.get(0))
         .map_err(|err| statement_error(&err))?;
     u64_of(count)
+}
+
+/// Unlinks queued media now, a batch at a time, for a user's forget. Files
+/// that fail stay queued for the lifecycle loop's retries.
+pub(crate) fn unlink_queued(
+    conn: &Connection,
+    cleanup: &dyn MediaCleanup,
+) -> Result<u64, StatementError> {
+    let mut removed = 0_u64;
+    // Bounded: each round removes a batch or stops.
+    for _ in 0..64 {
+        let round = unlink_some(conn, cleanup)?;
+        if round == 0 {
+            break;
+        }
+        removed = removed.saturating_add(round);
+    }
+    Ok(removed)
 }
 
 fn unlink_some(conn: &Connection, cleanup: &dyn MediaCleanup) -> Result<u64, StatementError> {

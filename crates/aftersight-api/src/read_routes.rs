@@ -17,7 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::error::{bad_request, image_busy, internal, invalid, missing, timed_out, unavailable};
@@ -47,12 +47,13 @@ const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
         ("from" = Option<i64>, Query, description = "Inclusive start, Unix milliseconds."),
         ("to" = Option<i64>, Query, description = "Inclusive end, Unix milliseconds. Must not be before `from`."),
         ("app" = Option<String>, Query, max_length = 256, description = "Bundle id filter."),
-        ("limit" = Option<i64>, Query, minimum = 1, maximum = 200, description = "Page size. Default 50."),
-        ("cursor" = Option<String>, Query, max_length = 512, description = "`next` from the previous page of this query."),
+        ("limit" = Option<i64>, Query, minimum = 1, maximum = 200, description = "Page size, per source. Default 50."),
+        ("cursor" = Option<String>, Query, max_length = 512, description = "`next` from the previous page of this query, with the same `sources`."),
+        ("sources" = Option<String>, Query, max_length = 32, description = "`screen`, `audio`, or `screen,audio`. Default `screen,audio` for a token with `read_audio`. A token without `read_audio` always searches `screen` only, whatever it names."),
     ),
     responses(
-        (status = 200, description = "One page of hits.", body = PageBody),
-        (status = 400, description = "A parameter is out of range, or the cursor is not a search cursor."),
+        (status = 200, description = "One page of hits. `transcripts` is present only when `audio` is a source.", body = PageBody),
+        (status = 400, description = "A parameter is out of range, or the cursor is not from this query."),
     ),
 )]
 pub async fn search(state: AppState, request: Request<Body>) -> Response {
@@ -196,7 +197,8 @@ pub async fn apps(state: AppState) -> Response {
 /// Offer the subprotocols `aftersight` and the bearer, in that order. The server
 /// selects `aftersight`; the bearer is never echoed. An `Authorization` header
 /// also works. Each text frame is one `LiveEvent`, starting with the current
-/// `state`. Captured text is never sent.
+/// `state`. Captured text is never sent. Audio and meeting events (ids,
+/// times, counts, and static labels) are sent only to a `read_audio` token.
 #[utoipa::path(
     get,
     path = "/v1/events",
@@ -214,6 +216,10 @@ pub async fn events(state: AppState, request: Request<Body>) -> Response {
     if !offers_aftersight(&request) {
         return invalid("the websocket protocol is not supported");
     }
+    let Some(caller) = request.extensions().get::<Caller>().copied() else {
+        return unavailable();
+    };
+    let audio = caller.grant.permits(crate::scope::Scope::ReadAudio);
     let (mut parts, _body) = request.into_parts();
     let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &state).await {
         Ok(upgrade) => upgrade,
@@ -222,14 +228,30 @@ pub async fn events(state: AppState, request: Request<Body>) -> Response {
     // Echo `aftersight` only. The bearer was a second offered protocol and is not selected.
     upgrade
         .protocols(["aftersight"])
-        .on_upgrade(move |socket| async move { drive(socket, state).await })
+        .on_upgrade(move |socket| async move { drive(socket, state, audio).await })
         .into_response()
 }
 
 async fn page(state: &AppState, request: Request<Body>, timeline: bool) -> Response {
+    let audio_allowed = request
+        .extensions()
+        .get::<Caller>()
+        .is_some_and(|caller| caller.grant.permits(crate::scope::Scope::ReadAudio));
     let pairs = match query_map(request.uri().query()) {
         Ok(pairs) => pairs,
         Err(response) => return response,
+    };
+    let sources = if timeline {
+        Sources { screen: true, audio: false }
+    } else {
+        match Sources::parse(query_first(&pairs, "sources"), audio_allowed) {
+            // ADR 0026: without `read_audio` the search has no audio source.
+            // Naming one changes nothing, so the answer is the same as a
+            // plain search and says nothing about whether audio exists.
+            Ok(_) if !audio_allowed => Sources { screen: true, audio: false },
+            Ok(sources) => sources,
+            Err(response) => return response,
+        }
     };
     let q =
         if timeline { String::new() } else { query_first(&pairs, "q").unwrap_or("").to_owned() };
@@ -262,6 +284,10 @@ async fn page(state: &AppState, request: Request<Body>, timeline: bool) -> Respo
         Ok(limit) => limit,
         Err(response) => return response,
     };
+    if sources.audio {
+        return unified(state, sources, q, from, to, app, limit, query_first(&pairs, "cursor"))
+            .await;
+    }
     let cursor = match query_first(&pairs, "cursor") {
         Some(value) if !value.is_empty() => match decode_cursor(value, timeline) {
             Ok(cursor) => Some(cursor),
@@ -290,8 +316,140 @@ fn page_body(page: &SearchPage) -> PageBody {
     PageBody {
         untrusted: Untrusted,
         hits: page.hits.iter().map(hit_body).collect(),
+        transcripts: None,
         next: page.next.as_ref().map(encode_cursor),
     }
+}
+
+/// Which stores `GET /v1/search` reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Sources {
+    screen: bool,
+    audio: bool,
+}
+
+impl Sources {
+    /// `screen`, `audio`, or both, comma separated, each at most once. Empty
+    /// or absent is the default for the caller.
+    fn parse(raw: Option<&str>, audio_allowed: bool) -> Result<Self, Response> {
+        let Some(raw) = raw.filter(|raw| !raw.is_empty()) else {
+            return Ok(Self { screen: true, audio: audio_allowed });
+        };
+        if raw.len() > 32 {
+            return Err(bad_request());
+        }
+        let mut sources = Self { screen: false, audio: false };
+        for part in raw.split(',') {
+            let slot = match part {
+                "screen" => &mut sources.screen,
+                "audio" => &mut sources.audio,
+                _ => return Err(invalid("sources must be screen, audio, or both")),
+            };
+            if *slot {
+                return Err(invalid("sources must be screen, audio, or both"));
+            }
+            *slot = true;
+        }
+        Ok(sources)
+    }
+}
+
+/// The cursor of a search that includes audio: each source's own cursor,
+/// `null` once that source has no more pages.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct UnifiedCursor {
+    k: String,
+    s: Option<String>,
+    a: Option<String>,
+}
+
+/// A search over screen text and transcripts: each source pages by its own
+/// cursor, carried together in one `next`. Each source returns up to
+/// `limit`; their ranks are not comparable, so they are not interleaved.
+#[allow(clippy::too_many_arguments)]
+async fn unified(
+    state: &AppState,
+    sources: Sources,
+    q: String,
+    from: Option<i64>,
+    to: Option<i64>,
+    app: Option<String>,
+    limit: i64,
+    cursor: Option<&str>,
+) -> Response {
+    let (screen_cursor, audio_cursor, first) = match cursor.filter(|raw| !raw.is_empty()) {
+        None => (None, None, true),
+        Some(raw) => match decode_unified(raw, sources) {
+            Ok((screen, audio)) => (screen, audio, false),
+            Err(response) => return response,
+        },
+    };
+    let mut body = PageBody {
+        untrusted: Untrusted,
+        hits: Vec::new(),
+        transcripts: Some(Vec::new()),
+        next: None,
+    };
+    let mut screen_next = None;
+    if sources.screen && (first || screen_cursor.is_some()) {
+        let query = SearchQuery {
+            q: q.clone(),
+            from,
+            to,
+            app,
+            limit,
+            cursor: screen_cursor,
+            timeout: Some(aftersight_db::SEARCH_TIMEOUT),
+        };
+        match state.reader.search(query).await {
+            Ok(page) => {
+                body.hits = page.hits.iter().map(hit_body).collect();
+                screen_next = page.next.as_ref().map(encode_cursor);
+            }
+            Err(DbError::Invalid) => return bad_request(),
+            Err(DbError::Timeout) => return timed_out(),
+            Err(_err) => return unavailable(),
+        }
+    }
+    let mut audio_next = None;
+    if first || audio_cursor.is_some() {
+        match crate::meeting_routes::search_audio_part(state, &q, from, to, limit, audio_cursor)
+            .await
+        {
+            Ok((hits, next)) => {
+                body.transcripts = Some(hits);
+                audio_next = next.map(crate::meeting_routes::encode_transcript_cursor);
+            }
+            Err(response) => return response,
+        }
+    }
+    if screen_next.is_some() || audio_next.is_some() {
+        let wire = UnifiedCursor { k: "u".to_owned(), s: screen_next, a: audio_next };
+        body.next = Some(URL_SAFE_NO_PAD.encode(serde_json::to_vec(&wire).unwrap_or_default()));
+    }
+    Json(body).into_response()
+}
+
+fn decode_unified(
+    raw: &str,
+    sources: Sources,
+) -> Result<(Option<SearchCursor>, Option<aftersight_db::TranscriptCursor>), Response> {
+    if raw.len() > MAX_CURSOR {
+        return Err(bad_request());
+    }
+    let bytes = URL_SAFE_NO_PAD.decode(raw).map_err(|_| bad_request())?;
+    let wire: UnifiedCursor = serde_json::from_slice(&bytes).map_err(|_| bad_request())?;
+    if wire.k != "u"
+        || (wire.s.is_none() && wire.a.is_none())
+        || (!sources.screen && wire.s.is_some())
+    {
+        return Err(bad_request());
+    }
+    let screen = wire.s.as_deref().map(|inner| decode_cursor(inner, false)).transpose()?;
+    let audio =
+        wire.a.as_deref().map(crate::meeting_routes::decode_transcript_cursor).transpose()?;
+    Ok((screen, audio))
 }
 
 fn hit_body(hit: &SearchHit) -> crate::client::SearchHit {
@@ -420,7 +578,7 @@ fn image_permit(state: &AppState, token: i64) -> Result<OwnedSemaphorePermit, Re
     slot.try_acquire_owned().map_err(|_| image_busy())
 }
 
-fn contained(media_dir: &Path, relative: &str) -> Option<PathBuf> {
+pub(crate) fn contained(media_dir: &Path, relative: &str) -> Option<PathBuf> {
     if relative.is_empty()
         || relative.starts_with('/')
         || relative.contains('\\')
@@ -471,7 +629,9 @@ fn offers_aftersight(request: &Request<Body>) -> bool {
     })
 }
 
-async fn drive(mut socket: WebSocket, state: AppState) {
+/// `audio`: the caller holds `read_audio`; otherwise audio and meeting
+/// events are not sent, so a screen-only token cannot tell audio is on.
+async fn drive(mut socket: WebSocket, state: AppState, audio: bool) {
     let mut events = state.events.subscribe();
     let mut health = state.health.clone();
     let initial = health.borrow().clone();
@@ -491,6 +651,7 @@ async fn drive(mut socket: WebSocket, state: AppState) {
             }
             event = events.recv() => {
                 match event {
+                    Ok(event) if event.is_audio() && !audio => {}
                     Ok(event) => {
                         if !send_json(&mut socket, &event).await {
                             break;

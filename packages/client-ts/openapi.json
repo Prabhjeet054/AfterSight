@@ -653,8 +653,8 @@
             "type": "string"
           },
           "scope": {
-            "$ref": "#/components/schemas/Scope",
-            "description": "Scope to grant."
+            "$ref": "#/components/schemas/Grant",
+            "description": "Scopes to grant: `read`, `control`, `admin`, or a canonical list\nsuch as `read,read_audio`. `read_audio` and `chat` are granted only\nby name."
           }
         },
         "required": [
@@ -680,12 +680,12 @@
             "type": "string"
           },
           "scope": {
-            "$ref": "#/components/schemas/Scope",
-            "description": "Granted scope."
+            "$ref": "#/components/schemas/Grant",
+            "description": "Granted scopes."
           },
           "token": {
             "description": "The bearer. Store it now: it cannot be read again.",
-            "pattern": "^as_(read|control|admin)_[1-9][0-9]{0,18}_[A-Za-z0-9_-]{43}$",
+            "pattern": "^as_(read|audio|chat|control|admin)_[1-9][0-9]{0,18}_[A-Za-z0-9_-]{43}$",
             "type": "string"
           }
         },
@@ -1104,6 +1104,12 @@
           }
         },
         "type": "object"
+      },
+      "Grant": {
+        "description": "Scopes joined by `,` in the order read, read_audio, chat, control, admin. `admin` stands alone and implies every scope; `control` implies `read`.",
+        "maxLength": 64,
+        "pattern": "^(admin|(read|read_audio|chat|control)(,(read_audio|chat|control))*)$",
+        "type": "string"
       },
       "Health": {
         "additionalProperties": false,
@@ -1659,6 +1665,177 @@
               "kind"
             ],
             "type": "object"
+          },
+          {
+            "description": "An audio chunk was stored (encrypted). Ids and times only.",
+            "properties": {
+              "chunk": {
+                "description": "The chunk.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "duration_ms": {
+                "description": "Length in milliseconds.",
+                "format": "int64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "enum": [
+                  "audio_chunk"
+                ],
+                "type": "string"
+              },
+              "start_ts": {
+                "description": "Start, Unix milliseconds.",
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "chunk",
+              "start_ts",
+              "duration_ms",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A chunk's transcript was stored. A count, never the text.",
+            "properties": {
+              "backfill": {
+                "description": "It came from the backlog of pending chunks.",
+                "type": "boolean"
+              },
+              "chunk": {
+                "description": "The chunk.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "kind": {
+                "enum": [
+                  "audio_transcribed"
+                ],
+                "type": "string"
+              },
+              "segments": {
+                "description": "Segments stored.",
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "chunk",
+              "segments",
+              "backfill",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "An audio device started, stopped, stalled, or recovered.",
+            "properties": {
+              "change": {
+                "description": "`started`, `stopped`, `stalled`, or `recovered`.",
+                "maxLength": 16,
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "audio_device"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The audio ring buffer overwrote unread samples.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "audio_overrun"
+                ],
+                "type": "string"
+              },
+              "samples": {
+                "description": "Samples lost since the previous one.",
+                "format": "int64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "samples",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Audio recording was muted or unmuted.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "audio_muted"
+                ],
+                "type": "string"
+              },
+              "muted": {
+                "description": "Muted now.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "muted",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A meeting changed state. No title or app.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "meeting"
+                ],
+                "type": "string"
+              },
+              "manual": {
+                "description": "Started or ended by the user, for `started` and `ended`.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "meeting": {
+                "description": "The meeting.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "notice_required": {
+                "description": "The consent banner is shown, for `started`.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "state": {
+                "description": "`started`, `paused`, `resumed`, `ended`, `consented`, or `declined`.",
+                "maxLength": 16,
+                "type": "string"
+              }
+            },
+            "required": [
+              "meeting",
+              "state",
+              "kind"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -2178,6 +2355,67 @@
         ],
         "type": "object"
       },
+      "Meeting": {
+        "additionalProperties": false,
+        "description": "One meeting, without its transcript.",
+        "properties": {
+          "app_bundle_id": {
+            "description": "The meeting app's bundle id.",
+            "maxLength": 256,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ended_at": {
+            "description": "Unix milliseconds; `null` while it is in progress.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Meeting id.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reason": {
+            "description": "`app`, `browser`, `title`, or `manual`.",
+            "maxLength": 16,
+            "type": "string"
+          },
+          "started_at": {
+            "description": "Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "description": "Scrubbed window title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcripts": {
+            "description": "Transcript segments stored for it.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "app_bundle_id",
+          "title",
+          "started_at",
+          "ended_at",
+          "reason",
+          "transcripts"
+        ],
+        "type": "object"
+      },
       "MeetingDecision": {
         "description": "The banner's two choices.",
         "enum": [
@@ -2236,6 +2474,77 @@
         ],
         "type": "object"
       },
+      "MeetingDetailBody": {
+        "additionalProperties": false,
+        "description": "`GET /v1/meetings/{id}`.",
+        "properties": {
+          "meeting": {
+            "$ref": "#/components/schemas/Meeting",
+            "description": "The meeting."
+          },
+          "next": {
+            "description": "Cursor for the next page of turns. `null` on the last page.",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "turns": {
+            "description": "Oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/Turn"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "untrusted": {
+            "$ref": "#/components/schemas/Untrusted",
+            "description": "Always `true`."
+          }
+        },
+        "required": [
+          "untrusted",
+          "meeting",
+          "turns",
+          "next"
+        ],
+        "type": "object"
+      },
+      "MeetingList": {
+        "additionalProperties": false,
+        "description": "`GET /v1/meetings`.",
+        "properties": {
+          "meetings": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/Meeting"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "next": {
+            "description": "Cursor for the next page. `null` on the last page.",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "untrusted": {
+            "$ref": "#/components/schemas/Untrusted",
+            "description": "Always `true`."
+          }
+        },
+        "required": [
+          "untrusted",
+          "meetings",
+          "next"
+        ],
+        "type": "object"
+      },
       "MeetingNoticeLevel": {
         "description": "How strict the meeting notice is.",
         "enum": [
@@ -2255,6 +2564,21 @@
         },
         "required": [
           "level"
+        ],
+        "type": "object"
+      },
+      "MeetingOverride": {
+        "additionalProperties": false,
+        "description": "`POST /v1/meetings/start` and `/stop`.",
+        "properties": {
+          "meeting": {
+            "description": "The meeting started (or already in progress), or the one stopped.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "meeting"
         ],
         "type": "object"
       },
@@ -2318,6 +2642,16 @@
         "additionalProperties": false,
         "description": "`POST /v1/audio/mute`.",
         "properties": {
+          "minutes": {
+            "description": "With `muted`: unmute by itself after this many minutes. Without it a\nmute lasts until it is undone.",
+            "format": "int32",
+            "maximum": 1440,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "muted": {
             "description": "Mute (true) or unmute (false).",
             "type": "boolean"
@@ -2340,11 +2674,20 @@
           "muted": {
             "description": "Muted now.",
             "type": "boolean"
+          },
+          "until": {
+            "description": "When a timed mute ends by itself, Unix milliseconds.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
           "muted",
-          "at"
+          "at",
+          "until"
         ],
         "type": "object"
       },
@@ -2867,9 +3210,11 @@
         "type": "object"
       },
       "Scope": {
-        "description": "What a token is allowed to call.",
+        "description": "What a route asks for.",
         "enum": [
           "read",
+          "read_audio",
+          "chat",
           "control",
           "admin"
         ],
@@ -2934,7 +3279,7 @@
         "description": "`GET /v1/search` and `GET /v1/timeline`.",
         "properties": {
           "hits": {
-            "description": "Hits, best first for search and newest first for the timeline.",
+            "description": "Screen hits, best first for search and newest first for the timeline.",
             "items": {
               "$ref": "#/components/schemas/SearchHit"
             },
@@ -2947,6 +3292,17 @@
             "minLength": 1,
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "transcripts": {
+            "description": "Transcript hits, only when `sources` includes `audio` (which needs\n`read_audio`). Absent otherwise.",
+            "items": {
+              "$ref": "#/components/schemas/TranscriptHitBody"
+            },
+            "maxItems": 200,
+            "type": [
+              "array",
               "null"
             ]
           },
@@ -3290,6 +3646,134 @@
         },
         "type": "object"
       },
+      "SpeakerDeleted": {
+        "additionalProperties": false,
+        "description": "`DELETE /v1/speakers/{id}` answer.",
+        "properties": {
+          "deleted": {
+            "description": "Always `true`.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Speaker id.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "SpeakerMerge": {
+        "additionalProperties": false,
+        "description": "`POST /v1/speakers/merge`.",
+        "properties": {
+          "keep": {
+            "description": "The speaker that stays.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "merge": {
+            "description": "The speaker whose turns move to `keep`; it is deleted.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "keep",
+          "merge"
+        ],
+        "type": "object"
+      },
+      "SpeakerRef": {
+        "additionalProperties": false,
+        "description": "A speaker as a response shows it: id and label. Never a voiceprint.",
+        "properties": {
+          "id": {
+            "description": "Speaker id.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "label": {
+            "description": "The name the user gave, or `Speaker <n>`. Scrubbed.",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "type": "object"
+      },
+      "SpeakerRename": {
+        "additionalProperties": false,
+        "description": "`PATCH /v1/speakers/{id}`.",
+        "properties": {
+          "label": {
+            "description": "The new name; `null` clears it (`Speaker <n>` again).",
+            "maxLength": 64,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "type": "object"
+      },
+      "SpeakerRenamed": {
+        "additionalProperties": false,
+        "description": "`PATCH /v1/speakers/{id}` answer.",
+        "properties": {
+          "id": {
+            "description": "Speaker id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "label": {
+            "description": "The name stored (scrubbed), or `null`.",
+            "maxLength": 64,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "type": "object"
+      },
+      "SpeakersMerged": {
+        "additionalProperties": false,
+        "description": "`POST /v1/speakers/merge` answer.",
+        "properties": {
+          "keep": {
+            "description": "The speaker that stayed.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "merged": {
+            "description": "The speaker that was merged and deleted.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "keep",
+          "merged"
+        ],
+        "type": "object"
+      },
       "Storage": {
         "additionalProperties": false,
         "description": "`GET /v1/storage`.",
@@ -3478,8 +3962,8 @@
             "type": "string"
           },
           "scope": {
-            "$ref": "#/components/schemas/Scope",
-            "description": "`read`, `control`, or `admin`."
+            "$ref": "#/components/schemas/Grant",
+            "description": "The grant as stored: `read`, `control`, `admin`, or scopes joined by\ncommas such as `read,read_audio`."
           }
         },
         "required": [
@@ -3488,6 +3972,153 @@
           "scope",
           "created_at",
           "last_used_at"
+        ],
+        "type": "object"
+      },
+      "TranscriptHitBody": {
+        "additionalProperties": false,
+        "description": "One transcript search hit.",
+        "properties": {
+          "chunk": {
+            "description": "The audio chunk; `null` once the audio was deleted.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "end_ts": {
+            "description": "Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Transcript segment id.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "meeting": {
+            "description": "The meeting it was said in.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rank": {
+            "description": "Rank from the search index; 0 for a time-ordered page.",
+            "format": "double",
+            "type": "number"
+          },
+          "snippet": {
+            "description": "Scrubbed snippet.",
+            "type": "string"
+          },
+          "speaker": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpeakerRef",
+                "description": "Who said it, if diarization knows."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "start_ts": {
+            "description": "Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "start_ts",
+          "end_ts",
+          "meeting",
+          "chunk",
+          "snippet",
+          "rank",
+          "speaker"
+        ],
+        "type": "object"
+      },
+      "TranscriptSearchPage": {
+        "additionalProperties": false,
+        "description": "`GET /v1/transcripts/search`.",
+        "properties": {
+          "hits": {
+            "description": "Best first, or newest first when `q` is empty.",
+            "items": {
+              "$ref": "#/components/schemas/TranscriptHitBody"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "next": {
+            "description": "Cursor for the next page. `null` on the last page.",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "untrusted": {
+            "$ref": "#/components/schemas/Untrusted",
+            "description": "Always `true`."
+          }
+        },
+        "required": [
+          "untrusted",
+          "hits",
+          "next"
+        ],
+        "type": "object"
+      },
+      "Turn": {
+        "additionalProperties": false,
+        "description": "One transcript segment of a meeting.",
+        "properties": {
+          "end_ts": {
+            "description": "Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Transcript segment id.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "speaker": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpeakerRef",
+                "description": "Who said it, if diarization knows."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "start_ts": {
+            "description": "Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "text": {
+            "description": "Scrubbed text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "start_ts",
+          "end_ts",
+          "text",
+          "speaker"
         ],
         "type": "object"
       },
@@ -3885,6 +4516,161 @@
         ],
         "x-aftersight-scope": "read",
         "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/audio/chunks/{id}/stream": {
+      "get": {
+        "operationId": "streamAudioChunk",
+        "parameters": [
+          {
+            "description": "Audio chunk id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "audio/ogg": {
+                "schema": {
+                  "contentMediaType": "audio/ogg",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Ogg/Opus bytes, at most 4 MiB."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The id is not a positive integer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "The chunk, or its audio, was not found."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "This token already has an audio stream open."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "description": "The audio could not be decrypted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read_audio"
+            ]
+          }
+        ],
+        "summary": "The decrypted Ogg/Opus audio of one chunk, streamed. `Cache-Control:\nno-store`. One stream at a time per token. Audited.",
+        "tags": [
+          "audio"
+        ],
+        "x-aftersight-audit": "audio.stream",
+        "x-aftersight-scope": "read_audio",
+        "x-aftersight-timeout-ms": 60000
       }
     },
     "/v1/audio/consent": {
@@ -5968,7 +6754,7 @@
     },
     "/v1/events": {
       "get": {
-        "description": "Offer the subprotocols `aftersight` and the bearer, in that order. The server\nselects `aftersight`; the bearer is never echoed. An `Authorization` header\nalso works. Each text frame is one `LiveEvent`, starting with the current\n`state`. Captured text is never sent.",
+        "description": "Offer the subprotocols `aftersight` and the bearer, in that order. The server\nselects `aftersight`; the bearer is never echoed. An `Authorization` header\nalso works. Each text frame is one `LiveEvent`, starting with the current\n`state`. Captured text is never sent. Audio and meeting events (ids,\ntimes, counts, and static labels) are sent only to a `read_audio` token.",
         "operationId": "events",
         "parameters": [
           {
@@ -7324,6 +8110,170 @@
         "x-aftersight-timeout-ms": 10000
       }
     },
+    "/v1/meetings": {
+      "get": {
+        "operationId": "listMeetings",
+        "parameters": [
+          {
+            "description": "Inclusive start, Unix milliseconds.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Inclusive end, Unix milliseconds. Must not be before `from`.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page size. Default 50.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next` from the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingList"
+                }
+              }
+            },
+            "description": "One page of meetings."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "A parameter is out of range, or the cursor is not a meeting cursor."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read_audio"
+            ]
+          }
+        ],
+        "summary": "Meetings that overlap a time range, newest first.",
+        "tags": [
+          "audio"
+        ],
+        "x-aftersight-scope": "read_audio",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
     "/v1/meetings/current/decision": {
       "post": {
         "operationId": "meetingDecision",
@@ -7460,6 +8410,585 @@
         "tags": [
           "control"
         ],
+        "x-aftersight-scope": "control",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/meetings/start": {
+      "post": {
+        "operationId": "startMeeting",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingOverride"
+                }
+              }
+            },
+            "description": "The meeting in progress."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            },
+            "description": "Audio is not running, so no meeting can start."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "control"
+            ]
+          }
+        ],
+        "summary": "Starts a meeting by hand (or returns the one in progress). Audited by\nthe meeting controller.",
+        "tags": [
+          "control"
+        ],
+        "x-aftersight-scope": "control",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/meetings/stop": {
+      "post": {
+        "operationId": "stopMeeting",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingOverride"
+                }
+              }
+            },
+            "description": "The meeting that was stopped."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            },
+            "description": "No meeting is in progress."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "control"
+            ]
+          }
+        ],
+        "summary": "Stops the meeting in progress by hand. Audited by the meeting controller.",
+        "tags": [
+          "control"
+        ],
+        "x-aftersight-scope": "control",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/meetings/{id}": {
+      "get": {
+        "operationId": "getMeeting",
+        "parameters": [
+          {
+            "description": "Meeting id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Turns per page. Default 50.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next` from the previous page of this meeting.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingDetailBody"
+                }
+              }
+            },
+            "description": "The meeting and one page of turns."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The id or a parameter is invalid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "The meeting was not found."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read_audio"
+            ]
+          }
+        ],
+        "summary": "One meeting and its transcript, oldest turn first, with speaker labels.",
+        "tags": [
+          "audio"
+        ],
+        "x-aftersight-scope": "read_audio",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/meetings/{id}/forget": {
+      "post": {
+        "operationId": "forgetMeeting",
+        "parameters": [
+          {
+            "description": "Meeting id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingDecisionResult"
+                }
+              }
+            },
+            "description": "What was deleted."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The id is not a positive integer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "The meeting was not found."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            },
+            "description": "The meeting is in progress: stop it, or choose \"Don't record\"."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "control"
+            ]
+          }
+        ],
+        "summary": "Deletes a meeting: its audio (files and, when nothing else uses it, the\nhour's key), transcripts, search rows, and speaker turns, then\ncheckpoints the database so the text is not left in the WAL. Audited.",
+        "tags": [
+          "control"
+        ],
+        "x-aftersight-audit": "meetings.forget",
         "x-aftersight-scope": "control",
         "x-aftersight-timeout-ms": 10000
       }
@@ -7965,7 +9494,7 @@
             }
           },
           {
-            "description": "Page size. Default 50.",
+            "description": "Page size, per source. Default 50.",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -7977,12 +9506,22 @@
             }
           },
           {
-            "description": "`next` from the previous page of this query.",
+            "description": "`next` from the previous page of this query, with the same `sources`.",
             "in": "query",
             "name": "cursor",
             "required": false,
             "schema": {
               "maxLength": 512,
+              "type": "string"
+            }
+          },
+          {
+            "description": "`screen`, `audio`, or `screen,audio`. Default `screen,audio` for a token with `read_audio`. A token without `read_audio` always searches `screen` only, whatever it names.",
+            "in": "query",
+            "name": "sources",
+            "required": false,
+            "schema": {
+              "maxLength": 32,
               "type": "string"
             }
           }
@@ -7996,7 +9535,7 @@
                 }
               }
             },
-            "description": "One page of hits."
+            "description": "One page of hits. `transcripts` is present only when `audio` is a source."
           },
           "400": {
             "content": {
@@ -8006,7 +9545,7 @@
                 }
               }
             },
-            "description": "A parameter is out of range, or the cursor is not a search cursor."
+            "description": "A parameter is out of range, or the cursor is not from this query."
           },
           "401": {
             "content": {
@@ -8493,6 +10032,443 @@
           "admin"
         ],
         "x-aftersight-audit": "settings.update",
+        "x-aftersight-scope": "admin",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/speakers/merge": {
+      "post": {
+        "operationId": "mergeSpeakers",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpeakerMerge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeakersMerged"
+                }
+              }
+            },
+            "description": "Merged."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "An id is invalid, or both are the same."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "A speaker was not found."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Merges one speaker into another: turns and voiceprints move, the merged\nspeaker is deleted. Audited.",
+        "tags": [
+          "admin"
+        ],
+        "x-aftersight-audit": "speakers.merge",
+        "x-aftersight-scope": "admin",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/speakers/{id}": {
+      "delete": {
+        "operationId": "deleteSpeaker",
+        "parameters": [
+          {
+            "description": "Speaker id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeakerDeleted"
+                }
+              }
+            },
+            "description": "Deleted."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The id is not a positive integer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "The speaker was not found."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Deletes a speaker and its voiceprints. Its turns become unattributed.\nAudited.",
+        "tags": [
+          "admin"
+        ],
+        "x-aftersight-audit": "speakers.delete",
+        "x-aftersight-scope": "admin",
+        "x-aftersight-timeout-ms": 10000
+      },
+      "patch": {
+        "operationId": "renameSpeaker",
+        "parameters": [
+          {
+            "description": "Speaker id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpeakerRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeakerRenamed"
+                }
+              }
+            },
+            "description": "The stored name."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The id or the label is invalid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "The speaker was not found."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Names a speaker, or clears the name. The name is scrubbed before it is\nstored. Audited (the name is not in the audit row).",
+        "tags": [
+          "admin"
+        ],
+        "x-aftersight-audit": "speakers.rename",
         "x-aftersight-scope": "admin",
         "x-aftersight-timeout-ms": 10000
       }
@@ -9186,6 +11162,191 @@
         "x-aftersight-scope": "admin",
         "x-aftersight-timeout-ms": 10000
       }
+    },
+    "/v1/transcripts/search": {
+      "get": {
+        "operationId": "searchTranscripts",
+        "parameters": [
+          {
+            "description": "Query text. Empty lists every segment, newest first.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive start, Unix milliseconds.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Inclusive end, Unix milliseconds. Must not be before `from`.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only this speaker's turns.",
+            "in": "query",
+            "name": "speaker",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page size. Default 50.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next` from the previous page of this query.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscriptSearchPage"
+                }
+              }
+            },
+            "description": "One page of hits."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "A parameter is out of range, or the cursor is not from this kind of query."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read_audio"
+            ]
+          }
+        ],
+        "summary": "Full-text search over scrubbed transcripts, with the frame search's query\nrules. An empty `q` lists segments newest first.",
+        "tags": [
+          "audio"
+        ],
+        "x-aftersight-scope": "read_audio",
+        "x-aftersight-timeout-ms": 5000
+      }
     }
   },
   "servers": [
@@ -9220,8 +11381,12 @@
       "name": "control"
     },
     {
-      "description": "Tokens and settings. Needs `admin`.",
+      "description": "Tokens, settings, and speakers. Needs `admin`.",
       "name": "admin"
+    },
+    {
+      "description": "Meetings, transcripts, and audio playback. Needs `read_audio`, which `read` does not include (ADR 0026).",
+      "name": "audio"
     }
   ],
   "x-aftersight-unix-socket": {

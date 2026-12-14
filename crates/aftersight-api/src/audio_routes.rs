@@ -22,7 +22,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use aftersight_config::{
@@ -266,7 +266,15 @@ pub struct MeetingNoticeRequest {
 pub struct MuteRequest {
     /// Mute (true) or unmute (false).
     pub muted: bool,
+    /// With `muted`: unmute by itself after this many minutes. Without it a
+    /// mute lasts until it is undone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 1, maximum = 1440)]
+    pub minutes: Option<u32>,
 }
+
+/// Longest timed mute, in minutes (a day).
+pub const MAX_MUTE_MINUTES: u32 = 1_440;
 
 /// `POST /v1/audio/mute` answer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -276,6 +284,10 @@ pub struct MuteState {
     pub muted: bool,
     /// When it took effect, Unix milliseconds.
     pub at: i64,
+    /// When a timed mute ends by itself, Unix milliseconds.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub until: Option<i64>,
 }
 
 /// The banner's two choices.
@@ -335,6 +347,12 @@ pub trait AudioRuntime: Send + Sync {
     fn recording_ok(&self, actor: Option<TokenId>) -> Option<i64>;
     /// "Don't record this meeting"; audited by the runtime.
     fn dont_record(&self, actor: Option<TokenId>) -> Option<MeetingDecisionResult>;
+    /// Starts a meeting by hand; audited by the runtime. The meeting in
+    /// progress afterwards (`None` if none could start).
+    fn start_meeting(&self, actor: Option<TokenId>) -> Option<i64>;
+    /// Stops the meeting in progress by hand; audited by the runtime. The
+    /// meeting it ended, if there was one.
+    fn stop_meeting(&self, actor: Option<TokenId>) -> Option<i64>;
 }
 
 /// The audio controls the API holds. Cheap to clone.
@@ -343,6 +361,9 @@ pub struct AudioControls {
     platform: Option<Arc<dyn AudioPlatform>>,
     runtime: Arc<RwLock<Option<Arc<dyn AudioRuntime>>>>,
     muted: Arc<AtomicBool>,
+    /// Bumped by every mute change; a timed unmute applies only if it is
+    /// still the latest.
+    mute_generation: Arc<AtomicU64>,
     window: Arc<Mutex<Option<AudioConsentWindow>>>,
     models: Arc<Mutex<ModelsState>>,
 }
@@ -371,6 +392,15 @@ impl AudioControls {
 
     fn runtime(&self) -> Option<Arc<dyn AudioRuntime>> {
         self.runtime.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub(crate) fn runtime_handle(&self) -> Option<Arc<dyn AudioRuntime>> {
+        self.runtime()
+    }
+
+    /// The meeting in progress, if audio runs.
+    pub(crate) fn current_meeting(&self) -> Option<CurrentMeeting> {
+        self.runtime().and_then(|runtime| runtime.meeting())
     }
 
     fn window(&self, now: i64) -> Option<AudioConsentWindow> {
@@ -857,8 +887,21 @@ pub async fn mute(state: AppState, request: Request<Body>) -> Response {
         Ok(body) => body,
         Err(response) => return response,
     };
+    if body.minutes.is_some_and(|minutes| !body.muted || !(1..=MAX_MUTE_MINUTES).contains(&minutes))
+    {
+        return invalid("minutes must be 1 to 1440, with muted");
+    }
     state.audio.muted.store(body.muted, Ordering::SeqCst);
+    let generation = state.audio.mute_generation.fetch_add(1, Ordering::SeqCst) + 1;
     let at = state.clock.now_ms();
+    let until = body.minutes.map(|minutes| at + i64::from(minutes) * 60_000);
+    if let Some(minutes) = body.minutes {
+        let timer = state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(u64::from(minutes) * 60)).await;
+            timed_unmute(&timer, generation).await;
+        });
+    }
     if let Some(runtime) = state.audio.runtime() {
         // The runtime closes its gate and audits.
         let muted = body.muted;
@@ -871,7 +914,21 @@ pub async fn mute(state: AppState, request: Request<Body>) -> Response {
             return unavailable();
         }
     }
-    Json(MuteState { muted: body.muted, at }).into_response()
+    Json(MuteState { muted: body.muted, at, until }).into_response()
+}
+
+/// Ends a timed mute, unless the mute changed since. Audited as the
+/// daemon's own action (no token).
+async fn timed_unmute(state: &AppState, generation: u64) {
+    if state.audio.mute_generation.load(Ordering::SeqCst) != generation {
+        return;
+    }
+    state.audio.muted.store(false, Ordering::SeqCst);
+    if let Some(runtime) = state.audio.runtime() {
+        let _ = tokio::task::spawn_blocking(move || runtime.set_muted(false, None)).await;
+    } else {
+        let _ = audit(state, None, "audio.unmute", "timer").await;
+    }
 }
 
 /// The consent banner's choice for the meeting in progress. Audited.

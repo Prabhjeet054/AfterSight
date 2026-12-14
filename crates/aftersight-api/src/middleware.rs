@@ -14,7 +14,7 @@ use crate::error::{
     too_many_requests, unauthorized, unavailable, unsupported_media,
 };
 use crate::route::{find_route, RouteId, RouteSpec, BODY_LIMIT};
-use crate::scope::Scope;
+use crate::scope::Grant;
 use crate::state::AppState;
 use zeroize::Zeroize;
 
@@ -37,8 +37,8 @@ pub enum Transport {
 pub struct Caller {
     /// Token row.
     pub id: TokenId,
-    /// Scope that passed the HMAC check.
-    pub scope: Scope,
+    /// The scopes of the token that passed the HMAC check.
+    pub grant: Grant,
 }
 
 const TAURI_ORIGINS: &[&str] = &["tauri://localhost", "https://tauri.localhost"];
@@ -133,7 +133,7 @@ pub async fn authorize(
         row.as_ref().is_some_and(|stored| {
             matches
                 && stored.revoked_at.is_none()
-                && Scope::parse(&stored.scope) == Some(token.scope)
+                && Grant::parse(&stored.scope).map(Grant::primary) == Some(token.scope)
                 && stored.id == token.id
         })
     });
@@ -143,19 +143,25 @@ pub async fn authorize(
         }
         return unauthorized();
     }
-    // `authenticated` is true only when `parsed` is `Some`.
+    // `authenticated` is true only when `parsed` and the stored grant are `Some`.
     let parsed = parsed.expect("a passing check has a parsed token");
-    let caller = Caller { id: parsed.id, scope: parsed.scope };
+    let grant = row
+        .as_ref()
+        .and_then(|stored| Grant::parse(&stored.scope))
+        .expect("a passing check has a stored grant");
+    let caller = Caller { id: parsed.id, grant };
     if state.limiter.check_key(&caller.id.as_raw()).is_err() {
         return stamp(too_many_requests(), caller);
     }
     let _ = state.writer.touch_token(caller.id, state.clock.now_ms()).await;
     if let Some(route) = spec {
         if let Some(needed) = route.scope {
-            if !caller.scope.permits(needed) {
+            if !caller.grant.permits(needed) {
                 return stamp(forbidden(), caller);
             }
-            if route.id.is_mcp() && caller.scope != Scope::Read {
+            // MCP clients get read-only tokens: `read`, optionally with
+            // `read_audio` (ADR 0026), never control or admin.
+            if route.id.is_mcp() && !caller.grant.is_read_only() {
                 return stamp(forbidden(), caller);
             }
         }

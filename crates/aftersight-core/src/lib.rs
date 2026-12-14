@@ -40,7 +40,7 @@ pub use health::{
 };
 pub use id::{
     AppId, AudioChunkId, FrameId, IdParseError, MeetingId, SegmentId, SessionId, SpeakerId,
-    TokenId, TurnId,
+    TokenId, TranscriptId, TurnId,
 };
 pub use metrics::{AudioDropReason, Metrics, MetricsSnapshot, GATE_SKIP_SLOTS};
 pub use model_event::{ModelEvent, ModelPhase, ModelTag, MAX_MODEL_TAG_LEN};

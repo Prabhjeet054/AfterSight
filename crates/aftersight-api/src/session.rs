@@ -9,23 +9,31 @@ use zeroize::Zeroizing;
 
 use crate::scope::Scope;
 
-/// Secret-store name of the CLI session bearer for `scope`.
+/// The scopes the CLI holds a session bearer for. `aftersight mcp` uses the
+/// `read` one, so it never carries audio or chat (ADR 0026); CLI commands
+/// that read audio use `admin`.
+pub const CLI_SESSION_SCOPES: [Scope; 3] = [Scope::Read, Scope::Control, Scope::Admin];
+
+/// Secret-store name of the CLI session bearer for `scope`, if it has one.
 #[must_use]
-pub const fn session_secret_name(scope: Scope) -> &'static str {
+pub const fn session_secret_name(scope: Scope) -> Option<&'static str> {
     match scope {
-        Scope::Read => "cli.read",
-        Scope::Control => "cli.control",
-        Scope::Admin => "cli.admin",
+        Scope::Read => Some("cli.read"),
+        Scope::Control => Some("cli.control"),
+        Scope::Admin => Some("cli.admin"),
+        Scope::ReadAudio | Scope::Chat => None,
     }
 }
 
-/// Token label (the `api_tokens.name`) of the CLI session bearer for `scope`.
+/// Token label (the `api_tokens.name`) of the CLI session bearer for `scope`,
+/// if it has one.
 #[must_use]
-pub const fn session_token_name(scope: Scope) -> &'static str {
+pub const fn session_token_name(scope: Scope) -> Option<&'static str> {
     match scope {
-        Scope::Read => "cli-session-read",
-        Scope::Control => "cli-session-control",
-        Scope::Admin => "cli-session-admin",
+        Scope::Read => Some("cli-session-read"),
+        Scope::Control => Some("cli-session-control"),
+        Scope::Admin => Some("cli-session-admin"),
+        Scope::ReadAudio | Scope::Chat => None,
     }
 }
 

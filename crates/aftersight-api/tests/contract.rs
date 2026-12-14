@@ -29,11 +29,13 @@ use aftersight_core::AudioChunkId;
 use aftersight_core::{
     Clock, FrameId, HealthObservation, HealthReport, HealthState, Metrics, Permissions, SystemClock,
 };
-use aftersight_crypto::{derive_key, encrypt_to_file, KeyClass, MasterKey};
+use aftersight_crypto::{
+    derive_key, encrypt_media_to_file, encrypt_to_file, KeyClass, MasterKey, MediaObject,
+};
 use aftersight_db::{
-    AudioChunkWrite, CaptureDb, ChunkSpeakerWrite, ChunkTranscriptWrite, FrameWrite,
-    NopMediaCleanup, SpeakerRef, SpeakerSource, TextSource, TranscriptWrite, WriterSecrets,
-    DEFAULT_READER_COUNT,
+    AudioChunkWrite, CaptureDb, ChunkSpeakerWrite, ChunkTranscriptWrite, FrameWrite, MeetingReason,
+    MeetingStart, NopMediaCleanup, SpeakerRef, SpeakerSource, TextSource, TranscriptWrite,
+    WriterSecrets, DEFAULT_READER_COUNT,
 };
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -632,6 +634,66 @@ async fn every_operation_matches_the_openapi_document() {
     let disable = "/v1/audio/disable";
     c.expect(socket, "POST", disable, disable, Some(&audio_admin), Some("{}"), 200).await;
 
+    // Meetings, transcripts, playback, overrides, and speakers (Prompt 13).
+    // `read_audio` reads; a Phase 0 read token naming audio is 403.
+    let audio_read = make("contract-audio-read", "read,read_audio").await;
+    let meetings_control = make("contract-meetings", "control").await;
+    let speakers_admin = make("contract-speakers", "admin").await;
+    let c = &mut contract;
+    for (template, path) in [
+        ("/v1/meetings", "/v1/meetings"),
+        ("/v1/meetings/{id}", "/v1/meetings/1"),
+        ("/v1/transcripts/search", "/v1/transcripts/search?q=alpha"),
+        ("/v1/audio/chunks/{id}/stream", "/v1/audio/chunks/7/stream"),
+        ("/v1/search", "/v1/search?q=alpha"),
+    ] {
+        c.expect(socket, "GET", template, path, Some(&audio_read), None, 200).await;
+    }
+    c.expect(socket, "GET", "/v1/meetings/{id}", "/v1/meetings/99", Some(&audio_read), None, 404)
+        .await;
+    let stream = "/v1/audio/chunks/{id}/stream";
+    c.expect(socket, "GET", stream, "/v1/audio/chunks/99/stream", Some(&audio_read), None, 404)
+        .await;
+    // Without `read_audio`, naming audio searches the screen only.
+    let audio_search = "/v1/search?q=alpha&sources=audio";
+    let screen_only =
+        c.expect(socket, "GET", "/v1/search", audio_search, Some(&read), None, 200).await;
+    assert!(screen_only.body_json().get("transcripts").is_none());
+    for path in ["/v1/meetings/start", "/v1/meetings/stop"] {
+        c.expect(socket, "POST", path, path, Some(&meetings_control), Some("{}"), 200).await;
+    }
+    let speaker = "/v1/speakers/{id}";
+    let label = r#"{"label":"Priya"}"#;
+    c.expect(socket, "PATCH", speaker, "/v1/speakers/1", Some(&speakers_admin), Some(label), 200)
+        .await;
+    let merge = r#"{"keep":1,"merge":2}"#;
+    let merge_path = "/v1/speakers/merge";
+    c.expect(socket, "POST", merge_path, merge_path, Some(&speakers_admin), Some(merge), 200).await;
+    c.expect(socket, "DELETE", speaker, "/v1/speakers/1", Some(&speakers_admin), None, 200).await;
+    c.expect(socket, "DELETE", speaker, "/v1/speakers/1", Some(&speakers_admin), None, 404).await;
+    let forget = "/v1/meetings/{id}/forget";
+    c.expect(
+        socket,
+        "POST",
+        forget,
+        "/v1/meetings/1/forget",
+        Some(&meetings_control),
+        Some("{}"),
+        200,
+    )
+    .await;
+    // Meeting 3 is the runtime's meeting in progress.
+    c.expect(
+        socket,
+        "POST",
+        forget,
+        "/v1/meetings/3/forget",
+        Some(&meetings_control),
+        Some("{}"),
+        409,
+    )
+    .await;
+
     // Scope sweep, driven by the route table: no token is 401 everywhere, and
     // a token one scope too low is 403. This checks `x-aftersight-scope`.
     // There are more routes than the anonymous burst, so the sweep goes at
@@ -656,7 +718,8 @@ async fn every_operation_matches_the_openapi_document() {
             c.expect(socket, method, spec.path, &path, None, body, 401).await;
         }
         let lower = match scope.as_str() {
-            "control" => Some(&read_sweep),
+            // `read` does not include `read_audio` (ADR 0026).
+            "control" | "read_audio" => Some(&read_sweep),
             "admin" => Some(&control_sweep),
             _ => None,
         };
@@ -965,6 +1028,12 @@ impl AudioRuntime for ContractAudio {
             shredded_segments: 0,
         })
     }
+    fn start_meeting(&self, _actor: Option<aftersight_core::TokenId>) -> Option<i64> {
+        Some(3)
+    }
+    fn stop_meeting(&self, _actor: Option<aftersight_core::TokenId>) -> Option<i64> {
+        Some(3)
+    }
 }
 
 struct Reply {
@@ -1265,7 +1334,7 @@ async fn seed(db: &CaptureDb, media: &Path, now: i64) {
         };
         db.writer().try_insert_frame(write).expect("queue").await.expect("reply").expect("insert");
     }
-    seed_speakers(db, now).await;
+    seed_speakers(db, media, now).await;
     db.writer().flush_and_checkpoint().await.expect("flush");
 }
 
@@ -1277,10 +1346,21 @@ fn voiceprint(speaker: u8) -> Vec<f32> {
 
 /// An audio chunk whose transcript names two speakers, with voiceprints,
 /// so every route runs against a database that holds biometric data.
-async fn seed_speakers(db: &CaptureDb, now: i64) {
+async fn seed_speakers(db: &CaptureDb, media: &Path, now: i64) {
     let writer = db.writer();
     let hash = "5d8f0e1c2b3a49586776a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
     let device = writer.upsert_audio_device(hash, "mic", now).await.expect("device");
+    // Meeting 1, which the meeting routes read and forget.
+    let meeting = writer
+        .start_meeting(MeetingStart {
+            app_bundle_id: Some("us.zoom.xos".to_owned()),
+            title: Some("Contract sync".to_owned()),
+            started_at: now - 6_000,
+            reason: MeetingReason::App,
+            consent_ack_id: None,
+        })
+        .await
+        .expect("meeting");
     let segment = writer.open_audio_segment_key(now).await.expect("audio segment").segment_id;
     let chunk = writer
         .try_insert_audio_chunk(AudioChunkWrite {
@@ -1291,7 +1371,7 @@ async fn seed_speakers(db: &CaptureDb, now: i64) {
             end_ts: now,
             media_path: format!("audio/contract/{}/7.asm", segment.as_raw()),
             vad_speech_ms: 4_000,
-            meeting_id: None,
+            meeting_id: Some(meeting.as_raw()),
             vad_spans: vec![(0, 4_000)],
         })
         .expect("queue")
@@ -1328,6 +1408,22 @@ async fn seed_speakers(db: &CaptureDb, now: i64) {
         })
         .await
         .expect("transcript");
+    // The chunk's file, sealed as the recorder seals it. The bytes only need
+    // the Ogg capture pattern here; the daemon's audio_api test streams real
+    // Opus.
+    let opened = writer.open_audio_chunk(AudioChunkId::from_raw(7)).await.expect("chunk key");
+    let path = media.join(&opened.media_path);
+    fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+    let mut ogg = b"OggS".to_vec();
+    ogg.resize(1_024, 0);
+    encrypt_media_to_file(
+        &opened.key.key,
+        &opened.key.key_id,
+        MediaObject::AudioChunk(AudioChunkId::from_raw(7)),
+        Cursor::new(ogg),
+        &path,
+    )
+    .expect("seal");
 }
 
 /// The longest run of decimal numbers in `text`: a printed float array.

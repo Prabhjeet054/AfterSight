@@ -232,6 +232,17 @@ pub(crate) fn meeting_frames(
 }
 
 /// See [`crate::DbWriter::forget_meeting`].
+/// Merges the transcript index into one segment. An FTS5 `delete` only adds
+/// a tombstone: the deleted words stay in older index segments until they
+/// are merged. `optimize` rewrites the index without them, and the freed
+/// pages are zeroed (`secure_delete`). It costs a pass over the index, so it
+/// runs after a user's forget, not after routine retention.
+pub(crate) fn purge_transcript_index(conn: &Connection) -> Result<(), StatementError> {
+    conn.execute("INSERT INTO transcript_fts (transcript_fts) VALUES ('optimize')", [])
+        .map_err(|err| statement_error(&err))?;
+    Ok(())
+}
+
 pub(crate) fn forget_meeting(
     conn: &Connection,
     meeting: MeetingId,

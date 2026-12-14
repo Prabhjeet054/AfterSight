@@ -14,7 +14,7 @@ use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::scope::Scope;
+use crate::scope::{Grant, Scope};
 
 type TokenMac = Hmac<Sha256>;
 
@@ -24,8 +24,8 @@ type TokenMac = Hmac<Sha256>;
 pub struct IssuedToken {
     /// Row id.
     pub id: TokenId,
-    /// Scope stored with the token.
-    pub scope: Scope,
+    /// Scopes stored with the token.
+    pub scope: Grant,
     bearer: Zeroizing<String>,
 }
 
@@ -49,7 +49,7 @@ impl std::fmt::Debug for IssuedToken {
 
 /// Parsed credential. The secret bytes are zeroized on drop.
 pub struct ParsedToken {
-    /// Scope named in the credential.
+    /// The grant's primary scope, named in the credential's prefix.
     pub scope: Scope,
     /// Row to load.
     pub id: TokenId,
@@ -79,8 +79,9 @@ impl std::fmt::Debug for ParsedToken {
 
 /// Creates a token and stores only `HMAC-SHA256(token_hmac_key, bearer)`.
 ///
-/// The bearer form is `as_<scope>_<id>_<base64url secret>`. The id is the
-/// lookup prefix. The secret is 32 random bytes.
+/// The bearer form is `as_<prefix>_<id>_<base64url secret>`, where the prefix
+/// names the grant's primary scope ([`Scope::prefix`]). The id is the lookup
+/// key. The secret is 32 random bytes.
 ///
 /// # Errors
 ///
@@ -91,21 +92,22 @@ pub async fn issue_token(
     key: &DerivedKey,
     clock: &dyn Clock,
     name: &str,
-    scope: Scope,
+    scope: impl Into<Grant>,
 ) -> Result<IssuedToken, CoreError> {
+    let scope = scope.into();
     if name.is_empty() || name.len() > 64 {
         return Err(CoreError::api("the token name is invalid"));
     }
     let mut placeholder = random_bytes()?;
     let created_at = clock.now_ms();
     let id = writer
-        .create_token(name, scope.as_str(), &placeholder, created_at)
+        .create_token(name, &scope.as_string(), &placeholder, created_at)
         .await
         .map_err(|_| CoreError::db("the token could not be stored"))?;
     placeholder.zeroize();
     let mut secret = random_bytes()?;
     let mut encoded = URL_SAFE_NO_PAD.encode(secret.as_slice());
-    let bearer = format!("as_{}_{}_{}", scope.as_str(), id.as_raw(), encoded);
+    let bearer = format!("as_{}_{}_{}", scope.primary().prefix(), id.as_raw(), encoded);
     encoded.zeroize();
     let mut hmac = token_hmac(key, bearer.as_bytes())?;
     secret.zeroize();
@@ -126,7 +128,7 @@ pub async fn issue_token(
 pub fn parse_token(value: &str) -> Option<ParsedToken> {
     let rest = value.strip_prefix("as_")?;
     let (scope_str, rest) = rest.split_once('_')?;
-    let scope = Scope::parse(scope_str)?;
+    let scope = Scope::from_prefix(scope_str)?;
     let (id_str, secret_str) = rest.split_once('_')?;
     let id = parse_id(id_str)?;
     let secret = decode_secret(secret_str)?;

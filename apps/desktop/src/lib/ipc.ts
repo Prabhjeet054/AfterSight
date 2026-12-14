@@ -263,6 +263,8 @@ export interface AudioConsent {
 export interface MuteState {
   readonly muted: boolean;
   readonly at: number;
+  /** When a timed mute ends by itself; null for a mute until undone. */
+  readonly until: number | null;
 }
 
 export interface MeetingDecisionResult {

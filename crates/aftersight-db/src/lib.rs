@@ -42,6 +42,7 @@
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
 mod api_read;
+mod audio_read;
 mod audio_sql;
 mod audit;
 mod error;
@@ -60,6 +61,11 @@ mod write_sql;
 mod writer;
 
 pub use api_read::{AppActivity, AppCount, FrameDetail, ListedToken, RecentTitle};
+pub use audio_read::{
+    AudioChunkInfo, MeetingCursor, MeetingDetail, MeetingPage, MeetingSummary, MeetingTurn,
+    SpeakerLabel, TranscriptCursor, TranscriptHit, TranscriptPage, TranscriptQuery, TurnCursor,
+    AUDIO_PAGE_MAX,
+};
 pub use audio_sql::audio_key_id;
 pub use audit::{verify_audit_chain, AuditChainBreak};
 pub use error::{DbError, FaultKind, WriteError};
@@ -83,6 +89,8 @@ pub use speaker_sql::SPEAKER_LABEL_MAX_CHARS;
 pub use store::{Db, OperatingPragmas};
 pub use writer::{CaptureDb, DbWriter, WriterSecrets, WRITE_CHANNEL_CAPACITY};
 
+#[cfg(test)]
+mod audio_read_tests;
 #[cfg(test)]
 mod audio_tests;
 #[cfg(test)]

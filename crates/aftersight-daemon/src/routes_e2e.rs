@@ -74,7 +74,8 @@ async fn routes_against_mock_capture_and_a_real_database() {
     world.finish().await;
 }
 
-/// `GET /v1/ping` is the only route without a scope. `OpenAPI` generation is the next prompt.
+/// `GET /v1/ping` is the only route without a scope, and audio reads need
+/// `read_audio`.
 #[test]
 fn every_route_declares_a_scope() {
     let mut open = 0_usize;
@@ -86,11 +87,21 @@ fn every_route_declares_a_scope() {
                 open += 1;
             }
             Some(scope) => {
-                assert!(
-                    matches!(scope, Scope::Read | Scope::Control | Scope::Admin),
-                    "{}",
-                    spec.path
-                );
+                // ADR 0026: what was said is read only with `read_audio`; no
+                // route uses `chat` before the ask endpoints exist.
+                let reads_audio = spec.method.as_str() == "GET"
+                    && ["/v1/meetings", "/v1/transcripts", "/v1/audio/chunks"]
+                        .iter()
+                        .any(|prefix| spec.path.starts_with(prefix));
+                if reads_audio {
+                    assert_eq!(scope, Scope::ReadAudio, "{}", spec.path);
+                } else {
+                    assert!(
+                        matches!(scope, Scope::Read | Scope::Control | Scope::Admin),
+                        "{}",
+                        spec.path
+                    );
+                }
             }
         }
     }

@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use aftersight_api::{
     parse_token, session_secret_name, session_token_name, token_hmac, LiveEvent, PauseGate, Scope,
-    SessionBearers,
+    SessionBearers, CLI_SESSION_SCOPES,
 };
+use aftersight_audio::{AudioEvent, DeviceChange};
 use aftersight_capture::{
     DropReason, FaultReason, PipelineEvent, SkipReason, StageId, SystemState,
 };
@@ -54,18 +55,12 @@ pub async fn ensure_cli_sessions(
     clock: &dyn Clock,
 ) -> Result<SessionBearers, CoreError> {
     let mut bearers = Vec::with_capacity(3);
-    for scope in [Scope::Read, Scope::Control, Scope::Admin] {
-        let bearer = ensure_sealed(
-            store,
-            writer,
-            reader,
-            key,
-            clock,
-            session_secret_name(scope),
-            session_token_name(scope),
-            scope,
-        )
-        .await?;
+    for scope in CLI_SESSION_SCOPES {
+        let (Some(secret), Some(label)) = (session_secret_name(scope), session_token_name(scope))
+        else {
+            continue;
+        };
+        let bearer = ensure_sealed(store, writer, reader, key, clock, secret, label, scope).await?;
         bearers.push((scope, bearer));
     }
     Ok(SessionBearers::new(bearers))
@@ -177,6 +172,51 @@ pub fn live_event(event: PipelineEvent) -> LiveEvent {
     }
 }
 
+/// Maps an audio pipeline event onto the websocket payload: ids, times,
+/// counts, and static labels. The device's uid hash is left out. The API
+/// sends these only to `read_audio` callers.
+#[must_use]
+#[allow(dead_code)] // The audio pipeline is wired into the daemon in Prompt 23.
+pub fn audio_live_event(event: AudioEvent) -> LiveEvent {
+    let meeting = |meeting: aftersight_core::MeetingId,
+                   state: &'static str,
+                   manual: Option<bool>,
+                   notice_required: Option<bool>| LiveEvent::Meeting {
+        meeting: meeting.as_raw(),
+        state,
+        manual,
+        notice_required,
+    };
+    match event {
+        AudioEvent::ChunkPersisted { chunk, start_ts, duration_ms, .. } => {
+            LiveEvent::AudioChunk { chunk: chunk.as_raw(), start_ts, duration_ms }
+        }
+        AudioEvent::ChunkTranscribed { chunk, segments, backfill, .. } => {
+            LiveEvent::AudioTranscribed { chunk: chunk.as_raw(), segments, backfill }
+        }
+        AudioEvent::DeviceStalled { .. } => LiveEvent::AudioDevice { change: "stalled" },
+        AudioEvent::DeviceChanged { change, .. } => LiveEvent::AudioDevice {
+            change: match change {
+                DeviceChange::Started => "started",
+                DeviceChange::Stopped => "stopped",
+                DeviceChange::Recovered => "recovered",
+            },
+        },
+        AudioEvent::MeetingStarted { meeting: id, notice_required, manual } => {
+            meeting(id, "started", Some(manual), Some(notice_required))
+        }
+        AudioEvent::MeetingPaused { meeting: id } => meeting(id, "paused", None, None),
+        AudioEvent::MeetingResumed { meeting: id } => meeting(id, "resumed", None, None),
+        AudioEvent::MeetingEnded { meeting: id, manual } => {
+            meeting(id, "ended", Some(manual), None)
+        }
+        AudioEvent::MeetingConsented { meeting: id } => meeting(id, "consented", None, None),
+        AudioEvent::MeetingDeclined { meeting: id } => meeting(id, "declined", None, None),
+        AudioEvent::AudioMuted { muted } => LiveEvent::AudioMuted { muted },
+        AudioEvent::Overrun { samples, .. } => LiveEvent::AudioOverrun { samples },
+    }
+}
+
 fn skip_name(reason: SkipReason) -> &'static str {
     match reason {
         SkipReason::Unchanged => "unchanged",
@@ -249,6 +289,69 @@ mod live_event_tests {
             (model.as_str(), phase, done_bytes, total_bytes),
             ("whisper-small", "verifying", 5, 9)
         );
+    }
+    /// Prompt 13, item 6: every audio event maps to an audio-only payload
+    /// whose strings are static labels; the device uid hash is not sent.
+    #[test]
+    fn audio_events_carry_ids_and_labels_only() {
+        use aftersight_audio::{AudioDeviceId, AudioEvent, DeviceChange};
+        use aftersight_core::{AudioChunkId, MeetingId};
+
+        let device = AudioDeviceId::from_uid("BuiltInMicrophoneDevice");
+        let meeting = MeetingId::from_raw(4);
+        let events = [
+            AudioEvent::ChunkPersisted {
+                device,
+                chunk: AudioChunkId::from_raw(1),
+                start_ts: 10,
+                duration_ms: 30_000,
+            },
+            AudioEvent::ChunkTranscribed {
+                device,
+                chunk: AudioChunkId::from_raw(1),
+                segments: 3,
+                backfill: false,
+            },
+            AudioEvent::DeviceStalled { device },
+            AudioEvent::DeviceChanged { device, change: DeviceChange::Recovered },
+            AudioEvent::MeetingStarted { meeting, notice_required: true, manual: false },
+            AudioEvent::MeetingPaused { meeting },
+            AudioEvent::MeetingResumed { meeting },
+            AudioEvent::MeetingEnded { meeting, manual: true },
+            AudioEvent::MeetingConsented { meeting },
+            AudioEvent::MeetingDeclined { meeting },
+            AudioEvent::AudioMuted { muted: true },
+            AudioEvent::Overrun { device, samples: 480 },
+        ];
+        let labels = [
+            "audio_chunk",
+            "audio_transcribed",
+            "audio_device",
+            "audio_overrun",
+            "audio_muted",
+            "meeting",
+            "started",
+            "stopped",
+            "stalled",
+            "recovered",
+            "paused",
+            "resumed",
+            "ended",
+            "consented",
+            "declined",
+        ];
+        for event in events {
+            let live = super::audio_live_event(event);
+            assert!(live.is_audio());
+            let json = serde_json::to_value(&live).expect("json");
+            let object = json.as_object().expect("object");
+            for value in object.values() {
+                if let Some(text) = value.as_str() {
+                    assert!(labels.contains(&text), "{text}");
+                }
+            }
+            assert!(!json.to_string().contains(&device.to_hex()));
+        }
     }
 }
 

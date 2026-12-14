@@ -106,8 +106,11 @@ pub enum TokenAction {
         /// Label stored with the token. Not a secret.
         #[arg(long)]
         name: String,
-        /// `read`, `control`, or `admin`.
-        #[arg(long, value_parser = ["read", "control", "admin"])]
+        /// `read`, `control`, `admin`, or scopes joined by commas, such as
+        /// `read,read_audio`. Only a token created with `read_audio` can read
+        /// transcripts and meetings; give one to an MCP client only if it
+        /// should see what was said.
+        #[arg(long)]
         scope: String,
     },
     /// List tokens that have not been revoked. Secrets are not shown.

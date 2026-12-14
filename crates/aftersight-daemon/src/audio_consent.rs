@@ -263,6 +263,13 @@ impl aftersight_api::AudioRuntime for MeetingRuntime {
             }
         })
     }
+    fn start_meeting(&self, actor: Option<aftersight_core::TokenId>) -> Option<i64> {
+        self.0.manual_start(actor).map(aftersight_core::MeetingId::as_raw)
+    }
+
+    fn stop_meeting(&self, actor: Option<aftersight_core::TokenId>) -> Option<i64> {
+        self.0.manual_stop(actor).map(aftersight_core::MeetingId::as_raw)
+    }
 }
 
 #[cfg(test)]

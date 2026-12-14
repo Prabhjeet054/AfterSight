@@ -76,7 +76,7 @@ pub struct CreatedToken {
     pub version: u32,
     pub id: i64,
     pub name: String,
-    pub scope: &'static str,
+    pub scope: String,
     pub token: String,
 }
 

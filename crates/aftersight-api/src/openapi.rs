@@ -80,13 +80,30 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         crate::audio_routes::set_meeting_notice,
         crate::audio_routes::mute,
         crate::audio_routes::meeting_decision,
+        crate::meeting_routes::meetings,
+        crate::meeting_routes::meeting,
+        crate::meeting_routes::search_transcripts,
+        crate::meeting_routes::stream_chunk,
+        crate::meeting_routes::forget_meeting,
+        crate::meeting_routes::start_meeting,
+        crate::meeting_routes::stop_meeting,
+        crate::meeting_routes::rename_speaker,
+        crate::meeting_routes::merge_speakers,
+        crate::meeting_routes::delete_speaker,
     ),
-    components(schemas(crate::error::ErrorBody, ErrorCode, crate::events::LiveEvent, Scope)),
+    components(schemas(
+        crate::error::ErrorBody,
+        ErrorCode,
+        crate::events::LiveEvent,
+        Scope,
+        crate::scope::Grant
+    )),
     tags(
         (name = "system", description = "Liveness, health, and this document."),
         (name = "read", description = "Search and frames. Needs `read`."),
         (name = "control", description = "Pause, resume, and forget. Needs `control`."),
-        (name = "admin", description = "Tokens and settings. Needs `admin`."),
+        (name = "admin", description = "Tokens, settings, and speakers. Needs `admin`."),
+        (name = "audio", description = "Meetings, transcripts, and audio playback. Needs `read_audio`, which `read` does not include (ADR 0026)."),
     ),
 )]
 struct ApiDoc;

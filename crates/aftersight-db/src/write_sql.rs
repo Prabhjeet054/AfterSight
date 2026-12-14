@@ -597,6 +597,15 @@ fn read_doomed(row: &rusqlite::Row<'_>) -> rusqlite::Result<Doomed> {
     })
 }
 
+/// Merges the frame index into one segment, dropping the words of deleted
+/// frames that FTS5 `delete` tombstones leave in older segments. Freed pages
+/// are zeroed (`secure_delete`).
+pub(crate) fn purge_frame_index(conn: &Connection) -> Result<(), StatementError> {
+    conn.execute("INSERT INTO frame_text_fts(frame_text_fts) VALUES ('optimize')", [])
+        .map_err(|err| statement_error(&err))?;
+    Ok(())
+}
+
 /// Rebuilds the external-content index from `frame_fts_source`.
 pub(crate) fn rebuild_fts(conn: &Connection) -> Result<(), StatementError> {
     let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;

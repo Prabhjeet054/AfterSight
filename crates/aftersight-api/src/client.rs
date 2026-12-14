@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::scope::Scope;
+use crate::scope::{Grant, Scope};
 use crate::wire::{
     CreatedToken, DoctorReport, ExportRequest, ExportStarted, ForgetRequest, Forgotten,
     FrameResponse, Health, PauseRequest, PauseState, Ping, Revoked, SearchPage, SessionClient,
@@ -80,8 +80,9 @@ pub struct TokenSummary {
     /// Label.
     #[schema(min_length = 1, max_length = 64)]
     pub name: String,
-    /// `read`, `control`, or `admin`.
-    #[schema(value_type = crate::scope::Scope)]
+    /// The grant as stored: `read`, `control`, `admin`, or scopes joined by
+    /// commas such as `read,read_audio`.
+    #[schema(value_type = crate::scope::Grant)]
     pub scope: String,
     /// When the token was created, Unix milliseconds.
     pub created_at: i64,
@@ -116,7 +117,7 @@ pub async fn create_token_local(
     if !(1..=64).contains(&name.len()) {
         return Err(aftersight_core::CoreError::api("the token request is invalid"));
     }
-    let Some(scope) = Scope::parse(scope) else {
+    let Some(scope) = Grant::parse(scope) else {
         return Err(aftersight_core::CoreError::api("the token request is invalid"));
     };
     match LocalClient::new(socket).create_token(name, scope).await {
@@ -275,7 +276,7 @@ impl LocalClient {
     pub async fn create_token(
         &self,
         name: &str,
-        scope: Scope,
+        scope: Grant,
     ) -> Result<CreatedToken, ClientError> {
         let body = to_body(&serde_json::json!({ "name": name, "scope": scope }))?;
         self.json(Method::POST, "/v1/tokens".to_owned(), body, self.token.is_some()).await
@@ -412,7 +413,7 @@ impl LocalClient {
 
     /// `POST /v1/audio/mute`. Audited.
     pub async fn audio_mute(&self, muted: bool) -> Result<crate::MuteState, ClientError> {
-        let body = to_body(&crate::MuteRequest { muted })?;
+        let body = to_body(&crate::MuteRequest { muted, minutes: None })?;
         self.json(Method::POST, "/v1/audio/mute".to_owned(), body, true).await
     }
 

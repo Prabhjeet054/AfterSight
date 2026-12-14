@@ -76,6 +76,18 @@ pub async fn dispatch(
         }
         RouteId::AudioMute => crate::audio_routes::mute(state, request).await,
         RouteId::MeetingDecision => crate::audio_routes::meeting_decision(state, request).await,
+        RouteId::Meetings => crate::meeting_routes::meetings(state, request).await,
+        RouteId::Meeting => crate::meeting_routes::meeting(state, request).await,
+        RouteId::TranscriptSearch => {
+            crate::meeting_routes::search_transcripts(state, request).await
+        }
+        RouteId::AudioStream => crate::meeting_routes::stream_chunk(state, request).await,
+        RouteId::ForgetMeeting => crate::meeting_routes::forget_meeting(state, request).await,
+        RouteId::StartMeeting => crate::meeting_routes::start_meeting(state, request).await,
+        RouteId::StopMeeting => crate::meeting_routes::stop_meeting(state, request).await,
+        RouteId::RenameSpeaker => crate::meeting_routes::rename_speaker(state, request).await,
+        RouteId::MergeSpeakers => crate::meeting_routes::merge_speakers(state, request).await,
+        RouteId::DeleteSpeaker => crate::meeting_routes::delete_speaker(state, request).await,
     }
 }
 

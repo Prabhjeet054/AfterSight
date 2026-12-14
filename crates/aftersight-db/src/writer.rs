@@ -1338,8 +1338,20 @@ impl Actor {
                 .await;
             }
             Command::ForgetMeeting { meeting, at, reply } => {
-                self.run_sql(reply, move |conn| meeting_sql::forget_meeting(conn, meeting, at))
-                    .await;
+                // The index is merged so no old segment keeps the words, then
+                // checkpointed like a range forget, so the WAL keeps no copy
+                // of what was deleted (`secure_delete` zeroes the pages).
+                // Its files are unlinked now, not at the next lifecycle pass:
+                // an hour shared with other meetings keeps its key.
+                let cleanup = Arc::clone(&self.cleanup);
+                self.run_sql(reply, move |conn| {
+                    let forgotten = meeting_sql::forget_meeting(conn, meeting, at)?;
+                    meeting_sql::purge_transcript_index(conn)?;
+                    lifecycle::unlink_queued(conn, cleanup.as_ref())?;
+                    lifecycle::checkpoint(conn)?;
+                    Ok(forgotten)
+                })
+                .await;
             }
             Command::UpsertApp { bundle_id, display_name, reply } => {
                 self.run_sql(reply, move |conn| {

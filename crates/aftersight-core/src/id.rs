@@ -90,6 +90,10 @@ id_newtype! {
     SpeakerId
 }
 id_newtype! {
+    /// One row of `transcripts`: a scrubbed transcript segment (Phase 1).
+    TranscriptId
+}
+id_newtype! {
     /// One row of `diarization_turns`: who said one transcript segment.
     TurnId
 }
