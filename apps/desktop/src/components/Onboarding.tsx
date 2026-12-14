@@ -1,5 +1,6 @@
 // First run: background service, what is and is not captured, exclusions,
-// Screen Recording, Accessibility, a test capture, then capture on.
+// Screen Recording, Accessibility, a test capture, audio (optional, off unless
+// the user turns it on), then capture on.
 //
 // Continuous capture stays off until the last step: the daemon writes its
 // first settings with capture disabled, and only "Start recording" turns it on.
@@ -20,6 +21,7 @@ import {
 } from "../lib/ipc";
 import { CAPTURED, LIMITATION, NEVER_CAPTURED, SCRUBBED, STORED } from "../lib/privacy";
 import { describe, useApp } from "../store";
+import { AudioSetup } from "./Audio";
 import { Button, Notice } from "./ui";
 
 export const STEPS = [
@@ -29,6 +31,7 @@ export const STEPS = [
   "screen_recording",
   "accessibility",
   "test",
+  "audio",
   "enable",
 ] as const;
 export type Step = (typeof STEPS)[number];
@@ -40,6 +43,7 @@ const TITLES: Readonly<Record<Step, string>> = {
   screen_recording: "Allow Screen Recording",
   accessibility: "Allow Accessibility",
   test: "Try one capture",
+  audio: "Turn on audio",
   enable: "Start recording",
 };
 
@@ -78,6 +82,7 @@ export function Onboarding({ initial }: { readonly initial?: Step }) {
         {step === "screen_recording" && <PermissionStep kind="screen_recording" onDone={next} />}
         {step === "accessibility" && <PermissionStep kind="accessibility" onDone={next} />}
         {step === "test" && <TestStep onDone={next} />}
+        {step === "audio" && <AudioSetup onDone={next} onSkip={next} />}
         {step === "enable" && <EnableStep />}
       </section>
     </main>

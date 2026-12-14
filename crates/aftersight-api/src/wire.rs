@@ -545,6 +545,20 @@ pub struct SettingsPatch {
     pub ui: Option<UiPatch>,
     /// MCP result limits. Removing an exclusion weakens privacy.
     pub mcp: Option<McpPatch>,
+    /// Per-app audio exclusions. Removing one weakens privacy. Turning audio
+    /// on or off, the mode, and the jurisdiction change only through the
+    /// `/v1/audio/*` routes, which ask for consent and audit.
+    pub audio: Option<AudioPatch>,
+}
+
+/// Audio changes `PATCH /v1/settings` may make.
+#[derive(Debug, Default, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudioPatch {
+    /// Bundle ids whose sound is never recorded from system audio. Replaces
+    /// the list.
+    #[schema(max_items = 512)]
+    pub excluded_bundle_ids_audio: Option<Vec<String>>,
 }
 
 /// Capture changes.
@@ -621,11 +635,14 @@ pub struct ApiPatch {
 pub struct UiPatch {
     /// Start at login.
     pub launch_at_login: Option<bool>,
-    /// Show the menu bar icon. Must stay on while capture is enabled.
+    /// Show the menu bar icon. Must stay on while capture or audio is enabled.
     pub show_menu_bar_indicator: Option<bool>,
     /// Pause shortcut such as `Alt+Super+P`, or empty to turn it off.
     #[schema(max_length = 32)]
     pub pause_shortcut: Option<String>,
+    /// Audio mute shortcut such as `Alt+Super+M`, or empty to turn it off.
+    #[schema(max_length = 32)]
+    pub mute_audio_shortcut: Option<String>,
 }
 
 /// MCP result limits.

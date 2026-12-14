@@ -219,7 +219,7 @@ pub struct ApiSettings {
 pub struct UiSettings {
     /// Start Aftersight at login.
     pub launch_at_login: bool,
-    /// Show the menu bar icon. Must stay on while capture is enabled.
+    /// Show the menu bar icon. Must stay on while capture or audio is enabled.
     pub show_menu_bar_indicator: bool,
     /// Global shortcut that toggles pause, such as `Alt+Super+P` (⌥⌘P). Empty
     /// turns the shortcut off. See [`valid_shortcut`] for the grammar.
@@ -231,10 +231,23 @@ pub struct UiSettings {
         )
     )]
     pub pause_shortcut: String,
+    /// Global shortcut that toggles the audio mute, such as `Alt+Super+M`
+    /// (⌥⌘M). Empty turns the shortcut off. Same grammar as `pause_shortcut`.
+    #[cfg_attr(
+        feature = "openapi",
+        schema(
+            max_length = 32,
+            pattern = "^$|^(Ctrl\\+)?(Alt\\+)?(Shift\\+)?(Super\\+)?([A-Z0-9]|F[1-9]|F1[0-2])$"
+        )
+    )]
+    pub mute_audio_shortcut: String,
 }
 
 /// The default pause shortcut: ⌥⌘P.
 pub const DEFAULT_PAUSE_SHORTCUT: &str = "Alt+Super+P";
+
+/// The default audio mute shortcut: ⌥⌘M.
+pub const DEFAULT_MUTE_AUDIO_SHORTCUT: &str = "Alt+Super+M";
 
 /// Modifiers a shortcut may use, in the only order it may name them.
 const SHORTCUT_MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Super"];
@@ -366,6 +379,7 @@ impl Default for UiSettings {
             launch_at_login: false,
             show_menu_bar_indicator: true,
             pause_shortcut: DEFAULT_PAUSE_SHORTCUT.to_owned(),
+            mute_audio_shortcut: DEFAULT_MUTE_AUDIO_SHORTCUT.to_owned(),
         }
     }
 }

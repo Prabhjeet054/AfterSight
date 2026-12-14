@@ -6,7 +6,8 @@ use std::ops::RangeInclusive;
 use crate::migrate::CURRENT_SCHEMA_VERSION;
 use crate::phase1::{
     is_loopback_http_url, valid_jurisdiction, valid_language, valid_model_id, valid_uid_hash,
-    AudioDevices, BIOMETRIC_NOTICE_VERSION, JURISDICTION_UNSET, MAX_AUDIO_EXCLUDED_BUNDLE_IDS,
+    AudioDevices, AudioMode, ALWAYS_MODE_NOTICE_VERSION, AUDIO_NOTICE_VERSION,
+    BIOMETRIC_NOTICE_VERSION, JURISDICTION_UNSET, MAX_AUDIO_EXCLUDED_BUNDLE_IDS,
 };
 use crate::settings::{Monitors, Settings};
 
@@ -177,6 +178,22 @@ impl Settings {
                 "the shortcut must be empty or like Alt+Super+P",
             ));
         }
+        if !crate::valid_shortcut(&self.ui.mute_audio_shortcut) {
+            violations.push(Violation::new(
+                "ui.mute_audio_shortcut",
+                "AS-CONFIG-026",
+                "the shortcut must be empty or like Alt+Super+M",
+            ));
+        }
+        if !self.ui.mute_audio_shortcut.is_empty()
+            && self.ui.mute_audio_shortcut == self.ui.pause_shortcut
+        {
+            violations.push(Violation::new(
+                "ui.mute_audio_shortcut",
+                "AS-CONFIG-027",
+                "the mute and pause shortcuts must differ",
+            ));
+        }
         if self.capture.enabled && !self.ui.show_menu_bar_indicator {
             violations.push(Violation::new(
                 "ui.show_menu_bar_indicator",
@@ -273,11 +290,28 @@ impl Settings {
                 "audio cannot be enabled until a jurisdiction is chosen",
             ));
         }
-        if audio.enabled && self.consent.notice_text_version == 0 {
+        if audio.enabled && self.consent.notice_text_version < AUDIO_NOTICE_VERSION {
             violations.push(Violation::new(
                 "consent.notice_text_version",
                 "AS-CONFIG-041",
                 "audio cannot be enabled until the consent notice is acknowledged",
+            ));
+        }
+        if audio.enabled && !self.ui.show_menu_bar_indicator {
+            violations.push(Violation::new(
+                "ui.show_menu_bar_indicator",
+                "AS-CONFIG-051",
+                "the menu bar indicator must stay visible while audio is enabled",
+            ));
+        }
+        if audio.enabled
+            && audio.mode == AudioMode::Always
+            && self.consent.always_mode_version < ALWAYS_MODE_NOTICE_VERSION
+        {
+            violations.push(Violation::new(
+                "audio.mode",
+                "AS-CONFIG-052",
+                "always mode can record conversations you are not part of: confirm it first",
             ));
         }
         if audio.remember_speakers

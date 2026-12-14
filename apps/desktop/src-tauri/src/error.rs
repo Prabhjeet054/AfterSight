@@ -38,7 +38,9 @@ impl From<ClientError> for CommandError {
             ClientError::Unavailable(_) => "daemon_unavailable",
             ClientError::Denied => "denied",
             ClientError::Protocol(_) => "protocol",
-            // A 409 comes only from a settings change that weakens privacy.
+            // A 409 is a change that needs the user's confirmation: one that
+            // weakens privacy, `always` mode, or an audio step taken before
+            // "I understand". The message says which.
             ClientError::Api { status, .. } => match *status {
                 401 => "unauthorized",
                 403 => "forbidden",

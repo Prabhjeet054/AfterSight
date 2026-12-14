@@ -77,7 +77,7 @@ pub use rows::{
     ChunkSpeakerWrite, RememberedSpeaker, SpeakerRef, SpeakerRow, SpeakerSource,
     SPEAKER_EMBEDDING_DIM,
 };
-pub use rows::{ConsentKind, MeetingReason, MeetingRow, MeetingStart};
+pub use rows::{ConsentKind, MeetingForgotten, MeetingReason, MeetingRow, MeetingStart};
 pub use search::{SearchCursor, SearchHit, SearchPage, SearchQuery, SEARCH_TIMEOUT};
 pub use speaker_sql::SPEAKER_LABEL_MAX_CHARS;
 pub use store::{Db, OperatingPragmas};

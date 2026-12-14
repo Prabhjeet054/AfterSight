@@ -14,6 +14,10 @@ pub enum Link {
     ScreenRecordingSettings,
     /// System Settings > Privacy & Security > Accessibility.
     AccessibilitySettings,
+    /// System Settings > Privacy & Security > Microphone.
+    MicrophoneSettings,
+    /// The recording-consent table, `docs/LEGAL_AUDIO.md`.
+    AudioLaw,
     /// The privacy page in the source repository.
     PrivacyPolicy,
     /// The project home page.
@@ -22,9 +26,11 @@ pub enum Link {
 
 impl Link {
     /// Every link, for tests.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::ScreenRecordingSettings,
         Self::AccessibilitySettings,
+        Self::MicrophoneSettings,
+        Self::AudioLaw,
         Self::PrivacyPolicy,
         Self::Project,
     ];
@@ -38,6 +44,12 @@ impl Link {
             }
             Self::AccessibilitySettings => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+            }
+            Self::MicrophoneSettings => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+            }
+            Self::AudioLaw => {
+                "https://github.com/Prabhjeet054/AfterSight/blob/main/docs/LEGAL_AUDIO.md"
             }
             Self::PrivacyPolicy => {
                 "https://github.com/Prabhjeet054/AfterSight/blob/main/docs/PRIVACY.md"

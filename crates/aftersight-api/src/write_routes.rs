@@ -328,6 +328,9 @@ fn apply_patch(settings: &mut Settings, patch: &SettingsPatch) {
     if let Some(mcp) = &patch.mcp {
         set(&mut settings.mcp.excluded_bundle_ids, mcp.excluded_bundle_ids.clone());
     }
+    if let Some(audio) = &patch.audio {
+        set(&mut settings.audio.excluded_bundle_ids_audio, audio.excluded_bundle_ids_audio.clone());
+    }
 }
 
 fn apply_capture(current: &mut CaptureSettings, patch: &CapturePatch) {
@@ -363,6 +366,7 @@ fn apply_ui(current: &mut UiSettings, patch: &UiPatch) {
     set(&mut current.launch_at_login, patch.launch_at_login);
     set(&mut current.show_menu_bar_indicator, patch.show_menu_bar_indicator);
     set(&mut current.pause_shortcut, patch.pause_shortcut.clone());
+    set(&mut current.mute_audio_shortcut, patch.mute_audio_shortcut.clone());
 }
 
 fn set<T>(slot: &mut T, value: Option<T>) {

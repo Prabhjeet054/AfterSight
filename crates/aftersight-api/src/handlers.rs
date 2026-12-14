@@ -59,6 +59,23 @@ pub async fn dispatch(
         RouteId::TestCapture => crate::onboarding::test_capture(state, request).await,
         RouteId::Storage => crate::data::storage(state).await,
         RouteId::DeleteAllData => crate::data::delete_all(state, request).await,
+        RouteId::AudioStatus => crate::audio_routes::status(state).await,
+        RouteId::AudioJurisdictions => crate::audio_routes::list_jurisdictions(state),
+        RouteId::AudioConsent => crate::audio_routes::consent(state, request).await,
+        RouteId::AudioPermissions => crate::audio_routes::permissions(state).await,
+        RouteId::AudioRequestPermission => {
+            crate::audio_routes::request_permission(state, request).await
+        }
+        RouteId::AudioInstallModels => crate::audio_routes::install_models(state, request).await,
+        RouteId::AudioEnable => crate::audio_routes::enable(state, request).await,
+        RouteId::AudioDisable => crate::audio_routes::disable(state, request).await,
+        RouteId::AudioMode => crate::audio_routes::set_mode(state, request).await,
+        RouteId::AudioJurisdiction => crate::audio_routes::set_jurisdiction(state, request).await,
+        RouteId::AudioMeetingNotice => {
+            crate::audio_routes::set_meeting_notice(state, request).await
+        }
+        RouteId::AudioMute => crate::audio_routes::mute(state, request).await,
+        RouteId::MeetingDecision => crate::audio_routes::meeting_decision(state, request).await,
     }
 }
 

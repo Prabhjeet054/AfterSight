@@ -163,6 +163,20 @@ pub fn excluded_apps(ids: Vec<String>) -> Result<Vec<String>, CommandError> {
     Ok(ids)
 }
 
+/// A jurisdiction code from the picker: `US-CA`, `DE`. The daemon checks it
+/// against `docs/LEGAL_AUDIO.md`; this refuses anything that is not a code.
+///
+/// # Errors
+///
+/// [`CommandError::invalid`] for anything else.
+pub fn jurisdiction(code: String) -> Result<String, CommandError> {
+    if code != "unset" && aftersight_api::valid_jurisdiction(&code) {
+        Ok(code)
+    } else {
+        Err(CommandError::invalid("pick a jurisdiction from the list"))
+    }
+}
+
 /// A pause shortcut in the daemon's canonical form, such as `Alt+Super+P`,
 /// or empty for none.
 ///
@@ -440,6 +454,15 @@ mod tests {
         assert!(delete_phrase("delete all data").is_ok());
         assert!(delete_phrase("Delete all data").is_err());
         assert!(delete_phrase("delete all data ").is_err());
+    }
+
+    #[test]
+    fn jurisdictions_are_codes() {
+        assert!(super::jurisdiction("US-CA".into()).is_ok());
+        assert!(super::jurisdiction("DE".into()).is_ok());
+        for bad in ["unset", "us-ca", "US-CA'--", "", "USA-CALIFORNIA"] {
+            assert!(super::jurisdiction(bad.into()).is_err(), "{bad}");
+        }
     }
 
     #[test]

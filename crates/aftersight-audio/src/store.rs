@@ -421,11 +421,33 @@ impl MeetingStore for DbAudioStore {
 
     fn meeting_consent(
         &self,
+        kind: ConsentKind,
         jurisdiction: &str,
         min_version: u32,
+        since: i64,
     ) -> Result<Option<i64>, AudioError> {
-        self.block(self.writer.consent_ack(ConsentKind::MeetingNotice, jurisdiction, min_version))?
+        self.block(self.writer.consent_ack(kind, jurisdiction, min_version, since))?
             .map_err(|_| AudioError::Store("consent could not be read"))
+    }
+
+    fn record_consent(
+        &self,
+        kind: ConsentKind,
+        jurisdiction: &str,
+        version: u32,
+        at: i64,
+    ) -> Result<i64, AudioError> {
+        self.block(self.writer.record_consent_ack(kind, jurisdiction, version, at))?
+            .map_err(|_| AudioError::Store("consent could not be stored"))
+    }
+
+    fn forget_meeting(
+        &self,
+        meeting: MeetingId,
+        at: i64,
+    ) -> Result<aftersight_db::MeetingForgotten, AudioError> {
+        self.block(self.writer.forget_meeting(meeting, at))?
+            .map_err(|_| AudioError::Store("the meeting could not be deleted"))
     }
 
     fn start_meeting(&self, start: MeetingStart) -> Result<MeetingId, AudioError> {

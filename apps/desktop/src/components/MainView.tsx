@@ -8,6 +8,7 @@ import { ipc } from "../lib/ipc";
 import { describe, useApp, VIEWS, type View } from "../store";
 import { CommandPalette, HelpDialog } from "./CommandPalette";
 import { ForgetDialog } from "./ForgetDialog";
+import { MeetingBanner } from "./Audio";
 import { FrameViewer } from "./FrameViewer";
 import { PrivacyScreen } from "./PrivacyScreen";
 import { SearchScreen } from "./SearchScreen";
@@ -142,6 +143,8 @@ export function MainView() {
             <p className="truncate text-xs text-muted">
               {status?.reason}
               {status?.paused === true && left !== null && ` · ${left} min left`}
+              {status?.audio === "live" && " · Audio: recording"}
+              {status?.audio === "muted" && " · Audio: muted"}
             </p>
           </div>
           {status?.paused === true ? (
@@ -165,6 +168,7 @@ export function MainView() {
             Forget…
           </Button>
         </header>
+        <MeetingBanner />
         {error !== null && (
           <div className="px-5 pt-3">
             <Notice tone="error">{error}</Notice>

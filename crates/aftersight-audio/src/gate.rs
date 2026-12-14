@@ -32,6 +32,15 @@ pub struct GatePolicy {
     /// jurisdiction. Until then a meeting's system audio (other people's
     /// voices) is not kept; the microphone is.
     pub meeting_notice: bool,
+    /// The meeting whose notice was acknowledged (one-party reminder, or
+    /// "Recording OK"). A finished system-audio chunk heard in a meeting is
+    /// written only under this meeting's notice, even after it ended.
+    pub noticed: Option<MeetingId>,
+    /// The user chose "Don't record this meeting": nothing is kept until it
+    /// ends, and no chunk of [`GatePolicy::declined`] is ever written.
+    pub dont_record: bool,
+    /// The meeting the user chose not to record.
+    pub declined: Option<MeetingId>,
     /// The user muted audio recording.
     pub muted: bool,
     /// An excluded state, such as an excluded app in front.
@@ -46,6 +55,9 @@ impl Default for GatePolicy {
             mode: AudioMode::MeetingsOnly,
             in_meeting: false,
             meeting_notice: false,
+            noticed: None,
+            dont_record: false,
+            declined: None,
             muted: false,
             excluded: false,
         }
@@ -108,18 +120,20 @@ impl AudioGate {
     ///
     /// # Errors
     ///
-    /// The first reason that applies, in this order: no consent, paused,
-    /// locked, muted, excluded, `mic_only` for system audio, no meeting in
+    /// The first reason that applies, in this order: no consent, a declined
+    /// meeting, paused, locked, muted, excluded, `mic_only` for system audio, no meeting in
     /// `meetings_only`, system audio in a meeting whose notice is not
     /// acknowledged.
     pub fn check(&self, kind: DeviceKind) -> Result<(), AudioDropReason> {
-        self.check_heard(kind, false)
+        self.check_heard(kind, None)
     }
 
     /// [`AudioGate::check`] for a finished chunk about to be written.
     /// A chunk heard during a meeting (`meeting` is set) may be written
     /// after the meeting ended in `meetings_only` mode: the gate was open
-    /// when it was heard. Every other reason still applies.
+    /// when it was heard. Every other reason still applies, and a system
+    /// chunk heard in a meeting also needs that meeting's notice
+    /// ([`GatePolicy::noticed`]); a chunk of a declined meeting never passes.
     ///
     /// # Errors
     ///
@@ -129,13 +143,20 @@ impl AudioGate {
         kind: DeviceKind,
         meeting: Option<MeetingId>,
     ) -> Result<(), AudioDropReason> {
-        self.check_heard(kind, meeting.is_some())
+        self.check_heard(kind, meeting)
     }
 
-    fn check_heard(&self, kind: DeviceKind, heard_in_meeting: bool) -> Result<(), AudioDropReason> {
+    fn check_heard(
+        &self,
+        kind: DeviceKind,
+        heard_in: Option<MeetingId>,
+    ) -> Result<(), AudioDropReason> {
         let policy = self.policy();
         if !policy.consent {
             return Err(AudioDropReason::NoConsent);
+        }
+        if policy.dont_record || (heard_in.is_some() && heard_in == policy.declined) {
+            return Err(AudioDropReason::MeetingDeclined);
         }
         if self.system.is_paused() {
             return Err(AudioDropReason::Paused);
@@ -153,13 +174,17 @@ impl AudioGate {
             AudioMode::MicOnly if kind == DeviceKind::System => {
                 return Err(AudioDropReason::MicOnly);
             }
-            AudioMode::MeetingsOnly if !policy.in_meeting && !heard_in_meeting => {
+            AudioMode::MeetingsOnly if !policy.in_meeting && heard_in.is_none() => {
                 return Err(AudioDropReason::NoMeeting);
             }
             _ => {}
         }
-        if kind == DeviceKind::System && policy.in_meeting && !policy.meeting_notice {
-            return Err(AudioDropReason::NoMeetingConsent);
+        if kind == DeviceKind::System {
+            let live_without = policy.in_meeting && !policy.meeting_notice;
+            let heard_without = heard_in.is_some() && heard_in != policy.noticed;
+            if live_without || heard_without {
+                return Err(AudioDropReason::NoMeetingConsent);
+            }
         }
         Ok(())
     }

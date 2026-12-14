@@ -91,6 +91,8 @@ fn every_reason_closes_the_gate_in_order_and_is_counted() {
     assert_eq!(counted(AudioDropReason::MicOnly).audio_dropped_mic_only, 40);
     let notice = counted(AudioDropReason::NoMeetingConsent);
     assert_eq!(notice.audio_dropped_no_meeting_consent, 40);
+    let declined = counted(AudioDropReason::MeetingDeclined);
+    assert_eq!(declined.audio_dropped_meeting_declined, 40);
     assert_eq!(metrics.snapshot().audio_dropped_mic_only, 100);
 }
 
@@ -106,8 +108,22 @@ fn a_chunk_heard_in_a_meeting_is_kept_after_it_ends_unless_another_reason_holds(
     system.set_paused(true);
     assert_eq!(gate.check_chunk(DeviceKind::Mic, meeting), Err(AudioDropReason::Paused));
     system.set_paused(false);
+    // System audio heard in a meeting needs that meeting's notice, even
+    // once it has ended (Prompt 12).
+    assert_eq!(
+        gate.check_chunk(DeviceKind::System, meeting),
+        Err(AudioDropReason::NoMeetingConsent)
+    );
+    gate.set_policy(|policy| policy.noticed = meeting);
+    assert_eq!(gate.check_chunk(DeviceKind::System, meeting), Ok(()));
+    let other = Some(aftersight_core::MeetingId::from(2));
+    assert_eq!(gate.check_chunk(DeviceKind::System, other), Err(AudioDropReason::NoMeetingConsent));
+    // A declined meeting's chunks are never written, whatever else holds.
+    gate.set_policy(|policy| policy.declined = meeting);
+    assert_eq!(gate.check_chunk(DeviceKind::Mic, meeting), Err(AudioDropReason::MeetingDeclined));
+    assert_eq!(gate.check_chunk(DeviceKind::Mic, other), Ok(()));
     gate.set_policy(|policy| policy.mode = AudioMode::MicOnly);
-    assert_eq!(gate.check_chunk(DeviceKind::System, meeting), Err(AudioDropReason::MicOnly));
+    assert_eq!(gate.check_chunk(DeviceKind::System, other), Err(AudioDropReason::MicOnly));
 }
 
 fn gate_for(reason: AudioDropReason) -> (AudioGate, Arc<MockSystemState>, Arc<Metrics>) {
@@ -123,6 +139,7 @@ fn gate_for(reason: AudioDropReason) -> (AudioGate, Arc<MockSystemState>, Arc<Me
         AudioDropReason::MicOnly => gate.set_policy(|policy| policy.mode = AudioMode::MicOnly),
         AudioDropReason::NoConsent => gate.set_policy(|policy| policy.consent = false),
         AudioDropReason::NoMeetingConsent => gate.set_policy(|policy| policy.in_meeting = true),
+        AudioDropReason::MeetingDeclined => gate.set_policy(|policy| policy.dont_record = true),
     }
     (gate, system, metrics)
 }

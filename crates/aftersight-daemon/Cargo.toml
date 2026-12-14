@@ -11,6 +11,10 @@ default-run = "aftersightd"
 
 [dependencies]
 aftersight-api = { path = "../aftersight-api" }
+aftersight-audio = { path = "../aftersight-audio" }
+# Only `src/audio_consent.rs` uses it, for the consent flow's two prompts
+# (docs/testing/macos-audio-mic.md; tests/no_prompt.rs in that crate).
+aftersight-audio-macos = { path = "../aftersight-audio-macos" }
 aftersight-capture = { path = "../aftersight-capture" }
 aftersight-capture-macos = { path = "../aftersight-capture-macos" }
 aftersight-config = { path = "../aftersight-config" }

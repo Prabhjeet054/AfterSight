@@ -40,6 +40,21 @@
     "allow-app-catalog",
     "allow-delete-all-data",
     "allow-check-for-update",
-    "allow-install-update"
+    "allow-install-update",
+    "allow-set-mute-shortcut",
+    "allow-set-audio-exclusions",
+    "allow-audio-status",
+    "allow-audio-jurisdictions",
+    "allow-audio-consent",
+    "allow-audio-permissions",
+    "allow-audio-request-permission",
+    "allow-audio-install-models",
+    "allow-audio-enable",
+    "allow-audio-disable",
+    "allow-audio-set-mode",
+    "allow-audio-set-jurisdiction",
+    "allow-audio-set-meeting-notice",
+    "allow-audio-mute",
+    "allow-meeting-decision"
   ]
 }

@@ -8,7 +8,7 @@ use aftersight_core::{FrameId, MeetingId};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::{statement_error, StatementError};
-use crate::rows::{ConsentKind, MeetingReason, MeetingRow, MeetingStart};
+use crate::rows::{ConsentKind, MeetingForgotten, MeetingReason, MeetingRow, MeetingStart};
 use crate::DbError;
 
 /// Longest meeting title kept, in characters, after scrubbing.
@@ -154,15 +154,16 @@ pub(crate) fn consent_ack(
     kind: ConsentKind,
     jurisdiction: &str,
     min_version: u32,
+    since: i64,
 ) -> Result<Option<i64>, DbError> {
     if !valid_jurisdiction(jurisdiction) {
         return Ok(None);
     }
     conn.query_row(
         "SELECT id FROM consent_acks
-         WHERE kind = ?1 AND jurisdiction = ?2 AND text_version >= ?3
+         WHERE kind = ?1 AND jurisdiction = ?2 AND text_version >= ?3 AND acked_at >= ?4
          ORDER BY acked_at DESC, id DESC LIMIT 1",
-        params![kind.as_str(), jurisdiction, min_version],
+        params![kind.as_str(), jurisdiction, min_version, since],
         |row| row.get(0),
     )
     .optional()
@@ -228,4 +229,104 @@ pub(crate) fn meeting_frames(
         .query_map(params![meeting.as_raw(), now], |row| row.get::<_, i64>(0))
         .map_err(|_| DbError::Operation)?;
     rows.map(|row| row.map(FrameId::from).map_err(|_| DbError::Operation)).collect()
+}
+
+/// See [`crate::DbWriter::forget_meeting`].
+pub(crate) fn forget_meeting(
+    conn: &Connection,
+    meeting: MeetingId,
+    at: i64,
+) -> Result<MeetingForgotten, StatementError> {
+    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    let exists: Option<i64> = tx
+        .query_row("SELECT id FROM meetings WHERE id = ?1", params![meeting.as_raw()], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(|err| statement_error(&err))?;
+    if exists.is_none() {
+        return Err(StatementError::Db(DbError::Constraint));
+    }
+    let mut forgotten = MeetingForgotten::default();
+    let mut segments: Vec<i64> = Vec::new();
+    {
+        let mut chunks = tx
+            .prepare("SELECT id, segment_id, media_path FROM audio_chunks WHERE meeting_id = ?1")
+            .map_err(|err| statement_error(&err))?;
+        let rows: Vec<(i64, i64, Option<String>)> = chunks
+            .query_map(params![meeting.as_raw()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(|err| statement_error(&err))?
+            .collect::<Result<_, _>>()
+            .map_err(|err| statement_error(&err))?;
+        let mut texts = tx
+            .prepare("SELECT id, text FROM transcripts WHERE chunk_id = ?1")
+            .map_err(|err| statement_error(&err))?;
+        let mut forget_fts = tx
+            .prepare("INSERT INTO transcript_fts (transcript_fts, rowid, text) VALUES ('delete', ?1, ?2)")
+            .map_err(|err| statement_error(&err))?;
+        let mut drop_units = tx
+            .prepare("DELETE FROM chunks WHERE source = 'transcript' AND source_id = ?1")
+            .map_err(|err| statement_error(&err))?;
+        let mut drop_transcript = tx
+            .prepare("DELETE FROM transcripts WHERE id = ?1")
+            .map_err(|err| statement_error(&err))?;
+        let mut drop_chunk = tx
+            .prepare("DELETE FROM audio_chunks WHERE id = ?1")
+            .map_err(|err| statement_error(&err))?;
+        let mut queue_media = tx
+            .prepare(
+                "INSERT INTO media_deletions (path, attempts) VALUES (?1, 0)
+                 ON CONFLICT(path) DO NOTHING",
+            )
+            .map_err(|err| statement_error(&err))?;
+        for (chunk, segment, path) in rows {
+            let transcripts: Vec<(i64, String)> = texts
+                .query_map(params![chunk], |row| Ok((row.get(0)?, row.get(1)?)))
+                .map_err(|err| statement_error(&err))?
+                .collect::<Result<_, _>>()
+                .map_err(|err| statement_error(&err))?;
+            for (id, text) in transcripts {
+                forget_fts.execute(params![id, text]).map_err(|err| statement_error(&err))?;
+                drop_units.execute(params![id]).map_err(|err| statement_error(&err))?;
+                // Speaker turns go with it (ON DELETE CASCADE).
+                drop_transcript.execute(params![id]).map_err(|err| statement_error(&err))?;
+                forgotten.transcripts += 1;
+            }
+            // Voiceprints from this chunk go with it (ON DELETE CASCADE).
+            drop_chunk.execute(params![chunk]).map_err(|err| statement_error(&err))?;
+            if let Some(path) = path {
+                queue_media.execute(params![path]).map_err(|err| statement_error(&err))?;
+            }
+            forgotten.chunks += 1;
+            if !segments.contains(&segment) {
+                segments.push(segment);
+            }
+        }
+        let mut left = tx
+            .prepare("SELECT COUNT(*) FROM audio_chunks WHERE segment_id = ?1")
+            .map_err(|err| statement_error(&err))?;
+        let mut shred = tx
+            .prepare(
+                "UPDATE audio_segments SET wrapped_key = NULL, shredded_at = MAX(?2, started_at)
+                 WHERE id = ?1 AND shredded_at IS NULL",
+            )
+            .map_err(|err| statement_error(&err))?;
+        for segment in segments {
+            let remaining: i64 = left
+                .query_row(params![segment], |row| row.get(0))
+                .map_err(|err| statement_error(&err))?;
+            // The meeting covered everything kept in this hour: shred its key,
+            // so even a stale copy of the files cannot be read.
+            if remaining == 0 {
+                forgotten.segments_shredded += u64::try_from(
+                    shred.execute(params![segment, at]).map_err(|err| statement_error(&err))?,
+                )
+                .unwrap_or(0);
+            }
+        }
+    }
+    tx.execute("DELETE FROM meetings WHERE id = ?1", params![meeting.as_raw()])
+        .map_err(|err| statement_error(&err))?;
+    tx.commit().map_err(|err| statement_error(&err))?;
+    Ok(forgotten)
 }

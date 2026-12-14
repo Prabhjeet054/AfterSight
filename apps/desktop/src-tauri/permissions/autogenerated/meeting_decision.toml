@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-meeting-decision"
+description = "Enables the meeting_decision command without any pre-configured scope."
+commands.allow = ["meeting_decision"]
+
+[[permission]]
+identifier = "deny-meeting-decision"
+description = "Denies the meeting_decision command without any pre-configured scope."
+commands.deny = ["meeting_decision"]

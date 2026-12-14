@@ -6,7 +6,7 @@ Last reviewed: 2026-12-12. Review this table before every release that changes c
 
 ## How Aftersight uses this table
 
-Prompt P1-12 builds the consent flow from this file ([ADR 0021](adr/0021-audio-off-by-default-and-consent.md)):
+Prompt P1-12 builds the consent flow from this file ([ADR 0021](adr/0021-audio-off-by-default-and-consent.md), [ADR 0035](adr/0035-consent-flow-and-audio-controls.md)). `crates/aftersight-config/src/jurisdiction.rs` reads the tables below at compile time, so a row added here is in the picker after a rebuild:
 
 - The jurisdiction picker lists the **Code** column. Settings store it in `consent.jurisdiction`.
 - `one_party`: the meeting start shows a small reminder. The user is a participant, so their consent is the one that counts, but other people may still object, and the user may be in a call with people in all-party places.

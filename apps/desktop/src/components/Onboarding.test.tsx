@@ -18,6 +18,8 @@ beforeEach(() => {
       excluded_bundle_ids: ["com.1password.1password", "com.apple.systempreferences"],
       default_excluded_bundle_ids: ["com.1password.1password", "com.apple.systempreferences"],
       pause_shortcut: "Alt+Super+P",
+      mute_audio_shortcut: "Alt+Super+M",
+      excluded_bundle_ids_audio: [],
     },
   });
 });

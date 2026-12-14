@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-audio-jurisdictions"
+description = "Enables the audio_jurisdictions command without any pre-configured scope."
+commands.allow = ["audio_jurisdictions"]
+
+[[permission]]
+identifier = "deny-audio-jurisdictions"
+description = "Denies the audio_jurisdictions command without any pre-configured scope."
+commands.deny = ["audio_jurisdictions"]

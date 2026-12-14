@@ -35,6 +35,21 @@ const COMMANDS: &[&str] = &[
     "delete_all_data",
     "check_for_update",
     "install_update",
+    "set_mute_shortcut",
+    "set_audio_exclusions",
+    "audio_status",
+    "audio_jurisdictions",
+    "audio_consent",
+    "audio_permissions",
+    "audio_request_permission",
+    "audio_install_models",
+    "audio_enable",
+    "audio_disable",
+    "audio_set_mode",
+    "audio_set_jurisdiction",
+    "audio_set_meeting_notice",
+    "audio_mute",
+    "meeting_decision",
 ];
 
 fn main() {

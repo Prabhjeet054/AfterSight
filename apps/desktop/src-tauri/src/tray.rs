@@ -1,5 +1,10 @@
 //! The menu-bar icon: Recording, Paused, Degraded, or Faulted, with the reason,
-//! and Pause 15 min, Pause 1 h, Resume, Forget last 15 min, Open, and Quit.
+//! and Pause 15 min, Pause 1 h, Resume, Mute audio, Forget last 15 min, Open,
+//! and Quit.
+//!
+//! Audio has its own state (Prompt 12): whenever audio can be kept the icon
+//! carries a waveform badge, whatever the screen state. It cannot be hidden
+//! while audio is on (`ui.show_menu_bar_indicator`, AS-CONFIG-051).
 //!
 //! Health is polled from the daemon every few seconds and also sent to the
 //! webview as the `health` event. Forget is destructive, so the tray item opens
@@ -8,7 +13,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use aftersight_api::{Health, HealthReasonName, HealthStateName};
+use aftersight_api::{AudioStatus, Health, HealthReasonName, HealthStateName};
 use serde::Serialize;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -40,6 +45,32 @@ pub enum TrayState {
     Faulted,
 }
 
+/// The audio part of the icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrayAudio {
+    /// Audio is off.
+    Off,
+    /// Audio can be kept: the waveform badge is shown.
+    Live,
+    /// Audio is on but muted (⌥⌘M): nothing is kept.
+    Muted,
+}
+
+impl TrayAudio {
+    /// From the daemon's audio state; `None` when it did not answer.
+    #[must_use]
+    pub fn from_status(status: Option<&AudioStatus>) -> Self {
+        match status {
+            Some(status) if status.recording_possible => Self::Live,
+            Some(status) if status.enabled && status.muted => Self::Muted,
+            // Unknown is shown as off only when the daemon is unreachable,
+            // and then nothing is recording.
+            _ => Self::Off,
+        }
+    }
+}
+
 /// Tray status, also the payload of the `health` event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TrayStatus {
@@ -51,6 +82,8 @@ pub struct TrayStatus {
     pub paused: bool,
     /// When the pause ends, Unix milliseconds, if it has an end.
     pub paused_until: Option<i64>,
+    /// Audio state: the badge is shown while it is `Live`.
+    pub audio: TrayAudio,
 }
 
 impl TrayStatus {
@@ -62,6 +95,7 @@ impl TrayStatus {
             reason: "The Aftersight daemon is not running".to_owned(),
             paused: false,
             paused_until: None,
+            audio: TrayAudio::Off,
         }
     }
 
@@ -86,7 +120,22 @@ impl TrayStatus {
             }
             HealthStateName::Stopped => (TrayState::Paused, reason.unwrap_or("Capture is off")),
         };
-        Self { state, reason: reason.to_owned(), paused, paused_until }
+        Self { state, reason: reason.to_owned(), paused, paused_until, audio: TrayAudio::Off }
+    }
+
+    /// Adds the audio state.
+    #[must_use]
+    pub const fn with_audio(mut self, audio: TrayAudio) -> Self {
+        self.audio = audio;
+        self
+    }
+
+    fn audio_line(&self) -> Option<&'static str> {
+        match self.audio {
+            TrayAudio::Off => None,
+            TrayAudio::Live => Some("Audio: recording"),
+            TrayAudio::Muted => Some("Audio: muted"),
+        }
     }
 
     fn title(&self) -> &'static str {
@@ -122,6 +171,7 @@ mod item {
     pub const PAUSE_15: &str = "pause-15";
     pub const PAUSE_60: &str = "pause-60";
     pub const RESUME: &str = "resume";
+    pub const MUTE: &str = "mute-audio";
     pub const FORGET_15: &str = "forget-15";
     pub const OPEN: &str = "open";
     pub const QUIT: &str = "quit";
@@ -132,6 +182,8 @@ pub struct Tray<R: Runtime> {
     icon: TrayIcon<R>,
     status: MenuItem<R>,
     resume: MenuItem<R>,
+    audio: MenuItem<R>,
+    mute: MenuItem<R>,
     last: std::sync::Mutex<Option<TrayStatus>>,
 }
 
@@ -143,6 +195,8 @@ pub struct Tray<R: Runtime> {
 pub fn install<R: Runtime>(app: &AppHandle<R>, daemon: Arc<Daemon>) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, item::STATUS, "Starting…", false, None::<&str>)?;
     let resume = MenuItem::with_id(app, item::RESUME, "Resume", false, None::<&str>)?;
+    let audio = MenuItem::with_id(app, "audio-status", "Audio: off", false, None::<&str>)?;
+    let mute = MenuItem::with_id(app, item::MUTE, "Mute audio", false, Some("Alt+Super+M"))?;
     let menu = Menu::with_items(
         app,
         &[
@@ -152,6 +206,9 @@ pub fn install<R: Runtime>(app: &AppHandle<R>, daemon: Arc<Daemon>) -> tauri::Re
             &MenuItem::with_id(app, item::PAUSE_60, "Pause 1 h", true, None::<&str>)?,
             &resume,
             &PredefinedMenuItem::separator(app)?,
+            &audio,
+            &mute,
+            &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, item::FORGET_15, "Forget last 15 min…", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, item::OPEN, "Open Aftersight", true, None::<&str>)?,
@@ -159,13 +216,13 @@ pub fn install<R: Runtime>(app: &AppHandle<R>, daemon: Arc<Daemon>) -> tauri::Re
         ],
     )?;
     let icon = TrayIconBuilder::with_id(TRAY_ID)
-        .icon_templated(icon_for(TrayState::Paused)?)
+        .icon_templated(icon_for(TrayState::Paused, false)?)
         .tooltip("Aftersight")
         .menu(&menu)
         .show_menu_on_left_click(true)
         .on_menu_event(on_menu)
         .build(app)?;
-    app.manage(Tray { icon, status, resume, last: std::sync::Mutex::new(None) });
+    app.manage(Tray { icon, status, resume, audio, mute, last: std::sync::Mutex::new(None) });
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
@@ -179,7 +236,10 @@ pub fn install<R: Runtime>(app: &AppHandle<R>, daemon: Arc<Daemon>) -> tauri::Re
 /// Asks the daemon for health now and updates the tray and the webview.
 pub async fn refresh<R: Runtime>(app: &AppHandle<R>, daemon: &Daemon) {
     let status = match daemon.call(|client| async move { client.health().await }).await {
-        Ok(health) => TrayStatus::from_health(&health),
+        Ok(health) => {
+            let audio = daemon.call(|client| async move { client.audio_status().await }).await;
+            TrayStatus::from_health(&health).with_audio(TrayAudio::from_status(audio.ok().as_ref()))
+        }
         Err(_) => TrayStatus::unreachable(),
     };
     show(app, status);
@@ -197,21 +257,41 @@ fn show<R: Runtime>(app: &AppHandle<R>, status: TrayStatus) {
     let line = format!("{}: {}", status.title(), status.reason);
     let _ = tray.status.set_text(&line);
     let _ = tray.resume.set_enabled(status.paused);
-    let _ = tray.icon.set_tooltip(Some(format!("Aftersight. {line}")));
-    if let Ok(icon) = icon_for(status.state) {
+    let _ = tray.audio.set_text(status.audio_line().unwrap_or("Audio: off"));
+    let _ = tray.mute.set_enabled(status.audio != TrayAudio::Off);
+    let _ = tray.mute.set_text(if status.audio == TrayAudio::Muted {
+        "Unmute audio"
+    } else {
+        "Mute audio"
+    });
+    let tooltip = match status.audio_line() {
+        Some(audio) => format!("Aftersight. {line}. {audio}"),
+        None => format!("Aftersight. {line}"),
+    };
+    let _ = tray.icon.set_tooltip(Some(tooltip));
+    if let Ok(icon) = icon_for(status.state, status.audio == TrayAudio::Live) {
         let _ = tray.icon.set_icon_templated(Some(icon));
     }
     let _ = app.emit(HEALTH_EVENT, &status);
 }
 
-fn icon_for(state: TrayState) -> tauri::Result<Image<'static>> {
-    let bytes: &'static [u8] = match state {
-        TrayState::Recording => include_bytes!("../icons/tray-recording.png"),
-        TrayState::Paused => include_bytes!("../icons/tray-paused.png"),
-        TrayState::Degraded => include_bytes!("../icons/tray-degraded.png"),
-        TrayState::Faulted => include_bytes!("../icons/tray-faulted.png"),
-    };
-    Image::from_bytes(bytes)
+fn icon_for(state: TrayState, audio: bool) -> tauri::Result<Image<'static>> {
+    Image::from_bytes(icon_bytes(state, audio))
+}
+
+/// The icon file: the screen state, with the waveform badge while audio
+/// can be kept (`scripts/make_tray_audio_icons.py` draws the badge).
+const fn icon_bytes(state: TrayState, audio: bool) -> &'static [u8] {
+    match (state, audio) {
+        (TrayState::Recording, false) => include_bytes!("../icons/tray-recording.png"),
+        (TrayState::Paused, false) => include_bytes!("../icons/tray-paused.png"),
+        (TrayState::Degraded, false) => include_bytes!("../icons/tray-degraded.png"),
+        (TrayState::Faulted, false) => include_bytes!("../icons/tray-faulted.png"),
+        (TrayState::Recording, true) => include_bytes!("../icons/tray-recording-audio.png"),
+        (TrayState::Paused, true) => include_bytes!("../icons/tray-paused-audio.png"),
+        (TrayState::Degraded, true) => include_bytes!("../icons/tray-degraded-audio.png"),
+        (TrayState::Faulted, true) => include_bytes!("../icons/tray-faulted-audio.png"),
+    }
 }
 
 fn on_menu<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
@@ -226,6 +306,7 @@ fn on_menu<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
                 refresh(&handle, &daemon).await;
             });
         }
+        item::MUTE => crate::shortcut::toggle_mute(handle, daemon),
         item::FORGET_15 => {
             crate::window::show_main(app);
             let _ = app.emit(FORGET_EVENT, 15_u32);
@@ -249,7 +330,7 @@ mod tests {
     use aftersight_api::{Health, HealthReasonName};
     use serde_json::json;
 
-    use super::{TrayState, TrayStatus};
+    use super::{TrayAudio, TrayState, TrayStatus};
 
     fn health(state: &str, reasons: &[&str], paused: bool) -> Health {
         serde_json::from_value(json!({
@@ -286,6 +367,40 @@ mod tests {
         let off = TrayStatus::from_health(&health("stopped", &[], false));
         assert_eq!((off.state, off.reason.as_str()), (TrayState::Paused, "Capture is off"));
         assert_eq!(TrayStatus::unreachable().state, TrayState::Faulted);
+    }
+
+    fn audio(enabled: bool, muted: bool) -> aftersight_api::AudioStatus {
+        serde_json::from_value(json!({
+            "enabled": enabled, "mode": "meetings_only", "jurisdiction": "US-CA",
+            "rule": "all_party", "meeting_notice": "by_jurisdiction", "muted": muted,
+            "recording_possible": enabled && !muted, "models": "ready",
+            "consent_window": null, "meeting": null
+        }))
+        .expect("audio status")
+    }
+
+    /// Testing prompt 12, item 5: with audio on, the tray model carries the
+    /// audio state (and its badged icon), whatever the screen state.
+    #[test]
+    fn audio_that_can_be_kept_shows_the_badge() {
+        let on = audio(true, false);
+        let live = TrayAudio::from_status(Some(&on));
+        assert_eq!(live, TrayAudio::Live);
+        for state in ["running", "stopped", "degraded", "faulted"] {
+            let status = TrayStatus::from_health(&health(state, &[], false)).with_audio(live);
+            assert_eq!(status.audio, TrayAudio::Live);
+            assert_eq!(status.audio_line(), Some("Audio: recording"));
+            assert_ne!(
+                super::icon_bytes(status.state, true),
+                super::icon_bytes(status.state, false),
+                "a distinct icon"
+            );
+        }
+        let payload = serde_json::to_value(TrayStatus::unreachable().with_audio(live)).unwrap();
+        assert_eq!(payload["audio"], "live");
+        assert_eq!(TrayAudio::from_status(Some(&audio(true, true))), TrayAudio::Muted);
+        assert_eq!(TrayAudio::from_status(Some(&audio(false, false))), TrayAudio::Off);
+        assert_eq!(TrayAudio::from_status(None), TrayAudio::Off);
     }
 
     #[test]

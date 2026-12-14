@@ -59,7 +59,8 @@ pub enum AudioEvent {
     MeetingStarted {
         /// The meeting.
         meeting: MeetingId,
-        /// The consent notice is not acknowledged for the jurisdiction.
+        /// The consent banner is shown and only the microphone is kept until
+        /// "Recording OK". When false, a smaller reminder is shown.
         notice_required: bool,
         /// The user started it.
         manual: bool,
@@ -81,6 +82,23 @@ pub enum AudioEvent {
         meeting: MeetingId,
         /// The user stopped it.
         manual: bool,
+    },
+    /// The user chose "Recording OK": the meeting's system audio is kept
+    /// from now on.
+    MeetingConsented {
+        /// The meeting.
+        meeting: MeetingId,
+    },
+    /// The user chose "Don't record this meeting": what was kept is deleted
+    /// and nothing more is kept until it ends.
+    MeetingDeclined {
+        /// The meeting.
+        meeting: MeetingId,
+    },
+    /// The user muted or unmuted audio recording.
+    AudioMuted {
+        /// Muted now.
+        muted: bool,
     },
     /// The ring buffer overwrote unread samples.
     Overrun {

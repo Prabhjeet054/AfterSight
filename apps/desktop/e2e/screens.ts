@@ -19,6 +19,31 @@ export const SCREENS: readonly Screen[] = [
     },
   },
   {
+    name: "audio-setup",
+    height: 1300,
+    show: async (page) => {
+      await open(page, "?view=settings");
+      await page.getByRole("button", { name: "Turn on audio…" }).click();
+      await page.getByLabel("Where are you?").selectOption("US-CA");
+      await expect(page.getByTestId("audio-rule")).toBeVisible();
+    },
+  },
+  {
+    name: "meeting-banner",
+    show: async (page) => {
+      await open(page, "?view=status&audio=US-CA&meeting");
+      await expect(page.getByTestId("meeting-banner")).toBeVisible();
+    },
+  },
+  {
+    name: "settings-audio",
+    height: 1500,
+    show: async (page) => {
+      await open(page, "?view=settings&audio=US-CA");
+      await expect(page.getByText(/Audio is on\./)).toBeVisible();
+    },
+  },
+  {
     name: "timeline",
     show: async (page) => {
       await open(page);

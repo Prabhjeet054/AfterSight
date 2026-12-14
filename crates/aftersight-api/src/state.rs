@@ -48,6 +48,8 @@ pub struct ApiDeps {
     pub onboarding: Option<Arc<dyn crate::onboarding::Onboarding>>,
     /// "Delete all data". `None` answers 503.
     pub eraser: Option<Arc<dyn crate::data::DataEraser>>,
+    /// Audio consent, permissions, mute, and the meeting banner (Prompt 12).
+    pub audio: crate::audio_routes::AudioControls,
 }
 
 impl ApiDeps {
@@ -74,6 +76,7 @@ impl ApiDeps {
             sessions: SessionBearers::default(),
             onboarding: None,
             eraser: None,
+            audio: crate::audio_routes::AudioControls::default(),
         }
     }
 }
@@ -109,6 +112,8 @@ pub struct AppState {
     pub onboarding: Option<Arc<dyn crate::onboarding::Onboarding>>,
     /// "Delete all data". `None` answers 503.
     pub eraser: Option<Arc<dyn crate::data::DataEraser>>,
+    /// Audio consent and controls.
+    pub audio: crate::audio_routes::AudioControls,
 }
 
 impl AppState {
@@ -130,6 +135,7 @@ impl AppState {
             sessions: deps.sessions,
             onboarding: deps.onboarding,
             eraser: deps.eraser,
+            audio: deps.audio,
         }
     }
 }

@@ -142,7 +142,13 @@ enum Command {
         kind: crate::ConsentKind,
         jurisdiction: String,
         min_version: u32,
+        since: i64,
         reply: Reply<Option<i64>>,
+    },
+    ForgetMeeting {
+        meeting: MeetingId,
+        at: i64,
+        reply: Reply<crate::MeetingForgotten>,
     },
     UpsertApp {
         bundle_id: String,
@@ -524,17 +530,34 @@ impl DbWriter {
     }
 
     /// The latest acknowledgement of `kind` for `jurisdiction` at
-    /// `min_version` or later, read on the writer's connection so a new one
-    /// is seen at once.
+    /// `min_version` or later, given at `since` or later, read on the
+    /// writer's connection so a new one is seen at once.
     pub async fn consent_ack(
         &self,
         kind: crate::ConsentKind,
         jurisdiction: &str,
         min_version: u32,
+        since: i64,
     ) -> Result<Option<i64>, WriteError> {
         let (reply, rx) = oneshot::channel();
         let jurisdiction = jurisdiction.to_owned();
-        self.send_wait(Command::ConsentAck { kind, jurisdiction, min_version, reply }, rx).await
+        let command = Command::ConsentAck { kind, jurisdiction, min_version, since, reply };
+        self.send_wait(command, rx).await
+    }
+
+    /// "Don't record this meeting": deletes the meeting's audio chunks
+    /// (files queued for unlinking), their transcripts with the FTS rows,
+    /// speaker turns, embedding text units and voiceprints, and the meeting
+    /// row itself, in one transaction. An audio hour left with no chunks has
+    /// its key shredded. A chunk of the meeting written later is refused (its
+    /// meeting no longer exists).
+    pub async fn forget_meeting(
+        &self,
+        meeting: MeetingId,
+        at: i64,
+    ) -> Result<crate::MeetingForgotten, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::ForgetMeeting { meeting, at, reply }, rx).await
     }
 
     /// At startup, before transcription starts: chunks a previous run left
@@ -1307,12 +1330,16 @@ impl Actor {
                 })
                 .await;
             }
-            Command::ConsentAck { kind, jurisdiction, min_version, reply } => {
+            Command::ConsentAck { kind, jurisdiction, min_version, since, reply } => {
                 self.run_sql(reply, move |conn| {
-                    meeting_sql::consent_ack(conn, kind, &jurisdiction, min_version)
+                    meeting_sql::consent_ack(conn, kind, &jurisdiction, min_version, since)
                         .map_err(StatementError::Db)
                 })
                 .await;
+            }
+            Command::ForgetMeeting { meeting, at, reply } => {
+                self.run_sql(reply, move |conn| meeting_sql::forget_meeting(conn, meeting, at))
+                    .await;
             }
             Command::UpsertApp { bundle_id, display_name, reply } => {
                 self.run_sql(reply, move |conn| {
@@ -1875,6 +1902,7 @@ fn reject(command: Command) {
         Command::CloseOpenMeetings { reply } => fail(reply),
         Command::RecordConsentAck { reply, .. } => fail(reply),
         Command::ConsentAck { reply, .. } => fail(reply),
+        Command::ForgetMeeting { reply, .. } => fail(reply),
         Command::UpsertApp { reply, .. } => fail(reply),
         Command::RecordModel { reply, .. } => fail(reply),
         Command::InsertSegment { reply, .. } => fail(reply),

@@ -14,7 +14,7 @@ use std::fmt;
 use std::path::Path;
 
 use crate::error::{ConfigError, Rejection};
-use crate::phase1::AudioMode;
+use crate::phase1::{AudioMode, MeetingNoticeLevel};
 use crate::settings::{Monitors, ScrubLevel, Settings};
 
 /// `AFTERSIGHT_*` variables supplied by the caller.
@@ -394,6 +394,22 @@ fn apply_phase1_env_var(
         }
         "AFTERSIGHT_CONSENT_BIOMETRIC_NOTICE_VERSION" => {
             rejections.push(Rejection::FileOnly { field: "consent.biometric_notice_version" });
+        }
+        "AFTERSIGHT_CONSENT_ALWAYS_MODE_VERSION" => {
+            rejections.push(Rejection::FileOnly { field: "consent.always_mode_version" });
+        }
+        "AFTERSIGHT_CONSENT_MEETING_NOTICE" => {
+            // Stricter only: `always_ask` is accepted; `by_jurisdiction`
+            // cannot undo an `always_ask` from the file.
+            match value.trim().to_ascii_lowercase().as_str() {
+                "always_ask" => settings.consent.meeting_notice = MeetingNoticeLevel::AlwaysAsk,
+                "by_jurisdiction" => {
+                    if settings.consent.meeting_notice != MeetingNoticeLevel::ByJurisdiction {
+                        rejections.push(Rejection::Weakening { field: "consent.meeting_notice" });
+                    }
+                }
+                _ => rejections.push(Rejection::InvalidValue { key: key.to_string() }),
+            }
         }
         _ => rejections.push(Rejection::UnknownEnv { key: key.to_string() }),
     }

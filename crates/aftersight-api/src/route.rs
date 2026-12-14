@@ -10,6 +10,8 @@ use crate::scope::Scope;
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// A test capture: grab, accessibility, OCR, scrub, encrypt, and store.
 pub const TEST_CAPTURE_TIMEOUT: Duration = Duration::from_secs(20);
+/// An audio permission prompt waits for the user's answer.
+pub const AUDIO_PERMISSION_TIMEOUT: Duration = Duration::from_secs(90);
 /// Search is shorter than the general request timeout.
 pub const SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
 /// Maximum JSON body.
@@ -84,6 +86,32 @@ pub enum RouteId {
     Storage,
     /// `POST /v1/data/delete-all`
     DeleteAllData,
+    /// `GET /v1/audio`.
+    AudioStatus,
+    /// `GET /v1/audio/jurisdictions`.
+    AudioJurisdictions,
+    /// `POST /v1/audio/consent`.
+    AudioConsent,
+    /// `GET /v1/audio/permissions`.
+    AudioPermissions,
+    /// `POST /v1/audio/permissions/request`.
+    AudioRequestPermission,
+    /// `POST /v1/audio/models/install`.
+    AudioInstallModels,
+    /// `POST /v1/audio/enable`.
+    AudioEnable,
+    /// `POST /v1/audio/disable`.
+    AudioDisable,
+    /// `POST /v1/audio/mode`.
+    AudioMode,
+    /// `POST /v1/audio/jurisdiction`.
+    AudioJurisdiction,
+    /// `POST /v1/audio/meeting-notice`.
+    AudioMeetingNotice,
+    /// `POST /v1/audio/mute`.
+    AudioMute,
+    /// `POST /v1/meetings/current/decision`.
+    MeetingDecision,
 }
 
 impl RouteId {
@@ -350,6 +378,112 @@ pub const ROUTES: &[RouteSpec] = &[
         timeout: REQUEST_TIMEOUT,
         // The handler writes `data.delete_all` itself, before the erase:
         // afterwards there is no log to write to.
+        audit: None,
+    },
+    // Audio consent and controls (Prompt 12). State changes are audited by
+    // their handler (or the audio runtime), with the new value as target.
+    RouteSpec {
+        id: RouteId::AudioStatus,
+        method: &Method::GET,
+        path: "/v1/audio",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::AudioJurisdictions,
+        method: &Method::GET,
+        path: "/v1/audio/jurisdictions",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::AudioConsent,
+        method: &Method::POST,
+        path: "/v1/audio/consent",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::AudioPermissions,
+        method: &Method::GET,
+        path: "/v1/audio/permissions",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::AudioRequestPermission,
+        method: &Method::POST,
+        path: "/v1/audio/permissions/request",
+        scope: Some(Scope::Admin),
+        timeout: AUDIO_PERMISSION_TIMEOUT,
+        audit: Some("audio.permission_request"),
+    },
+    RouteSpec {
+        id: RouteId::AudioInstallModels,
+        method: &Method::POST,
+        path: "/v1/audio/models/install",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("audio.models_install"),
+    },
+    RouteSpec {
+        id: RouteId::AudioEnable,
+        method: &Method::POST,
+        path: "/v1/audio/enable",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::AudioDisable,
+        method: &Method::POST,
+        path: "/v1/audio/disable",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::AudioMode,
+        method: &Method::POST,
+        path: "/v1/audio/mode",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::AudioJurisdiction,
+        method: &Method::POST,
+        path: "/v1/audio/jurisdiction",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::AudioMeetingNotice,
+        method: &Method::POST,
+        path: "/v1/audio/meeting-notice",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::AudioMute,
+        method: &Method::POST,
+        path: "/v1/audio/mute",
+        scope: Some(Scope::Control),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::MeetingDecision,
+        method: &Method::POST,
+        path: "/v1/meetings/current/decision",
+        scope: Some(Scope::Control),
+        timeout: REQUEST_TIMEOUT,
         audit: None,
     },
 ];

@@ -16,6 +16,11 @@ const T0: i64 = 1_700_000_000_000 - 1_700_000_000_000 % HOUR;
 const HASH: &str = "5d8f0e1c2b3a49586776a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
 
 fn open(dir: &std::path::Path) -> CaptureDb {
+    open_keyed(dir).0
+}
+
+/// [`open`], also returning the database key for a second connection.
+fn open_keyed(dir: &std::path::Path) -> (CaptureDb, aftersight_crypto::DerivedKey) {
     let master = MasterKey::generate().expect("os rng");
     let key = |class| derive_key(&master, class, b"").expect("key class");
     CaptureDb::open(
@@ -32,6 +37,7 @@ fn open(dir: &std::path::Path) -> CaptureDb {
         Arc::new(Metrics::new()),
         2,
     )
+    .map(|db| (db, key(KeyClass::Db)))
     .expect("open")
 }
 
@@ -919,7 +925,9 @@ mod meetings {
     use aftersight_core::{AppId, MeetingId};
 
     use super::*;
-    use crate::rows::{FrameWrite, TextSource};
+    use crate::rows::{
+        ChunkSpeakerWrite, FrameWrite, SpeakerRef, SpeakerSource, TextSource, SPEAKER_EMBEDDING_DIM,
+    };
     use crate::{ConsentKind, MeetingReason, MeetingStart};
 
     fn start(at: i64, title: Option<&str>) -> MeetingStart {
@@ -985,13 +993,18 @@ mod meetings {
         let db = open(dir.path());
         let writer = db.writer();
         let notice = ConsentKind::MeetingNotice;
-        assert_eq!(writer.consent_ack(notice, "US-CA", 1).await.unwrap(), None);
+        assert_eq!(writer.consent_ack(notice, "US-CA", 1, 0).await.unwrap(), None);
         writer.record_consent_ack(ConsentKind::AudioEnable, "US-CA", 1, T0).await.unwrap();
         writer.record_consent_ack(notice, "US-NY", 1, T0).await.unwrap();
-        assert_eq!(writer.consent_ack(notice, "US-CA", 1).await.unwrap(), None, "other kind/place");
+        assert_eq!(
+            writer.consent_ack(notice, "US-CA", 1, 0).await.unwrap(),
+            None,
+            "other kind/place"
+        );
         let ack = writer.record_consent_ack(notice, "US-CA", 1, T0 + 1).await.unwrap();
-        assert_eq!(writer.consent_ack(notice, "US-CA", 1).await.unwrap(), Some(ack));
-        assert_eq!(writer.consent_ack(notice, "US-CA", 2).await.unwrap(), None, "old text");
+        assert_eq!(writer.consent_ack(notice, "US-CA", 1, 0).await.unwrap(), Some(ack));
+        assert_eq!(writer.consent_ack(notice, "US-CA", 2, 0).await.unwrap(), None, "old text");
+        assert_eq!(writer.consent_ack(notice, "US-CA", 1, T0 + 2).await.unwrap(), None, "too old");
         assert!(writer.record_consent_ack(notice, "US-CA'; --", 1, T0).await.is_err());
         assert!(writer.record_consent_ack(notice, "US-CA", 0, T0).await.is_err());
 
@@ -1034,5 +1047,103 @@ mod meetings {
         let frames = db.reader().meeting_frames(row.id, T0 + HOUR).await.unwrap();
         assert_eq!(frames, ids[1..4].to_vec());
         assert_eq!(db.reader().meeting_frames(MeetingId::from(99), T0).await.unwrap(), []);
+    }
+
+    /// Testing prompt 12, item 4.
+    #[tokio::test]
+    async fn dont_record_deletes_the_meetings_audio_text_and_search_rows_and_shreds_its_hour() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, db_key) = open_keyed(dir.path());
+        let writer = db.writer();
+        let meeting = writer.start_meeting(start(T0, Some("Standup"))).await.unwrap();
+        let device = writer.upsert_audio_device(HASH, "mic", T0).await.unwrap();
+        // Hour A holds only the meeting; hour B also holds speech after it.
+        let hour_a = writer.open_audio_segment_key(T0).await.unwrap().segment_id;
+        let hour_b = writer.open_audio_segment_key(T0 + HOUR).await.unwrap().segment_id;
+        let rows = [
+            (1, hour_a, T0, true),
+            (2, hour_a, T0 + 6_000, true),
+            (3, hour_b, T0 + HOUR, true),
+            (4, hour_b, T0 + HOUR + 60_000, false),
+        ];
+        let mut ids = Vec::new();
+        for (id, segment, at, linked) in rows {
+            let mut row = chunk(id, device, segment, at);
+            row.meeting_id = linked.then_some(meeting.as_raw());
+            ids.push(writer.try_insert_audio_chunk(row).unwrap().await.unwrap().unwrap());
+        }
+        for (index, chunk) in ids.iter().enumerate() {
+            let at = T0 + i64::try_from(index).unwrap() * 6_000;
+            let text = if index < 3 { "the zebracanary budget" } else { "after the call" };
+            let speaker = ChunkSpeakerWrite {
+                speaker: SpeakerRef::Scoped {
+                    scope: 7,
+                    ordinal: u32::try_from(index + 1).unwrap(),
+                },
+                meeting: None,
+                source: SpeakerSource::System,
+                is_self: false,
+                remembered: false,
+                embedding: Some(vec![0.25; SPEAKER_EMBEDDING_DIM]),
+            };
+            writer
+                .insert_transcript(ChunkTranscriptWrite {
+                    chunk: *chunk,
+                    engine: "whisper",
+                    model_id: "whisper-small".into(),
+                    segments: vec![TranscriptWrite { speaker: Some(0), ..segment(at, text) }],
+                    speakers: vec![speaker],
+                })
+                .await
+                .unwrap();
+        }
+        // An embedding text unit for each transcript (Prompt 16 writes these).
+        let path = dir.path().join("capture.db");
+        tokio::task::spawn_blocking(move || {
+            let conn = crate::open::connect(&path, &db_key).expect("second connection");
+            conn.execute(
+                "INSERT INTO chunks (source, source_id, ts, text, token_count)
+                 SELECT 'transcript', id, start_ts, text, 3 FROM transcripts",
+                [],
+            )
+            .unwrap();
+        })
+        .await
+        .unwrap();
+        let canary = "SELECT count(*) FROM transcript_fts WHERE transcript_fts MATCH 'zebracanary'";
+        assert_eq!(scalar(&db, canary).await, 3);
+        assert_eq!(scalar(&db, "SELECT count(*) FROM speaker_embeddings").await, 4);
+
+        let forgotten = writer.forget_meeting(meeting, T0 + 2 * HOUR).await.unwrap();
+        assert_eq!(
+            forgotten,
+            crate::MeetingForgotten { chunks: 3, transcripts: 3, segments_shredded: 1 }
+        );
+        assert_eq!(scalar(&db, canary).await, 0, "no FTS row is left");
+        assert_eq!(scalar(&db, "SELECT count(*) FROM audio_chunks").await, 1);
+        assert_eq!(scalar(&db, "SELECT count(*) FROM transcripts").await, 1);
+        assert_eq!(scalar(&db, "SELECT count(*) FROM diarization_turns").await, 1);
+        assert_eq!(scalar(&db, "SELECT count(*) FROM chunks").await, 1);
+        assert_eq!(scalar(&db, "SELECT count(*) FROM speaker_embeddings").await, 1);
+        assert_eq!(scalar(&db, "SELECT count(*) FROM meetings").await, 0);
+        assert_eq!(scalar(&db, "SELECT count(*) FROM media_deletions").await, 3);
+        let shredded = "SELECT count(*) FROM audio_segments
+                        WHERE shredded_at IS NOT NULL AND wrapped_key IS NULL";
+        assert_eq!(scalar(&db, shredded).await, 1, "only the hour the meeting filled");
+        let hits = "SELECT count(*) FROM transcript_fts WHERE transcript_fts MATCH 'after'";
+        assert_eq!(scalar(&db, hits).await, 1, "speech after the meeting is kept");
+        assert!(writer.open_audio_chunk(ids[0]).await.is_err());
+        assert!(writer.open_audio_chunk(ids[3]).await.is_ok());
+
+        // A late chunk of the meeting has nothing to attach to.
+        let mut late = chunk(9, device, hour_b, T0 + HOUR + 5_000);
+        late.meeting_id = Some(meeting.as_raw());
+        let refused = writer.try_insert_audio_chunk(late).unwrap().await.unwrap();
+        assert!(refused.is_err(), "{refused:?}");
+        // A new chunk in the shredded hour gets a fresh key.
+        let fresh = writer.open_audio_segment_key(T0 + 30_000).await.unwrap().segment_id;
+        assert_ne!(fresh, hour_a);
+        assert!(writer.forget_meeting(meeting, T0).await.is_err(), "only once");
+        let _ = hour_b;
     }
 }

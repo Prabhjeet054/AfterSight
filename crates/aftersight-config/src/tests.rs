@@ -730,3 +730,54 @@ fn turning_phase_1_features_on_is_a_weakening() {
     narrower.audio.keep_audio_days = 1;
     assert!(current.weakening_fields(&narrower).is_empty());
 }
+
+#[test]
+fn the_indicator_cannot_be_hidden_while_audio_is_enabled() {
+    let mut settings = audio_ready();
+    settings.capture.enabled = false;
+    settings.ui.show_menu_bar_indicator = false;
+    assert_eq!(codes(&settings), ["AS-CONFIG-051"]);
+    settings.audio.enabled = false;
+    assert!(settings.validate().is_empty(), "nothing records, so it may be hidden");
+}
+
+#[test]
+fn always_mode_needs_its_own_confirmation() {
+    let mut settings = audio_ready();
+    settings.audio.mode = AudioMode::Always;
+    assert_eq!(codes(&settings), ["AS-CONFIG-052"]);
+    settings.consent.always_mode_version = crate::ALWAYS_MODE_NOTICE_VERSION;
+    assert!(settings.validate().is_empty());
+    assert!(weakened(
+        load_with_env(None, &[("AFTERSIGHT_CONSENT_ALWAYS_MODE_VERSION", "1")]),
+        "consent.always_mode_version"
+    ));
+}
+
+#[test]
+fn the_mute_shortcut_is_checked_and_differs_from_pause() {
+    let mut settings = Settings::defaults();
+    assert_eq!(settings.ui.mute_audio_shortcut, "Alt+Super+M");
+    settings.ui.mute_audio_shortcut = "Super+mute".to_owned();
+    assert_eq!(codes(&settings), ["AS-CONFIG-026"]);
+    settings.ui.mute_audio_shortcut = settings.ui.pause_shortcut.clone();
+    assert_eq!(codes(&settings), ["AS-CONFIG-027"]);
+    settings.ui.mute_audio_shortcut = String::new();
+    assert!(settings.validate().is_empty(), "empty turns it off");
+}
+
+#[test]
+fn the_meeting_notice_can_only_be_made_stricter_by_env() {
+    use crate::MeetingNoticeLevel;
+    let strict =
+        load_with_env(None, &[("AFTERSIGHT_CONSENT_MEETING_NOTICE", "always_ask")]).unwrap();
+    assert_eq!(strict.consent.meeting_notice, MeetingNoticeLevel::AlwaysAsk);
+    let file = "schema_version = 2\n[consent]\nmeeting_notice = \"always_ask\"\n";
+    assert!(weakened(
+        load_with_env(Some(file), &[("AFTERSIGHT_CONSENT_MEETING_NOTICE", "by_jurisdiction")]),
+        "consent.meeting_notice"
+    ));
+    let same =
+        load_with_env(None, &[("AFTERSIGHT_CONSENT_MEETING_NOTICE", "by_jurisdiction")]).unwrap();
+    assert_eq!(same.consent.meeting_notice, MeetingNoticeLevel::ByJurisdiction);
+}

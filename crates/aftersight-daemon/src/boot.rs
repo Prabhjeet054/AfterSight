@@ -277,6 +277,13 @@ async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result
             media_dir: paths.media_dir().to_path_buf(),
             sessions,
             onboarding: Some(onboarding as Arc<dyn aftersight_api::Onboarding>),
+            audio: aftersight_api::AudioControls::new(Some(Arc::new(
+                crate::audio_consent::DaemonAudio::new(
+                    paths.data_dir().to_path_buf(),
+                    writer.clone(),
+                    Arc::new(SystemClock),
+                ),
+            ))),
             eraser: Some(Arc::new(crate::erase::Eraser::new(
                 paths.clone(),
                 Arc::clone(&gate),

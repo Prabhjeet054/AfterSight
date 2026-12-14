@@ -209,6 +209,8 @@ name = "aftersight-daemon"
 version = "0.1.0"
 dependencies = [
  "aftersight-api",
+ "aftersight-audio",
+ "aftersight-audio-macos",
  "aftersight-capture",
  "aftersight-capture-macos",
  "aftersight-config",

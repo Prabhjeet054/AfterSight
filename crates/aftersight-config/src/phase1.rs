@@ -21,6 +21,16 @@ pub const BIOMETRIC_NOTICE_VERSION: u32 = 1;
 /// jurisdiction. Raise it when the notice text changes.
 pub const MEETING_NOTICE_VERSION: u32 = 1;
 
+/// Version of the "Turn on audio" text (what is recorded, other people's
+/// voices, the user's legal responsibilities). Audio cannot be enabled with
+/// `consent.notice_text_version` below it. Raise it when the text changes.
+pub const AUDIO_NOTICE_VERSION: u32 = 1;
+
+/// Version of the confirmation shown before `always` mode, which can record
+/// conversations the user is not part of. `always` needs
+/// `consent.always_mode_version` at or above it.
+pub const ALWAYS_MODE_NOTICE_VERSION: u32 = 1;
+
 /// The default Ollama address. Only loopback addresses are accepted.
 pub const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
 
@@ -153,6 +163,26 @@ pub struct ConsentSettings {
     /// Version of the biometric (voiceprint) notice the user acknowledged
     /// before turning on `audio.remember_speakers`. `0` means none.
     pub biometric_notice_version: u32,
+    /// What a meeting start shows. `always_ask` shows the consent banner even
+    /// where one-party consent is the law; nothing makes it looser than the
+    /// jurisdiction's rule.
+    pub meeting_notice: MeetingNoticeLevel,
+    /// Version of the `always` mode confirmation the user accepted. `0` means
+    /// none; `always` mode needs [`ALWAYS_MODE_NOTICE_VERSION`].
+    pub always_mode_version: u32,
+}
+
+/// How strict the meeting notice is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MeetingNoticeLevel {
+    /// The consent banner in all-party (and mixed or unclear) places, a
+    /// smaller reminder in one-party places.
+    #[default]
+    ByJurisdiction,
+    /// The consent banner at every meeting.
+    AlwaysAsk,
 }
 
 impl Default for ConsentSettings {
@@ -161,6 +191,8 @@ impl Default for ConsentSettings {
             jurisdiction: JURISDICTION_UNSET.to_owned(),
             notice_text_version: 0,
             biometric_notice_version: 0,
+            meeting_notice: MeetingNoticeLevel::ByJurisdiction,
+            always_mode_version: 0,
         }
     }
 }

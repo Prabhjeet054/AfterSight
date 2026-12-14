@@ -414,10 +414,16 @@ Prompt numbers below are Phase 1 prompts (`P1-NN`). Each threat's proving test i
 - **Prompt:** P1-02, P1-03, P1-06, P1-07, P1-08, P1-11, P1-12, P1-13, P1-23, P1-26, P1-27
 - **Evidence (Prompt P1-11, [ADR 0034](adr/0034-meeting-detection.md)):**
   - At each meeting start the consent acknowledgement is looked up before anything opens. Without one, the gate drops the meeting's system audio (`NoMeetingConsent`, counted) and `MeetingStarted { notice_required: true }` asks the UI for the notice.
-  - `consent_changed` re-reads the store rather than trusting the caller.
+  - "Recording OK" re-reads the store rather than trusting the caller.
   - An end-to-end test on the encrypted store: with the notice acknowledged mid-meeting, no system-audio chunk starts before the acknowledgement.
   - In `meetings_only`, every chunk lies inside its meeting's time range and links to it. Devices are released when the meeting ends.
   - Manual start and stop are audited with the actor.
+- **Evidence (Prompt P1-12, [ADR 0035](adr/0035-consent-flow-and-audio-controls.md)):**
+  - The daemon refuses the permission request, model install, and enable with 409 until "I understand" opened a consent window; `crates/aftersight-api/tests/audio_consent.rs` checks that nothing prompts first, and the desktop Playwright test `e2e/audio.spec.ts` checks the call order.
+  - All-party (US-CA) on the encrypted store: before "Recording OK" no system chunk is kept and microphone chunks are; after it, system chunks are (`banner_then_recording_ok_then_dont_record_on_the_real_store`).
+  - "Don't record" deletes the meeting's chunks, transcripts, search rows, turns, and voiceprints, shreds a fully covered audio hour, and a late chunk is refused (`dont_record_deletes_the_meetings_audio_text_and_search_rows_and_shreds_its_hour`).
+  - Mute: no chunk after the mute timestamp (`mute_keeps_nothing_after_its_timestamp`).
+  - Validation refuses hiding the indicator while audio is on (AS-CONFIG-051) and `always` without its confirmation (AS-CONFIG-052); the switch to `always` is audited.
 - **Residual risk:** Software cannot verify consent, the other participants' locations, or which law applies. A user can click "Recording OK" without asking anyone. In-person conversations in `always` mode are recorded without a per-conversation notice. The jurisdiction table can be out of date or wrong for an edge case. The user carries the legal responsibility, and [PRIVACY.md](PRIVACY.md#other-peoples-voices) says so.
 
 ### T32. Speaker identification as biometric data

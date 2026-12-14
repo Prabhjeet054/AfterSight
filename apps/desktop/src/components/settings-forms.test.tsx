@@ -114,7 +114,7 @@ test("an app picker offers only well-formed bundle ids that are not listed yet",
 
 test("the pause shortcut accepts only modifier + letter, digit, or F-key", async () => {
   useApp.setState({
-    settings: { capture_enabled: true, excluded_bundle_ids: [], default_excluded_bundle_ids: [], pause_shortcut: "Alt+Super+P" },
+    settings: { capture_enabled: true, excluded_bundle_ids: [], default_excluded_bundle_ids: [], pause_shortcut: "Alt+Super+P", mute_audio_shortcut: "Alt+Super+M", excluded_bundle_ids_audio: [] },
   });
   render(<SettingsPanel />);
   const button = screen.getByRole("button", { name: "⌥⌘P" });

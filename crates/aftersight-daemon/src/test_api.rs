@@ -80,6 +80,8 @@ pub async fn run_test_api(paths: &AppPaths) -> Result<(), CoreError> {
             media_dir: paths.media_dir().to_path_buf(),
             sessions,
             onboarding: Some(onboarding as Arc<dyn Onboarding>),
+            // No OS prompts in the scripted daemon: the audio steps answer 503.
+            audio: aftersight_api::AudioControls::default(),
             eraser: Some(Arc::new(crate::erase::Eraser::new(
                 paths.clone(),
                 Arc::clone(&gate),

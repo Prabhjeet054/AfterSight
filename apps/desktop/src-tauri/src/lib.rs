@@ -74,6 +74,21 @@ pub const COMMANDS: &[&str] = &[
     "delete_all_data",
     "check_for_update",
     "install_update",
+    "set_mute_shortcut",
+    "set_audio_exclusions",
+    "audio_status",
+    "audio_jurisdictions",
+    "audio_consent",
+    "audio_permissions",
+    "audio_request_permission",
+    "audio_install_models",
+    "audio_enable",
+    "audio_disable",
+    "audio_set_mode",
+    "audio_set_jurisdiction",
+    "audio_set_meeting_notice",
+    "audio_mute",
+    "meeting_decision",
 ];
 
 /// The app without its OS integrations: the frame protocol, the daemon
@@ -84,6 +99,7 @@ pub fn builder<R: Runtime>(base: tauri::Builder<R>, daemon: Arc<Daemon>) -> taur
     base.register_asynchronous_uri_scheme_protocol(frames::SCHEME, frames::handle)
         .manage(daemon)
         .manage(update::PendingUpdate::default())
+        .manage(shortcut::Registered::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
             commands::search,
@@ -117,6 +133,21 @@ pub fn builder<R: Runtime>(base: tauri::Builder<R>, daemon: Arc<Daemon>) -> taur
             commands::delete_all_data,
             update::check_for_update,
             update::install_update,
+            commands::set_mute_shortcut,
+            commands::set_audio_exclusions,
+            commands::audio_status,
+            commands::audio_jurisdictions,
+            commands::audio_consent,
+            commands::audio_permissions,
+            commands::audio_request_permission,
+            commands::audio_install_models,
+            commands::audio_enable,
+            commands::audio_disable,
+            commands::audio_set_mode,
+            commands::audio_set_jurisdiction,
+            commands::audio_set_meeting_notice,
+            commands::audio_mute,
+            commands::meeting_decision,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

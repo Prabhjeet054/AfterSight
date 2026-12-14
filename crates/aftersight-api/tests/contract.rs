@@ -18,9 +18,11 @@ use std::time::Duration;
 
 use aftersight_api::{
     create_token_local, issue_token, openapi_document, operation_pointer, serve, ApiConfig,
-    ApiDeps, DataEraser, DeletedAll, EraseError, Onboarding, PermissionGrants, PermissionKind,
-    Scope, SessionBearers, SettingsHandle, TestCapture, TestCaptureReason, MAX_APP,
-    MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY, MAX_TOKEN_NAME, ROUTES,
+    ApiDeps, AudioControls, AudioGrants, AudioPermissionKind, AudioPlatform, AudioRuntime,
+    CurrentMeeting, DataEraser, DeletedAll, EraseError, MeetingDecisionResult, MicGrant,
+    Onboarding, PermissionGrants, PermissionKind, Scope, SessionBearers, SettingsHandle,
+    SystemAudioGrant, TestCapture, TestCaptureReason, MAX_APP, MAX_FORGET_MINUTES, MAX_LIMIT,
+    MAX_QUERY, MAX_TOKEN_NAME, RATE_PER_SECOND, ROUTES,
 };
 use aftersight_config::Settings;
 use aftersight_core::AudioChunkId;
@@ -588,12 +590,58 @@ async fn every_operation_matches_the_openapi_document() {
     )
     .await;
 
+    // Audio (Prompt 12): the enable flow in order, then each control. A
+    // separate admin token keeps this phase inside the per-token rate limit.
+    let audio_admin = make("contract-audio", "admin").await;
+    let audio_control = make("contract-audio-control", "control").await;
+    let c = &mut contract;
+    for path in ["/v1/audio", "/v1/audio/jurisdictions", "/v1/audio/permissions"] {
+        c.expect(socket, "GET", path, path, Some(&read), None, 200).await;
+    }
+    let enable = "/v1/audio/enable";
+    c.expect(socket, "POST", enable, enable, Some(&audio_admin), Some("{}"), 409).await;
+    let steps: [(&str, &str); 4] = [
+        (
+            "/v1/audio/consent",
+            r#"{"jurisdiction":"US-CA","mode":"meetings_only","understood":true,"text_version":1,"confirm_always":false}"#,
+        ),
+        ("/v1/audio/permissions/request", r#"{"kind":"microphone"}"#),
+        ("/v1/audio/models/install", "{}"),
+        (enable, "{}"),
+    ];
+    for (path, body) in steps {
+        c.expect(socket, "POST", path, path, Some(&audio_admin), Some(body), 200).await;
+    }
+    let admin_steps: [(&str, &str); 3] = [
+        ("/v1/audio/mode", r#"{"mode":"mic_only","confirm_always":false}"#),
+        (
+            "/v1/audio/jurisdiction",
+            r#"{"jurisdiction":"US-NY","understood":true,"text_version":1}"#,
+        ),
+        ("/v1/audio/meeting-notice", r#"{"level":"always_ask"}"#),
+    ];
+    for (path, body) in admin_steps {
+        c.expect(socket, "POST", path, path, Some(&audio_admin), Some(body), 200).await;
+    }
+    let mute = "/v1/audio/mute";
+    c.expect(socket, "POST", mute, mute, Some(&audio_control), Some(r#"{"muted":true}"#), 200)
+        .await;
+    let decision = "/v1/meetings/current/decision";
+    let ok = r#"{"decision":"recording_ok"}"#;
+    c.expect(socket, "POST", decision, decision, Some(&audio_control), Some(ok), 200).await;
+    let disable = "/v1/audio/disable";
+    c.expect(socket, "POST", disable, disable, Some(&audio_admin), Some("{}"), 200).await;
+
     // Scope sweep, driven by the route table: no token is 401 everywhere, and
     // a token one scope too low is 403. This checks `x-aftersight-scope`.
+    // There are more routes than the anonymous burst, so the sweep goes at
+    // the sustained rate instead of raising the limit.
+    let pace = std::time::Duration::from_millis(1_000 / u64::from(RATE_PER_SECOND) + 10);
     for spec in ROUTES {
         let Some(scope) = spec.scope else {
             continue;
         };
+        tokio::time::sleep(pace).await;
         let path = spec.path.replace("{id}", "1");
         let method = spec.method.as_str();
         let body = (method != "GET").then_some("{}");
@@ -873,6 +921,52 @@ fn pointer_for(method: &str, template: &str) -> String {
     format!("/paths/{escaped}/{}", method.to_ascii_lowercase())
 }
 
+/// An audio platform that grants everything, and a runtime with a meeting
+/// in progress: enough for each audio operation to answer its success status.
+struct ContractAudio;
+
+impl AudioPlatform for ContractAudio {
+    fn grants(&self) -> AudioGrants {
+        AudioGrants { microphone: MicGrant::Authorized, system_audio: SystemAudioGrant::Requested }
+    }
+    fn request(
+        &self,
+        _kind: AudioPermissionKind,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = AudioGrants> + Send + '_>> {
+        Box::pin(async move { self.grants() })
+    }
+    fn models_ready(&self, _stt_model: &str) -> bool {
+        true
+    }
+    fn install_models(
+        &self,
+        _stt_model: String,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + '_>> {
+        Box::pin(async { true })
+    }
+}
+
+impl AudioRuntime for ContractAudio {
+    fn set_muted(&self, _muted: bool, _actor: Option<aftersight_core::TokenId>) {}
+    fn meeting(&self) -> Option<CurrentMeeting> {
+        Some(CurrentMeeting { id: 3, notice_required: true, consented: false })
+    }
+    fn recording_ok(&self, _actor: Option<aftersight_core::TokenId>) -> Option<i64> {
+        Some(3)
+    }
+    fn dont_record(
+        &self,
+        _actor: Option<aftersight_core::TokenId>,
+    ) -> Option<MeetingDecisionResult> {
+        Some(MeetingDecisionResult {
+            meeting: 3,
+            deleted_chunks: 0,
+            deleted_transcripts: 0,
+            shredded_segments: 0,
+        })
+    }
+}
+
 struct Reply {
     status: u16,
     headers: Vec<(String, String)>,
@@ -1065,6 +1159,9 @@ impl World {
             .with_desktop(desktop.bearer().to_owned());
         deps.onboarding = Some(Arc::new(FakeOnboarding::default()));
         deps.eraser = Some(Arc::new(FakeEraser));
+        let audio = AudioControls::new(Some(Arc::new(ContractAudio)));
+        audio.attach_runtime(Some(Arc::new(ContractAudio)));
+        deps.audio = audio;
         let running = serve(
             ApiConfig {
                 runtime_dir: root.join("run"),

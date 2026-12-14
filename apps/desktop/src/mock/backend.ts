@@ -3,7 +3,11 @@
 // shapes and their main refusals; it is never part of a production build.
 
 import type {
+  AudioGrants,
+  AudioMode,
+  AudioStatus,
   Backend,
+  Jurisdiction,
   CatalogApp,
   DayFrame,
   DesktopSettings,
@@ -74,7 +78,39 @@ export const MOCK_COMMANDS = [
   "delete_all_data",
   "check_for_update",
   "install_update",
+  "set_mute_shortcut",
+  "set_audio_exclusions",
+  "audio_status",
+  "audio_jurisdictions",
+  "audio_consent",
+  "audio_permissions",
+  "audio_request_permission",
+  "audio_install_models",
+  "audio_enable",
+  "audio_disable",
+  "audio_set_mode",
+  "audio_set_jurisdiction",
+  "audio_set_meeting_notice",
+  "audio_mute",
+  "meeting_decision",
 ] as const;
+
+/** A sample of docs/LEGAL_AUDIO.md; the daemon serves every row. */
+export const MOCK_JURISDICTIONS: readonly Jurisdiction[] = [
+  { code: "US", name: "United States (federal)", rule: "one_party" },
+  { code: "US-CA", name: "California", rule: "all_party" },
+  { code: "US-CT", name: "Connecticut", rule: "all_party" },
+  { code: "US-NY", name: "New York", rule: "one_party" },
+  { code: "US-WA", name: "Washington", rule: "all_party" },
+  { code: "DE", name: "Germany", rule: "all_party" },
+  { code: "GB", name: "United Kingdom", rule: "one_party" },
+  { code: "IN", name: "India", rule: "all_party" },
+];
+
+export const CONSENT_MESSAGE =
+  "I'm using a local note-taker that transcribes this call on my device. Let me know if you'd prefer I turn it off.";
+
+const CONSENT_WINDOW_MS = 30 * 60_000;
 
 export class MockDaemon {
   private updateChecked = false;
@@ -88,6 +124,21 @@ export class MockDaemon {
   private captureEnabled: boolean;
   private privacy: PrivacySettings;
   private shortcut = "Alt+Super+P";
+  private muteShortcut = "Alt+Super+M";
+  private audioExcluded: string[] = [];
+  private audio: Omit<AudioStatus, "recording_possible" | "consent_window" | "rule"> = {
+    enabled: false,
+    mode: "meetings_only",
+    jurisdiction: "unset",
+    meeting_notice: "by_jurisdiction",
+    muted: false,
+    models: "missing",
+    meeting: null,
+  };
+  private consentWindow: { jurisdiction: string; mode: AudioMode; expires_at: number } | null = null;
+  private grants: AudioGrants = { microphone: "not_determined", system_audio: "not_requested" };
+  /** Audited audio changes, like the daemon's audit rows. */
+  readonly audioAudit: string[] = [];
   private tokens: TokenSummary[];
   private captured = 0;
   readonly calls: { command: string; args: Record<string, unknown> | undefined }[] = [];
@@ -206,7 +257,166 @@ export class MockDaemon {
       reason: paused ? "Paused" : this.captureEnabled ? "Recording" : "Recording is off until setup finishes",
       paused,
       paused_until: typeof this.pausedUntil === "number" ? this.pausedUntil : null,
+      audio: !this.audio.enabled ? "off" : this.audio.muted ? "muted" : "live",
     };
+  }
+
+  private rule(code: string) {
+    return MOCK_JURISDICTIONS.find((entry) => entry.code === code)?.rule ?? "all_party";
+  }
+
+  audioStatus(): AudioStatus {
+    if (this.audio.models === "installing") {
+      // The next look finds them installed.
+      this.audio = { ...this.audio, models: "ready" };
+      return { ...this.audioStatus(), models: "installing" };
+    }
+    const window = this.consentWindow !== null && this.consentWindow.expires_at > Date.now() ? this.consentWindow : null;
+    return {
+      ...this.audio,
+      rule: this.rule(this.audio.jurisdiction),
+      recording_possible: this.audio.enabled && !this.audio.muted,
+      consent_window: window === null ? null : { ...window, rule: this.rule(window.jurisdiction) },
+    };
+  }
+
+  /** Development and screenshots: audio already on. */
+  enableAudioForPreview(code: string, meeting: boolean): void {
+    this.grants = { microphone: "authorized", system_audio: "requested" };
+    this.audio = { ...this.audio, enabled: true, jurisdiction: code, models: "ready" };
+    if (meeting) {
+      this.startMeeting();
+    }
+  }
+
+  /** Browser tests: a call app enters a meeting. */
+  startMeeting(id = 1): void {
+    const noticeRequired =
+      this.rule(this.audio.jurisdiction) === "all_party" || this.audio.meeting_notice === "always_ask";
+    this.audio = { ...this.audio, meeting: { id, notice_required: noticeRequired, consented: false } };
+  }
+
+  private needWindow(): NonNullable<MockDaemon["consentWindow"]> {
+    const window = this.consentWindow;
+    if (window === null || window.expires_at <= Date.now()) {
+      throw new Refusal("needs_confirmation", "Read the audio notice and choose \"I understand\" first.");
+    }
+    return window;
+  }
+
+  private audioCommand(command: string, args: Record<string, unknown>): unknown {
+    switch (command) {
+      case "audio_status":
+        return this.audioStatus();
+      case "audio_jurisdictions":
+        return { notice_version: 1, always_mode_version: 1, consent_message: CONSENT_MESSAGE, jurisdictions: MOCK_JURISDICTIONS };
+      case "audio_consent": {
+        const code = String(args["jurisdiction"]);
+        const mode = args["mode"] as AudioMode;
+        if (!MOCK_JURISDICTIONS.some((entry) => entry.code === code)) {
+          throw new Refusal("rejected", "pick a jurisdiction from the list");
+        }
+        if (args["understood"] !== true || Number(args["textVersion"]) < 1) {
+          throw new Refusal("rejected", "the notice must be acknowledged");
+        }
+        if (mode === "always" && args["confirmAlways"] !== true) {
+          throw new Refusal("needs_confirmation", "Always mode needs its own confirmation.");
+        }
+        this.consentWindow = { jurisdiction: code, mode, expires_at: Date.now() + CONSENT_WINDOW_MS };
+        this.audioAudit.push(`audio.consent ${code} ${mode}`);
+        return { ...this.consentWindow, rule: this.rule(code) };
+      }
+      case "audio_permissions":
+        return this.grants;
+      case "audio_request_permission": {
+        const window = this.needWindow();
+        if (args["kind"] === "microphone") {
+          this.grants = { ...this.grants, microphone: "authorized" };
+        } else if (window.mode !== "mic_only") {
+          this.grants = { ...this.grants, system_audio: "requested" };
+        }
+        return this.grants;
+      }
+      case "audio_install_models":
+        this.needWindow();
+        if (this.audio.models !== "ready") {
+          this.audio = { ...this.audio, models: "installing" };
+        }
+        return this.audioStatus();
+      case "audio_enable": {
+        const window = this.needWindow();
+        if (this.grants.microphone !== "authorized" || this.audio.models !== "ready") {
+          throw new Refusal("needs_confirmation", "The microphone and the models come first.");
+        }
+        this.audio = { ...this.audio, enabled: true, jurisdiction: window.jurisdiction, mode: window.mode };
+        this.consentWindow = null;
+        this.audioAudit.push(`audio.enable ${window.jurisdiction} ${window.mode}`);
+        return this.audioStatus();
+      }
+      case "audio_disable":
+        this.audio = { ...this.audio, enabled: false, meeting: null };
+        this.audioAudit.push("audio.disable");
+        return this.audioStatus();
+      case "audio_set_mode": {
+        const mode = args["mode"] as AudioMode;
+        if (mode === "always" && args["confirmAlways"] !== true) {
+          throw new Refusal("needs_confirmation", "Always mode needs its own confirmation.");
+        }
+        this.audio = { ...this.audio, mode };
+        this.audioAudit.push(`audio.mode ${mode}`);
+        return this.audioStatus();
+      }
+      case "audio_set_jurisdiction": {
+        const code = String(args["jurisdiction"]);
+        if (args["understood"] !== true || !MOCK_JURISDICTIONS.some((entry) => entry.code === code)) {
+          throw new Refusal("rejected", "pick a jurisdiction and acknowledge the notice");
+        }
+        this.audio = { ...this.audio, jurisdiction: code };
+        this.audioAudit.push(`audio.jurisdiction ${code}`);
+        return this.audioStatus();
+      }
+      case "audio_set_meeting_notice":
+        this.audio = { ...this.audio, meeting_notice: args["level"] === "always_ask" ? "always_ask" : "by_jurisdiction" };
+        this.audioAudit.push(`audio.meeting_notice ${String(args["level"])}`);
+        return this.audioStatus();
+      case "audio_mute":
+        this.audio = { ...this.audio, muted: args["muted"] === true };
+        this.audioAudit.push(this.audio.muted ? "audio.mute" : "audio.unmute");
+        this.emit("health", this.status());
+        return { muted: this.audio.muted, at: Date.now() };
+      case "meeting_decision": {
+        const meeting = this.audio.meeting;
+        if (meeting === null) {
+          throw new Refusal("needs_confirmation", "No meeting is in progress.");
+        }
+        if (args["decision"] === "dont_record") {
+          this.audio = { ...this.audio, meeting: null };
+          this.audioAudit.push("meeting.dont_record");
+          return { meeting: meeting.id, deleted_chunks: 4, deleted_transcripts: 2, shredded_segments: 0 };
+        }
+        this.audio = { ...this.audio, meeting: { ...meeting, consented: true } };
+        this.audioAudit.push("meeting.recording_ok");
+        return { meeting: meeting.id, deleted_chunks: 0, deleted_transcripts: 0, shredded_segments: 0 };
+      }
+      case "set_mute_shortcut": {
+        const shortcut = String(args["shortcut"]);
+        if (shortcut !== "" && shortcut === this.shortcut) {
+          throw new Refusal("rejected", "the mute and pause shortcuts must differ");
+        }
+        this.muteShortcut = shortcut;
+        return this.settings();
+      }
+      case "set_audio_exclusions": {
+        const next = args["bundleIds"] as string[];
+        if (this.audioExcluded.some((id) => !next.includes(id)) && args["confirmWeaken"] !== true) {
+          throw new Refusal("needs_confirmation", "This change makes audio less private.");
+        }
+        this.audioExcluded = [...next];
+        return this.settings();
+      }
+      default:
+        throw new Refusal("forbidden", `unknown command ${command}`);
+    }
   }
 
   private health(): Health {
@@ -335,6 +545,8 @@ export class MockDaemon {
       excluded_bundle_ids: this.privacy.excluded_bundle_ids,
       default_excluded_bundle_ids: DEFAULT_EXCLUDED,
       pause_shortcut: this.shortcut,
+      mute_audio_shortcut: this.muteShortcut,
+      excluded_bundle_ids_audio: this.audioExcluded,
     };
   }
 
@@ -492,7 +704,7 @@ export class MockDaemon {
         this.updatesInstalled.push(args["version"]);
         return null;
       default:
-        throw new Refusal("forbidden", `unknown command ${command}`);
+        return this.audioCommand(command, args);
     }
   }
 }
@@ -502,6 +714,10 @@ export async function installMock(): Promise<MockDaemon> {
   const { setBackend } = await import("../lib/ipc");
   const params = new URLSearchParams(window.location.search);
   const daemon = new MockDaemon({ latency: 40, onboarding: params.has("onboarding") });
+  if (params.has("audio")) {
+    // ?audio=US-CA: audio already on there; &meeting starts a meeting.
+    daemon.enableAudioForPreview(params.get("audio") ?? "US-CA", params.has("meeting"));
+  }
   setBackend(daemon.backend());
   document.documentElement.dataset["backend"] = MOCK_MARKER;
   // Browser tests read the mock's call log and state through this handle.

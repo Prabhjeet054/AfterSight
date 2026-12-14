@@ -13,8 +13,13 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const ALLOWED: &[(&str, &[&str], &str)] = &[
     (
         "request_microphone_access(",
-        &["crates/aftersight-audio-macos/src/mac/permission.rs", "crates/aftersight-audio-macos/src/mac/tests.rs"],
-        "the definition, and an #[ignore] test; the consent button (Prompt 12) adds the one real caller",
+        &[
+            "crates/aftersight-audio-macos/src/mac/permission.rs",
+            "crates/aftersight-audio-macos/src/mac/tests.rs",
+            "crates/aftersight-daemon/src/audio_consent.rs",
+        ],
+        "the definition, an #[ignore] test, and the one real caller: the consent flow's \
+         POST /v1/audio/permissions/request (Prompt 12), refused without \"I understand\"",
     ),
     ("requestAccessForMediaType", &["crates/aftersight-audio-macos/src/mac/permission.rs"], "the only request"),
     (
@@ -40,7 +45,8 @@ const ALLOWED: &[(&str, &[&str], &str)] = &[
         "crates/aftersight-audio-macos/src/lib.rs",
         "crates/aftersight-audio-macos/tests/system_live.rs",
         "crates/aftersight-audio-macos/tests/common/live.rs",
-    ], "the daemon wires it after consent (Prompt 12); the live tests that start a tap are #[ignore]"),
+        "crates/aftersight-daemon/src/audio_consent.rs",
+    ], "the consent flow's system-audio prompt (Prompt 12, only after \"I understand\"); the live tests that start a tap are #[ignore]"),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -85,16 +91,39 @@ fn only_the_consent_call_can_prompt_for_the_microphone() {
 }
 
 #[test]
-fn the_daemon_and_desktop_app_do_not_link_the_microphone_yet() {
-    // Until the consent flow (Prompt 12) wires audio in, neither binary
-    // depends on the audio backend, so neither can prompt at startup.
-    for manifest in ["crates/aftersight-daemon/Cargo.toml", "apps/desktop/src-tauri/Cargo.toml"] {
-        let text = std::fs::read_to_string(Path::new(ROOT).join(manifest)).unwrap();
-        assert!(
-            !text.contains("aftersight-audio-macos"),
-            "{manifest} now depends on aftersight-audio-macos: re-run the launch check in docs/testing/macos-audio-mic.md and update this test"
-        );
-    }
+fn only_the_daemon_consent_flow_links_the_audio_backend() {
+    // The desktop app never links it: the daemon is the process macOS asks.
+    let desktop = "apps/desktop/src-tauri/Cargo.toml";
+    let text = std::fs::read_to_string(Path::new(ROOT).join(desktop)).unwrap();
+    assert!(
+        !text.contains("aftersight-audio-macos"),
+        "{desktop} depends on aftersight-audio-macos"
+    );
+    // The daemon links it (Prompt 12) and names it in one file, which only
+    // the consent routes reach; nothing calls it at startup. If this
+    // changes, re-run the launch check in docs/testing/macos-audio-mic.md
+    // (item 5) and update this test.
+    let root = Path::new(ROOT).canonicalize().unwrap();
+    let mut files = Vec::new();
+    rust_files(&root.join("crates/aftersight-daemon/src"), &mut files);
+    let users: Vec<String> = files
+        .iter()
+        .filter(|file| std::fs::read_to_string(file).unwrap().contains("aftersight_audio_macos"))
+        .map(|file| file.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"))
+        .collect();
+    assert_eq!(users, ["crates/aftersight-daemon/src/audio_consent.rs"]);
+    let consent =
+        std::fs::read_to_string(root.join("crates/aftersight-daemon/src/audio_consent.rs"))
+            .unwrap();
+    assert!(
+        !consent.contains("MicSupervisor") && !consent.contains("MacMicrophone"),
+        "no capture here"
+    );
+    let boot = std::fs::read_to_string(root.join("crates/aftersight-daemon/src/boot.rs")).unwrap();
+    assert!(
+        !boot.contains("ask_microphone") && !boot.contains("ask_system_audio"),
+        "startup never asks"
+    );
 }
 
 /// Prompt 07: the tap functions exist only from macOS 14.2 while the app

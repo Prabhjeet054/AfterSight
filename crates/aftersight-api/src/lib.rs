@@ -29,6 +29,7 @@
 #![warn(clippy::pedantic)]
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
+mod audio_routes;
 mod client;
 mod control;
 mod data;
@@ -57,8 +58,16 @@ mod write_routes;
 /// The settings document `GET /v1/settings` returns, and the shortcut rule the
 /// daemon applies, for clients of this API.
 pub use aftersight_config::{
-    valid_shortcut, ScrubLevel, Settings, DEFAULT_EXCLUDED_BUNDLE_IDS,
-    DEFAULT_MCP_EXCLUDED_BUNDLE_IDS, DEFAULT_PAUSE_SHORTCUT,
+    valid_jurisdiction, valid_shortcut, AudioMode, MeetingNoticeLevel, ScrubLevel, Settings,
+    DEFAULT_EXCLUDED_BUNDLE_IDS, DEFAULT_MCP_EXCLUDED_BUNDLE_IDS, DEFAULT_MUTE_AUDIO_SHORTCUT,
+    DEFAULT_PAUSE_SHORTCUT,
+};
+pub use audio_routes::{
+    recording_possible, AudioConsentRequest, AudioConsentWindow, AudioControls, AudioGrants,
+    AudioModeRequest, AudioPermissionKind, AudioPermissionRequest, AudioPlatform, AudioRuntime,
+    AudioStatus, CurrentMeeting, JurisdictionEntry, JurisdictionList, JurisdictionRequest,
+    MeetingDecision, MeetingDecisionRequest, MeetingDecisionResult, MeetingNoticeRequest, MicGrant,
+    ModelsState, MuteRequest, MuteState, SystemAudioGrant, CONSENT_MESSAGE, CONSENT_WINDOW_MS,
 };
 pub use client::{
     create_token_local, default_socket_path, ClientError, FrameMeta, LocalClient, SearchHit,
@@ -88,8 +97,9 @@ pub use openapi::{
     document as openapi_document, document_bytes as openapi_document_bytes, operation_pointer,
 };
 pub use route::{
-    RouteId, RouteSpec, BODY_LIMIT, CONCURRENCY_LIMIT, HEADER_READ_TIMEOUT, RATE_BURST,
-    RATE_PER_SECOND, REQUEST_TIMEOUT, ROUTES, SEARCH_TIMEOUT, TEST_CAPTURE_TIMEOUT,
+    RouteId, RouteSpec, AUDIO_PERMISSION_TIMEOUT, BODY_LIMIT, CONCURRENCY_LIMIT,
+    HEADER_READ_TIMEOUT, RATE_BURST, RATE_PER_SECOND, REQUEST_TIMEOUT, ROUTES, SEARCH_TIMEOUT,
+    TEST_CAPTURE_TIMEOUT,
 };
 pub use scope::Scope;
 pub use session::{session_secret_name, session_token_name, SessionBearers};
@@ -100,11 +110,12 @@ pub use start_failure::{
 pub use state::{ApiDeps, AppState};
 pub use token::{issue_token, mac_matches, parse_token, token_hmac, IssuedToken};
 pub use wire::{
-    AppCount, AppList, CapturePatch, CheckStatus, CreateTokenRequest, CreatedToken, DoctorCheck,
-    DoctorCheckId, DoctorReport, ExportRequest, ExportStarted, ForgetLast, ForgetRange,
-    ForgetRequest, Forgotten, Frame, FrameResponse, Health, HealthMetrics, HealthPermissions,
-    HealthPipeline, HealthReasonName, HealthStateName, McpPatch, PauseRequest, PauseState, Ping,
-    PipelineDrops, PipelineSkips, PrivacyPatch, ResumeRequest, RetentionPatch, Revoked, SearchPage,
-    SessionClient, SessionRequest, SessionToken, SettingsPatch, TokenList, UiPatch, Untrusted,
-    MAX_APP, MAX_CURSOR, MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY, MAX_TOKEN_NAME,
+    AppCount, AppList, AudioPatch, CapturePatch, CheckStatus, CreateTokenRequest, CreatedToken,
+    DoctorCheck, DoctorCheckId, DoctorReport, ExportRequest, ExportStarted, ForgetLast,
+    ForgetRange, ForgetRequest, Forgotten, Frame, FrameResponse, Health, HealthMetrics,
+    HealthPermissions, HealthPipeline, HealthReasonName, HealthStateName, McpPatch, PauseRequest,
+    PauseState, Ping, PipelineDrops, PipelineSkips, PrivacyPatch, ResumeRequest, RetentionPatch,
+    Revoked, SearchPage, SessionClient, SessionRequest, SessionToken, SettingsPatch, TokenList,
+    UiPatch, Untrusted, MAX_APP, MAX_CURSOR, MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY,
+    MAX_TOKEN_NAME,
 };

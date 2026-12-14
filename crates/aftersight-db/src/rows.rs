@@ -833,3 +833,14 @@ impl ConsentKind {
         }
     }
 }
+
+/// What "Don't record this meeting" deleted.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MeetingForgotten {
+    /// Audio chunks deleted (their files are queued for unlinking).
+    pub chunks: u64,
+    /// Transcript segments deleted, with their FTS rows and speaker turns.
+    pub transcripts: u64,
+    /// Audio hours whose key was shredded because the meeting was all they held.
+    pub segments_shredded: u64,
+}

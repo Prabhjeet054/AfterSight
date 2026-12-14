@@ -14,6 +14,11 @@ use aftersight_api::{
     RetentionPatch, Revoked, ScrubLevel, SearchPage, SearchQuery, SettingsPatch, Storage,
     TestCapture, TokenList, UiPatch, DEFAULT_EXCLUDED_BUNDLE_IDS, DEFAULT_MCP_EXCLUDED_BUNDLE_IDS,
 };
+use aftersight_api::{
+    AudioConsentRequest, AudioConsentWindow, AudioGrants, AudioMode, AudioModeRequest, AudioPatch,
+    AudioPermissionKind, AudioStatus, JurisdictionList, JurisdictionRequest, MeetingDecision,
+    MeetingDecisionResult, MeetingNoticeLevel, MeetingNoticeRequest, MuteState,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime, State};
 
@@ -43,6 +48,10 @@ pub struct DesktopSettings {
     pub default_excluded_bundle_ids: Vec<String>,
     /// Pause shortcut, canonical, or empty for none.
     pub pause_shortcut: String,
+    /// Audio mute shortcut, canonical, or empty for none.
+    pub mute_audio_shortcut: String,
+    /// Apps whose sound is never recorded from system audio.
+    pub excluded_bundle_ids_audio: Vec<String>,
 }
 
 /// The background service and whether the daemon answers.
@@ -154,6 +163,8 @@ pub async fn get_settings(daemon: Shared<'_>) -> Result<DesktopSettings, Command
             .map(|id| (*id).to_owned())
             .collect(),
         pause_shortcut: settings.ui.pause_shortcut,
+        mute_audio_shortcut: settings.ui.mute_audio_shortcut,
+        excluded_bundle_ids_audio: settings.audio.excluded_bundle_ids_audio,
     })
 }
 
@@ -202,8 +213,184 @@ pub async fn set_pause_shortcut<R: Runtime>(
             async move { client.update_settings(&patch).await }
         })
         .await?;
-    crate::shortcut::apply(&app, &shortcut)?;
+    let settings = get_settings(daemon).await?;
+    crate::shortcut::apply(&app, &shortcut, &settings.mute_audio_shortcut)?;
+    Ok(settings)
+}
+
+/// Saves the audio mute shortcut in the daemon and registers it here.
+#[tauri::command]
+pub async fn set_mute_shortcut<R: Runtime>(
+    app: AppHandle<R>,
+    daemon: Shared<'_>,
+    shortcut: String,
+) -> Result<DesktopSettings, CommandError> {
+    let shortcut = validate::shortcut(shortcut)?;
+    if !shortcut.is_empty() {
+        crate::shortcut::parse(&shortcut)?;
+    }
+    daemon
+        .call(|client| {
+            let patch = SettingsPatch {
+                ui: Some(UiPatch {
+                    mute_audio_shortcut: Some(shortcut.clone()),
+                    ..UiPatch::default()
+                }),
+                ..SettingsPatch::default()
+            };
+            async move { client.update_settings(&patch).await }
+        })
+        .await?;
+    let settings = get_settings(daemon).await?;
+    crate::shortcut::apply(&app, &settings.pause_shortcut, &shortcut)?;
+    Ok(settings)
+}
+
+/// Replaces the per-app audio exclusions. Removing one weakens privacy.
+#[tauri::command]
+pub async fn set_audio_exclusions(
+    daemon: Shared<'_>,
+    bundle_ids: Vec<String>,
+    confirm_weaken: bool,
+) -> Result<DesktopSettings, CommandError> {
+    let ids = validate::excluded_apps(bundle_ids)?;
+    daemon
+        .call(|client| {
+            let patch = SettingsPatch {
+                confirm_weaken,
+                audio: Some(AudioPatch { excluded_bundle_ids_audio: Some(ids.clone()) }),
+                ..SettingsPatch::default()
+            };
+            async move { client.update_settings(&patch).await }
+        })
+        .await?;
     get_settings(daemon).await
+}
+
+/// Audio settings, mute, models, and the meeting in progress.
+#[tauri::command]
+pub async fn audio_status(daemon: Shared<'_>) -> Result<AudioStatus, CommandError> {
+    daemon.call(|client| async move { client.audio_status().await }).await
+}
+
+/// The jurisdiction picker's list and the consent message.
+#[tauri::command]
+pub async fn audio_jurisdictions(daemon: Shared<'_>) -> Result<JurisdictionList, CommandError> {
+    daemon.call(|client| async move { client.audio_jurisdictions().await }).await
+}
+
+/// "I understand". The daemon refuses every prompt and download before it.
+#[tauri::command]
+pub async fn audio_consent(
+    daemon: Shared<'_>,
+    jurisdiction: String,
+    mode: AudioMode,
+    understood: bool,
+    text_version: u32,
+    confirm_always: bool,
+) -> Result<AudioConsentWindow, CommandError> {
+    let jurisdiction = validate::jurisdiction(jurisdiction)?;
+    let request =
+        AudioConsentRequest { jurisdiction, mode, understood, text_version, confirm_always };
+    daemon
+        .call(|client| {
+            let request = request.clone();
+            async move { client.audio_consent(&request).await }
+        })
+        .await
+}
+
+/// The audio grants, without prompting.
+#[tauri::command]
+pub async fn audio_permissions(daemon: Shared<'_>) -> Result<AudioGrants, CommandError> {
+    daemon.call(|client| async move { client.audio_permissions().await }).await
+}
+
+/// Shows the Microphone or system-audio prompt, from the daemon.
+#[tauri::command]
+pub async fn audio_request_permission(
+    daemon: Shared<'_>,
+    kind: AudioPermissionKind,
+) -> Result<AudioGrants, CommandError> {
+    daemon.call(|client| async move { client.audio_request_permission(kind).await }).await
+}
+
+/// Starts installing the VAD and the speech-to-text model.
+#[tauri::command]
+pub async fn audio_install_models(daemon: Shared<'_>) -> Result<AudioStatus, CommandError> {
+    daemon.call(|client| async move { client.audio_install_models().await }).await
+}
+
+/// Turns audio on (the last step of the flow).
+#[tauri::command]
+pub async fn audio_enable(daemon: Shared<'_>) -> Result<AudioStatus, CommandError> {
+    daemon.call(|client| async move { client.audio_enable().await }).await
+}
+
+/// Turns audio off.
+#[tauri::command]
+pub async fn audio_disable(daemon: Shared<'_>) -> Result<AudioStatus, CommandError> {
+    daemon.call(|client| async move { client.audio_disable().await }).await
+}
+
+/// Changes the mode; `always` needs the user's confirmation.
+#[tauri::command]
+pub async fn audio_set_mode(
+    daemon: Shared<'_>,
+    mode: AudioMode,
+    confirm_always: bool,
+) -> Result<AudioStatus, CommandError> {
+    let request = AudioModeRequest { mode, confirm_always };
+    daemon.call(|client| async move { client.audio_mode(&request).await }).await
+}
+
+/// Changes the jurisdiction (acknowledged again while audio is on).
+#[tauri::command]
+pub async fn audio_set_jurisdiction(
+    daemon: Shared<'_>,
+    jurisdiction: String,
+    understood: bool,
+    text_version: u32,
+) -> Result<AudioStatus, CommandError> {
+    let jurisdiction = validate::jurisdiction(jurisdiction)?;
+    let request = JurisdictionRequest { jurisdiction, understood, text_version };
+    daemon
+        .call(|client| {
+            let request = request.clone();
+            async move { client.audio_jurisdiction(&request).await }
+        })
+        .await
+}
+
+/// Sets how strict the meeting notice is.
+#[tauri::command]
+pub async fn audio_set_meeting_notice(
+    daemon: Shared<'_>,
+    level: MeetingNoticeLevel,
+) -> Result<AudioStatus, CommandError> {
+    let request = MeetingNoticeRequest { level };
+    daemon.call(|client| async move { client.audio_meeting_notice(&request).await }).await
+}
+
+/// Mutes or unmutes audio recording.
+#[tauri::command]
+pub async fn audio_mute<R: Runtime>(
+    app: AppHandle<R>,
+    daemon: Shared<'_>,
+    muted: bool,
+) -> Result<MuteState, CommandError> {
+    let state = daemon.call(|client| async move { client.audio_mute(muted).await }).await?;
+    crate::tray::refresh(&app, &daemon).await;
+    Ok(state)
+}
+
+/// The consent banner's choice for the meeting in progress.
+#[tauri::command]
+pub async fn meeting_decision(
+    daemon: Shared<'_>,
+    decision: MeetingDecision,
+) -> Result<MeetingDecisionResult, CommandError> {
+    daemon.call(|client| async move { client.meeting_decision(decision).await }).await
 }
 
 /// Live permission state from the daemon, which is the process that captures.

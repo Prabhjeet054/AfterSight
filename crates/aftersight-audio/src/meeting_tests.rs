@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use aftersight_config::AudioMode;
+use aftersight_config::{AudioMode, MeetingNotice};
 use aftersight_core::{AudioDropReason, Clock, MeetingId, Metrics, TestClock, TokenId};
 use aftersight_db::{ConsentKind, DbError, MeetingReason, MeetingStart};
 
@@ -306,7 +306,11 @@ type Audit = (Option<TokenId>, &'static str, Option<MeetingId>, &'static str);
 
 #[derive(Default)]
 struct FakeStore {
+    /// The standing `audio_enable` acknowledgement.
     ack: Mutex<Option<i64>>,
+    /// `meeting_notice` acknowledgements recorded: (id, at).
+    recorded: Mutex<Vec<(i64, i64)>>,
+    forgotten: Mutex<Vec<MeetingId>>,
     started: Mutex<Vec<MeetingStart>>,
     ended: Mutex<Vec<(MeetingId, i64)>>,
     consent: Mutex<Vec<(MeetingId, i64)>>,
@@ -330,14 +334,45 @@ impl MeetingStore for FakeStore {
     }
     fn meeting_consent(
         &self,
+        kind: ConsentKind,
         jurisdiction: &str,
         min_version: u32,
+        since: i64,
     ) -> Result<Option<i64>, AudioError> {
-        assert_eq!(
-            (jurisdiction, min_version),
-            ("US-CA", aftersight_config::MEETING_NOTICE_VERSION)
-        );
-        Ok(*self.ack.lock().unwrap())
+        assert_eq!((jurisdiction, min_version), ("US-CA", 1));
+        Ok(match kind {
+            ConsentKind::AudioEnable => *self.ack.lock().unwrap(),
+            ConsentKind::MeetingNotice => self
+                .recorded
+                .lock()
+                .unwrap()
+                .iter()
+                .rev()
+                .find(|(_, at)| *at >= since)
+                .map(|(id, _)| *id),
+        })
+    }
+    fn record_consent(
+        &self,
+        kind: ConsentKind,
+        jurisdiction: &str,
+        version: u32,
+        at: i64,
+    ) -> Result<i64, AudioError> {
+        assert_eq!((kind, jurisdiction, version), (ConsentKind::MeetingNotice, "US-CA", 1));
+        self.fail()?;
+        let mut recorded = self.recorded.lock().unwrap();
+        let id = 100 + i64::try_from(recorded.len()).unwrap();
+        recorded.push((id, at));
+        Ok(id)
+    }
+    fn forget_meeting(
+        &self,
+        meeting: MeetingId,
+        _at: i64,
+    ) -> Result<aftersight_db::MeetingForgotten, AudioError> {
+        self.forgotten.lock().unwrap().push(meeting);
+        Ok(aftersight_db::MeetingForgotten::default())
     }
     fn start_meeting(&self, start: MeetingStart) -> Result<MeetingId, AudioError> {
         self.fail()?;
@@ -391,6 +426,10 @@ struct Rig {
 }
 
 fn rig(mode: AudioMode) -> Rig {
+    rig_with(mode, MeetingNotice::Banner)
+}
+
+fn rig_with(mode: AudioMode, notice: MeetingNotice) -> Rig {
     let system = Arc::new(MockSystemState::default());
     let gate =
         AudioGate::new(system.clone(), Arc::new(Metrics::new()), GatePolicy::recording(mode));
@@ -412,6 +451,7 @@ fn rig(mode: AudioMode) -> Rig {
         MeetingConfig {
             mode,
             jurisdiction: "US-CA".to_owned(),
+            notice,
             timings: MeetingTimings::default(),
         },
         MeetingApps::builtin(),
@@ -456,11 +496,14 @@ fn without_the_notice_a_meeting_keeps_the_mic_and_not_system_audio() {
         AudioEvent::MeetingStarted { meeting, notice_required: true, manual: false }
     );
 
-    // The notice is acknowledged: the store is read again, system audio opens.
-    *rig.store.ack.lock().unwrap() = Some(7);
-    rig.controller.consent_changed();
+    assert_eq!(rig.controller.current(), Some((meeting, true, false)), "the banner is up");
+    // "Recording OK": recorded, read back, linked; system audio opens.
+    assert_eq!(rig.controller.recording_ok(None), Some(meeting));
+    assert_eq!(rig.controller.current(), Some((meeting, false, true)));
     assert_eq!(rig.gate.check(DeviceKind::System), Ok(()));
-    assert_eq!(*rig.store.consent.lock().unwrap(), [(meeting, 7)]);
+    assert_eq!(*rig.store.consent.lock().unwrap(), [(meeting, 100)]);
+    assert_eq!(rig.gate.policy().noticed, Some(meeting));
+    assert_eq!(rig.events.try_recv().unwrap(), AudioEvent::MeetingConsented { meeting });
 
     // The call ends: paused for the grace period (nothing kept), then ended
     // at the last signal; the devices are released.
@@ -477,12 +520,118 @@ fn without_the_notice_a_meeting_keeps_the_mic_and_not_system_audio() {
 }
 
 #[test]
-fn with_the_notice_acknowledged_system_audio_is_kept_from_the_start() {
-    let rig = rig(AudioMode::MeetingsOnly);
+fn with_the_reminder_system_audio_is_kept_from_the_start_under_the_enable_ack() {
+    let mut rig = rig_with(AudioMode::MeetingsOnly, MeetingNotice::Reminder);
     *rig.store.ack.lock().unwrap() = Some(3);
     rig.run(10, &zoom_call());
     assert_eq!(rig.gate.check(DeviceKind::System), Ok(()));
     assert_eq!(rig.store.started.lock().unwrap()[0].consent_ack_id, Some(3));
+    let meeting = rig.controller.state().1.unwrap();
+    assert_eq!(
+        rig.events.try_recv().unwrap(),
+        AudioEvent::MeetingStarted { meeting, notice_required: false, manual: false },
+        "a reminder, not the banner"
+    );
+}
+
+#[test]
+fn with_the_reminder_but_no_enable_ack_the_banner_is_shown() {
+    let mut rig = rig_with(AudioMode::MeetingsOnly, MeetingNotice::Reminder);
+    rig.run(10, &zoom_call());
+    assert_eq!(rig.gate.check(DeviceKind::System), Err(AudioDropReason::NoMeetingConsent));
+    assert!(matches!(
+        rig.events.try_recv().unwrap(),
+        AudioEvent::MeetingStarted { notice_required: true, .. }
+    ));
+}
+
+#[test]
+fn the_banner_asks_at_every_meeting_even_after_an_earlier_ok() {
+    let rig = rig(AudioMode::MeetingsOnly);
+    *rig.store.ack.lock().unwrap() = Some(3);
+    rig.run(10, &zoom_call());
+    let first = rig.controller.recording_ok(None).expect("ok");
+    rig.run(70, &zoom_idle());
+    rig.run(10, &zoom_call());
+    let second = rig.controller.state().1.expect("second meeting");
+    assert_ne!(first, second);
+    assert_eq!(rig.store.started.lock().unwrap()[1].consent_ack_id, None);
+    assert_eq!(rig.gate.check(DeviceKind::System), Err(AudioDropReason::NoMeetingConsent));
+    assert_eq!(rig.gate.check(DeviceKind::Mic), Ok(()));
+    // A system chunk of the first meeting still on its way is kept; one of
+    // the second is not.
+    assert_eq!(
+        rig.gate.check_chunk(DeviceKind::System, Some(second)),
+        Err(AudioDropReason::NoMeetingConsent)
+    );
+}
+
+#[test]
+fn recording_ok_without_a_meeting_or_with_a_failing_store_opens_nothing() {
+    let rig = rig(AudioMode::MeetingsOnly);
+    assert_eq!(rig.controller.recording_ok(None), None);
+    rig.run(10, &zoom_call());
+    rig.store.failing.store(true, Ordering::SeqCst);
+    assert_eq!(rig.controller.recording_ok(None), None);
+    assert_eq!(rig.gate.check(DeviceKind::System), Err(AudioDropReason::NoMeetingConsent));
+    let audits = rig.store.audits.lock().unwrap();
+    assert_eq!(audits.len(), 2);
+    assert!(audits.iter().all(|row| row.1 == "meeting.recording_ok" && row.3 == "no_meeting"));
+}
+
+#[test]
+fn dont_record_closes_the_gate_deletes_the_meeting_and_is_audited() {
+    let mut rig = rig(AudioMode::MeetingsOnly);
+    rig.run(10, &zoom_call());
+    let meeting = rig.controller.state().1.expect("meeting");
+    rig.controller.recording_ok(None);
+    let actor = Some(TokenId::from(5));
+    let (declined, _) = rig.controller.dont_record(actor).expect("declined");
+    assert_eq!(declined, meeting);
+    assert_eq!(*rig.store.forgotten.lock().unwrap(), [meeting]);
+    for kind in [DeviceKind::Mic, DeviceKind::System] {
+        assert_eq!(rig.gate.check(kind), Err(AudioDropReason::MeetingDeclined));
+        assert_eq!(
+            rig.gate.check_chunk(kind, Some(meeting)),
+            Err(AudioDropReason::MeetingDeclined)
+        );
+    }
+    assert_eq!(rig.capture.stops.load(Ordering::SeqCst), 1, "devices released at once");
+    let events: Vec<_> = std::iter::from_fn(|| rig.events.try_recv().ok()).collect();
+    assert!(events.contains(&AudioEvent::MeetingDeclined { meeting }));
+    assert_eq!(rig.controller.dont_record(None), None, "only once");
+    // The meeting keeps going: nothing is kept; it ends without a row to end.
+    rig.run(30, &zoom_call());
+    assert_eq!(rig.gate.check(DeviceKind::Mic), Err(AudioDropReason::MeetingDeclined));
+    rig.run(70, &zoom_idle());
+    assert_eq!(rig.controller.state(), (MeetingPhase::Idle, None));
+    assert!(rig.store.ended.lock().unwrap().is_empty());
+    assert_eq!(rig.capture.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.gate.check(DeviceKind::Mic), Err(AudioDropReason::NoMeeting));
+    assert_eq!(
+        rig.gate.check_chunk(DeviceKind::Mic, Some(meeting)),
+        Err(AudioDropReason::MeetingDeclined)
+    );
+    // The next meeting records again.
+    rig.run(10, &zoom_call());
+    assert_eq!(rig.gate.check(DeviceKind::Mic), Ok(()));
+    let audits = rig.store.audits.lock().unwrap();
+    assert!(audits.contains(&(actor, "meeting.dont_record", Some(meeting), "ok")));
+    assert!(audits.contains(&(None, "meeting.dont_record", None, "no_meeting")));
+}
+
+#[test]
+fn mute_closes_the_gate_at_once_and_is_audited() {
+    let mut rig = rig(AudioMode::Always);
+    assert_eq!(rig.gate.check(DeviceKind::Mic), Ok(()));
+    rig.controller.set_muted(true, Some(TokenId::from(1)));
+    assert_eq!(rig.gate.check(DeviceKind::Mic), Err(AudioDropReason::Muted));
+    assert_eq!(rig.events.try_recv().unwrap(), AudioEvent::AudioMuted { muted: true });
+    rig.controller.set_muted(false, None);
+    assert_eq!(rig.gate.check(DeviceKind::Mic), Ok(()));
+    let audits = rig.store.audits.lock().unwrap();
+    assert_eq!(audits[0].1, "audio.mute");
+    assert_eq!(audits[1].1, "audio.unmute");
 }
 
 #[test]
@@ -558,6 +707,7 @@ fn meetings_only_keeps_audio_only_inside_meetings_and_links_it() {
         MeetingConfig {
             mode: AudioMode::MeetingsOnly,
             jurisdiction: "US-CA".to_owned(),
+            notice: MeetingNotice::Banner,
             timings: MeetingTimings::default(),
         },
         MeetingApps::builtin(),
@@ -576,15 +726,7 @@ fn meetings_only_keeps_audio_only_inside_meetings_and_links_it() {
         if tenth % 10 == 0 {
             let second = tenth / 10;
             if second == 120 {
-                env.runtime
-                    .block_on(env.db.writer().record_consent_ack(
-                        ConsentKind::MeetingNotice,
-                        "US-CA",
-                        aftersight_config::MEETING_NOTICE_VERSION,
-                        ack_at,
-                    ))
-                    .expect("ack");
-                controller.consent_changed();
+                assert!(controller.recording_ok(None).is_some(), "Recording OK");
             }
             controller.observe(&if (60..180).contains(&second) {
                 zoom_call()
@@ -689,6 +831,7 @@ fn manual_overrides_land_in_the_chained_audit_log() {
         MeetingConfig {
             mode: AudioMode::MeetingsOnly,
             jurisdiction: "US-CA".to_owned(),
+            notice: MeetingNotice::Banner,
             timings: MeetingTimings::default(),
         },
         MeetingApps::builtin(),
@@ -735,4 +878,202 @@ fn manual_overrides_land_in_the_chained_audit_log() {
         env.runtime.block_on(env.db.reader().meetings(0, i64::MAX)).expect("meetings").remove(0);
     assert_eq!(row.reason, MeetingReason::Manual);
     assert_eq!((row.started_at, row.ended_at), (START_TS, Some(START_TS + 90_000)));
+}
+
+// ------------------------------------------------------ consent controls --
+
+/// A real store and pipeline with a mic and a system device, for the
+/// Prompt 12 controls.
+struct Live {
+    env: Env,
+    clock: Arc<TestClock>,
+    source: Arc<MockAudioSource>,
+    mic: crate::AudioDeviceInfo,
+    system: crate::AudioDeviceInfo,
+    pipeline: AudioPipeline,
+    controller: MeetingController,
+    capture: Arc<FakeCapture>,
+    speech: Vec<f32>,
+}
+
+impl Live {
+    fn new(mode: AudioMode) -> Self {
+        let env = Env::new(GatePolicy::recording(mode));
+        let store = Arc::new(env.store());
+        let clock = Arc::new(TestClock::new(START_TS));
+        let mic = MockAudioSource::device("meeting-mic", DeviceKind::Mic, RATE as u32, 1);
+        let system = MockAudioSource::device("system", DeviceKind::System, RATE as u32, 1);
+        let source = Arc::new(MockAudioSource::new(vec![mic.clone(), system.clone()]));
+        let pipeline = AudioPipeline::new(AudioParts {
+            source: source.clone(),
+            vad: Arc::new(|| Box::new(EnergyVad::default())),
+            stt: Arc::new(CannedStt::new(&["the zebracanary figures"])),
+            diarizer: None,
+            gate: env.gate.clone(),
+            store: store.clone(),
+            clock: clock.clone(),
+            config: PipelineConfig::default(),
+        });
+        let capture = Arc::new(FakeCapture::default());
+        let controller = MeetingController::new(
+            MeetingConfig {
+                mode,
+                jurisdiction: "US-CA".to_owned(),
+                notice: aftersight_config::meeting_notice(
+                    "US-CA",
+                    aftersight_config::MeetingNoticeLevel::ByJurisdiction,
+                ),
+                timings: MeetingTimings::default(),
+            },
+            MeetingApps::builtin(),
+            store,
+            capture.clone(),
+            env.gate.clone(),
+            pipeline.clone(),
+            clock.clone(),
+        );
+        pipeline.start_device(&mic).expect("mic");
+        pipeline.start_device(&system).expect("system");
+        let speech = script(&[(true, 4_000), (false, 1_000)]);
+        Self { env, clock, source, mic, system, pipeline, controller, capture, speech }
+    }
+
+    /// Plays speech on both devices for `seconds`, feeding `signals` every
+    /// second, persisting and transcribing as it goes.
+    fn play(&self, seconds: i64, signals: &MeetingSignals) {
+        for tenth in 0..seconds * 10 {
+            if tenth % 10 == 0 {
+                self.controller.observe(signals);
+            }
+            let at = usize::try_from(self.clock.now_ms() - START_TS).unwrap() / 100;
+            let offset = at * RATE / 10 % self.speech.len();
+            let block = &self.speech[offset..offset + RATE / 10];
+            self.source.deliver(&self.mic.uid_hash, block, RATE / 100);
+            self.source.deliver(&self.system.uid_hash, block, RATE / 100);
+            self.clock.advance(100);
+            self.pipeline.pump();
+            self.pipeline.persist_ready();
+            while self.pipeline.transcribe_next() {}
+        }
+    }
+
+    fn count(&self, sql: &'static str) -> i64 {
+        self.env
+            .runtime
+            .block_on(self.env.db.reader().read(move |conn| {
+                conn.query_row(sql, [], |row| row.get(0)).map_err(|_| DbError::Operation)
+            }))
+            .expect("count")
+    }
+
+    /// (device kind, start, end) of every stored chunk.
+    fn chunks(&self) -> Vec<(String, i64, i64)> {
+        self.env
+            .runtime
+            .block_on(self.env.db.reader().read(|conn| {
+                let mut statement = conn
+                    .prepare(
+                        "SELECT d.kind, c.start_ts, c.end_ts FROM audio_chunks c
+                         JOIN audio_devices d ON d.id = c.device_id ORDER BY c.start_ts",
+                    )
+                    .map_err(|_| DbError::Operation)?;
+                let rows = statement
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                    .map_err(|_| DbError::Operation)?;
+                rows.collect::<Result<Vec<_>, _>>().map_err(|_| DbError::Operation)
+            }))
+            .expect("chunks")
+    }
+}
+
+const CANARY_HITS: &str =
+    "SELECT count(*) FROM transcript_fts WHERE transcript_fts MATCH 'zebracanary'";
+
+/// Testing prompt 12, items 3 and 4, on the real store: in an all-party
+/// jurisdiction (US-CA) only the microphone is kept until "Recording OK";
+/// then system audio is kept too. "Don't record this meeting" deletes every
+/// chunk, transcript and FTS row of the meeting, shreds the audio hour it
+/// filled, and nothing more is kept while it goes on.
+#[test]
+fn banner_then_recording_ok_then_dont_record_on_the_real_store() {
+    let live = Live::new(AudioMode::MeetingsOnly);
+    live.play(5, &zoom_idle());
+    live.play(30, &zoom_call());
+    let meeting = live.controller.state().1.expect("meeting");
+    let ok_at = live.clock.now_ms();
+    let before = live.chunks();
+    assert!(before.iter().any(|row| row.0 == "mic"), "mic kept before Recording OK");
+    assert!(before.iter().all(|row| row.0 == "mic"), "no system audio before it: {before:?}");
+    assert_eq!(live.env.metrics.snapshot().audio_dropped_meeting_declined, 0);
+    assert!(live.env.metrics.snapshot().audio_dropped_no_meeting_consent > 0);
+
+    assert_eq!(live.controller.recording_ok(None), Some(meeting));
+    live.play(30, &zoom_call());
+    let after = live.chunks();
+    let system: Vec<_> = after.iter().filter(|row| row.0 == "system").collect();
+    assert!(!system.is_empty(), "system audio after Recording OK");
+    assert!(system.iter().all(|row| row.1 >= ok_at), "{system:?}");
+    assert!(live.count(CANARY_HITS) > 0, "transcribed and searchable");
+    let linked = live.count("SELECT count(*) FROM meetings WHERE consent_ack_id IS NOT NULL");
+    assert_eq!(linked, 1);
+
+    let (declined, forgotten) = live.controller.dont_record(None).expect("declined");
+    assert_eq!(declined, meeting);
+    assert_eq!(forgotten.chunks, u64::try_from(after.len()).unwrap());
+    assert!(forgotten.transcripts > 0);
+    assert_eq!(forgotten.segments_shredded, 1, "the meeting filled its audio hour");
+    for (what, sql) in [
+        ("chunks", "SELECT count(*) FROM audio_chunks"),
+        ("transcripts", "SELECT count(*) FROM transcripts"),
+        ("fts", CANARY_HITS),
+        ("turns", "SELECT count(*) FROM diarization_turns"),
+        ("meetings", "SELECT count(*) FROM meetings"),
+    ] {
+        assert_eq!(live.count(sql), 0, "{what} left after Don't record");
+    }
+    let shredded = "SELECT count(*) FROM audio_segments WHERE wrapped_key IS NULL";
+    assert_eq!(live.count(shredded), 1);
+    assert_eq!(live.capture.stops.load(Ordering::SeqCst), 1, "devices released");
+
+    // The call goes on: nothing is kept until it ends.
+    live.play(20, &zoom_call());
+    assert_eq!(live.count("SELECT count(*) FROM audio_chunks"), 0);
+    assert!(live.env.metrics.snapshot().audio_dropped_meeting_declined > 0);
+    live.play(70, &zoom_idle());
+    assert_eq!(live.controller.state(), (MeetingPhase::Idle, None));
+    let audit = live.env.runtime.block_on(live.env.db.reader().audit_log()).expect("audit");
+    let target = meeting.as_raw().to_string();
+    for action in ["meeting.recording_ok", "meeting.dont_record"] {
+        assert!(
+            audit.iter().any(|row| row.action == action && row.target.as_deref() == Some(&*target)),
+            "{action} audited"
+        );
+    }
+    let chain = live.env.runtime.block_on(live.env.db.writer().verify_audit_chain());
+    assert_eq!(chain.expect("chain"), None);
+}
+
+/// Testing prompt 12, item 7: muting takes effect within 500 ms and no
+/// chunk reaches past the mute.
+#[test]
+fn mute_keeps_nothing_after_its_timestamp() {
+    let live = Live::new(AudioMode::Always);
+    live.play(23, &zoom_idle());
+    let kept_before = live.chunks().len();
+    assert!(kept_before > 0);
+    let muted_at = live.clock.now_ms();
+    let started = std::time::Instant::now();
+    live.controller.set_muted(true, None);
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_millis(500), "mute took {took:?}");
+    assert_eq!(live.env.gate.check(DeviceKind::Mic), Err(AudioDropReason::Muted));
+    live.play(30, &zoom_idle());
+    let chunks = live.chunks();
+    let late: Vec<_> = chunks.iter().filter(|row| row.2 > muted_at).collect();
+    assert!(late.is_empty(), "chunks after the mute: {late:?}");
+    assert!(live.env.metrics.snapshot().audio_dropped_muted > 0);
+
+    live.controller.set_muted(false, None);
+    live.play(15, &zoom_idle());
+    assert!(live.chunks().iter().any(|row| row.1 > muted_at), "recording resumes on unmute");
 }

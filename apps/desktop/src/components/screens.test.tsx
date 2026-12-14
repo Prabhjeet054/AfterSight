@@ -22,12 +22,14 @@ beforeEach(() => {
   useApp.setState(useApp.getInitialState(), true);
   useApp.setState({
     screen: "main",
-    status: { state: "recording", reason: "Recording", paused: false, paused_until: null },
+    status: { state: "recording", reason: "Recording", paused: false, paused_until: null, audio: "off" },
     settings: {
       capture_enabled: true,
       excluded_bundle_ids: [],
       default_excluded_bundle_ids: [],
       pause_shortcut: "Alt+Super+P",
+      mute_audio_shortcut: "Alt+Super+M",
+      excluded_bundle_ids_audio: [],
     },
   });
 });

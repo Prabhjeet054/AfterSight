@@ -212,17 +212,43 @@ pub trait MeetingStore: Send + Sync {
     /// [`AudioError::Store`].
     fn close_open_meetings(&self) -> Result<u64, AudioError>;
 
-    /// The meeting consent notice acknowledgement for `jurisdiction` at
-    /// `min_version` or later, if there is one.
+    /// The latest acknowledgement of `kind` for `jurisdiction` at
+    /// `min_version` or later, given at `since` or later, if there is one.
     ///
     /// # Errors
     ///
     /// [`AudioError::Store`]. Treated as not acknowledged.
     fn meeting_consent(
         &self,
+        kind: aftersight_db::ConsentKind,
         jurisdiction: &str,
         min_version: u32,
+        since: i64,
     ) -> Result<Option<i64>, AudioError>;
+
+    /// Records an acknowledgement ("Recording OK"). Returns its id.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Store`]. Nothing is opened.
+    fn record_consent(
+        &self,
+        kind: aftersight_db::ConsentKind,
+        jurisdiction: &str,
+        version: u32,
+        at: i64,
+    ) -> Result<i64, AudioError>;
+
+    /// "Don't record this meeting": deletes everything kept for it.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Store`]. The gate still keeps nothing more of it.
+    fn forget_meeting(
+        &self,
+        meeting: MeetingId,
+        at: i64,
+    ) -> Result<aftersight_db::MeetingForgotten, AudioError>;
 
     /// Records a meeting in progress (its title is scrubbed by the store).
     ///
@@ -245,7 +271,7 @@ pub trait MeetingStore: Send + Sync {
     /// [`AudioError::Store`].
     fn set_meeting_consent(&self, meeting: MeetingId, ack: i64) -> Result<(), AudioError>;
 
-    /// Appends a chained audit row (`meeting.manual_start`, ...).
+    /// Appends a chained audit row (`meeting.manual_start`, `audio.mute`, ...).
     ///
     /// # Errors
     ///

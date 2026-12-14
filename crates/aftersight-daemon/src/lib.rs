@@ -29,6 +29,7 @@
 #[cfg(all(not(debug_assertions), feature = "test-keystore"))]
 compile_error!("the release daemon cannot be built with the in-memory test keystore");
 
+mod audio_consent;
 mod boot;
 mod crash;
 #[cfg(any(target_os = "macos", feature = "test-keystore"))]

@@ -2,9 +2,15 @@
 //! meeting stamp, and (in `meetings_only` mode) opening and releasing the
 //! devices. Also the poller thread that feeds it signals.
 //!
-//! On a start, consent is checked FIRST: without a `meeting_notice`
-//! acknowledgement for the jurisdiction the gate keeps the meeting's system
-//! audio closed and [`AudioEvent::MeetingStarted`] asks for the notice.
+//! On a start, consent is decided FIRST (Prompt 12). Where the meeting
+//! notice is the banner (all-party, mixed, or unclear jurisdictions, or
+//! `consent.meeting_notice = always_ask`) every meeting starts with its
+//! system audio closed, only the user's microphone is kept, and
+//! [`AudioEvent::MeetingStarted`] asks for the banner until the user chooses
+//! "Recording OK" ([`MeetingController::recording_ok`]). Where it is the
+//! reminder, the `audio_enable` acknowledgement for the jurisdiction covers
+//! the meeting. "Don't record this meeting" ([`MeetingController::dont_record`])
+//! closes the gate for the rest of the meeting and deletes what was kept.
 //!
 //! Every call blocks on the store. They come from the `aftersight-meetings`
 //! thread, or from the API on a blocking task; one lock orders them.
@@ -14,9 +20,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use aftersight_config::{AudioMode, MEETING_NOTICE_VERSION};
+use aftersight_config::{AudioMode, MeetingNotice, AUDIO_NOTICE_VERSION, MEETING_NOTICE_VERSION};
 use aftersight_core::{Clock, MeetingId, TokenId};
-use aftersight_db::MeetingStart;
+use aftersight_db::{ConsentKind, MeetingForgotten, MeetingStart};
 
 use crate::error::AudioError;
 use crate::event::AudioEvent;
@@ -39,6 +45,9 @@ pub struct MeetingConfig {
     pub mode: AudioMode,
     /// `consent.jurisdiction`.
     pub jurisdiction: String,
+    /// What a meeting start shows, from the jurisdiction and
+    /// `consent.meeting_notice` ([`aftersight_config::meeting_notice`]).
+    pub notice: MeetingNotice,
     /// Confirm and grace periods.
     pub timings: MeetingTimings,
 }
@@ -56,11 +65,17 @@ pub struct MeetingStats {
     pub store_failed: AtomicU64,
     /// Meetings a crash had left open, closed at startup.
     pub recovered: AtomicU64,
+    /// Meetings the user chose not to record.
+    pub declined: AtomicU64,
 }
 
 struct Current {
     machine: MeetingStateMachine,
     meeting: Option<MeetingId>,
+    /// When the meeting in progress started (its first signal).
+    started_at: i64,
+    /// The user chose "Don't record this meeting"; its row is gone.
+    declined: bool,
 }
 
 /// Owns the [`MeetingStateMachine`] and applies its transitions.
@@ -97,11 +112,15 @@ impl MeetingController {
         gate.set_policy(|policy| {
             policy.in_meeting = false;
             policy.meeting_notice = false;
+            policy.noticed = None;
+            policy.dont_record = false;
         });
         Self {
             current: Mutex::new(Current {
                 machine: MeetingStateMachine::new(apps, config.timings),
                 meeting: None,
+                started_at: 0,
+                declined: false,
             }),
             config,
             store,
@@ -124,6 +143,19 @@ impl MeetingController {
     pub fn state(&self) -> (MeetingPhase, Option<MeetingId>) {
         let current = lock(&self.current);
         (current.machine.phase(), current.meeting)
+    }
+
+    /// The meeting in progress: its id, whether only the microphone is
+    /// kept until "Recording OK", and whether that was chosen. `None` when
+    /// there is none or it was declined.
+    #[must_use]
+    pub fn current(&self) -> Option<(MeetingId, bool, bool)> {
+        let current = lock(&self.current);
+        let meeting = current.meeting.filter(|_| !current.declined)?;
+        let policy = self.gate.policy();
+        let open = policy.noticed == Some(meeting);
+        let asked = self.config.notice == MeetingNotice::Banner;
+        Some((meeting, !open, asked && open))
     }
 
     /// Feeds one signal snapshot taken now.
@@ -158,20 +190,94 @@ impl MeetingController {
         ended
     }
 
-    /// The meeting consent notice may have been acknowledged (Prompt 12):
-    /// reads the store again, and opens the meeting's system audio if it
-    /// was. The caller's word is not taken for it.
-    pub fn consent_changed(&self) {
+    /// "Recording OK" for the meeting in progress: records a
+    /// `meeting_notice` acknowledgement, links the meeting to it, and opens
+    /// the meeting's system audio. Audited. Returns the meeting, or `None`
+    /// when there is none (or it was declined, or the store failed: then
+    /// nothing opens).
+    pub fn recording_ok(&self, actor: Option<TokenId>) -> Option<MeetingId> {
+        let now = self.clock.now_ms();
         let current = lock(&self.current);
-        let Some(meeting) = current.meeting else {
-            return;
-        };
-        if let Some(ack) = self.consent() {
+        let meeting = current.meeting.filter(|_| !current.declined);
+        let opened = meeting.and_then(|meeting| {
+            let recorded = self.store.record_consent(
+                ConsentKind::MeetingNotice,
+                &self.config.jurisdiction,
+                MEETING_NOTICE_VERSION,
+                now,
+            );
+            // Read back, never taken on our own word: an acknowledgement
+            // given during this meeting.
+            let since = current.started_at;
+            let ack = recorded.ok().and_then(|_| {
+                self.consent(ConsentKind::MeetingNotice, MEETING_NOTICE_VERSION, since)
+            })?;
             if self.store.set_meeting_consent(meeting, ack).is_err() {
                 bump(&self.stats.store_failed);
             }
-            self.gate.set_policy(|policy| policy.meeting_notice = true);
+            self.gate.set_policy(|policy| {
+                policy.meeting_notice = true;
+                policy.noticed = Some(meeting);
+            });
+            self.pipeline.emit(AudioEvent::MeetingConsented { meeting });
+            Some(meeting)
+        });
+        if meeting.is_some() && opened.is_none() {
+            bump(&self.stats.store_failed);
         }
+        self.audit(now, actor, "meeting.recording_ok", opened);
+        opened
+    }
+
+    /// "Don't record this meeting": nothing more is kept until it ends (in
+    /// `meetings_only` the devices are released), and everything kept for
+    /// it is deleted: chunks, transcripts, search rows, voiceprints, and the
+    /// meeting row; an audio hour it filled has its key shredded. Audited.
+    /// Returns the meeting and what was deleted.
+    pub fn dont_record(&self, actor: Option<TokenId>) -> Option<(MeetingId, MeetingForgotten)> {
+        let now = self.clock.now_ms();
+        let mut current = lock(&self.current);
+        let meeting = current.meeting.filter(|_| !current.declined);
+        let outcome = meeting.map(|meeting| {
+            // Close first: what is heard from now on, and every chunk of
+            // this meeting still on its way, is dropped by the gate.
+            self.gate.set_policy(|policy| {
+                policy.dont_record = true;
+                policy.declined = Some(meeting);
+                policy.meeting_notice = false;
+                policy.noticed = policy.noticed.filter(|noticed| *noticed != meeting);
+            });
+            self.pipeline.cut();
+            if self.config.mode == AudioMode::MeetingsOnly {
+                self.capture.stop();
+            }
+            current.declined = true;
+            bump(&self.stats.declined);
+            let forgotten = self.store.forget_meeting(meeting, now).unwrap_or_else(|_| {
+                bump(&self.stats.store_failed);
+                MeetingForgotten::default()
+            });
+            self.pipeline.emit(AudioEvent::MeetingDeclined { meeting });
+            (meeting, forgotten)
+        });
+        let action = "meeting.dont_record";
+        self.audit(now, actor, action, outcome.map(|(meeting, _)| meeting));
+        outcome
+    }
+
+    /// Mutes or unmutes audio recording (the ⌥⌘M shortcut). Muting closes
+    /// the gate at once and ends the chunk in progress, so nothing heard
+    /// from this call on is kept. Audited.
+    pub fn set_muted(&self, muted: bool, actor: Option<TokenId>) {
+        let now = self.clock.now_ms();
+        self.gate.set_policy(|policy| policy.muted = muted);
+        if muted {
+            self.pipeline.cut();
+        }
+        self.pipeline.emit(AudioEvent::AudioMuted { muted });
+        let action = if muted { "audio.mute" } else { "audio.unmute" };
+        let meeting = lock(&self.current).meeting;
+        self.audit(now, actor, action, meeting);
     }
 
     fn audit(
@@ -187,8 +293,8 @@ impl MeetingController {
         }
     }
 
-    fn consent(&self) -> Option<i64> {
-        let read = self.store.meeting_consent(&self.config.jurisdiction, MEETING_NOTICE_VERSION);
+    fn consent(&self, kind: ConsentKind, version: u32, since: i64) -> Option<i64> {
+        let read = self.store.meeting_consent(kind, &self.config.jurisdiction, version, since);
         read.unwrap_or_else(|_| {
             // Unreadable consent is no consent.
             bump(&self.stats.store_failed);
@@ -231,8 +337,15 @@ impl MeetingController {
         context: &MeetingContext,
         manual: bool,
     ) {
-        // Consent first: it decides what the gate lets through.
-        let ack = self.consent();
+        // Consent first: it decides what the gate lets through. The banner
+        // asks at every meeting; the reminder rests on the `audio_enable`
+        // acknowledgement for this jurisdiction.
+        let ack = match self.config.notice {
+            MeetingNotice::Banner => None,
+            MeetingNotice::Reminder => {
+                self.consent(ConsentKind::AudioEnable, AUDIO_NOTICE_VERSION, 0)
+            }
+        };
         let start = MeetingStart {
             app_bundle_id: context.app.clone(),
             title: context.title.clone(),
@@ -246,6 +359,8 @@ impl MeetingController {
             return;
         };
         current.meeting = Some(meeting);
+        current.started_at = started_at;
+        current.declined = false;
         bump(&self.stats.started);
         if ack.is_none() {
             bump(&self.stats.notice_required);
@@ -254,6 +369,8 @@ impl MeetingController {
         self.pipeline.set_meeting(Some(meeting));
         self.gate.set_policy(|policy| {
             policy.meeting_notice = ack.is_some();
+            policy.noticed = ack.map(|_| meeting);
+            policy.dont_record = false;
             policy.in_meeting = true;
         });
         if self.config.mode == AudioMode::MeetingsOnly {
@@ -269,19 +386,24 @@ impl MeetingController {
     fn end(&self, current: &mut Current, ended_at: i64, manual: bool) {
         // Close, keep what was heard, then unstamp: nothing after the end
         // is kept, and the speech before it is.
+        // `noticed` and `declined` stay: a chunk of this meeting still on
+        // its way is judged by them.
         self.gate.set_policy(|policy| {
             policy.in_meeting = false;
             policy.meeting_notice = false;
         });
         self.pipeline.cut();
         self.pipeline.set_meeting(None);
-        if self.config.mode == AudioMode::MeetingsOnly {
+        self.gate.set_policy(|policy| policy.dont_record = false);
+        let declined = std::mem::take(&mut current.declined);
+        if self.config.mode == AudioMode::MeetingsOnly && !declined {
             self.capture.stop();
         }
         let Some(meeting) = current.meeting.take() else {
             return;
         };
-        if self.store.end_meeting(meeting, ended_at).is_err() {
+        // A declined meeting's row is already gone.
+        if !declined && self.store.end_meeting(meeting, ended_at).is_err() {
             bump(&self.stats.store_failed);
         }
         bump(&self.stats.ended);

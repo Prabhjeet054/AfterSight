@@ -10,11 +10,15 @@ import { listen } from "@tauri-apps/api/event";
 
 export type TrayState = "recording" | "paused" | "degraded" | "faulted";
 
+/** The audio part of the menu-bar icon: `live` shows the waveform badge. */
+export type TrayAudio = "off" | "live" | "muted";
+
 export interface Status {
   readonly state: TrayState;
   readonly reason: string;
   readonly paused: boolean;
   readonly paused_until: number | null;
+  readonly audio: TrayAudio;
 }
 
 export interface SearchHit {
@@ -75,6 +79,8 @@ export interface DesktopSettings {
   readonly excluded_bundle_ids: readonly string[];
   readonly default_excluded_bundle_ids: readonly string[];
   readonly pause_shortcut: string;
+  readonly mute_audio_shortcut: string;
+  readonly excluded_bundle_ids_audio: readonly string[];
 }
 
 export interface PermissionGrants {
@@ -114,6 +120,8 @@ export interface DaemonStatus {
 export type Link =
   | "screen_recording_settings"
   | "accessibility_settings"
+  | "microphone_settings"
+  | "audio_law"
   | "privacy_policy"
   | "project";
 
@@ -191,6 +199,79 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   }
 }
 
+export type AudioMode = "meetings_only" | "always" | "mic_only";
+export type ConsentRule = "one_party" | "all_party";
+export type MeetingNoticeLevel = "by_jurisdiction" | "always_ask";
+export type MicGrant = "authorized" | "not_determined" | "denied" | "restricted";
+export type SystemAudioGrant = "unsupported" | "not_requested" | "requested";
+export type AudioPermissionKind = "microphone" | "system_audio";
+export type ModelsState = "missing" | "installing" | "ready" | "failed";
+export type MeetingDecision = "recording_ok" | "dont_record";
+
+export interface Jurisdiction {
+  readonly code: string;
+  readonly name: string;
+  readonly rule: ConsentRule;
+}
+
+export interface JurisdictionList {
+  readonly notice_version: number;
+  readonly always_mode_version: number;
+  readonly consent_message: string;
+  readonly jurisdictions: readonly Jurisdiction[];
+}
+
+export interface AudioConsentWindow {
+  readonly jurisdiction: string;
+  readonly rule: ConsentRule;
+  readonly mode: AudioMode;
+  readonly expires_at: number;
+}
+
+export interface AudioGrants {
+  readonly microphone: MicGrant;
+  readonly system_audio: SystemAudioGrant;
+}
+
+export interface CurrentMeeting {
+  readonly id: number;
+  readonly notice_required: boolean;
+  readonly consented: boolean;
+}
+
+export interface AudioStatus {
+  readonly enabled: boolean;
+  readonly mode: AudioMode;
+  readonly jurisdiction: string;
+  readonly rule: ConsentRule;
+  readonly meeting_notice: MeetingNoticeLevel;
+  readonly muted: boolean;
+  readonly recording_possible: boolean;
+  readonly models: ModelsState;
+  readonly consent_window: AudioConsentWindow | null;
+  readonly meeting: CurrentMeeting | null;
+}
+
+export interface AudioConsent {
+  readonly jurisdiction: string;
+  readonly mode: AudioMode;
+  readonly understood: boolean;
+  readonly textVersion: number;
+  readonly confirmAlways: boolean;
+}
+
+export interface MuteState {
+  readonly muted: boolean;
+  readonly at: number;
+}
+
+export interface MeetingDecisionResult {
+  readonly meeting: number;
+  readonly deleted_chunks: number;
+  readonly deleted_transcripts: number;
+  readonly shredded_segments: number;
+}
+
 export const ipc = {
   status: () => call<Status>("get_status"),
   search: (request: SearchRequest) => call<SearchPage>("search", { request }),
@@ -229,6 +310,35 @@ export const ipc = {
   deleteAllData: (confirm: string) => call<DeletedAll>("delete_all_data", { confirm }),
   checkForUpdate: () => call<UpdateInfo>("check_for_update"),
   installUpdate: (version: string) => call<null>("install_update", { version }),
+  setMuteShortcut: (shortcut: string) =>
+    call<DesktopSettings>("set_mute_shortcut", { shortcut }),
+  setAudioExclusions: (bundleIds: readonly string[], confirmWeaken: boolean) =>
+    call<DesktopSettings>("set_audio_exclusions", { bundleIds, confirmWeaken }),
+  audioStatus: () => call<AudioStatus>("audio_status"),
+  audioJurisdictions: () => call<JurisdictionList>("audio_jurisdictions"),
+  audioConsent: (consent: AudioConsent) =>
+    call<AudioConsentWindow>("audio_consent", {
+      jurisdiction: consent.jurisdiction,
+      mode: consent.mode,
+      understood: consent.understood,
+      textVersion: consent.textVersion,
+      confirmAlways: consent.confirmAlways,
+    }),
+  audioPermissions: () => call<AudioGrants>("audio_permissions"),
+  audioRequestPermission: (kind: AudioPermissionKind) =>
+    call<AudioGrants>("audio_request_permission", { kind }),
+  audioInstallModels: () => call<AudioStatus>("audio_install_models"),
+  audioEnable: () => call<AudioStatus>("audio_enable"),
+  audioDisable: () => call<AudioStatus>("audio_disable"),
+  audioSetMode: (mode: AudioMode, confirmAlways: boolean) =>
+    call<AudioStatus>("audio_set_mode", { mode, confirmAlways }),
+  audioSetJurisdiction: (jurisdiction: string, understood: boolean, textVersion: number) =>
+    call<AudioStatus>("audio_set_jurisdiction", { jurisdiction, understood, textVersion }),
+  audioSetMeetingNotice: (level: MeetingNoticeLevel) =>
+    call<AudioStatus>("audio_set_meeting_notice", { level }),
+  audioMute: (muted: boolean) => call<MuteState>("audio_mute", { muted }),
+  meetingDecision: (decision: MeetingDecision) =>
+    call<MeetingDecisionResult>("meeting_decision", { decision }),
 } as const;
 
 /** URL of a frame image, served by the app's `aftersight-frame` protocol. */

@@ -57,6 +57,7 @@ tcp_port = 47821
 launch_at_login = false
 show_menu_bar_indicator = true
 pause_shortcut = "Alt+Super+P"
+mute_audio_shortcut = "Alt+Super+M"
 
 [mcp]
 excluded_bundle_ids = [
@@ -85,6 +86,8 @@ remember_speakers = false
 jurisdiction = "unset"
 notice_text_version = 0
 biometric_notice_version = 0
+meeting_notice = "by_jurisdiction"
+always_mode_version = 0
 
 [search]
 semantic_enabled = true

@@ -48,6 +48,10 @@ fn fields(event: AudioEvent) {
         AudioEvent::MeetingStarted { meeting: _, notice_required: _, manual: _ } => {}
         AudioEvent::MeetingPaused { meeting: _ } | AudioEvent::MeetingResumed { meeting: _ } => {}
         AudioEvent::MeetingEnded { meeting: _, manual: _ } => {}
+        // Consent controls (Prompt 12): ids and flags only.
+        AudioEvent::MeetingConsented { meeting: _ }
+        | AudioEvent::MeetingDeclined { meeting: _ } => {}
+        AudioEvent::AudioMuted { muted: _ } => {}
     }
 }
 

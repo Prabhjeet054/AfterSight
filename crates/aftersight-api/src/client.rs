@@ -332,6 +332,99 @@ impl LocalClient {
         self.json(Method::POST, "/v1/permissions/request".to_owned(), body, true).await
     }
 
+    /// `GET /v1/audio`.
+    pub async fn audio_status(&self) -> Result<crate::AudioStatus, ClientError> {
+        self.json(Method::GET, "/v1/audio".to_owned(), Body::None, true).await
+    }
+
+    /// `GET /v1/audio/jurisdictions`.
+    pub async fn audio_jurisdictions(&self) -> Result<crate::JurisdictionList, ClientError> {
+        self.json(Method::GET, "/v1/audio/jurisdictions".to_owned(), Body::None, true).await
+    }
+
+    /// `POST /v1/audio/consent`: "I understand". Prompts nothing. Audited.
+    pub async fn audio_consent(
+        &self,
+        request: &crate::AudioConsentRequest,
+    ) -> Result<crate::AudioConsentWindow, ClientError> {
+        self.json(Method::POST, "/v1/audio/consent".to_owned(), to_body(request)?, true).await
+    }
+
+    /// `GET /v1/audio/permissions`. Never prompts.
+    pub async fn audio_permissions(&self) -> Result<crate::AudioGrants, ClientError> {
+        self.json(Method::GET, "/v1/audio/permissions".to_owned(), Body::None, true).await
+    }
+
+    /// `POST /v1/audio/permissions/request`. Shows a system prompt and waits
+    /// for the answer. Needs an open consent window. Audited.
+    pub async fn audio_request_permission(
+        &self,
+        kind: crate::AudioPermissionKind,
+    ) -> Result<crate::AudioGrants, ClientError> {
+        let body = to_body(&crate::AudioPermissionRequest { kind })?;
+        let limit = crate::route::AUDIO_PERMISSION_TIMEOUT + Duration::from_secs(5);
+        let path = "/v1/audio/permissions/request".to_owned();
+        self.json_within(limit, Method::POST, path, body, true).await
+    }
+
+    /// `POST /v1/audio/models/install`. Needs an open consent window. Audited.
+    pub async fn audio_install_models(&self) -> Result<crate::AudioStatus, ClientError> {
+        let body = Body::Json(b"{}".to_vec());
+        self.json(Method::POST, "/v1/audio/models/install".to_owned(), body, true).await
+    }
+
+    /// `POST /v1/audio/enable`. Audited.
+    pub async fn audio_enable(&self) -> Result<crate::AudioStatus, ClientError> {
+        let body = Body::Json(b"{}".to_vec());
+        self.json(Method::POST, "/v1/audio/enable".to_owned(), body, true).await
+    }
+
+    /// `POST /v1/audio/disable`. Audited.
+    pub async fn audio_disable(&self) -> Result<crate::AudioStatus, ClientError> {
+        let body = Body::Json(b"{}".to_vec());
+        self.json(Method::POST, "/v1/audio/disable".to_owned(), body, true).await
+    }
+
+    /// `POST /v1/audio/mode`. `always` needs `confirm_always`. Audited.
+    pub async fn audio_mode(
+        &self,
+        request: &crate::AudioModeRequest,
+    ) -> Result<crate::AudioStatus, ClientError> {
+        self.json(Method::POST, "/v1/audio/mode".to_owned(), to_body(request)?, true).await
+    }
+
+    /// `POST /v1/audio/jurisdiction`. Audited.
+    pub async fn audio_jurisdiction(
+        &self,
+        request: &crate::JurisdictionRequest,
+    ) -> Result<crate::AudioStatus, ClientError> {
+        self.json(Method::POST, "/v1/audio/jurisdiction".to_owned(), to_body(request)?, true).await
+    }
+
+    /// `POST /v1/audio/meeting-notice`. Audited.
+    pub async fn audio_meeting_notice(
+        &self,
+        request: &crate::MeetingNoticeRequest,
+    ) -> Result<crate::AudioStatus, ClientError> {
+        let body = to_body(request)?;
+        self.json(Method::POST, "/v1/audio/meeting-notice".to_owned(), body, true).await
+    }
+
+    /// `POST /v1/audio/mute`. Audited.
+    pub async fn audio_mute(&self, muted: bool) -> Result<crate::MuteState, ClientError> {
+        let body = to_body(&crate::MuteRequest { muted })?;
+        self.json(Method::POST, "/v1/audio/mute".to_owned(), body, true).await
+    }
+
+    /// `POST /v1/meetings/current/decision`. Audited.
+    pub async fn meeting_decision(
+        &self,
+        decision: crate::MeetingDecision,
+    ) -> Result<crate::MeetingDecisionResult, ClientError> {
+        let body = to_body(&crate::MeetingDecisionRequest { decision })?;
+        self.json(Method::POST, "/v1/meetings/current/decision".to_owned(), body, true).await
+    }
+
     /// `GET /v1/storage`. Data folder usage against the storage cap.
     pub async fn storage(&self) -> Result<crate::Storage, ClientError> {
         self.json(Method::GET, "/v1/storage".to_owned(), Body::None, true).await

@@ -1,4 +1,4 @@
-// Settings: the pause shortcut, the background service, and updates.
+// Settings: the pause shortcut, audio, the background service, and updates.
 // Exclusions and everything else about what is kept live on the Privacy screen.
 
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
@@ -8,6 +8,7 @@ import { useEffect, useState, type KeyboardEvent } from "react";
 import { shortcutFromKey, shortcutLabel } from "../lib/format";
 import { ipc, type DaemonStatus, type UpdateInfo } from "../lib/ipc";
 import { describe, useApp } from "../store";
+import { AudioSettings } from "./Audio";
 import { Button, Notice } from "./ui";
 
 const SERVICE_TEXT: Readonly<Record<DaemonStatus["service"], string>> = {
@@ -22,6 +23,13 @@ export function SettingsPanel() {
     <div className="mx-auto flex max-w-3xl flex-col gap-6 p-5">
       <h1 className="text-lg font-semibold text-fg">Settings</h1>
       <ShortcutSetting />
+      <Separator.Root className="h-px bg-line" />
+      <section className="flex flex-col gap-3" aria-labelledby="audio">
+        <h2 id="audio" className="font-medium text-fg">
+          Audio
+        </h2>
+        <AudioSettings />
+      </section>
       <Separator.Root className="h-px bg-line" />
       <ServiceSetting />
       <Separator.Root className="h-px bg-line" />
