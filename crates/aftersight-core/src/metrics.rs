@@ -2,6 +2,8 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::latency::{LatencyHistogram, LatencyRecorder};
+
 /// Slots for privacy-gate reasons. Index is the capture `SkipReason` discriminant.
 pub const GATE_SKIP_SLOTS: usize = 16;
 
@@ -72,6 +74,7 @@ pub struct Metrics {
     db_write_errors: AtomicU64,
     gate_skips: [AtomicU64; GATE_SKIP_SLOTS],
     audio_dropped_ms: [AtomicU64; 9],
+    capture_latency: LatencyRecorder,
 }
 
 /// A point-in-time copy of [`Metrics`].
@@ -124,6 +127,7 @@ impl Metrics {
             db_write_errors: AtomicU64::new(0),
             gate_skips: [const { AtomicU64::new(0) }; GATE_SKIP_SLOTS],
             audio_dropped_ms: [const { AtomicU64::new(0) }; 9],
+            capture_latency: LatencyRecorder::new(),
         }
     }
 
@@ -163,6 +167,19 @@ impl Metrics {
     /// Records one scrubber hit.
     pub fn record_scrub_hit(&self) {
         self.scrub_hits.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Records the time from an accepted trigger to its frame being
+    /// persisted, in milliseconds. The governor sheds background ML when the
+    /// p95 of a recent window is over budget.
+    pub fn record_capture_latency(&self, ms: u64) {
+        self.capture_latency.record(ms);
+    }
+
+    /// Capture latencies since the process started. Diff two copies with
+    /// [`LatencyHistogram::since`] for a window.
+    pub fn capture_latency(&self) -> LatencyHistogram {
+        self.capture_latency.copy()
     }
 
     /// Records one failed database write.

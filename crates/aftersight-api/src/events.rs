@@ -112,6 +112,12 @@ pub enum LiveEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         notice_required: Option<bool>,
     },
+    /// The ML governor's decision or machine state changed (not every
+    /// sample). Machine state only, no content.
+    Governor {
+        /// The new state, as in `GET /v1/health`.
+        governor: crate::wire::HealthGovernor,
+    },
 }
 
 impl LiveEvent {

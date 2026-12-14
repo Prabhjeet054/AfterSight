@@ -34,12 +34,15 @@ mod boot;
 mod crash;
 #[cfg(any(target_os = "macos", feature = "test-keystore"))]
 mod erase;
+mod governor;
 #[cfg(feature = "test-keystore")]
 mod load;
 #[cfg(any(target_os = "macos", feature = "test-keystore"))]
 mod local_api;
-mod models;
 #[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
+mod ml_load_tests;
+mod models;
 mod onboarding;
 mod panic;
 mod report;

@@ -365,19 +365,35 @@ fn apply_phase1_env_var(
                     tighten_off(settings.llm.enabled, parsed, "llm.enabled", rejections);
             }
         }
+        // Governor budgets protect the battery and capture: env may only
+        // make them stricter (pause sooner, fewer cores, react to heat).
         "AFTERSIGHT_GOVERNOR_PAUSE_ML_ON_BATTERY_BELOW" => {
             if let Some(parsed) = parse_u32(key, value, rejections) {
-                settings.governor.pause_ml_on_battery_below = parsed;
+                if parsed < settings.governor.pause_ml_on_battery_below {
+                    rejections
+                        .push(Rejection::Weakening { field: "governor.pause_ml_on_battery_below" });
+                } else {
+                    settings.governor.pause_ml_on_battery_below = parsed;
+                }
             }
         }
         "AFTERSIGHT_GOVERNOR_MAX_ML_CORES" => {
             if let Some(parsed) = parse_u32(key, value, rejections) {
-                settings.governor.max_ml_cores = parsed;
+                if parsed > settings.governor.max_ml_cores {
+                    rejections.push(Rejection::Weakening { field: "governor.max_ml_cores" });
+                } else {
+                    settings.governor.max_ml_cores = parsed;
+                }
             }
         }
         "AFTERSIGHT_GOVERNOR_THERMAL_BACKOFF" => {
             if let Some(parsed) = parse_bool(key, value, rejections) {
-                settings.governor.thermal_backoff = parsed;
+                settings.governor.thermal_backoff = tighten_on(
+                    settings.governor.thermal_backoff,
+                    parsed,
+                    "governor.thermal_backoff",
+                    rejections,
+                );
             }
         }
         "AFTERSIGHT_LLM_OLLAMA_URL" => {

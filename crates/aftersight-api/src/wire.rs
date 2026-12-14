@@ -222,6 +222,167 @@ pub struct Health {
     pub metrics: HealthMetrics,
     /// Pipeline outcomes since start, summed across pipeline restarts.
     pub pipeline: HealthPipeline,
+    /// The ML governor; `null` until it runs.
+    #[schema(required = true)]
+    pub governor: Option<HealthGovernor>,
+}
+
+/// What the ML governor reads and allows. Machine state only: no content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[allow(clippy::struct_excessive_bools)] // Independent flags, one per kind of work.
+pub struct HealthGovernor {
+    /// Power source.
+    pub power: PowerName,
+    /// Battery charge, 0 to 100.
+    #[schema(required = true, maximum = 100)]
+    pub battery_percent: Option<u8>,
+    /// macOS Low Power Mode.
+    pub low_power_mode: bool,
+    /// Thermal state.
+    pub thermal: ThermalName,
+    /// This process's CPU over the last poll, percent of one core.
+    #[schema(required = true)]
+    pub process_cpu_percent: Option<u32>,
+    /// Screen capture p95 (trigger to persisted) over the last 10 s, ms.
+    #[schema(required = true)]
+    pub capture_p95_ms: Option<u32>,
+    /// 0 sheds nothing; 1 background ML; 2 also STT outside meetings; 3 all
+    /// STT and diarization.
+    #[schema(maximum = 3)]
+    pub shed_level: u8,
+    /// When speech-to-text may run.
+    pub stt: SttModeName,
+    /// Which speech-to-text model runs.
+    pub stt_model: SttModelName,
+    /// Diarization may run.
+    pub diarize: bool,
+    /// Embeddings may run.
+    pub embed: bool,
+    /// Transcription backfill may run.
+    pub backfill: bool,
+    /// `governor.max_ml_cores`.
+    pub max_ml_cores: u32,
+    /// Cores held by ML permits now.
+    pub cores_in_use: u32,
+    /// Why work is held back.
+    pub reasons: Vec<GovernorReasonName>,
+}
+
+/// Power source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PowerName {
+    /// Mains.
+    Ac,
+    /// Battery.
+    Battery,
+    /// Not known.
+    Unknown,
+}
+
+/// macOS thermal state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ThermalName {
+    /// Not known.
+    Unknown,
+    /// Normal.
+    Nominal,
+    /// Slightly elevated.
+    Fair,
+    /// High.
+    Serious,
+    /// Very high.
+    Critical,
+}
+
+/// When speech-to-text may run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SttModeName {
+    /// Live chunks are transcribed.
+    Full,
+    /// Only in an active meeting; other chunks wait as pending.
+    MeetingsOnly,
+    /// Not at all; chunks wait as pending.
+    Paused,
+}
+
+/// Which speech-to-text model runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SttModelName {
+    /// The model in settings.
+    Preferred,
+    /// The smallest installed model (thermal pressure).
+    Smallest,
+}
+
+/// Why the governor holds work back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GovernorReasonName {
+    /// On battery below `governor.pause_ml_on_battery_below`.
+    BatteryLow,
+    /// Low Power Mode.
+    LowPowerMode,
+    /// Thermal state serious or critical.
+    Thermal,
+    /// Screen capture p95 over budget.
+    CaptureLatency,
+    /// This process over its CPU budget.
+    ProcessCpu,
+}
+
+impl From<&aftersight_core::GovernorHealth> for HealthGovernor {
+    fn from(state: &aftersight_core::GovernorHealth) -> Self {
+        use aftersight_core::{GovernorReason, PowerKind, SttMode, SttModelChoice, ThermalLevel};
+        Self {
+            power: match state.power {
+                PowerKind::Ac => PowerName::Ac,
+                PowerKind::Battery => PowerName::Battery,
+                PowerKind::Unknown => PowerName::Unknown,
+            },
+            battery_percent: state.battery_percent,
+            low_power_mode: state.low_power_mode,
+            thermal: match state.thermal {
+                ThermalLevel::Unknown => ThermalName::Unknown,
+                ThermalLevel::Nominal => ThermalName::Nominal,
+                ThermalLevel::Fair => ThermalName::Fair,
+                ThermalLevel::Serious => ThermalName::Serious,
+                ThermalLevel::Critical => ThermalName::Critical,
+            },
+            process_cpu_percent: state.process_cpu_percent,
+            capture_p95_ms: state.capture_p95_ms,
+            shed_level: state.shed_level,
+            stt: match state.stt {
+                SttMode::Full => SttModeName::Full,
+                SttMode::MeetingsOnly => SttModeName::MeetingsOnly,
+                SttMode::Paused => SttModeName::Paused,
+            },
+            stt_model: match state.stt_model {
+                SttModelChoice::Preferred => SttModelName::Preferred,
+                SttModelChoice::Smallest => SttModelName::Smallest,
+            },
+            diarize: state.diarize,
+            embed: state.embed,
+            backfill: state.backfill,
+            max_ml_cores: state.max_ml_cores,
+            cores_in_use: state.cores_in_use,
+            reasons: state
+                .reasons
+                .iter()
+                .map(|reason| match reason {
+                    GovernorReason::BatteryLow => GovernorReasonName::BatteryLow,
+                    GovernorReason::LowPowerMode => GovernorReasonName::LowPowerMode,
+                    GovernorReason::Thermal => GovernorReasonName::Thermal,
+                    GovernorReason::CaptureLatency => GovernorReasonName::CaptureLatency,
+                    GovernorReason::ProcessCpu => GovernorReasonName::ProcessCpu,
+                })
+                .collect(),
+        }
+    }
 }
 
 /// Every trigger and extra monitor ends persisted, skipped, or dropped, each

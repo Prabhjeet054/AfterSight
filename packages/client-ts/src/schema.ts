@@ -1438,6 +1438,11 @@ export interface components {
             /** @description Always `true`. */
             readonly untrusted: components["schemas"]["Untrusted"];
         };
+        /**
+         * @description Why the governor holds work back.
+         * @enum {string}
+         */
+        readonly GovernorReasonName: "battery_low" | "low_power_mode" | "thermal" | "capture_latency" | "process_cpu";
         /** @description Background ML budgets. */
         readonly GovernorSettings: {
             /**
@@ -1469,6 +1474,7 @@ export interface components {
              * @description Free bytes on the data volume, when the stat succeeded.
              */
             readonly disk_free_bytes: number | null;
+            readonly governor: components["schemas"]["HealthGovernor"] | null;
             /** @description Running, database ok, and not stalled. */
             readonly healthy: boolean;
             /**
@@ -1495,6 +1501,58 @@ export interface components {
             readonly recovery: string | null;
             /** @description Daemon state. */
             readonly state: components["schemas"]["HealthStateName"];
+        };
+        /** @description What the ML governor reads and allows. Machine state only: no content. */
+        readonly HealthGovernor: {
+            /** @description Transcription backfill may run. */
+            readonly backfill: boolean;
+            /**
+             * Format: int32
+             * @description Battery charge, 0 to 100.
+             */
+            readonly battery_percent: number | null;
+            /**
+             * Format: int32
+             * @description Screen capture p95 (trigger to persisted) over the last 10 s, ms.
+             */
+            readonly capture_p95_ms: number | null;
+            /**
+             * Format: int32
+             * @description Cores held by ML permits now.
+             */
+            readonly cores_in_use: number;
+            /** @description Diarization may run. */
+            readonly diarize: boolean;
+            /** @description Embeddings may run. */
+            readonly embed: boolean;
+            /** @description macOS Low Power Mode. */
+            readonly low_power_mode: boolean;
+            /**
+             * Format: int32
+             * @description `governor.max_ml_cores`.
+             */
+            readonly max_ml_cores: number;
+            /** @description Power source. */
+            readonly power: components["schemas"]["PowerName"];
+            /**
+             * Format: int32
+             * @description This process's CPU over the last poll, percent of one core.
+             */
+            readonly process_cpu_percent: number | null;
+            /** @description Why work is held back. */
+            readonly reasons: readonly components["schemas"]["GovernorReasonName"][];
+            /**
+             * Format: int32
+             * @description 0 sheds nothing; 1 background ML; 2 also STT outside meetings; 3 all
+             *     STT and diarization.
+             */
+            readonly shed_level: number;
+            /** @description When speech-to-text may run. */
+            readonly stt: components["schemas"]["SttModeName"];
+            /** @description Which speech-to-text model runs. */
+            readonly stt_model: components["schemas"]["SttModelName"];
+            /** @description Thermal state. */
+            readonly thermal: components["schemas"]["ThermalName"];
         };
         /** @description Process counters. */
         readonly HealthMetrics: {
@@ -1757,6 +1815,11 @@ export interface components {
             readonly notice_required?: boolean | null;
             /** @description `started`, `paused`, `resumed`, `ended`, `consented`, or `declined`. */
             readonly state: string;
+        } | {
+            /** @description The new state, as in `GET /v1/health`. */
+            readonly governor: components["schemas"]["HealthGovernor"];
+            /** @enum {string} */
+            readonly kind: "governor";
         };
         /**
          * @description Chat model runtime. Phase 1 has exactly one, on the device.
@@ -2309,6 +2372,11 @@ export interface components {
              */
             readonly unchanged: number;
         };
+        /**
+         * @description Power source.
+         * @enum {string}
+         */
+        readonly PowerName: "ac" | "battery" | "unknown";
         /** @description Privacy changes. Lists replace the whole list. */
         readonly PrivacyPatch: {
             /** @description Bundle ids that are never captured. */
@@ -2771,6 +2839,16 @@ export interface components {
          */
         readonly SttEngine: "whisper" | "parakeet";
         /**
+         * @description When speech-to-text may run.
+         * @enum {string}
+         */
+        readonly SttModeName: "full" | "meetings_only" | "paused";
+        /**
+         * @description Which speech-to-text model runs.
+         * @enum {string}
+         */
+        readonly SttModelName: "preferred" | "smallest";
+        /**
          * @description System audio. macOS has no way to read this permission without
          *     recording; a denial shows up later as silence (Prompt 07).
          * @enum {string}
@@ -2798,6 +2876,11 @@ export interface components {
          * @enum {string}
          */
         readonly TestCaptureReason: "no_screen_recording" | "paused" | "locked" | "excluded" | "private_window" | "secure_field" | "protected" | "secret" | "disk" | "busy" | "timeout" | "error";
+        /**
+         * @description macOS thermal state.
+         * @enum {string}
+         */
+        readonly ThermalName: "unknown" | "nominal" | "fair" | "serious" | "critical";
         /** @description `AS-API-408` error body. */
         readonly TimeoutError: components["schemas"]["ErrorBody"] & {
             /** @constant */
@@ -8585,6 +8668,7 @@ export const checkStatusValues: ReadonlyArray<FlattenedDeepRequired<components>[
 export const consentRuleValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ConsentRule"]> = ["one_party", "all_party"];
 export const doctorCheckIdValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["DoctorCheckId"]> = ["database", "audit_chain", "settings", "keychain", "disk", "screen_recording", "accessibility", "capture"];
 export const errorCodeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ErrorCode"]> = ["AS-API-400", "AS-API-401", "AS-API-403", "AS-API-404", "AS-API-408", "AS-API-409", "AS-API-413", "AS-API-415", "AS-API-421", "AS-API-429", "AS-API-500", "AS-API-501", "AS-API-503"];
+export const governorReasonNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["GovernorReasonName"]> = ["battery_low", "low_power_mode", "thermal", "capture_latency", "process_cpu"];
 export const healthReasonNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthReasonName"]> = ["stalled", "disk_low", "disk_full", "db_fault", "crash_loop", "permission_revoked", "no_ax", "capture_wedge", "key_unavailable", "stt_fallback"];
 export const healthStateNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthStateName"]> = ["stopped", "starting", "running", "paused", "degraded", "faulted"];
 export const liveEventOneOf0KindValues: ReadonlyArray<Extract<FlattenedDeepRequired<components>["schemas"]["LiveEvent"], {
@@ -8626,6 +8710,9 @@ export const liveEventOneOf11KindValues: ReadonlyArray<Extract<FlattenedDeepRequ
 export const liveEventOneOf12KindValues: ReadonlyArray<Extract<FlattenedDeepRequired<components>["schemas"]["LiveEvent"], {
     kind: unknown;
 }>["kind"]> = ["meeting"];
+export const liveEventOneOf13KindValues: ReadonlyArray<Extract<FlattenedDeepRequired<components>["schemas"]["LiveEvent"], {
+    kind: unknown;
+}>["kind"]> = ["governor"];
 export const llmProviderValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["LlmProvider"]> = ["ollama"];
 export const meetingDecisionValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["MeetingDecision"]> = ["recording_ok", "dont_record"];
 export const meetingNoticeLevelValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["MeetingNoticeLevel"]> = ["by_jurisdiction", "always_ask"];
@@ -8633,10 +8720,14 @@ export const micGrantValues: ReadonlyArray<FlattenedDeepRequired<components>["sc
 export const modelsStateValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ModelsState"]> = ["missing", "installing", "ready", "failed"];
 export const monitorsOneOf0Values: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Monitors"]> = ["all"];
 export const permissionKindValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["PermissionKind"]> = ["screen_recording", "accessibility"];
+export const powerNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["PowerName"]> = ["ac", "battery", "unknown"];
 export const scopeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Scope"]> = ["read", "read_audio", "chat", "control", "admin"];
 export const scrubLevelValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ScrubLevel"]> = ["strict", "standard"];
 export const sessionClientValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["SessionClient"]> = ["cli", "desktop"];
 export const sttEngineValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["SttEngine"]> = ["whisper", "parakeet"];
+export const sttModeNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["SttModeName"]> = ["full", "meetings_only", "paused"];
+export const sttModelNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["SttModelName"]> = ["preferred", "smallest"];
 export const systemAudioGrantValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["SystemAudioGrant"]> = ["unsupported", "not_requested", "requested"];
 export const testCaptureOutcomeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["TestCaptureOutcome"]> = ["stored", "skipped", "failed"];
 export const testCaptureReasonValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["TestCaptureReason"]> = ["no_screen_recording", "paused", "locked", "excluded", "private_window", "secure_field", "protected", "secret", "disk", "busy", "timeout", "error"];
+export const thermalNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ThermalName"]> = ["unknown", "nominal", "fair", "serious", "critical"];

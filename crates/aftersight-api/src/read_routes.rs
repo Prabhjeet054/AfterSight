@@ -638,6 +638,10 @@ async fn drive(mut socket: WebSocket, state: AppState, audio: bool) {
     if !send_state(&mut socket, &initial).await {
         return;
     }
+    let mut governor = initial.governor.clone();
+    if !send_governor(&mut socket, governor.as_ref()).await {
+        return;
+    }
     loop {
         tokio::select! {
             changed = health.changed() => {
@@ -647,6 +651,17 @@ async fn drive(mut socket: WebSocket, state: AppState, audio: bool) {
                 let report = health.borrow().clone();
                 if !send_state(&mut socket, &report).await {
                     break;
+                }
+                let changed = match (&governor, &report.governor) {
+                    (Some(old), Some(new)) => !old.same_decision(new),
+                    (None, None) => false,
+                    _ => true,
+                };
+                if changed {
+                    governor = report.governor.clone();
+                    if !send_governor(&mut socket, governor.as_ref()).await {
+                        break;
+                    }
                 }
             }
             event = events.recv() => {
@@ -677,6 +692,18 @@ async fn send_state(socket: &mut WebSocket, report: &aftersight_core::HealthRepo
         healthy: report.healthy(),
         reasons: report.reasons.iter().copied().map(health_reason).collect(),
     };
+    send_json(socket, &event).await
+}
+
+/// Sends the governor's state when there is one.
+async fn send_governor(
+    socket: &mut WebSocket,
+    governor: Option<&aftersight_core::GovernorHealth>,
+) -> bool {
+    let Some(governor) = governor else {
+        return true;
+    };
+    let event = LiveEvent::Governor { governor: crate::wire::HealthGovernor::from(governor) };
     send_json(socket, &event).await
 }
 

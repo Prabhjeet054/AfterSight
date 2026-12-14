@@ -1077,6 +1077,17 @@
         ],
         "type": "object"
       },
+      "GovernorReasonName": {
+        "description": "Why the governor holds work back.",
+        "enum": [
+          "battery_low",
+          "low_power_mode",
+          "thermal",
+          "capture_latency",
+          "process_cpu"
+        ],
+        "type": "string"
+      },
       "GovernorSettings": {
         "additionalProperties": false,
         "description": "Background ML budgets.",
@@ -1126,6 +1137,17 @@
             "type": [
               "integer",
               "null"
+            ]
+          },
+          "governor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HealthGovernor",
+                "description": "The ML governor; `null` until it runs."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "healthy": {
@@ -1196,7 +1218,118 @@
           "healthy",
           "pause",
           "metrics",
-          "pipeline"
+          "pipeline",
+          "governor"
+        ],
+        "type": "object"
+      },
+      "HealthGovernor": {
+        "additionalProperties": false,
+        "description": "What the ML governor reads and allows. Machine state only: no content.",
+        "properties": {
+          "backfill": {
+            "description": "Transcription backfill may run.",
+            "type": "boolean"
+          },
+          "battery_percent": {
+            "description": "Battery charge, 0 to 100.",
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "capture_p95_ms": {
+            "description": "Screen capture p95 (trigger to persisted) over the last 10 s, ms.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "cores_in_use": {
+            "description": "Cores held by ML permits now.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "diarize": {
+            "description": "Diarization may run.",
+            "type": "boolean"
+          },
+          "embed": {
+            "description": "Embeddings may run.",
+            "type": "boolean"
+          },
+          "low_power_mode": {
+            "description": "macOS Low Power Mode.",
+            "type": "boolean"
+          },
+          "max_ml_cores": {
+            "description": "`governor.max_ml_cores`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "power": {
+            "$ref": "#/components/schemas/PowerName",
+            "description": "Power source."
+          },
+          "process_cpu_percent": {
+            "description": "This process's CPU over the last poll, percent of one core.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reasons": {
+            "description": "Why work is held back.",
+            "items": {
+              "$ref": "#/components/schemas/GovernorReasonName"
+            },
+            "type": "array"
+          },
+          "shed_level": {
+            "description": "0 sheds nothing; 1 background ML; 2 also STT outside meetings; 3 all\nSTT and diarization.",
+            "format": "int32",
+            "maximum": 3,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stt": {
+            "$ref": "#/components/schemas/SttModeName",
+            "description": "When speech-to-text may run."
+          },
+          "stt_model": {
+            "$ref": "#/components/schemas/SttModelName",
+            "description": "Which speech-to-text model runs."
+          },
+          "thermal": {
+            "$ref": "#/components/schemas/ThermalName",
+            "description": "Thermal state."
+          }
+        },
+        "required": [
+          "power",
+          "battery_percent",
+          "low_power_mode",
+          "thermal",
+          "process_cpu_percent",
+          "capture_p95_ms",
+          "shed_level",
+          "stt",
+          "stt_model",
+          "diarize",
+          "embed",
+          "backfill",
+          "max_ml_cores",
+          "cores_in_use",
+          "reasons"
         ],
         "type": "object"
       },
@@ -1833,6 +1966,26 @@
             "required": [
               "meeting",
               "state",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The ML governor's decision or machine state changed (not every\nsample). Machine state only, no content.",
+            "properties": {
+              "governor": {
+                "$ref": "#/components/schemas/HealthGovernor",
+                "description": "The new state, as in `GET /v1/health`."
+              },
+              "kind": {
+                "enum": [
+                  "governor"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "governor",
               "kind"
             ],
             "type": "object"
@@ -2978,6 +3131,15 @@
         ],
         "type": "object"
       },
+      "PowerName": {
+        "description": "Power source.",
+        "enum": [
+          "ac",
+          "battery",
+          "unknown"
+        ],
+        "type": "string"
+      },
       "PrivacyPatch": {
         "additionalProperties": false,
         "description": "Privacy changes. Lists replace the whole list.",
@@ -3827,6 +3989,23 @@
         ],
         "type": "string"
       },
+      "SttModeName": {
+        "description": "When speech-to-text may run.",
+        "enum": [
+          "full",
+          "meetings_only",
+          "paused"
+        ],
+        "type": "string"
+      },
+      "SttModelName": {
+        "description": "Which speech-to-text model runs.",
+        "enum": [
+          "preferred",
+          "smallest"
+        ],
+        "type": "string"
+      },
       "SystemAudioGrant": {
         "description": "System audio. macOS has no way to read this permission without\nrecording; a denial shows up later as silence (Prompt 07).",
         "enum": [
@@ -3896,6 +4075,17 @@
           "busy",
           "timeout",
           "error"
+        ],
+        "type": "string"
+      },
+      "ThermalName": {
+        "description": "macOS thermal state.",
+        "enum": [
+          "unknown",
+          "nominal",
+          "fair",
+          "serious",
+          "critical"
         ],
         "type": "string"
       },

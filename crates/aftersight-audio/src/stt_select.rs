@@ -89,6 +89,50 @@ fn whisper_model(settings: &AudioSettings) -> &str {
     }
 }
 
+impl EngineConfigs {
+    /// The same settings with every engine's CPU threads capped at
+    /// `max_cores` (the governor's `max_ml_cores`), so one transcription
+    /// never uses more cores than the governor accounts for.
+    #[must_use]
+    pub fn capped(mut self, max_cores: u32) -> Self {
+        let cap = u16::try_from(max_cores.max(1)).unwrap_or(u16::MAX);
+        self.whisper.threads = self.whisper.threads.min(cap).max(1);
+        self.parakeet.threads = self.parakeet.threads.min(cap).max(1);
+        self
+    }
+}
+
+/// Whisper models in the manifest, smallest first.
+pub const WHISPER_BY_SIZE: &[&str] =
+    &["whisper-base.en", "whisper-small.en", "whisper-small", "whisper-large-v3-turbo-q5"];
+
+/// The smallest installed Whisper model, for the governor's thermal
+/// fallback: `None` when none is installed, or when the smallest is
+/// `running` (the model already in use). English-only models are skipped
+/// unless `english` is true. A model that cannot be opened is skipped;
+/// nothing is downloaded.
+#[must_use]
+pub fn select_smallest_stt(
+    open: &dyn Fn(&str) -> Result<VerifiedModelPath, ModelError>,
+    configs: &EngineConfigs,
+    running: &str,
+    english: bool,
+) -> Option<Arc<dyn SttEngine>> {
+    for model in WHISPER_BY_SIZE {
+        if model.rsplit_once('.').is_some_and(|(_, suffix)| suffix == "en") && !english {
+            continue;
+        }
+        if *model == running {
+            return None;
+        }
+        let Ok(path) = open(model) else { continue };
+        if let Ok(engine) = WhisperEngine::new(path, configs.whisper.clone()) {
+            return Some(Arc::new(engine));
+        }
+    }
+    None
+}
+
 /// Chooses and builds the engine. `open` is the model store's verified open
 /// (`ModelStore::open`); no model is downloaded here.
 ///

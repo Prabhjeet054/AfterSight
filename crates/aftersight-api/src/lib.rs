@@ -119,10 +119,11 @@ pub use token::{issue_token, mac_matches, parse_token, token_hmac, IssuedToken};
 pub use wire::{
     AppCount, AppList, AudioPatch, CapturePatch, CheckStatus, CreateTokenRequest, CreatedToken,
     DoctorCheck, DoctorCheckId, DoctorReport, ExportRequest, ExportStarted, ForgetLast,
-    ForgetRange, ForgetRequest, Forgotten, Frame, FrameResponse, Health, HealthMetrics,
-    HealthPermissions, HealthPipeline, HealthReasonName, HealthStateName, McpPatch, PauseRequest,
-    PauseState, Ping, PipelineDrops, PipelineSkips, PrivacyPatch, ResumeRequest, RetentionPatch,
-    Revoked, SearchPage, SessionClient, SessionRequest, SessionToken, SettingsPatch, TokenList,
+    ForgetRange, ForgetRequest, Forgotten, Frame, FrameResponse, GovernorReasonName, Health,
+    HealthGovernor, HealthMetrics, HealthPermissions, HealthPipeline, HealthReasonName,
+    HealthStateName, McpPatch, PauseRequest, PauseState, Ping, PipelineDrops, PipelineSkips,
+    PowerName, PrivacyPatch, ResumeRequest, RetentionPatch, Revoked, SearchPage, SessionClient,
+    SessionRequest, SessionToken, SettingsPatch, SttModeName, SttModelName, ThermalName, TokenList,
     UiPatch, Untrusted, MAX_APP, MAX_CURSOR, MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY,
     MAX_TOKEN_NAME,
 };

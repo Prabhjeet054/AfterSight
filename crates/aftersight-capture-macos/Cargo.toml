@@ -13,17 +13,19 @@ workspace = true
 [dependencies]
 aftersight-capture = { version = "0.1.0", path = "../aftersight-capture" }
 aftersight-core = { version = "0.1.0", path = "../aftersight-core" }
+aftersight-governor = { version = "0.1.0", path = "../aftersight-governor" }
 futures-core = "0.3"
 tokio.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", features = ["NSWorkspace", "NSRunningApplication", "libc"] }
 objc2-application-services = { version = "0.3.2", features = ["AXUIElement", "HIServices", "AXError", "libc"] }
 objc2-core-foundation = { version = "0.3.2", features = ["CFArray", "CFData", "CFDictionary", "CFString", "CFNumber", "CFRunLoop", "CFDate", "CFURL", "CFCGTypes"] }
 objc2-core-graphics = { version = "0.3.2", features = ["CGColorSpace", "CGDataProvider", "CGDirectDisplay", "CGImage", "CGWindow", "CGEventSource", "CGEventTypes", "CGDisplayConfiguration", "libc"] }
-objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSBundle", "NSDictionary", "NSURL", "NSError", "NSString", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "block2"] }
+objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSBundle", "NSProcessInfo", "NSDictionary", "NSURL", "NSError", "NSString", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "block2"] }
 objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = ["SCScreenshotManager", "SCShareableContent", "SCStream", "block2", "libc", "objc2-core-foundation", "objc2-core-graphics", "std"] }
 objc2-vision = { version = "0.3.2", default-features = false, features = ["std", "VNRecognizeTextRequest", "VNRequest", "VNObservation", "VNRequestHandler", "VNTypes", "objc2-core-foundation", "objc2-core-graphics"] }
 

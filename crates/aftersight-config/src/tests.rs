@@ -781,3 +781,43 @@ fn the_meeting_notice_can_only_be_made_stricter_by_env() {
         load_with_env(None, &[("AFTERSIGHT_CONSENT_MEETING_NOTICE", "by_jurisdiction")]).unwrap();
     assert_eq!(same.consent.meeting_notice, MeetingNoticeLevel::ByJurisdiction);
 }
+
+#[test]
+fn governor_budgets_can_only_be_made_stricter_by_env() {
+    let strict = load_with_env(
+        None,
+        &[
+            ("AFTERSIGHT_GOVERNOR_PAUSE_ML_ON_BATTERY_BELOW", "50"),
+            ("AFTERSIGHT_GOVERNOR_MAX_ML_CORES", "1"),
+            ("AFTERSIGHT_GOVERNOR_THERMAL_BACKOFF", "true"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(strict.governor.pause_ml_on_battery_below, 50);
+    assert_eq!(strict.governor.max_ml_cores, 1);
+    assert!(strict.governor.thermal_backoff);
+    assert!(weakened(
+        load_with_env(None, &[("AFTERSIGHT_GOVERNOR_PAUSE_ML_ON_BATTERY_BELOW", "10")]),
+        "governor.pause_ml_on_battery_below"
+    ));
+    assert!(weakened(
+        load_with_env(None, &[("AFTERSIGHT_GOVERNOR_MAX_ML_CORES", "8")]),
+        "governor.max_ml_cores"
+    ));
+    assert!(weakened(
+        load_with_env(None, &[("AFTERSIGHT_GOVERNOR_THERMAL_BACKOFF", "false")]),
+        "governor.thermal_backoff"
+    ));
+    // The file may loosen them; env may not loosen the file's values either.
+    let file = "schema_version = 2\n[governor]\npause_ml_on_battery_below = 10\nmax_ml_cores = 4\nthermal_backoff = false\n";
+    let loose = load_with_env(Some(file), &[("AFTERSIGHT_GOVERNOR_MAX_ML_CORES", "4")]).unwrap();
+    assert_eq!(loose.governor.max_ml_cores, 4);
+    assert!(!loose.governor.thermal_backoff);
+    assert!(weakened(
+        load_with_env(Some(file), &[("AFTERSIGHT_GOVERNOR_PAUSE_ML_ON_BATTERY_BELOW", "5")]),
+        "governor.pause_ml_on_battery_below"
+    ));
+    let hotter =
+        load_with_env(Some(file), &[("AFTERSIGHT_GOVERNOR_THERMAL_BACKOFF", "true")]).unwrap();
+    assert!(hotter.governor.thermal_backoff);
+}

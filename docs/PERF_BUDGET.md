@@ -58,7 +58,7 @@ Criterion `asm1/encrypt_write_400kb` on this Apple Silicon machine measured `enc
 
 Single-term search was measured in the release unit test on this Apple Silicon machine: 50,000 frames over 30 days and 20 apps, 100 queries after one warmup (50 terms matching 1,000 frames and 50 matching 50). p95 was 1.10 ms, median 0.55 ms, max 1.15 ms.
 
-The 50 ms p99 is enforced by `just perf-budget` (a release build with `AFTERSIGHT_PERF_BUDGET=1`), on a quiet machine. Every test run, including CI, enforces the mechanism behind the budget instead: at least 90% of delete batches have a live insert completed between them, p99 is under 250 ms, and no insert waits 2 s. Wall-clock fsync time on a shared runner or a loaded laptop is not stable enough to gate on: on 2026-12-10 the same release test on this machine measured p99 45 to 61 ms with a VM running, with 787 inserts for 782 batches every time.
+The 50 ms p99 is enforced by `just perf-budget` (the `eval` profile, release optimisation with debug assertions because the database tests use the test keystore, with `AFTERSIGHT_PERF_BUDGET=1`), on a quiet machine. Every test run, including CI, enforces the mechanism behind the budget instead: at least 90% of delete batches have a live insert completed between them, p99 is under 250 ms, and no insert waits 2 s. Wall-clock fsync time on a shared runner or a loaded laptop is not stable enough to gate on: on 2026-12-10 the same release test on this machine measured p99 45 to 61 ms with a VM running, with 787 inserts for 782 batches every time.
 
 `InsertFrame` during retention was measured in the release unit test on this Apple Silicon machine: 100,000 frames in one segment older than 30 days, then 787 live inserts submitted one at a time while that retention ran. p99 was 27.1 ms, median 20.0 ms, max 252.6 ms. The max is a single sample from before the retention job was the active writer work. The same test in a debug build was 39.5 ms p99. Deletes run 128 rows at a time, and while that job is active the writer flushes a frame batch after 5 ms instead of 250 ms, so a capture insert waits for at most one of those transactions.
 
@@ -124,9 +124,9 @@ Notes:
 | Meeting detected / ended | start within 15 s of joining; end within 90 s of leaving | P1-11 | — |
 | Embedding throughput | at least 200 passages/s at 128 tokens (CoreML) | P1-15 | — |
 | New content indexed | within 60 s when the governor allows | P1-16 | — |
-| Governor reaction | background ML yields within 2 s of a capture-latency breach; within one poll (10 s) of a battery threshold | P1-14 | — |
-| `InsertFrame` and `InsertAudioChunk` under ML load or retention | p99 under 50 ms | P1-14, P1-16, P1-29 | — |
-| Phase 0 capture-to-searchable under full ML load | p95 under 5 s | P1-14 | — |
+| Governor reaction | background ML yields within 2 s of a capture-latency breach; within one poll (10 s) of a battery threshold | P1-14 | 0.52 s after an injected breach; a battery threshold revokes in the same poll ([governor tests](testing/governor.md)) |
+| `InsertFrame` and `InsertAudioChunk` under ML load or retention | p99 under 50 ms | P1-14, P1-16, P1-29 | `InsertFrame` during retention under ML load: 19.0, 20.6, 33.7 ms p99 (P1-14); `InsertAudioChunk` not yet |
+| Phase 0 capture-to-searchable under full ML load | p95 under 5 s | P1-14 | 597.7 ms p95, in-process pipeline with mock sources under whisper-small plus stand-ins ([governor tests](testing/governor.md)) |
 | Chat total | answer complete within 60 s (1,024 answer tokens max) | P1-20 | — |
 | STT idle unload | model unloaded after 10 minutes without speech | P1-09 | 10 min (`WarmSlot`, unit-tested) |
 

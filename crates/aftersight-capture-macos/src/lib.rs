@@ -36,6 +36,8 @@
 //!   capped at 2560 before Vision sees the pixels. A call that exceeds 3
 //!   seconds returns while at most two Vision calls are still in flight.
 //! - `unsafe` is paired with a `// SAFETY:` comment and a test.
+//! - The governor's readers (power sources, Low Power Mode, thermal state,
+//!   process CPU time, thread `QoS`) cannot prompt and read no content.
 //!
 //! # Must never
 //!
@@ -80,6 +82,9 @@ mod trigger_mac;
 #[cfg(target_os = "macos")]
 mod ocr_mac;
 
+#[cfg(target_os = "macos")]
+mod governor_mac;
+
 pub use monitor::{PermissionEvent, PermissionMonitor, POLL_INTERVAL, RESTART_INTERVAL};
 pub use screen::{
     copy_packed_rgba, exclusion_ids, fit_longest_edge, select_monitors, AllowedMonitors,
@@ -99,6 +104,9 @@ pub use text_mac::MacTextSource;
 
 #[cfg(target_os = "macos")]
 pub use trigger_mac::MacTriggerSource;
+
+#[cfg(target_os = "macos")]
+pub use governor_mac::{governor_sources, MacCpu, MacPower, MacQos, MacThermal};
 
 #[cfg(target_os = "macos")]
 pub use ocr_mac::{deny_outbound_network, MacOcrEngine, OCR_MAX_EDGE};

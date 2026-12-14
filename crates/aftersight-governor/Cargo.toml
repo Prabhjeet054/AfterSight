@@ -11,3 +11,11 @@ description = "Resource governor: CPU, memory, battery, and thermal budgets for 
 workspace = true
 
 [dependencies]
+aftersight-config = { version = "0.1.0", path = "../aftersight-config" }
+aftersight-core = { version = "0.1.0", path = "../aftersight-core" }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "time", "test-util"] }

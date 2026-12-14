@@ -115,7 +115,10 @@ pub use stt_guard::{
     MAX_NO_SPEECH_PROB, MIN_AVG_LOGPROB, MIN_PHRASE_SPEECH_MS,
 };
 pub use stt_queue::{SttQueue, DEFAULT_STT_QUEUE};
-pub use stt_select::{select_stt, EngineConfigs, SttFallback, SttSelection, PARAKEET_MODEL};
+pub use stt_select::{
+    select_smallest_stt, select_stt, EngineConfigs, SttFallback, SttSelection, PARAKEET_MODEL,
+    WHISPER_BY_SIZE,
+};
 pub use traits::{
     AudioSource, AudioStore, AudioSystemState, Diarizer, MeetingCapture, MeetingSignalSource,
     MeetingStore, SttEngine, Vad,

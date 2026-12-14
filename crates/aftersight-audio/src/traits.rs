@@ -81,6 +81,12 @@ pub trait SttEngine: Send + Sync {
     /// Unloads the model now (audio was turned off).
     fn release(&self) {}
 
+    /// CPU cores a transcription uses (its thread count), for the
+    /// governor's `max_ml_cores` budget.
+    fn cores(&self) -> u32 {
+        1
+    }
+
     /// `"whisper"` or `"parakeet"`, as stored with each transcript.
     fn name(&self) -> &'static str {
         "whisper"

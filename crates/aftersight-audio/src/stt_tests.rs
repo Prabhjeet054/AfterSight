@@ -9,6 +9,7 @@
     clippy::cast_sign_loss
 )] // Test arithmetic on small, known values.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -19,6 +20,9 @@ use aftersight_core::{HealthReason, TestClock};
 use crate::mock::{EnergyVad, MockAudioSource, MockAudioStore, MockSystemState};
 use crate::stt_guard::{dedupe_overlap, guard_segments, judge, GuardDrop, OverlapTail};
 use crate::types::{ScrubbedSegment, TranscriptSegment};
+use aftersight_core::ThermalLevel;
+use aftersight_governor::{FixedInputs, Governor, GovernorConfig, GovernorSources, PowerSnapshot};
+
 use crate::{
     select_stt, AudioChunk16k, AudioError, AudioParts, AudioPipeline, DeviceKind, EngineConfigs,
     PipelineConfig, SttEngine, SttFallback, SttOptions, VadFactory, PARAKEET_MODEL,
@@ -296,21 +300,32 @@ struct Rig {
 }
 
 fn make_rig(stt: Arc<dyn SttEngine>, config: PipelineConfig) -> Rig {
+    make_governed_rig(stt, config, Governor::standalone(), None, None)
+}
+
+fn make_governed_rig(
+    stt: Arc<dyn SttEngine>,
+    config: PipelineConfig,
+    governor: Arc<Governor>,
+    smallest: Option<Arc<dyn SttEngine>>,
+    diarizer: Option<Arc<dyn crate::Diarizer>>,
+) -> Rig {
     let device = MockAudioSource::device("BuiltInMicrophoneDevice", DeviceKind::Mic, RATE, 2);
     let source = Arc::new(MockAudioSource::new(vec![device.clone()]));
     let store = Arc::new(MockAudioStore::default());
     let clock = Arc::new(TestClock::new(T));
     let vad: VadFactory = Arc::new(|| Box::new(EnergyVad::default()));
-    let pipeline = AudioPipeline::new(AudioParts {
+    let parts = AudioParts {
         source: source.clone(),
         vad,
         stt,
-        diarizer: None,
+        diarizer,
         gate: crate::AudioGate::always(Arc::new(MockSystemState::default())),
         store: store.clone(),
         clock: clock.clone(),
         config,
-    });
+    };
+    let pipeline = AudioPipeline::governed(parts, governor, smallest);
     pipeline.start_device(&device).expect("start");
     Rig { source, store, clock, pipeline, device }
 }
@@ -473,13 +488,15 @@ fn the_deadline_is_four_times_the_chunk_length() {
 }
 
 #[test]
-fn the_worker_pool_warms_the_model_unloads_it_when_idle_and_releases_it_at_stop() {
-    let stt = ScriptStt::new(|chunk, _| Ok(vec![segment(0, chunk.duration_ms(), "hello there")]));
-    let config = PipelineConfig {
-        stt_workers: 2,
-        poll: Duration::from_millis(5),
-        ..PipelineConfig::default()
-    };
+fn the_governor_stt_pool_warms_the_model_unloads_it_when_idle_and_releases_it_at_stop() {
+    let threads = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&threads);
+    let stt = ScriptStt::new(move |chunk, _| {
+        let name = std::thread::current().name().unwrap_or("").to_owned();
+        seen.lock().expect("lock").push(name);
+        Ok(vec![segment(0, chunk.duration_ms(), "hello there")])
+    });
+    let config = PipelineConfig { poll: Duration::from_millis(5), ..PipelineConfig::default() };
     let rig = make_rig(stt.clone(), config);
     let workers = rig.pipeline.spawn_workers().expect("workers");
     for piece in
@@ -499,10 +516,177 @@ fn the_worker_pool_warms_the_model_unloads_it_when_idle_and_releases_it_at_stop(
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(stt.idles.load(Ordering::SeqCst) > 0);
-    assert_eq!(stt.warms.load(Ordering::SeqCst), 2, "each worker warms the model at start");
+    assert_eq!(stt.warms.load(Ordering::SeqCst), 1, "the pool's one thread warms the model");
     assert_eq!(stt.releases.load(Ordering::SeqCst), 0);
+    assert_eq!(*threads.lock().expect("lock"), ["aftersight-ml-stt"]);
     drop(workers);
-    assert_eq!(stt.releases.load(Ordering::SeqCst), 2, "stopping releases the model");
+    assert_eq!(stt.releases.load(Ordering::SeqCst), 1, "stopping releases the model");
+}
+
+// ---- Governor ----
+
+/// The smallest installed model, as the governor's thermal fallback.
+struct SmallStt {
+    calls: AtomicU64,
+    releases: AtomicU64,
+}
+
+impl SttEngine for SmallStt {
+    fn transcribe(
+        &self,
+        chunk: &AudioChunk16k,
+        _: &SttOptions,
+        _: Instant,
+    ) -> Result<Vec<TranscriptSegment>, AudioError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![segment(0, chunk.duration_ms(), "small model words")])
+    }
+    fn release(&self) {
+        self.releases.fetch_add(1, Ordering::SeqCst);
+    }
+    fn model_id(&self) -> String {
+        "whisper-base.en".to_owned()
+    }
+}
+
+/// Records the thread each diarization runs on.
+struct ThreadDiarizer {
+    inner: crate::mock::CannedDiarizer,
+    threads: Mutex<Vec<String>>,
+}
+
+impl crate::Diarizer for ThreadDiarizer {
+    fn diarize(
+        &self,
+        chunk: &AudioChunk16k,
+        deadline: Instant,
+    ) -> Result<Vec<crate::Turn>, AudioError> {
+        let name = std::thread::current().name().unwrap_or("").to_owned();
+        self.threads.lock().expect("lock").push(name);
+        self.inner.diarize(chunk, deadline)
+    }
+}
+
+fn governor_on(inputs: &Arc<FixedInputs>) -> Arc<Governor> {
+    let governor = Governor::new(
+        GovernorConfig::default(),
+        GovernorSources::fixed(inputs),
+        Arc::new(aftersight_core::Metrics::new()),
+    );
+    governor.poll_now();
+    governor
+}
+
+fn speech() -> Vec<f32> {
+    script(&[(false, 500), (true, 2_000), (false, 2_000)])
+}
+
+fn hello() -> Arc<ScriptStt> {
+    ScriptStt::new(|chunk, _| Ok(vec![segment(0, chunk.duration_ms(), "hello there")]))
+}
+
+#[test]
+fn on_low_battery_live_chunks_wait_as_pending_outside_meetings_and_backfill_on_power() {
+    let inputs = Arc::new(FixedInputs::new());
+    inputs.set_power(PowerSnapshot::battery(10));
+    let governor = governor_on(&inputs);
+    let stt = hello();
+    let rig = make_governed_rig(
+        stt.clone(),
+        PipelineConfig::default(),
+        Arc::clone(&governor),
+        None,
+        None,
+    );
+
+    rig.play(&speech());
+    assert!(!rig.pipeline.transcribe_next(), "held back, not transcribed");
+    assert_eq!(stt.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.store.pending().len(), 1, "the chunk waits as transcribe_pending");
+    assert_eq!(rig.stat(|s| &s.governor_deferred), 1);
+    assert!(!rig.pipeline.transcribe_next(), "no backfill on a low battery");
+
+    // In a meeting, STT continues.
+    rig.pipeline.set_meeting(Some(aftersight_core::MeetingId::from_raw(1)));
+    rig.pipeline.start_device(&rig.device).expect("restart");
+    rig.play(&speech());
+    assert!(rig.pipeline.transcribe_next());
+    assert_eq!(rig.store.transcripts().len(), 1);
+    assert_eq!(rig.store.pending().len(), 1, "the backfill still waits");
+
+    // On mains power the backfill runs.
+    inputs.set_power(PowerSnapshot::ac());
+    governor.poll_now();
+    assert!(rig.pipeline.transcribe_next());
+    assert_eq!(rig.store.transcripts().len(), 2);
+    assert_eq!(rig.store.pending().len(), 0);
+}
+
+#[test]
+fn thermal_pressure_transcribes_with_the_smallest_model_and_unloads_it_after() {
+    let inputs = Arc::new(FixedInputs::new());
+    inputs.set_thermal(ThermalLevel::Serious);
+    let governor = governor_on(&inputs);
+    let small = Arc::new(SmallStt { calls: AtomicU64::new(0), releases: AtomicU64::new(0) });
+    let stt = hello();
+    let rig = make_governed_rig(
+        stt.clone(),
+        PipelineConfig::default(),
+        Arc::clone(&governor),
+        Some(small.clone()),
+        None,
+    );
+    rig.play(&speech());
+    assert!(rig.pipeline.transcribe_next(), "STT itself continues while hot");
+    assert_eq!(small.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(stt.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.store.transcripts()[0].model_id, "whisper-base.en");
+    assert_eq!(rig.stat(|s| &s.smallest_model), 1);
+
+    // Cool for a minute: the preferred model is back and the small one is
+    // unloaded.
+    inputs.set_thermal(ThermalLevel::Nominal);
+    let start = Instant::now();
+    governor.poll_at(start, true);
+    governor.poll_at(start + Duration::from_secs(61), true);
+    rig.pipeline.start_device(&rig.device).expect("restart");
+    rig.play(&speech());
+    assert!(rig.pipeline.transcribe_next());
+    assert_eq!(stt.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.store.transcripts()[1].model_id, "whisper-small");
+    assert_eq!(small.releases.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn diarization_runs_on_the_governor_diarize_pool() {
+    let governor = governor_on(&Arc::new(FixedInputs::new()));
+    let diarizer = Arc::new(ThreadDiarizer {
+        inner: crate::mock::CannedDiarizer::new(2),
+        threads: Mutex::new(Vec::new()),
+    });
+    let rig = make_governed_rig(
+        hello(),
+        PipelineConfig::default(),
+        governor,
+        None,
+        Some(diarizer.clone()),
+    );
+    rig.play(&speech());
+    assert!(rig.pipeline.transcribe_next());
+    assert_eq!(*diarizer.threads.lock().expect("lock"), ["aftersight-ml-diarize"]);
+    assert_eq!(rig.store.transcripts()[0].speakers.len(), 2);
+}
+
+#[test]
+fn engine_threads_are_capped_at_max_ml_cores() {
+    let mut configs = EngineConfigs::default();
+    configs.whisper.threads = 8;
+    configs.parakeet.threads = 8;
+    let capped = configs.capped(2);
+    assert_eq!((capped.whisper.threads, capped.parakeet.threads), (2, 2));
+    let mut one = EngineConfigs::default();
+    one.whisper.threads = 1;
+    assert_eq!(one.capped(4).whisper.threads, 1);
 }
 
 // ---- Engine selection ----
@@ -701,4 +885,107 @@ mod selection {
         };
         assert_eq!(select(&installed, &odd).expect("engine").engine.model_id(), "whisper-small");
     }
+}
+
+#[test]
+fn the_smallest_model_is_looked_for_smallest_first_and_never_downloaded() {
+    let asked = Mutex::new(Vec::new());
+    let open = |id: &str| {
+        asked.lock().expect("lock").push(id.to_owned());
+        Err(aftersight_models::ModelError::NotInstalled)
+    };
+    let configs = EngineConfigs::default();
+    assert!(
+        crate::select_smallest_stt(&open, &configs, "whisper-large-v3-turbo-q5", true).is_none()
+    );
+    assert_eq!(
+        *asked.lock().expect("lock"),
+        ["whisper-base.en", "whisper-small.en", "whisper-small"],
+        "smallest first, stopping at the model already running"
+    );
+    asked.lock().expect("lock").clear();
+    // Not English: English-only models are skipped.
+    assert!(crate::select_smallest_stt(&open, &configs, "none", false).is_none());
+    assert_eq!(*asked.lock().expect("lock"), ["whisper-small", "whisper-large-v3-turbo-q5"]);
+    asked.lock().expect("lock").clear();
+    // Already the smallest: nothing to switch to.
+    assert!(crate::select_smallest_stt(&open, &configs, "whisper-base.en", true).is_none());
+    assert_eq!(asked.lock().expect("lock").len(), 0);
+}
+
+/// Testing prompt 14, item 2, with real models: under critical heat the
+/// governor's pipeline transcribes with the smallest installed model (found
+/// in the store, not downloaded), and goes back to the preferred one after
+/// cooling. Run with `-- --ignored` after `python3 -I evals/stt/fetch_models.py`.
+#[test]
+#[ignore = "needs evals/stt models (whisper-small, whisper-base.en) and fixtures"]
+fn item2_real_models_critical_heat_uses_the_smallest_installed_model_then_recovers() {
+    use crate::wav::Wav;
+    use crate::WhisperEngine;
+
+    let store = crate::verified_stt::store_dir();
+    let open = |id: &str| {
+        crate::verified_stt::open_installed(&store, id)
+            .ok_or(aftersight_models::ModelError::NotInstalled)
+    };
+    let configs = EngineConfigs::default().capped(2);
+    let preferred: Arc<dyn SttEngine> = Arc::new(
+        WhisperEngine::new(
+            open("whisper-small").expect("whisper-small installed"),
+            configs.whisper.clone(),
+        )
+        .expect("whisper-small"),
+    );
+    let smallest = crate::select_smallest_stt(&open, &configs, "whisper-small", true)
+        .expect("a smaller installed model");
+    assert_eq!(smallest.model_id(), "whisper-base.en");
+
+    // Real speech, as the 48 kHz stereo device delivers it.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../evals/stt/.cache/fixtures/pipeline/boundary.wav");
+    let wav = Wav::parse(&std::fs::read(&path).expect("run evals/stt/fixtures.py")).expect("wav");
+    let mut audio = Vec::new();
+    for sample in wav.samples.iter().take(16_000 * 12) {
+        for _ in 0..3 {
+            audio.push(*sample);
+            audio.push(*sample);
+        }
+    }
+    audio.extend(std::iter::repeat_n(0.0, 48_000 * 2 * 2));
+
+    let inputs = Arc::new(FixedInputs::new());
+    inputs.set_thermal(ThermalLevel::Critical);
+    let governor = governor_on(&inputs);
+    let rig = make_governed_rig(
+        preferred,
+        PipelineConfig::default(),
+        Arc::clone(&governor),
+        Some(smallest),
+        None,
+    );
+    rig.play(&audio);
+    let hot = rig.transcribe_all();
+    assert!(hot >= 1, "nothing transcribed while hot");
+    let stored = rig.store.transcripts();
+    assert!(
+        stored.iter().all(|t| t.model_id == "whisper-base.en"),
+        "hot: {:?}",
+        stored.iter().map(|t| t.model_id.clone()).collect::<Vec<_>>()
+    );
+    let words: usize = stored.iter().map(|t| t.segments.len()).sum();
+    assert!(words > 0, "the small model produced no segments");
+
+    inputs.set_thermal(ThermalLevel::Nominal);
+    let start = Instant::now();
+    governor.poll_at(start, true);
+    governor.poll_at(start + Duration::from_secs(61), true);
+    rig.pipeline.start_device(&rig.device).expect("restart");
+    rig.play(&audio);
+    assert!(rig.transcribe_all() >= 1);
+    let after = rig.store.transcripts();
+    assert!(after[hot..].iter().all(|t| t.model_id == "whisper-small"));
+    eprintln!(
+        "item 2 (real): {hot} chunk(s) on whisper-base.en while critical, {} on whisper-small after cooling",
+        after.len() - hot
+    );
 }

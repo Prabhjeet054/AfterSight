@@ -66,7 +66,12 @@ cli-e2e:
 
 # Wall-clock budgets from docs/PERF_BUDGET.md. Run on a quiet machine; not a CI gate.
 perf-budget:
-    AFTERSIGHT_PERF_BUDGET=1 cargo test --release -p aftersight-db --lib lifecycle_tests::insert_p99_during_a_hundred_thousand_row_retention -- --nocapture
+    AFTERSIGHT_PERF_BUDGET=1 cargo test --profile eval -p aftersight-db --lib lifecycle_tests::insert_p99_during_a_hundred_thousand_row_retention -- --nocapture
+
+# Testing prompt 14 item 6: Phase 0 capture budgets under full ML load (needs eval models).
+# Hold the load and run perf-budget in a second shell once it prints "ml-load: ready".
+ml-load hold="0":
+    AFTERSIGHT_ML_LOAD_HOLD_SECS={{hold}} cargo test --profile eval -p aftersight-daemon --lib ml_load_tests -- --ignored --nocapture
 
 # Supply-chain audits: every crate audited, imported, or exempted (supply-chain/).
 vet:

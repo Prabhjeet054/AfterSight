@@ -10,8 +10,8 @@ use crate::read_routes::{apps, events, frame, frame_image, search, timeline};
 use crate::route::{find_route, RouteId};
 use crate::state::AppState;
 use crate::wire::{
-    Health, HealthMetrics, HealthPermissions, HealthPipeline, HealthReasonName, HealthStateName,
-    PauseState, Ping, PipelineDrops, PipelineSkips,
+    Health, HealthGovernor, HealthMetrics, HealthPermissions, HealthPipeline, HealthReasonName,
+    HealthStateName, PauseState, Ping, PipelineDrops, PipelineSkips,
 };
 use crate::write_routes::{
     create_token, delete_token, forget, list_tokens, pause, read_settings, resume, update_settings,
@@ -178,6 +178,7 @@ pub fn health(state: &AppState) -> Response {
             unresolved: pipeline.unresolved(),
             restarts: pipeline.restarts,
         },
+        governor: report.governor.as_ref().map(HealthGovernor::from),
     })
     .into_response()
 }

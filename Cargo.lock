@@ -62,6 +62,7 @@ dependencies = [
  "aftersight-crypto",
  "aftersight-db",
  "aftersight-fs",
+ "aftersight-governor",
  "aftersight-models",
  "aftersight-models-testkit",
  "aftersight-scrub",
@@ -130,8 +131,10 @@ dependencies = [
  "aftersight-core",
  "aftersight-crypto",
  "aftersight-db",
+ "aftersight-governor",
  "block2",
  "futures-core",
+ "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-application-services",
@@ -218,6 +221,7 @@ dependencies = [
  "aftersight-crypto",
  "aftersight-db",
  "aftersight-fs",
+ "aftersight-governor",
  "aftersight-models",
  "aftersight-models-testkit",
  "aftersight-secrets",
@@ -273,6 +277,13 @@ dependencies = [
 [[package]]
 name = "aftersight-governor"
 version = "0.1.0"
+dependencies = [
+ "aftersight-config",
+ "aftersight-core",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "aftersight-llm"

@@ -482,7 +482,7 @@ Screen Recording is requested only when the user asks during onboarding, never a
 
 Excluded bundle ids are applied on the `SCContentFilter` so those pixels never enter the process. Password fields (`AXSecureTextField`) are never read. A focused secure field sets `contains_secure_field` and the gate drops the whole frame. Private and incognito windows set `is_private_window`.
 
-Dependencies allowed: ranks 0 through 6.
+Dependencies allowed: ranks 0 through 7: `aftersight-governor` (Phase 1) for the input traits its governor readers implement (power, thermal, CPU, thread `QoS`; `libc` for `getrusage` and `pthread_set_qos_class_self_np`).
 
 Dependencies forbidden: `aftersight-api`, `aftersight-daemon`, `aftersight-cli`.
 
@@ -603,26 +603,33 @@ Responsibility: decide when heavy ML may run, so that capture always wins and th
 Public API sketch:
 
 ```rust
-enum WorkClass { Stt, Diarize, Embed, Backfill, Llm }
+enum WorkClass { Llm, Stt, Diarize, Backfill, Embed }          // priority order
 struct Governor;
 impl Governor {
-    fn new(cfg: GovernorConfig, power: Box<dyn PowerSource>, thermal: Box<dyn ThermalSource>,
-           qos: Box<dyn ThreadQos>, latency: Arc<Metrics>) -> Self;
-    async fn acquire(&self, class: WorkClass, est_cost: Cost) -> Permit;
-    fn spawn_blocking_on(&self, class: WorkClass, f: impl FnOnce() + Send + 'static);
-    fn state(&self) -> GovernorState;              // no content; in HealthReport and on the websocket
+    fn new(cfg: GovernorConfig, sources: GovernorSources, metrics: Arc<Metrics>) -> Arc<Self>;
+    async fn acquire(&self, class: WorkClass, cost: Cost) -> Permit;
+    fn acquire_until(&self, class: WorkClass, cost: Cost, deadline: Instant) -> Option<Permit>;
+    fn spawn_on(&self, pool: MlPool, job: impl FnOnce() + Send + 'static) -> Result<JobHandle, GovernorError>;
+    fn set_meeting_active(&self, active: bool);
+    fn state(&self) -> GovernorState;              // aftersight_core::GovernorHealth: no content
+    fn subscribe(&self) -> watch::Receiver<GovernorState>;   // decisions, not every sample
+    fn start(self: &Arc<Self>) -> Result<Poller, GovernorError>;
 }
 struct Permit; impl Permit { fn should_yield(&self) -> bool; }   // revocable
-trait PowerSource { fn snapshot(&self) -> PowerSnapshot; }       // AC/battery %, low-power mode
-trait ThermalSource { fn state(&self) -> ThermalState; }         // nominal/fair/serious/critical
-trait ThreadQos { fn set_current(&self, qos: QosClass); }        // utility for STT, background for embed
+enum MlPool { Stt, Diarize, Embed }                             // one thread each
+trait PowerSource { fn snapshot(&self) -> PowerSnapshot; }       // AC/battery %, Low Power Mode
+trait ThermalSource { fn state(&self) -> ThermalLevel; }         // nominal/fair/serious/critical
+trait CpuSource { fn cpu_time(&self) -> Option<Duration>; }      // this process, user + system
+trait ThreadQos { fn set_current(&self, qos: QosClass); }        // utility for STT and diarization, background for embed
 ```
 
-Policies (stricter-only via env): pause embeddings and backfill below `pause_ml_on_battery_below` (30%), with hysteresis; STT continues only in active meetings on low battery; thermal serious/critical pauses embeddings and backfill and switches STT to the smallest installed model; capture p95 latency over budget sheds background ML first; `max_ml_cores` caps concurrent ML jobs. Inputs are polled every 10 s, off the hot path.
+The macOS readers (`IOKit` power sources, `NSProcessInfo` thermal state and Low Power Mode, `getrusage`, `pthread_set_qos_class_self_np`) are in `aftersight-capture-macos` (`governor_sources()`), not in the audio backend, which the daemon names only in its consent flow; the daemon injects them. The LLM client takes `Llm` permits (one at a time, no CPU pool: the model runs in Ollama).
+
+Policies (stricter-only via env: the battery threshold can only go up, `max_ml_cores` only down, `thermal_backoff` only on): on battery below `pause_ml_on_battery_below` (30%, resume at +5 points) and in Low Power Mode, embeddings and backfill pause and STT runs only in an active meeting; thermal serious/critical pauses embeddings and backfill and switches STT to the smallest installed model, until fair or better for 60 s; capture p95 (trigger to persisted, 10 s window, read every second) over 2.5 s sheds background ML at once, then STT outside meetings after 10 s more, then all STT and diarization after another 10 s, stepping back down one level per 10 s at or under 80% of the budget; this process above `(max_ml_cores + 1) × 100%` CPU sheds background ML; `max_ml_cores` caps the cores held by permits, and a waiting higher class goes first. Power, thermal, and CPU are polled every 10 s on the governor's thread; capture latency every second (atomics only). Work the governor holds back is never lost: audio chunks wait as `transcribe_pending`.
 
 Never: block or slow the screen or audio capture path; run inference itself; read captured content.
 
-Dependencies allowed: `aftersight-core`, `aftersight-config`. (Ranks 0–6 are permitted, but nothing below `config` is needed.)
+Dependencies allowed: `aftersight-core`, `aftersight-config`. (Ranks 0–6 are permitted, but nothing below `config` is needed.) External: `tokio` (sync), `tracing`, `thiserror`.
 
 Dependencies forbidden: the `-macos` crates (implementations are injected), `aftersight-capture`, `aftersight-audio`, `aftersight-embed`, `aftersight-llm`, and everything above.
 

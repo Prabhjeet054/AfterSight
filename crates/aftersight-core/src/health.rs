@@ -1,5 +1,6 @@
 //! Health as observed progress. A live thread is not an input.
 
+use crate::governor_health::GovernorHealth;
 use crate::metrics::MetricsSnapshot;
 
 /// How long ungated work may wait before a running capture is stale.
@@ -167,6 +168,8 @@ pub struct HealthReport {
     pub recovery: Option<&'static str>,
     /// Pipeline outcomes since start. Zero until the supervisor adds them.
     pub pipeline: PipelineTotals,
+    /// The ML governor, once it runs (Phase 1). No content.
+    pub governor: Option<GovernorHealth>,
     healthy: bool,
 }
 
@@ -189,6 +192,7 @@ impl HealthReport {
             permissions: observation.permissions,
             recovery: observation.recovery,
             pipeline: PipelineTotals::default(),
+            governor: None,
             healthy,
         }
     }
@@ -197,6 +201,13 @@ impl HealthReport {
     #[must_use]
     pub const fn with_pipeline(mut self, pipeline: PipelineTotals) -> Self {
         self.pipeline = pipeline;
+        self
+    }
+
+    /// The same report with the governor's state.
+    #[must_use]
+    pub fn with_governor(mut self, governor: Option<GovernorHealth>) -> Self {
+        self.governor = governor;
         self
     }
 

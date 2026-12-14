@@ -22,6 +22,7 @@ aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-db = { path = "../aftersight-db" }
 aftersight-fs = { path = "../aftersight-fs" }
+aftersight-governor = { path = "../aftersight-governor" }
 aftersight-models = { path = "../aftersight-models" }
 aftersight-secrets = { path = "../aftersight-secrets" }
 secrecy = { workspace = true }

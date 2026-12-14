@@ -60,6 +60,11 @@ impl SttQueue {
         }
     }
 
+    /// Wakes every waiter (the pipeline is stopping).
+    pub fn wake(&self) {
+        self.ready.notify_all();
+    }
+
     /// Chunks queued now.
     #[must_use]
     pub fn len(&self) -> usize {

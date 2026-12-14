@@ -66,6 +66,8 @@ struct Digest {
 }
 
 struct GrabJob {
+    /// When the trigger was accepted, for the capture latency metric.
+    accepted: Instant,
     ts: i64,
     monitor_id: i64,
     snapshot: AxSnapshot,
@@ -73,6 +75,8 @@ struct GrabJob {
 }
 
 struct DiffJob {
+    /// When the trigger was accepted, for the capture latency metric.
+    accepted: Instant,
     ts: i64,
     monitor_id: i64,
     snapshot: AxSnapshot,
@@ -81,6 +85,8 @@ struct DiffJob {
 }
 
 struct TextJob {
+    /// When the trigger was accepted, for the capture latency metric.
+    accepted: Instant,
     ts: i64,
     monitor_id: i64,
     snapshot: AxSnapshot,
@@ -93,6 +99,8 @@ struct TextJob {
 }
 
 struct ScrubJob {
+    /// When the trigger was accepted, for the capture latency metric.
+    accepted: Instant,
     ts: i64,
     monitor_id: i64,
     bundle_id: String,
@@ -109,6 +117,8 @@ struct ScrubJob {
 }
 
 struct EncodeJob {
+    /// When the trigger was accepted, for the capture latency metric.
+    accepted: Instant,
     frame_id: FrameId,
     keep_image: bool,
     ts: i64,
@@ -128,6 +138,7 @@ struct EncodeJob {
 }
 
 struct PersistJob {
+    accepted: Instant,
     frame: PersistFrame,
     monitor_id: i64,
     hash: u64,
@@ -142,6 +153,8 @@ enum Pick {
 }
 
 struct Burst {
+    /// When the trigger was accepted, for the capture latency metric.
+    accepted: Instant,
     ts: i64,
     pick: Pick,
     count: u64,
@@ -460,6 +473,7 @@ async fn gate(shared: Arc<Shared>) {
             shared.enqueue(
                 &shared.grabs,
                 GrabJob {
+                    accepted: burst.accepted,
                     ts: burst.ts,
                     monitor_id: id,
                     snapshot: snapshot.clone(),
@@ -487,6 +501,7 @@ async fn grab(shared: Arc<Shared>) {
                 shared.enqueue(
                     &shared.diffs,
                     DiffJob {
+                        accepted: job.accepted,
                         ts: job.ts,
                         monitor_id: job.monitor_id,
                         snapshot: job.snapshot,
@@ -530,6 +545,7 @@ async fn diff(shared: Arc<Shared>) {
         shared.enqueue(
             &shared.texts,
             TextJob {
+                accepted: job.accepted,
                 ts: job.ts,
                 monitor_id: job.monitor_id,
                 snapshot: job.snapshot,
@@ -582,6 +598,7 @@ async fn text_stage(shared: Arc<Shared>) {
         forward_text(
             &shared,
             TextJob {
+                accepted: job.accepted,
                 ts: job.ts,
                 monitor_id: job.monitor_id,
                 snapshot: job.snapshot,
@@ -607,6 +624,7 @@ fn forward_text(shared: &Shared, job: TextJob, text_hash: u64, origin: TextOrigi
     shared.enqueue(
         &shared.scrubs,
         ScrubJob {
+            accepted: job.accepted,
             ts: job.ts,
             monitor_id: job.monitor_id,
             bundle_id: job.snapshot.bundle_id,
@@ -663,6 +681,7 @@ async fn scrub_stage(shared: Arc<Shared>) {
         shared.enqueue(
             &shared.encodes,
             EncodeJob {
+                accepted: job.accepted,
                 frame_id: next_frame_id(job.ts),
                 keep_image: !withhold,
                 ts: job.ts,
@@ -710,6 +729,7 @@ async fn encode_stage(shared: Arc<Shared>) {
         shared.enqueue(
             &shared.persists,
             PersistJob {
+                accepted: job.accepted,
                 frame: PersistFrame {
                     frame_id: job.frame_id,
                     ts: job.ts,
@@ -780,6 +800,7 @@ async fn persist_stage(shared: Arc<Shared>) {
                     job.mean_abs_diff,
                 );
                 shared.metrics.record_frame_captured();
+                shared.metrics.record_capture_latency(duration_ms(job.accepted.elapsed()));
                 shared.stats.persisted();
                 let _ = shared
                     .events
@@ -837,7 +858,13 @@ impl Burst {
             Some(id) => Pick::Ids(vec![id]),
             None => Pick::All,
         };
-        Self { ts: trigger.ts, pick, count: 1, accurate: trigger.kind == TriggerKind::Idle }
+        Self {
+            accepted: Instant::now(),
+            ts: trigger.ts,
+            pick,
+            count: 1,
+            accurate: trigger.kind == TriggerKind::Idle,
+        }
     }
 
     fn merge(&mut self, trigger: Trigger) {
@@ -948,4 +975,8 @@ fn discard_media(shared: &Shared, path: Option<&str>) {
 
 fn lock_guard<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn duration_ms(elapsed: Duration) -> u64 {
+    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
 }

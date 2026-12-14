@@ -468,6 +468,10 @@ impl SttEngine for ParakeetEngine {
         self.slot.release();
     }
 
+    fn cores(&self) -> u32 {
+        u32::from(self.config.threads.max(1))
+    }
+
     fn name(&self) -> &'static str {
         "parakeet"
     }

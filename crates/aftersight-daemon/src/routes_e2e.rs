@@ -70,6 +70,7 @@ async fn routes_against_mock_capture_and_a_real_database() {
     check_tokens(&world).await;
     check_settings(&world).await;
     check_events(&world).await;
+    check_governor(&world).await;
     check_forget(&world).await;
     world.finish().await;
 }
@@ -522,6 +523,62 @@ async fn check_events(world: &World) {
     for message in &messages {
         assert_event_has_no_capture(message);
     }
+}
+
+/// Prompt P1-14: the governor's state is in `/v1/health` and on the
+/// websocket, as a `governor` event when a decision changes, not per sample.
+async fn check_governor(world: &World) {
+    use aftersight_governor::{
+        FixedInputs, Governor, GovernorConfig, GovernorSources, PowerSnapshot,
+    };
+
+    let health = json_of(&authed(&world.socket, &world.admin, "GET /v1/health HTTP/1.1").await);
+    assert!(health["governor"].is_null(), "no governor section before it runs");
+
+    let inputs = Arc::new(FixedInputs::new());
+    inputs.set_power(PowerSnapshot::battery(12));
+    let governor = Governor::new(
+        GovernorConfig::default(),
+        GovernorSources::fixed(&inputs),
+        Arc::new(Metrics::new()),
+    );
+    governor.poll_now();
+    let (mut stream, mut pending, _) = open_events(&world.socket, &world.admin).await;
+    let mut messages = Vec::new();
+    push_frames(&mut pending, &mut messages);
+    world.health_tx.send_modify(|report| report.governor = Some(governor.state()));
+    // A sample-only change (CPU, capture p95) is not announced again.
+    world.health_tx.send_modify(|report| {
+        if let Some(state) = report.governor.as_mut() {
+            state.process_cpu_percent = Some(42);
+            state.capture_p95_ms = Some(250);
+        }
+    });
+    read_events(&mut stream, &mut pending, &mut messages).await;
+    let announced: Vec<Value> = messages
+        .iter()
+        .map(|message| serde_json::from_str::<Value>(message).expect("event json"))
+        .filter(|event| event["kind"] == "governor")
+        .collect();
+    assert_eq!(announced.len(), 1, "{messages:?}");
+    let event = &announced[0]["governor"];
+    assert_eq!(event["power"], "battery");
+    assert_eq!(event["battery_percent"], 12);
+    assert_eq!(event["stt"], "meetings_only");
+    assert_eq!(event["embed"], false);
+    assert_eq!(event["reasons"], json!(["battery_low"]));
+    for message in &messages {
+        assert_event_has_no_capture(message);
+    }
+
+    let health = json_of(&authed(&world.socket, &world.admin, "GET /v1/health HTTP/1.1").await);
+    let section = &health["governor"];
+    assert_eq!(section["power"], "battery");
+    assert_eq!(section["process_cpu_percent"], 42);
+    assert_eq!(section["capture_p95_ms"], 250);
+    assert_eq!(section["max_ml_cores"], 2);
+    assert_eq!(section.as_object().map(serde_json::Map::len), Some(15), "{section}");
+    world.health_tx.send_modify(|report| report.governor = None);
 }
 
 async fn check_forget(world: &World) {

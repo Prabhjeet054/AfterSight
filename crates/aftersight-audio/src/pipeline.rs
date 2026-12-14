@@ -15,10 +15,18 @@
 //! - STT ([`AudioPipeline::transcribe_next`]): transcribes the queue, or the
 //!   backfill of pending chunks when the queue is empty. Engine output goes
 //!   through the hallucination guards, then the spoken-secret scrubber, then
-//!   the overlap dedupe, and only then to the store. STT runs on its own
-//!   worker pool ([`PipelineConfig::stt_workers`], default 1), one chunk per
-//!   worker at a time, with a deadline of 4x the chunk length; a timeout is
-//!   counted and the chunk is left `transcribe_pending` for the backfill.
+//!   the overlap dedupe, and only then to the store. STT runs on the
+//!   governor's STT pool (one thread, utility `QoS`), one chunk at a time
+//!   under an STT permit, with a deadline of 4x the chunk length; a timeout
+//!   is counted and the chunk is left `transcribe_pending` for the backfill.
+//!   Diarization runs on the governor's diarization pool under its own
+//!   permit, after the STT permit is given back.
+//!
+//! The governor ([`aftersight_governor::Governor`]) decides what may run: a
+//! live chunk it holds back (low battery outside a meeting, capture latency)
+//! is marked `transcribe_pending`, never dropped; the backfill runs only
+//! when backfill is allowed; under thermal pressure the smallest installed
+//! model transcribes, when one was given.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -27,7 +35,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use aftersight_core::{AudioChunkId, Clock, MeetingId};
+use aftersight_core::{AudioChunkId, Clock, MeetingId, SttModelChoice};
+use aftersight_governor::{Cost, Governor, JobHandle, MlPool, Permit, WorkClass};
 use aftersight_scrub::ScrubLevel;
 use tokio::sync::broadcast;
 
@@ -70,9 +79,6 @@ pub struct PipelineConfig {
     pub stt_deadline_factor: u32,
     /// Wait after a failed backfill before trying again.
     pub backfill_retry: Duration,
-    /// STT worker threads (the minimal ML pool; Prompt 14 moves it under the
-    /// governor). Each transcribes one chunk at a time.
-    pub stt_workers: usize,
     /// Diarization deadline, after STT, as a multiple of the chunk length.
     pub diarize_deadline_factor: u32,
     /// Cross-chunk speaker matching.
@@ -90,7 +96,6 @@ impl Default for PipelineConfig {
             device_timeout: Duration::from_secs(2),
             stt_deadline_factor: 4,
             backfill_retry: Duration::from_secs(5),
-            stt_workers: 1,
             diarize_deadline_factor: 2,
             speakers: TrackerConfig::default(),
         }
@@ -158,6 +163,10 @@ pub struct AudioStats {
     pub dropped_gated_chunks: AtomicU64,
     /// Speech under 1 s cut off by a gap or a stop.
     pub dropped_short: AtomicU64,
+    /// Live chunks the governor held back (left `transcribe_pending`).
+    pub governor_deferred: AtomicU64,
+    /// Chunks transcribed with the smallest installed model (thermal).
+    pub smallest_model: AtomicU64,
 }
 
 fn bump(counter: &AtomicU64) {
@@ -199,6 +208,12 @@ struct Inner {
     meeting: Mutex<Option<MeetingId>>,
     /// Speakers across chunks.
     tracker: SpeakerTracker,
+    /// Owns the ML pools and decides what may run.
+    governor: Arc<Governor>,
+    /// The smallest installed model, for thermal pressure.
+    smallest_stt: Option<Arc<dyn SttEngine>>,
+    /// The smallest model has been used since the preferred one last ran.
+    smallest_in_use: AtomicBool,
 }
 
 /// The audio pipeline for every started device.
@@ -207,25 +222,44 @@ pub struct AudioPipeline {
     inner: Arc<Inner>,
 }
 
-/// Running worker threads. Dropping it stops and joins them.
+/// Running workers: capture and persist threads, and the STT loop on the
+/// governor's STT pool. Dropping it stops and joins them.
 pub struct Workers {
     inner: Arc<Inner>,
     threads: Vec<JoinHandle<()>>,
+    jobs: Vec<JobHandle>,
 }
 
 impl Drop for Workers {
     fn drop(&mut self) {
         self.inner.stopping.store(true, Ordering::SeqCst);
+        self.inner.queue.wake();
         for thread in self.threads.drain(..) {
             let _ = thread.join();
+        }
+        for job in self.jobs.drain(..) {
+            job.join();
         }
     }
 }
 
 impl AudioPipeline {
-    /// A pipeline with no device started and no thread running.
+    /// A pipeline with no device started and no thread running, under a
+    /// governor of its own that never sheds work.
     #[must_use]
     pub fn new(parts: AudioParts) -> Self {
+        Self::governed(parts, Governor::standalone(), None)
+    }
+
+    /// A pipeline under the daemon's `governor`. `smallest_stt` is the
+    /// smallest installed model ([`crate::select_smallest_stt`]), used while
+    /// the governor reports thermal pressure; `None` keeps the main engine.
+    #[must_use]
+    pub fn governed(
+        parts: AudioParts,
+        governor: Arc<Governor>,
+        smallest_stt: Option<Arc<dyn SttEngine>>,
+    ) -> Self {
         let (chunk_tx, chunk_rx) = sync_channel(parts.config.chunk_channel.max(1));
         let queue = SttQueue::new(parts.config.stt_queue);
         let (events, _) = broadcast::channel(1_024);
@@ -244,6 +278,9 @@ impl AudioPipeline {
                 tails: Mutex::new(HashMap::new()),
                 meeting: Mutex::new(None),
                 tracker,
+                governor,
+                smallest_stt,
+                smallest_in_use: AtomicBool::new(false),
             }),
         }
     }
@@ -254,6 +291,7 @@ impl AudioPipeline {
     /// voiceprints are then deleted.
     pub fn set_meeting(&self, meeting: Option<MeetingId>) {
         *lock(&self.inner.meeting) = meeting;
+        self.inner.governor.set_meeting_active(meeting.is_some());
     }
 
     /// Subscribes to events. Slow subscribers lag; the pipeline never waits.
@@ -525,9 +563,23 @@ impl AudioPipeline {
 
     fn step(&self) -> Step {
         let store = &self.inner.parts.store;
-        let (id, chunk, backfill) = if let Some((id, chunk)) = self.inner.queue.pop() {
-            (id, chunk, false)
+        let (id, chunk, backfill, permit) = if let Some((id, chunk)) = self.inner.queue.pop() {
+            let Some(permit) = self.permit(WorkClass::Stt) else {
+                // Held back by the governor (or stopping): the audio is on
+                // disk, so the chunk waits for the backfill.
+                bump(&self.inner.stats.governor_deferred);
+                self.defer(id);
+                return Step::Failed;
+            };
+            (id, chunk, false, permit)
         } else {
+            let governor = &self.inner.governor;
+            if !governor.allows(WorkClass::Backfill) {
+                return Step::Idle;
+            }
+            let Some(permit) = governor.try_acquire(WorkClass::Backfill, self.stt_cost()) else {
+                return Step::Idle;
+            };
             let id = match store.next_pending() {
                 Ok(Some(id)) => id,
                 Ok(None) => return Step::Idle,
@@ -540,23 +592,78 @@ impl AudioPipeline {
                 bump(&self.inner.stats.stt_failed);
                 return Step::Failed;
             };
-            (id, chunk, true)
+            (id, chunk, true, permit)
         };
-        if self.transcribe(id, &chunk, backfill) {
+        if self.transcribe(id, &chunk, backfill, permit) {
             Step::Done
         } else {
             Step::Failed
         }
     }
 
-    fn transcribe(&self, id: AudioChunkId, chunk: &AudioChunk16k, backfill: bool) -> bool {
+    /// Cores an STT job takes: the engine's CPU threads.
+    fn stt_cost(&self) -> Cost {
+        Cost::cores(self.inner.parts.stt.cores())
+    }
+
+    /// Waits for a permit while `class` is allowed, re-checking every poll
+    /// so a stop or a new governor decision is seen. `None` when the
+    /// governor holds `class` back or the pipeline is stopping.
+    fn permit(&self, class: WorkClass) -> Option<Permit> {
+        let governor = &self.inner.governor;
+        let poll = self.inner.parts.config.poll.max(Duration::from_millis(5));
+        loop {
+            if !governor.allows(class) || self.inner.stopping.load(Ordering::SeqCst) {
+                return None;
+            }
+            if let Some(permit) =
+                governor.acquire_until(class, self.stt_cost(), Instant::now() + poll)
+            {
+                return Some(permit);
+            }
+        }
+    }
+
+    /// The engine to use now: the smallest installed model under thermal
+    /// pressure (when there is one), else the main engine. The one not in
+    /// use is unloaded when the choice changes back.
+    fn engine(&self) -> &Arc<dyn SttEngine> {
+        let inner = &self.inner;
+        let smallest = inner.governor.decision().stt_model == SttModelChoice::Smallest;
+        match (&inner.smallest_stt, smallest) {
+            (Some(engine), true) => {
+                inner.smallest_in_use.store(true, Ordering::Relaxed);
+                bump(&inner.stats.smallest_model);
+                engine
+            }
+            (Some(engine), false) => {
+                if inner.smallest_in_use.swap(false, Ordering::Relaxed) {
+                    engine.release();
+                }
+                &inner.parts.stt
+            }
+            (None, _) => &inner.parts.stt,
+        }
+    }
+
+    fn transcribe(
+        &self,
+        id: AudioChunkId,
+        chunk: &AudioChunk16k,
+        backfill: bool,
+        permit: Permit,
+    ) -> bool {
         let parts = &self.inner.parts;
         let stats = &self.inner.stats;
         let budget = Duration::from_millis(
             chunk.duration_ms().max(250) * u64::from(parts.config.stt_deadline_factor.max(1)),
         );
         let deadline = Instant::now() + budget;
-        let segments = match parts.stt.transcribe(chunk, &parts.config.stt_options, deadline) {
+        let engine = Arc::clone(self.engine());
+        let result = engine.transcribe(chunk, &parts.config.stt_options, deadline);
+        // Diarization takes its own permit: give the cores back first.
+        drop(permit);
+        let segments = match result {
             Ok(segments) => segments,
             Err(error) => {
                 bump(&stats.stt_failed);
@@ -620,8 +727,8 @@ impl AudioPipeline {
             chunk: id,
             segments,
             speakers: assignment.speakers,
-            engine: parts.stt.name(),
-            model_id: parts.stt.model_id(),
+            engine: engine.name(),
+            model_id: engine.model_id(),
         };
         if parts.store.store_transcript(&transcript).is_err() {
             bump(&stats.stt_failed);
@@ -662,7 +769,7 @@ impl AudioPipeline {
             .diarizer
             .as_ref()
             .filter(|_| has_words)
-            .map(|diarizer| diarizer.diarize(chunk, Instant::now() + budget))
+            .map(|diarizer| self.diarize_on_pool(diarizer, chunk, Instant::now() + budget))
         {
             Some(Ok(turns)) => turns,
             Some(Err(error)) => {
@@ -681,8 +788,40 @@ impl AudioPipeline {
         (turns, assignment)
     }
 
-    /// Runs capture, persist, and STT on their own threads until the returned
-    /// [`Workers`] is dropped.
+    /// Diarizes on the governor's diarization pool under a diarization
+    /// permit, waiting at most until `deadline`. A permit not granted in time
+    /// is a timeout (the transcript is stored without speakers).
+    fn diarize_on_pool(
+        &self,
+        diarizer: &Arc<dyn Diarizer>,
+        chunk: &AudioChunk16k,
+        deadline: Instant,
+    ) -> Result<Vec<Turn>, AudioError> {
+        let (tx, rx) = sync_channel(1);
+        let governor = Arc::clone(&self.inner.governor);
+        let diarizer = Arc::clone(diarizer);
+        let chunk = chunk.clone();
+        let job = self.inner.governor.spawn_on(MlPool::Diarize, move || {
+            let result = match governor.acquire_until(WorkClass::Diarize, Cost::ONE, deadline) {
+                Some(permit) => {
+                    let result = diarizer.diarize(&chunk, deadline);
+                    drop(permit);
+                    result
+                }
+                None => Err(AudioError::Timeout),
+            };
+            let _ = tx.send(result);
+        });
+        if job.is_err() {
+            return Err(AudioError::Stopped);
+        }
+        // The diarizer honours its deadline; the grace covers the hand-off.
+        let wait = deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(250);
+        rx.recv_timeout(wait).unwrap_or(Err(AudioError::Timeout))
+    }
+
+    /// Runs capture and persist on their own threads, and STT on the
+    /// governor's STT pool, until the returned [`Workers`] is dropped.
     ///
     /// # Errors
     ///
@@ -715,16 +854,18 @@ impl AudioPipeline {
             }
             persist.persist_ready();
         })?);
-        let workers = self.inner.parts.config.stt_workers.max(1);
-        for _ in 0..workers {
-            let stt = self.clone();
-            threads.push(spawn("aftersight-audio-stt", move || stt.stt_worker(poll, retry))?);
-        }
-        Ok(Workers { inner: Arc::clone(&self.inner), threads })
+        let stt = self.clone();
+        let job = self
+            .inner
+            .governor
+            .spawn_on(MlPool::Stt, move || stt.stt_worker(poll, retry))
+            .map_err(|_| AudioError::Stopped)?;
+        Ok(Workers { inner: Arc::clone(&self.inner), threads, jobs: vec![job] })
     }
 
-    /// One STT worker: transcribes until the pipeline stops, then unloads the
-    /// model (audio is off), so it is in memory only while audio is enabled.
+    /// The STT worker, on the governor's STT pool: transcribes until the
+    /// pipeline stops, then unloads the models (audio is off), so they are
+    /// in memory only while audio is enabled.
     fn stt_worker(&self, poll: Duration, retry: Duration) {
         let stt = self;
         // Load now, so the first chunk does not wait. A failure is retried on
@@ -758,6 +899,9 @@ impl AudioPipeline {
             }
         }
         stt.inner.parts.stt.release();
+        if let Some(engine) = &stt.inner.smallest_stt {
+            engine.release();
+        }
         if let Some(diarizer) = &stt.inner.parts.diarizer {
             diarizer.release();
         }
@@ -769,6 +913,9 @@ impl AudioPipeline {
     /// ends (as does the ambient one after its idle limit).
     pub(crate) fn idle_tick(&self, now: Instant) {
         self.inner.parts.stt.idle(now);
+        if let Some(engine) = &self.inner.smallest_stt {
+            engine.idle(now);
+        }
         if let Some(diarizer) = &self.inner.parts.diarizer {
             diarizer.idle(now);
         }

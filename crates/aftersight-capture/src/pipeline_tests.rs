@@ -658,7 +658,11 @@ async fn a_rate_limited_trigger_adds_zero_capture_calls() {
     });
     push_one(&pipeline, 1_000).await;
     assert_eq!(screen.calls(), 1);
+    // The persisted frame's trigger-to-persist time is in the histogram the
+    // governor reads; the rate-limited one below adds nothing.
+    assert_eq!(metrics.capture_latency().count(), 1);
     push_one(&pipeline, 1_100).await;
+    assert_eq!(metrics.capture_latency().count(), 1);
     assert_eq!(screen.calls(), 1);
     assert_eq!(pipeline.stats().skipped(SkipReason::RateLimited), 1);
     assert_eq!(metrics.snapshot().gate_skips[SkipReason::RateLimited as usize], 1);

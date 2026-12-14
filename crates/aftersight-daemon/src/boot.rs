@@ -252,6 +252,23 @@ async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result
     let supervisor = Supervisor::new(state, quality);
     publish_health(supervisor.health(clock.now_ms()));
     let health = subscribe_health().ok_or(CoreError::api("health was not published"))?;
+    // The governor comes up before the screen (and before audio and the
+    // indexer, once they are attached). Its only failure is a thread that
+    // cannot start; screen capture is not affected.
+    let governor = crate::governor::GovernorRuntime::start(
+        &settings.governor,
+        crate::governor::platform_sources(),
+        Arc::clone(&metrics),
+    );
+    let _governor = if let Ok(mut runtime) = governor {
+        if let Some(sender) = crate::report::health_sender() {
+            runtime.forward_to(sender);
+        }
+        Some(runtime)
+    } else {
+        tracing::error!("the governor could not start");
+        None
+    };
     let gate = Arc::new(PauseGate::new());
     let (events, _hold) = broadcast::channel(64);
     let settings_handle =

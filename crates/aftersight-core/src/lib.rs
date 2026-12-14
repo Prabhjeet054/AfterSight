@@ -24,8 +24,10 @@
 #![forbid(unsafe_code)]
 
 mod error;
+mod governor_health;
 mod health;
 mod id;
+mod latency;
 mod metrics;
 mod model_event;
 mod redact;
@@ -34,6 +36,9 @@ mod time;
 mod tracing_setup;
 
 pub use error::{CoreError, ErrorKind};
+pub use governor_health::{
+    GovernorHealth, GovernorReason, PowerKind, SttMode, SttModelChoice, ThermalLevel,
+};
 pub use health::{
     progress_is_stale, HealthObservation, HealthReason, HealthReport, HealthState, Permissions,
     PipelineTotals, PIPELINE_DROP_REASONS, PIPELINE_SKIP_REASONS, STALL_AFTER_MS,
@@ -42,6 +47,7 @@ pub use id::{
     AppId, AudioChunkId, FrameId, IdParseError, MeetingId, SegmentId, SessionId, SpeakerId,
     TokenId, TranscriptId, TurnId,
 };
+pub use latency::{LatencyHistogram, LATENCY_BOUNDS_MS};
 pub use metrics::{AudioDropReason, Metrics, MetricsSnapshot, GATE_SKIP_SLOTS};
 pub use model_event::{ModelEvent, ModelPhase, ModelTag, MAX_MODEL_TAG_LEN};
 pub use redact::{Redactor, StubRedactor, REDACTED_FIELDS};
