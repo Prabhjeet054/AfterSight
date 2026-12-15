@@ -8,14 +8,17 @@ use tokio::sync::watch;
 static HEALTH: OnceLock<watch::Sender<HealthReport>> = OnceLock::new();
 
 /// Publishes `report`. The API reads it with [`subscribe_health`]. A
-/// report without a governor section keeps the one already published (the
-/// supervisor does not know the governor; the governor keeps its own section
-/// current).
+/// report without a governor or index section keeps the one already
+/// published (the supervisor knows neither; the governor and the indexer
+/// keep their own sections current).
 pub fn publish_health(mut report: HealthReport) {
     if let Some(sender) = HEALTH.get() {
         sender.send_modify(|current| {
             if report.governor.is_none() {
                 report.governor = current.governor.take();
+            }
+            if report.index.is_none() {
+                report.index = current.index.take();
             }
             *current = report;
         });

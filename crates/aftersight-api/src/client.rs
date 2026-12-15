@@ -262,6 +262,13 @@ impl LocalClient {
             .await
     }
 
+    /// `POST /v1/index/rebuild`. Drops the semantic index; it is rebuilt in
+    /// the background.
+    pub async fn reindex(&self) -> Result<crate::wire::Reindexed, ClientError> {
+        self.json(Method::POST, "/v1/index/rebuild".to_owned(), Body::Json(b"{}".to_vec()), true)
+            .await
+    }
+
     /// `POST /v1/forget`. Deletes frames permanently.
     pub async fn forget(&self, request: &ForgetRequest) -> Result<Forgotten, ClientError> {
         self.json(Method::POST, "/v1/forget".to_owned(), to_body(request)?, true).await

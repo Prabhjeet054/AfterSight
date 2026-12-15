@@ -141,6 +141,15 @@ impl GovernedEmbedder {
         self.engine.token_count(text, kind)
     }
 
+    /// Byte ranges of `text`'s tokens, uncut, for the chunker. No permit.
+    ///
+    /// # Errors
+    ///
+    /// [`EmbedError::Engine`] when the text cannot be tokenized.
+    pub fn token_spans(&self, text: &str) -> Result<Vec<std::ops::Range<usize>>, EmbedError> {
+        self.engine.token_spans(text)
+    }
+
     /// Counts since load.
     #[must_use]
     pub fn stats(&self) -> EmbedStats {

@@ -38,25 +38,36 @@
 #![forbid(unsafe_code)]
 #![warn(clippy::pedantic)]
 
+mod chunker;
 mod embedder;
 mod error;
 mod governed;
 mod guard;
+mod indexer;
 mod onnx;
 mod reembed;
 mod spec;
 
-pub use embedder::{cosine, embed_query, EmbedKind, Embedder, InferenceEngine};
+pub use chunker::{
+    chunk_frame, chunk_transcripts, frame_header, similarity, windows, Tokens, CHUNK_OVERLAP,
+    CHUNK_TOKENS, MAX_WINDOWS, NEAR_DUPLICATE, TURN_GAP_MS,
+};
+pub use embedder::{cosine, embed_query, word_spans, EmbedKind, Embedder, InferenceEngine};
 pub use error::EmbedError;
 pub use governed::{EmbedConfig, EmbedStats, GovernedEmbedder};
 pub use guard::{check_scrubbed, HIGH_SEVERITY};
+pub use indexer::{DbVectorStore, Indexer, IndexerConfig, RoundReport, MIN_VECTOR_CAP};
 pub use onnx::{OnnxConfig, Provider};
-pub use reembed::{reembed, ChunkText, ReembedReport, VectorStore};
-pub use spec::{ModelSpec, Pooling, MODEL_SPECS};
+pub use reembed::{reembed, reembed_until, ChunkText, ReembedReport, VectorStore};
+pub use spec::{default_model_id, ModelSpec, Pooling, MODEL_SPECS};
 
+#[cfg(test)]
+mod index_tests;
 #[cfg(test)]
 mod real_tests;
 #[cfg(test)]
 mod testing15;
+#[cfg(test)]
+mod testing16;
 #[cfg(test)]
 mod tests;

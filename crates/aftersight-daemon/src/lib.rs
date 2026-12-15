@@ -35,6 +35,7 @@ mod crash;
 #[cfg(any(target_os = "macos", feature = "test-keystore"))]
 mod erase;
 mod governor;
+mod indexer;
 #[cfg(feature = "test-keystore")]
 mod load;
 #[cfg(any(target_os = "macos", feature = "test-keystore"))]

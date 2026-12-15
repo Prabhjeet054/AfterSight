@@ -405,6 +405,33 @@ impl InferenceEngine for OnnxEngine {
     fn token_count(&self, text: &str, kind: EmbedKind) -> Result<usize, EmbedError> {
         Ok(token_ids(&self.tokenizer, self.spec, text, kind)?.len())
     }
+
+    fn token_spans(&self, text: &str) -> Result<Vec<std::ops::Range<usize>>, EmbedError> {
+        token_spans(&self.tokenizer, text)
+    }
+}
+
+/// Byte ranges of `text`'s tokens with no special tokens. The tokenizer
+/// cuts at the model's maximum; the rest comes back as overflowing
+/// encodings, whose offsets also index `text`.
+pub(crate) fn token_spans(
+    tokenizer: &Tokenizer,
+    text: &str,
+) -> Result<Vec<std::ops::Range<usize>>, EmbedError> {
+    let encoding = tokenizer
+        .encode(text, false)
+        .map_err(|_| EmbedError::Engine("the text could not be tokenized"))?;
+    let mut spans: Vec<std::ops::Range<usize>> = std::iter::once(&encoding)
+        .chain(encoding.get_overflowing())
+        .flat_map(|part| part.get_offsets().iter().map(|&(start, end)| start..end))
+        .filter(|span| span.start < span.end && span.end <= text.len())
+        .collect();
+    spans.sort_by_key(|span| (span.start, span.end));
+    spans.dedup();
+    // Offsets are byte offsets on char boundaries; drop any that are not, so
+    // slicing by them cannot panic.
+    spans.retain(|span| text.is_char_boundary(span.start) && text.is_char_boundary(span.end));
+    Ok(spans)
 }
 
 /// One text's vector from its token vectors (`width × dim`, row-major) and

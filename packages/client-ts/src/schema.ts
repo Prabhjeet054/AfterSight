@@ -466,6 +466,27 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/v1/index/rebuild": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Drops every chunk and vector of the semantic index and starts the
+         *     indexer over from the first frame and transcript. Captured text is kept;
+         *     search falls back to keywords until vectors exist again. Audited.
+         */
+        readonly post: operations["rebuildIndex"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/v1/mcp/apps": {
         readonly parameters: {
             readonly query?: never;
@@ -1477,6 +1498,7 @@ export interface components {
             readonly governor: components["schemas"]["HealthGovernor"] | null;
             /** @description Running, database ok, and not stalled. */
             readonly healthy: boolean;
+            readonly index: components["schemas"]["HealthIndex"] | null;
             /**
              * Format: int64
              * @description Unix milliseconds of the last persisted frame.
@@ -1553,6 +1575,59 @@ export interface components {
             readonly stt_model: components["schemas"]["SttModelName"];
             /** @description Thermal state. */
             readonly thermal: components["schemas"]["ThermalName"];
+        };
+        /**
+         * @description How far the semantic index is: `indexed / total`. Counts and the model
+         *     id only, no content.
+         */
+        readonly HealthIndex: {
+            /**
+             * Format: int64
+             * @description Chunks whose vector was dropped to stay under `max_vectors`, oldest
+             *     first. Their text is still found by keyword search.
+             */
+            readonly capped: number;
+            /**
+             * Format: int64
+             * @description Chunks with a vector search uses.
+             */
+            readonly indexed: number;
+            /**
+             * Format: int64
+             * @description `search.max_vectors`.
+             */
+            readonly max_vectors: number;
+            /** @description The model of the vectors search uses. */
+            readonly model: string | null;
+            /**
+             * Format: int64
+             * @description Chunks with a vector from `next_model`.
+             */
+            readonly next_indexed: number;
+            /** @description A new model being built beside the current one. */
+            readonly next_model: string | null;
+            /**
+             * Format: int64
+             * @description Chunks waiting for a vector.
+             */
+            readonly pending: number;
+            /**
+             * Format: int64
+             * @description Chunks the embedder refused because they still held a secret.
+             */
+            readonly refused: number;
+            /** @description The indexer runs: semantic search is on and the model is installed. */
+            readonly running: boolean;
+            /**
+             * Format: int64
+             * @description Frames and transcripts not chunked yet.
+             */
+            readonly sources_waiting: number;
+            /**
+             * Format: int64
+             * @description Chunks of frame and transcript text.
+             */
+            readonly total: number;
         };
         /** @description Process counters. */
         readonly HealthMetrics: {
@@ -2449,6 +2524,19 @@ export interface components {
             /** @constant */
             readonly code?: "AS-API-429";
         };
+        /**
+         * @description `POST /v1/index/rebuild`: what was dropped. The indexer rebuilds in the
+         *     background; `GET /v1/health` shows its progress.
+         */
+        readonly Reindexed: {
+            /**
+             * Format: int64
+             * @description Chunks deleted, with their vectors.
+             */
+            readonly chunks_removed: number;
+            /** @description Whether an indexer runs to rebuild them now. */
+            readonly rebuilding: boolean;
+        };
         /** @description `POST /v1/capture/resume`. The body is empty or `{}`. */
         readonly ResumeRequest: Record<string, never>;
         /** @description Retention changes. */
@@ -2545,6 +2633,13 @@ export interface components {
              * @default 0.5
              */
             readonly hybrid_alpha: number;
+            /**
+             * Format: int64
+             * @description Most vectors kept in the index. Past it the oldest chunks lose their
+             *     vectors first; their text stays keyword-searchable.
+             * @default 2000000
+             */
+            readonly max_vectors: number;
             /**
              * @description Build and query the local vector index.
              * @default true
@@ -2714,6 +2809,7 @@ export interface components {
              * @default {
              *       "embed_model": "default",
              *       "hybrid_alpha": 0.5,
+             *       "max_vectors": 2000000,
              *       "semantic_enabled": true
              *     }
              */
@@ -5650,6 +5746,112 @@ export interface operations {
                 };
             };
             /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly rebuildIndex: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description Empty or `{}`. */
+        readonly requestBody?: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ResumeRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The index was dropped; it is rebuilt in the background. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Reindexed"];
+                };
+            };
+            /** @description The body is not empty or `{}`. */
             readonly 400: {
                 headers: {
                     readonly [name: string]: unknown;

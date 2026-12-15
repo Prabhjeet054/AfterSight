@@ -34,6 +34,16 @@ pub struct Status {
     pub paused: bool,
     pub metrics: aftersight_api::HealthMetrics,
     pub pipeline: aftersight_api::HealthPipeline,
+    /// Added in 0.2.0 (additive): the semantic index's progress.
+    pub index: Option<aftersight_api::HealthIndex>,
+}
+
+/// `reindex --json`.
+#[derive(Debug, Serialize)]
+pub struct Reindex {
+    pub version: u32,
+    pub chunks_removed: u64,
+    pub rebuilding: bool,
 }
 
 /// `pause --json` and `resume --json`.

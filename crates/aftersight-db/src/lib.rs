@@ -35,7 +35,10 @@
 //! - Put captured text, token hashes, or the key into an error string or [`Debug`].
 //! - Block the capture callback on the writer queue. Capture uses [`DbWriter::try_insert_frame`].
 
-#![forbid(unsafe_code)]
+// `unsafe` only in `vec_ext`, the one audited FFI call that registers
+// sqlite-vec on a connection.
+#![deny(unsafe_code)]
+#![deny(clippy::undocumented_unsafe_blocks)]
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 #![cfg_attr(test, allow(clippy::disallowed_macros))]
 #![warn(clippy::pedantic)]
@@ -47,6 +50,7 @@ mod audio_sql;
 mod audit;
 mod error;
 mod guard;
+mod index_sql;
 mod lifecycle;
 mod media;
 mod meeting_sql;
@@ -57,6 +61,7 @@ mod rows;
 mod search;
 mod speaker_sql;
 mod store;
+mod vec_ext;
 mod write_sql;
 mod writer;
 
@@ -69,6 +74,11 @@ pub use audio_read::{
 pub use audio_sql::audio_key_id;
 pub use audit::{verify_audit_chain, AuditChainBreak};
 pub use error::{DbError, FaultKind, WriteError};
+pub use index_sql::{
+    ChunkBatch, ChunkWriteOutcome, FrameForIndex, IndexProgress, IndexSource, IndexState, NewChunk,
+    PendingChunk, TranscriptForIndex, VectorHit, VectorWriteOutcome, DEFAULT_VECTOR_CAP,
+    MAX_CHUNK_MEMBERS, MAX_CHUNK_TEXT, MAX_VECTORS_PER_WRITE, VECTOR_DIM,
+};
 pub use lifecycle::SEGMENT_MS;
 pub use media::{sweep_orphan_files, DirectoryMediaCleanup, MediaCleanup, NopMediaCleanup};
 pub use meeting_sql::MEETING_TITLE_MAX_CHARS;
@@ -94,6 +104,8 @@ mod audio_read_tests;
 #[cfg(test)]
 mod audio_tests;
 #[cfg(test)]
+mod index_tests;
+#[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]
 mod search_load;
@@ -101,6 +113,8 @@ mod search_load;
 mod search_tests;
 #[cfg(test)]
 mod sql_lint;
+#[cfg(test)]
+mod testing16;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

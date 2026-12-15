@@ -60,6 +60,39 @@ pub trait InferenceEngine: Send + Sync {
         let _ = kind;
         Ok(text.split_whitespace().count())
     }
+
+    /// Byte ranges in `text` of its tokens, in order, with no prefix or
+    /// special tokens and no cut to the model's maximum (the chunker splits
+    /// long text into windows with them). The default gives
+    /// whitespace-separated words, matching the default `token_count`.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::EmbedError::Engine`] when the text cannot be tokenized.
+    fn token_spans(&self, text: &str) -> Result<Vec<std::ops::Range<usize>>, crate::EmbedError> {
+        Ok(word_spans(text))
+    }
+}
+
+/// Byte ranges of the whitespace-separated words in `text`.
+#[must_use]
+pub fn word_spans(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut spans = Vec::new();
+    let mut start = None;
+    for (index, ch) in text.char_indices() {
+        match (ch.is_whitespace(), start) {
+            (true, Some(begin)) => {
+                spans.push(begin..index);
+                start = None;
+            }
+            (false, None) => start = Some(index),
+            _ => {}
+        }
+    }
+    if let Some(begin) = start {
+        spans.push(begin..text.len());
+    }
+    spans
 }
 
 /// The vector for search query `query`.

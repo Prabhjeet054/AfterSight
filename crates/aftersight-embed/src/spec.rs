@@ -50,3 +50,10 @@ pub const MODEL_SPECS: &[ModelSpec] = &[
 pub fn spec(id: &str) -> Option<&'static ModelSpec> {
     MODEL_SPECS.iter().find(|spec| spec.id == id)
 }
+
+/// The model `search.embed_model = "default"` means.
+#[must_use]
+pub fn default_model_id() -> &'static str {
+    // Cannot fail: MODEL_SPECS is a non-empty constant.
+    MODEL_SPECS[0].id
+}

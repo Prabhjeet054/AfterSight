@@ -506,6 +506,9 @@ impl Settings {
         if !self.search.semantic_enabled && next.search.semantic_enabled {
             fields.push("search.semantic_enabled");
         }
+        if next.search.max_vectors > self.search.max_vectors {
+            fields.push("search.max_vectors");
+        }
         if !self.llm.enabled && next.llm.enabled {
             fields.push("llm.enabled");
         }

@@ -79,6 +79,37 @@ pub async fn resume(state: AppState, request: Request<Body>) -> Response {
     Json(pause_state(control.status(state.clock.now_ms()))).into_response()
 }
 
+/// Drops every chunk and vector of the semantic index and starts the
+/// indexer over from the first frame and transcript. Captured text is kept;
+/// search falls back to keywords until vectors exist again. Audited.
+#[utoipa::path(
+    post,
+    path = "/v1/index/rebuild",
+    tag = "control",
+    operation_id = "rebuildIndex",
+    request_body(content = Option<ResumeRequest>, description = "Empty or `{}`."),
+    responses(
+        (status = 200, description = "The index was dropped; it is rebuilt in the background.", body = crate::wire::Reindexed),
+        (status = 400, description = "The body is not empty or `{}`."),
+    ),
+)]
+pub async fn reindex(state: AppState, request: Request<Body>) -> Response {
+    let _body: ResumeRequest = match json_or_empty(request).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    match state.writer.index_reset().await {
+        Ok(chunks_removed) => {
+            if let Some(wake) = state.index_wake.as_ref() {
+                wake.notify_one();
+            }
+            let rebuilding = state.index_wake.is_some();
+            Json(crate::wire::Reindexed { chunks_removed, rebuilding }).into_response()
+        }
+        Err(err) => map_write(err),
+    }
+}
+
 /// Deletes frames, their text, and their media. Audited. This cannot be undone.
 #[utoipa::path(
     post,

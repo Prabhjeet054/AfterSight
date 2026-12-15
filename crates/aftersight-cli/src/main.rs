@@ -3,7 +3,7 @@
 //! # Purpose
 //!
 //! Control and query the daemon over its Unix socket: status, start, stop,
-//! restart, pause, resume, forget, search, tokens, doctor, MCP, and export.
+//! restart, pause, resume, reindex, forget, search, tokens, doctor, MCP, and export.
 //! Commands, `--json` shapes, and exit codes are documented in `docs/CLI.md`.
 //!
 //! # Invariants
@@ -73,6 +73,7 @@ async fn run(cli: Cli) -> Result<(), Failure> {
         Command::Restart => service::run(Action::Restart, json).await,
         Command::Pause { minutes } => commands::pause(minutes, json).await,
         Command::Resume => commands::resume(json).await,
+        Command::Reindex => commands::reindex(json).await,
         Command::Forget(args) => commands::forget(args, json).await,
         Command::Search(args) => commands::search(args, json).await,
         Command::Token { action } => commands::token(action, json).await,

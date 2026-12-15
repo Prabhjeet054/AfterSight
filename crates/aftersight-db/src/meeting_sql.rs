@@ -275,9 +275,6 @@ pub(crate) fn forget_meeting(
         let mut forget_fts = tx
             .prepare("INSERT INTO transcript_fts (transcript_fts, rowid, text) VALUES ('delete', ?1, ?2)")
             .map_err(|err| statement_error(&err))?;
-        let mut drop_units = tx
-            .prepare("DELETE FROM chunks WHERE source = 'transcript' AND source_id = ?1")
-            .map_err(|err| statement_error(&err))?;
         let mut drop_transcript = tx
             .prepare("DELETE FROM transcripts WHERE id = ?1")
             .map_err(|err| statement_error(&err))?;
@@ -298,7 +295,12 @@ pub(crate) fn forget_meeting(
                 .map_err(|err| statement_error(&err))?;
             for (id, text) in transcripts {
                 forget_fts.execute(params![id, text]).map_err(|err| statement_error(&err))?;
-                drop_units.execute(params![id]).map_err(|err| statement_error(&err))?;
+                // Its chunks and their vectors go in this transaction (S16).
+                crate::index_sql::drop_chunks_for(
+                    &tx,
+                    crate::index_sql::IndexSource::Transcript,
+                    id,
+                )?;
                 // Speaker turns go with it (ON DELETE CASCADE).
                 drop_transcript.execute(params![id]).map_err(|err| statement_error(&err))?;
                 forgotten.transcripts += 1;
@@ -338,6 +340,7 @@ pub(crate) fn forget_meeting(
     }
     tx.execute("DELETE FROM meetings WHERE id = ?1", params![meeting.as_raw()])
         .map_err(|err| statement_error(&err))?;
+    crate::index_sql::clamp_positions(&tx, crate::index_sql::IndexSource::Transcript)?;
     tx.commit().map_err(|err| statement_error(&err))?;
     Ok(forgotten)
 }

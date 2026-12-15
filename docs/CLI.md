@@ -13,7 +13,7 @@ The CLI never accepts a token as an argument.
 | --- | --- |
 | none | `token create` without `AFTERSIGHT_TOKEN` (same-uid bootstrap), `start`, `stop`, `restart` |
 | read | `status`, `search`, `export` |
-| control | `pause`, `resume`, `forget` |
+| control | `pause`, `resume`, `forget`, `reindex` |
 | admin | `token list`, `token revoke`, `doctor` |
 
 `AFTERSIGHT_SOCKET` overrides the socket path. The default is `<runtime dir>/aftersight.sock`.
@@ -35,6 +35,7 @@ The CLI never accepts a token as an argument.
 | `status [--json]` | State, health, reasons, last frame time and age, disk, and permissions. |
 | `start`, `stop`, `restart` | Run `launchctl kickstart`, `bootstrap`, `bootout`, and `kickstart -k` on `gui/<uid>/com.aftersight.daemon`. `start` first kicks the agent if launchd has it loaded, which covers the app's login-item registration. Otherwise it loads `~/Library/LaunchAgents/com.aftersight.daemon.plist`, and exits 1 when that file is missing. Each waits up to 10 s for the daemon to answer or go quiet. `stop` lasts until the next login or start; to keep it from starting at login, stop the service in the app. |
 | `pause [--minutes N]`, `resume` | N is 1 to 10080. Without `--minutes`, capture stays paused until `resume`. |
+| `reindex` | Drops every chunk and vector of the semantic index (`POST /v1/index/rebuild`, audited). The daemon rebuilds it in the background, newest content first. Captured text is kept, and search uses keywords alone until vectors exist again. `status` shows progress. |
 | `forget --last 15m` or `forget --from T --to T` | Deletes permanently. Asks you to type `forget`; `--yes` skips the prompt. With no terminal and no `--yes`, it exits 2 without deleting. `--last` is at most 24h, in whole minutes. |
 | `search "<query>" [--app ID] [--since 2h] [--limit 20] [--cursor C] [--json]` | `--limit` is 1 to 200. Text is captured screen content. |
 | `token create --name X --scope read\|control\|admin` | Prints the bearer once, alone on stdout, with a note on stderr. |
@@ -147,9 +148,10 @@ On failure, stdout is empty, and stderr has one object:
 
 | Command | Object |
 | --- | --- |
-| `status` | `{version, state, healthy, reasons[], db_ok, last_frame_at, last_frame_age_ms, disk_free_bytes, screen_recording, accessibility, recovery, paused, metrics{frames_captured, frames_skipped_same, frames_dropped_backpressure, ocr_runs, scrub_hits, db_write_errors, gate_skips[16]}, pipeline{triggers, coalesced_away, fanout, persisted, skipped{<reason>}, dropped{<reason>}, unresolved, restarts}}`. `frames_captured` counts frames the writer stored. `pipeline` sums every pipeline since the daemon started; `unresolved` is zero once capture is idle. `scripts/bench/phase0.sh` reads these. |
+| `status` | `{version, state, healthy, reasons[], db_ok, last_frame_at, last_frame_age_ms, disk_free_bytes, screen_recording, accessibility, recovery, paused, metrics{frames_captured, frames_skipped_same, frames_dropped_backpressure, ocr_runs, scrub_hits, db_write_errors, gate_skips[16]}, pipeline{triggers, coalesced_away, fanout, persisted, skipped{<reason>}, dropped{<reason>}, unresolved, restarts}}`. `frames_captured` counts frames the writer stored. `pipeline` sums every pipeline since the daemon started; `unresolved` is zero once capture is idle. `scripts/bench/phase0.sh` reads these. Added in 0.2.0: `index{indexed, total, pending, capped, refused, sources_waiting, max_vectors, model, next_model, next_indexed, running}`, or `null` until the daemon reports it. |
 | `pause`, `resume` | `{version, paused, until}` |
 | `forget` | `{version, frames_removed}` |
+| `reindex` | `{version, chunks_removed, rebuilding}`. `rebuilding` is false when semantic search is off or its model is not installed. |
 | `search` | `{version, untrusted: true, hits[{frame_id, ts, app, window_title, snippet}], next}` |
 | `token create` | `{version, id, name, scope, token}`. This is the only object that contains a bearer. |
 | `token list` | `{version, tokens[{id, name, scope, created_at, last_used_at}]}` |

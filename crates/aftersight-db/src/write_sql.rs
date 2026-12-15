@@ -528,6 +528,8 @@ fn delete_batch(conn: &Connection, filter: &FrameFilter) -> Result<Batch, Statem
                     .map_err(|err| statement_error(&err))?;
                 drop_text.execute(params![row.id]).map_err(|err| statement_error(&err))?;
             }
+            // Its chunks and their vectors go in this transaction (S16).
+            crate::index_sql::drop_chunks_for(&tx, crate::index_sql::IndexSource::Frame, row.id)?;
             drop_frame.execute(params![row.id]).map_err(|err| statement_error(&err))?;
             if let Some(path) = &row.media_path {
                 queue_media.execute(params![path]).map_err(|err| statement_error(&err))?;
@@ -535,6 +537,7 @@ fn delete_batch(conn: &Connection, filter: &FrameFilter) -> Result<Batch, Statem
             }
         }
     }
+    crate::index_sql::clamp_positions(&tx, crate::index_sql::IndexSource::Frame)?;
     tx.commit().map_err(|err| statement_error(&err))?;
     Ok(Batch { paths_and_count: (count, paths) })
 }

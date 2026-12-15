@@ -392,8 +392,12 @@ fn port(value: u32) -> Settings {
 }
 
 fn temp_dir() -> PathBuf {
+    // Tests run in parallel and the clock can repeat: the counter keeps two
+    // calls from sharing (and deleting) one directory.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let call = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-    std::env::temp_dir().join(format!("aftersight-config-{}-{nanos}", std::process::id()))
+    std::env::temp_dir().join(format!("aftersight-config-{}-{nanos}-{call}", std::process::id()))
 }
 
 #[test]
@@ -506,6 +510,7 @@ fn phase_1_defaults_are_private() {
     assert_eq!(settings.consent.jurisdiction, "unset");
     assert!(settings.search.semantic_enabled);
     assert!((settings.search.hybrid_alpha - 0.5).abs() < f64::EPSILON);
+    assert_eq!(settings.search.max_vectors, 2_000_000);
     assert!(!settings.llm.enabled);
     assert_eq!(settings.llm.ollama_url, "http://127.0.0.1:11434");
     assert_eq!(settings.llm.model, None);
@@ -820,4 +825,24 @@ fn governor_budgets_can_only_be_made_stricter_by_env() {
     let hotter =
         load_with_env(Some(file), &[("AFTERSIGHT_GOVERNOR_THERMAL_BACKOFF", "true")]).unwrap();
     assert!(hotter.governor.thermal_backoff);
+}
+
+#[test]
+fn the_vector_cap_is_bounded_and_env_can_only_lower_it() {
+    let lower = load_with_env(None, &[("AFTERSIGHT_SEARCH_MAX_VECTORS", "1000")]).unwrap();
+    assert_eq!(lower.search.max_vectors, 1_000);
+    assert!(weakened(
+        load_with_env(None, &[("AFTERSIGHT_SEARCH_MAX_VECTORS", "3000000")]),
+        "search.max_vectors"
+    ));
+    let mut settings = Settings::defaults();
+    settings.search.max_vectors = 999;
+    assert!(codes(&settings).contains(&"AS-CONFIG-053"));
+    settings.search.max_vectors = 50_000_001;
+    assert!(codes(&settings).contains(&"AS-CONFIG-053"));
+    let file = "schema_version = 2\n[search]\nmax_vectors = 5000\n";
+    assert!(weakened(
+        load_with_env(Some(file), &[("AFTERSIGHT_SEARCH_MAX_VECTORS", "6000")]),
+        "search.max_vectors"
+    ));
 }

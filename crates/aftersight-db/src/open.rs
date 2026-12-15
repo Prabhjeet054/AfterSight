@@ -43,6 +43,7 @@ pub(crate) fn connect(path: &Path, key: &DerivedKey) -> Result<Connection, DbErr
         return Err(err);
     }
     conn.execute_batch(OPERATING_PRAGMAS).map_err(|_| DbError::Operation)?;
+    crate::vec_ext::register(&conn)?;
     Ok(conn)
 }
 
@@ -69,6 +70,7 @@ pub(crate) fn connect_reader(path: &Path, key: &DerivedKey) -> Result<Connection
         return Err(err);
     }
     conn.execute_batch(READER_PRAGMAS).map_err(|_| DbError::Operation)?;
+    crate::vec_ext::register(&conn)?;
     if !query_only_enabled(&conn)? {
         return Err(DbError::Operation);
     }

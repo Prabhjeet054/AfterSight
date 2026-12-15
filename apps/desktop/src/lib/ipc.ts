@@ -386,6 +386,23 @@ export interface Health {
     /** Indexed by skip reason; see SKIP_REASONS in lib/status.ts. */
     readonly gate_skips: readonly number[];
   };
+  /** The semantic index; null until the daemon reports it. Counts only. */
+  readonly index: IndexProgress | null;
+}
+
+export interface IndexProgress {
+  readonly indexed: number;
+  readonly total: number;
+  readonly pending: number;
+  /** Oldest chunks whose vectors were dropped to stay under max_vectors. */
+  readonly capped: number;
+  readonly refused: number;
+  readonly sources_waiting: number;
+  readonly max_vectors: number;
+  readonly model: string | null;
+  readonly next_model: string | null;
+  readonly next_indexed: number;
+  readonly running: boolean;
 }
 
 /** One frame of a day index: enough for the scrubber and the filmstrip. */

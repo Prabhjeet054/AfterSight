@@ -41,6 +41,11 @@ const FRAME_BATCH_WAIT: Duration = Duration::from_millis(250);
 /// job is in the same task, so that wait would also stall the next delete and
 /// push `InsertFrame` past the 50 ms capture budget.
 const LIFECYCLE_FRAME_WAIT: Duration = Duration::from_millis(5);
+/// How long after a semantic-index write the writer keeps the short frame
+/// wait. The indexer sends its writes back to back while it has a backlog,
+/// and each one would otherwise queue behind a frame batch's 250 ms wait
+/// (and a frame behind each of those batches).
+const INDEX_ACTIVE_FOR: Duration = Duration::from_secs(2);
 const API_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_READERS: usize = 32;
 const FORGET_LAST_MINUTES: RangeInclusive<u32> = 1..=1_440;
@@ -225,6 +230,28 @@ enum Command {
     },
     RebuildSearch {
         reply: Reply<()>,
+    },
+    IndexChunks {
+        batch: crate::index_sql::ChunkBatch,
+        reply: Reply<crate::index_sql::ChunkWriteOutcome>,
+    },
+    IndexVectors {
+        model: String,
+        vectors: Vec<(i64, Vec<f32>)>,
+        at: i64,
+        cap: u64,
+        reply: Reply<crate::index_sql::VectorWriteOutcome>,
+    },
+    IndexRefuse {
+        chunk: i64,
+        reply: Reply<()>,
+    },
+    IndexActivate {
+        model: String,
+        reply: Reply<u64>,
+    },
+    IndexReset {
+        reply: Reply<u64>,
     },
     SegmentFor {
         ts: i64,
@@ -764,6 +791,54 @@ impl DbWriter {
         self.send_wait(Command::RebuildSearch { reply }, rx).await
     }
 
+    /// Stores a chunker round: chunks, near-duplicate merges, and how far it
+    /// has read, in one transaction. Chunks with a member deleted meanwhile
+    /// are dropped.
+    pub async fn index_chunks(
+        &self,
+        batch: crate::index_sql::ChunkBatch,
+    ) -> Result<crate::index_sql::ChunkWriteOutcome, WriteError> {
+        crate::index_sql::validate_chunks(&batch)?;
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::IndexChunks { batch, reply }, rx).await
+    }
+
+    /// Stores up to 64 of `model`'s vectors (384 floats each) and holds the
+    /// index to `cap` vectors, oldest dropped first. Vectors are never
+    /// logged or returned.
+    pub async fn index_vectors(
+        &self,
+        model: &str,
+        vectors: Vec<(i64, Vec<f32>)>,
+        at: i64,
+        cap: u64,
+    ) -> Result<crate::index_sql::VectorWriteOutcome, WriteError> {
+        crate::index_sql::validate_vectors(model, &vectors)?;
+        let (reply, rx) = oneshot::channel();
+        let model = model.to_owned();
+        self.send_wait(Command::IndexVectors { model, vectors, at, cap, reply }, rx).await
+    }
+
+    /// Marks a chunk refused by the embedder's scrubber check.
+    pub async fn index_refuse(&self, chunk: i64) -> Result<(), WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::IndexRefuse { chunk, reply }, rx).await
+    }
+
+    /// Makes `model` the search model; see `index_sql::activate`. A model
+    /// still missing vectors is [`DbError::Constraint`].
+    pub async fn index_activate(&self, model: &str) -> Result<u64, WriteError> {
+        crate::index_sql::validate_vectors(model, &[])?;
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::IndexActivate { model: model.to_owned(), reply }, rx).await
+    }
+
+    /// `reindex`: deletes every chunk and vector; the indexer starts over.
+    pub async fn index_reset(&self) -> Result<u64, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::IndexReset { reply }, rx).await
+    }
+
     /// Returns the 1-hour segment that contains `ts`, creating it when needed.
     ///
     /// The new segment's media key is wrapped under the media root and stored in
@@ -978,6 +1053,7 @@ impl CaptureDb {
             active: None,
             queued: VecDeque::new(),
             resume: true,
+            index_busy_until: None,
             _guard: guard,
         };
         tokio::spawn(async move { actor.run().await });
@@ -1034,6 +1110,8 @@ struct Actor {
     active: Option<Active>,
     queued: VecDeque<Active>,
     resume: bool,
+    /// Until when the semantic indexer counts as busy; see `INDEX_ACTIVE_FOR`.
+    index_busy_until: Option<tokio::time::Instant>,
     _guard: WriterGuard,
 }
 
@@ -1091,7 +1169,11 @@ impl Actor {
     }
 
     async fn collect_and_commit(&mut self, mut batch: Batch) -> Result<(), ()> {
-        let wait = if self.wants_lifecycle() { LIFECYCLE_FRAME_WAIT } else { FRAME_BATCH_WAIT };
+        let wait = if self.wants_lifecycle() || self.indexing() {
+            LIFECYCLE_FRAME_WAIT
+        } else {
+            FRAME_BATCH_WAIT
+        };
         let sleep = tokio::time::sleep(wait);
         tokio::pin!(sleep);
         loop {
@@ -1443,6 +1525,38 @@ impl Actor {
             Command::RebuildSearch { reply } => {
                 self.run_sql(reply, write_sql::rebuild_fts).await;
             }
+            Command::IndexChunks { batch, reply } => {
+                self.index_wrote();
+                self.run_sql(reply, move |conn| crate::index_sql::write_chunks(conn, &batch)).await;
+            }
+            Command::IndexVectors { model, vectors, at, cap, reply } => {
+                self.index_wrote();
+                self.run_sql(reply, move |conn| {
+                    crate::index_sql::store_vectors(conn, &model, &vectors, at, cap)
+                })
+                .await;
+            }
+            Command::IndexRefuse { chunk, reply } => {
+                self.run_sql(reply, move |conn| crate::index_sql::refuse_chunk(conn, chunk)).await;
+            }
+            Command::IndexActivate { model, reply } => {
+                // The old vectors are gone from the pages (`secure_delete`);
+                // the checkpoint takes them out of the WAL too.
+                self.run_sql(reply, move |conn| {
+                    let removed = crate::index_sql::activate(conn, &model)?;
+                    lifecycle::checkpoint(conn)?;
+                    Ok(removed)
+                })
+                .await;
+            }
+            Command::IndexReset { reply } => {
+                self.run_sql(reply, |conn| {
+                    let removed = crate::index_sql::reset_index(conn)?;
+                    lifecycle::checkpoint(conn)?;
+                    Ok(removed)
+                })
+                .await;
+            }
             Command::OpenSegment { ts, reply } => {
                 self.with_media(reply, move |conn, media| {
                     lifecycle::open_segment_media(conn, media, ts)
@@ -1515,6 +1629,14 @@ impl Actor {
 
     fn wants_lifecycle(&self) -> bool {
         self.resume || self.active.is_some()
+    }
+
+    fn indexing(&self) -> bool {
+        self.index_busy_until.is_some_and(|until| tokio::time::Instant::now() < until)
+    }
+
+    fn index_wrote(&mut self) {
+        self.index_busy_until = Some(tokio::time::Instant::now() + INDEX_ACTIVE_FOR);
     }
 
     fn enqueue(&mut self, job: Active) {
@@ -1930,6 +2052,11 @@ fn reject(command: Command) {
         Command::AppendAudit { reply, .. } => fail(reply),
         Command::VerifyAudit { reply } => fail(reply),
         Command::RebuildSearch { reply } => fail(reply),
+        Command::IndexChunks { reply, .. } => fail(reply),
+        Command::IndexVectors { reply, .. } => fail(reply),
+        Command::IndexRefuse { reply, .. } => fail(reply),
+        Command::IndexActivate { reply, .. } => fail(reply),
+        Command::IndexReset { reply } => fail(reply),
         Command::SegmentFor { reply, .. } => fail(reply),
         Command::OpenSegment { reply, .. } => fail(reply),
         Command::Retain { reply, .. } => fail(reply),

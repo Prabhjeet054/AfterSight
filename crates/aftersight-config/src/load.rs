@@ -359,6 +359,16 @@ fn apply_phase1_env_var(
                 );
             }
         }
+        // More vectors keep more derived data: env may only lower the cap.
+        "AFTERSIGHT_SEARCH_MAX_VECTORS" => {
+            if let Some(parsed) = parse_u64(key, value, rejections) {
+                if parsed > settings.search.max_vectors {
+                    rejections.push(Rejection::Weakening { field: "search.max_vectors" });
+                } else {
+                    settings.search.max_vectors = parsed;
+                }
+            }
+        }
         "AFTERSIGHT_LLM_ENABLED" => {
             if let Some(parsed) = parse_bool(key, value, rejections) {
                 settings.llm.enabled =
@@ -586,6 +596,16 @@ fn parse_bool(key: &str, value: &str, rejections: &mut Vec<Rejection>) -> Option
 }
 
 fn parse_u32(key: &str, value: &str, rejections: &mut Vec<Rejection>) -> Option<u32> {
+    match value.trim().parse() {
+        Ok(parsed) => Some(parsed),
+        Err(_) => {
+            rejections.push(Rejection::InvalidValue { key: key.to_string() });
+            None
+        }
+    }
+}
+
+fn parse_u64(key: &str, value: &str, rejections: &mut Vec<Rejection>) -> Option<u64> {
     match value.trim().parse() {
         Ok(parsed) => Some(parsed),
         Err(_) => {

@@ -21,6 +21,7 @@ aftersight-config = { path = "../aftersight-config" }
 aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-db = { path = "../aftersight-db" }
+aftersight-embed = { path = "../aftersight-embed" }
 aftersight-fs = { path = "../aftersight-fs" }
 aftersight-governor = { path = "../aftersight-governor" }
 aftersight-models = { path = "../aftersight-models" }

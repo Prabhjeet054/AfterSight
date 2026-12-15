@@ -225,6 +225,71 @@ pub struct Health {
     /// The ML governor; `null` until it runs.
     #[schema(required = true)]
     pub governor: Option<HealthGovernor>,
+    /// The semantic index; `null` until the daemon reports it.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub index: Option<HealthIndex>,
+}
+
+/// How far the semantic index is: `indexed / total`. Counts and the model
+/// id only, no content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HealthIndex {
+    /// Chunks with a vector search uses.
+    pub indexed: u64,
+    /// Chunks of frame and transcript text.
+    pub total: u64,
+    /// Chunks waiting for a vector.
+    pub pending: u64,
+    /// Chunks whose vector was dropped to stay under `max_vectors`, oldest
+    /// first. Their text is still found by keyword search.
+    pub capped: u64,
+    /// Chunks the embedder refused because they still held a secret.
+    pub refused: u64,
+    /// Frames and transcripts not chunked yet.
+    pub sources_waiting: u64,
+    /// `search.max_vectors`.
+    pub max_vectors: u64,
+    /// The model of the vectors search uses.
+    #[schema(required = true, max_length = 128)]
+    pub model: Option<String>,
+    /// A new model being built beside the current one.
+    #[schema(required = true, max_length = 128)]
+    pub next_model: Option<String>,
+    /// Chunks with a vector from `next_model`.
+    pub next_indexed: u64,
+    /// The indexer runs: semantic search is on and the model is installed.
+    pub running: bool,
+}
+
+impl From<&aftersight_core::IndexHealth> for HealthIndex {
+    fn from(index: &aftersight_core::IndexHealth) -> Self {
+        Self {
+            indexed: index.indexed,
+            total: index.total,
+            pending: index.pending,
+            capped: index.capped,
+            refused: index.refused,
+            sources_waiting: index.sources_waiting,
+            max_vectors: index.max_vectors,
+            model: index.model.clone(),
+            next_model: index.next_model.clone(),
+            next_indexed: index.next_indexed,
+            running: index.running,
+        }
+    }
+}
+
+/// `POST /v1/index/rebuild`: what was dropped. The indexer rebuilds in the
+/// background; `GET /v1/health` shows its progress.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Reindexed {
+    /// Chunks deleted, with their vectors.
+    pub chunks_removed: u64,
+    /// Whether an indexer runs to rebuild them now.
+    pub rebuilding: bool,
 }
 
 /// What the ML governor reads and allows. Machine state only: no content.

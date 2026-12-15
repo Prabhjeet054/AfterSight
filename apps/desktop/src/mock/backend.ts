@@ -13,6 +13,7 @@ import type {
   DesktopSettings,
   Frame,
   Health,
+  IndexProgress,
   PrivacySettings,
   PrivacyUpdate,
   SearchHit,
@@ -443,8 +444,24 @@ export class MockDaemon {
         db_write_errors: 0,
         gate_skips: skips,
       },
+      index: this.index,
     };
   }
+
+  /** The semantic index the mock reports; tests may replace it. */
+  index: IndexProgress | null = {
+    indexed: 12_480,
+    total: 13_002,
+    pending: 522,
+    capped: 0,
+    refused: 3,
+    sources_waiting: 14,
+    max_vectors: 2_000_000,
+    model: "multilingual-e5-small",
+    next_model: null,
+    next_indexed: 0,
+    running: true,
+  };
 
   private filtered(request: SearchRequest): FixtureFrame[] {
     const app = request.app;

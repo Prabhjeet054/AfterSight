@@ -226,6 +226,46 @@ async fn open_database(paths: &AppPaths, clock: &SystemClock) -> Result<OpenedDb
 }
 
 #[cfg(target_os = "macos")]
+/// The governor, then the semantic indexer under it. The governor comes up
+/// before the screen (and before audio). Its only failure is a thread that
+/// cannot start; screen capture is not affected, and without a governor the
+/// indexer does not run.
+fn start_ml(
+    paths: &AppPaths,
+    settings: &Settings,
+    metrics: &Arc<Metrics>,
+    db: &aftersight_db::CaptureDb,
+    writer: &aftersight_db::DbWriter,
+) -> (Option<crate::governor::GovernorRuntime>, crate::indexer::IndexerRuntime) {
+    let governor = crate::governor::GovernorRuntime::start(
+        &settings.governor,
+        crate::governor::platform_sources(),
+        Arc::clone(metrics),
+    );
+    let governor = if let Ok(mut runtime) = governor {
+        if let Some(sender) = crate::report::health_sender() {
+            runtime.forward_to(sender);
+        }
+        Some(runtime)
+    } else {
+        tracing::error!("the governor could not start");
+        None
+    };
+    let indexer = crate::indexer::IndexerRuntime::start(
+        settings,
+        crate::indexer::IndexerDeps {
+            data_dir: paths.data_dir().to_path_buf(),
+            reader: db.reader().clone(),
+            writer: writer.clone(),
+            clock: Arc::new(SystemClock),
+            governor: governor.as_ref().map(|runtime| Arc::clone(runtime.governor())),
+            health: crate::report::health_sender(),
+        },
+    );
+    (governor, indexer)
+}
+
+#[cfg(target_os = "macos")]
 async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result<(), CoreError> {
     use std::sync::Arc;
 
@@ -252,23 +292,7 @@ async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result
     let supervisor = Supervisor::new(state, quality);
     publish_health(supervisor.health(clock.now_ms()));
     let health = subscribe_health().ok_or(CoreError::api("health was not published"))?;
-    // The governor comes up before the screen (and before audio and the
-    // indexer, once they are attached). Its only failure is a thread that
-    // cannot start; screen capture is not affected.
-    let governor = crate::governor::GovernorRuntime::start(
-        &settings.governor,
-        crate::governor::platform_sources(),
-        Arc::clone(&metrics),
-    );
-    let _governor = if let Ok(mut runtime) = governor {
-        if let Some(sender) = crate::report::health_sender() {
-            runtime.forward_to(sender);
-        }
-        Some(runtime)
-    } else {
-        tracing::error!("the governor could not start");
-        None
-    };
+    let (governor, indexer) = start_ml(paths, settings, &metrics, &db, &writer);
     let gate = Arc::new(PauseGate::new());
     let (events, _hold) = broadcast::channel(64);
     let settings_handle =
@@ -309,6 +333,7 @@ async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result
                     MacKeychainStore::new().destroy_master()
                 }),
             ))),
+            index_wake: Some(indexer.waker()),
         },
     )
     .await
@@ -319,6 +344,7 @@ async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result
     if !settings.capture.enabled {
         let _ = wait_for_stop().await;
         api.shutdown().await?;
+        indexer.stop().await;
         let _ = writer.end_session(session, clock.now_ms(), Some("disabled")).await;
         return Ok(());
     }
@@ -326,6 +352,8 @@ async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result
     if api.shutdown().await.is_err() {
         tracing::error!("the api server could not stop");
     }
+    indexer.stop().await;
+    drop(governor);
     drop(db);
     result
 }

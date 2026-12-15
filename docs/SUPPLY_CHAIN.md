@@ -164,6 +164,7 @@ then full inspections of the crypto and capture core:
 3. Inspect: `security-framework-sys` (2,599), `objc2-screen-capture-kit` (2,998), `jpeg-encoder`.
 4. Inspect: `axum-core`, `hyper-util`, `tower` (the local API surface).
 5. `openssl-sys` (11,776; build glue for vendored OpenSSL used only by SQLCipher).
+6. Inspect: `sqlite-vec` 0.1.9 `sqlite-vec.c` (about 10,000 lines of C, compiled into the capture database's process; Prompt 16).
 
 Record each with `cargo vet certify <crate> <version>` (criteria
 `safe-to-deploy`), which removes its exemption. `cargo vet suggest` prints the
@@ -195,8 +196,20 @@ The tokenizer parses `tokenizer.json`, which comes only from a
 `VerifiedModelPath` (threat T37). `tokenizers` is first in the audit backlog
 among these. [ADR 0036](adr/0036-embedding-engine.md).
 
+Phase 1 Prompt 16 added `sqlite-vec` 0.1.9, pinned exactly with `=0.1.9`. It
+ships the C source of the `vec0` extension (`sqlite-vec.c`, about 10,000
+lines). Its build script compiles that source with `cc` and `SQLITE_CORE`, so
+it links against the bundled SQLCipher and loads nothing at run time. It has
+no Rust dependencies. The source was read for file, network, process, and
+dynamic-loading calls. The only one is `fopen` in `vec_npy_file`, which reads
+a NumPy file from any path. `aftersight-db` replaces that function with one
+that always fails right after registration (`vec_ext.rs`, tested). It is
+exempted as `safe-to-deploy`, and is next in the audit backlog after
+`tokenizers`. Why this version: [ADR
+0024](adr/0024-vector-index-in-sqlcipher.md#implementation-prompt-16).
+
 ```
-Vetting Succeeded (129 fully audited, 9 partially audited, 382 exempted)
+Vetting Succeeded (129 fully audited, 9 partially audited, 383 exempted)
 ```
 
 ## SBOMs

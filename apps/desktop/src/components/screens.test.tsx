@@ -11,6 +11,7 @@ import { FrameViewer } from "./FrameViewer";
 import { MainView } from "./MainView";
 import { PrivacyScreen } from "./PrivacyScreen";
 import { SearchScreen } from "./SearchScreen";
+import { StatusScreen } from "./StatusScreen";
 import { TimelineScreen } from "./TimelineScreen";
 
 let mock: MockDaemon;
@@ -203,4 +204,35 @@ test("the timeline scrubber is a keyboard slider over a 10,000-frame day", async
   // Only a window of the filmstrip is in the DOM, not 10,000 thumbnails.
   const strip = screen.getByRole("group", { name: "Filmstrip" });
   expect(strip.querySelectorAll("button").length).toBeLessThan(60);
+});
+
+test("Status shows the semantic index's progress and the vectors the cap dropped", async () => {
+  render(<StatusScreen />);
+  const bar = await screen.findByRole("progressbar", { name: "Semantic index" });
+  expect(bar.getAttribute("aria-valuenow")).toBe("12480");
+  expect(screen.getByText("Indexing")).toBeTruthy();
+  expect(screen.queryByText(/lost theirs/)).toBeNull();
+  cleanup();
+
+  mock.index = {
+    indexed: 1_000,
+    total: 1_200,
+    pending: 0,
+    capped: 200,
+    refused: 0,
+    sources_waiting: 0,
+    max_vectors: 1_000,
+    model: "multilingual-e5-small",
+    next_model: null,
+    next_indexed: 0,
+    running: true,
+  };
+  render(<StatusScreen />);
+  expect(await screen.findByText(/200 oldest chunks lost theirs/)).toBeTruthy();
+  expect(screen.getByText("Up to date")).toBeTruthy();
+  cleanup();
+
+  mock.index = { ...mock.index, running: false, capped: 0 };
+  render(<StatusScreen />);
+  expect(await screen.findByText(/Semantic search is off or its model is not installed/)).toBeTruthy();
 });

@@ -50,6 +50,8 @@ pub struct ApiDeps {
     pub eraser: Option<Arc<dyn crate::data::DataEraser>>,
     /// Audio consent, permissions, mute, and the meeting banner (Prompt 12).
     pub audio: crate::audio_routes::AudioControls,
+    /// Wakes the semantic indexer after a rebuild. `None` when it does not run.
+    pub index_wake: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl ApiDeps {
@@ -77,6 +79,7 @@ impl ApiDeps {
             onboarding: None,
             eraser: None,
             audio: crate::audio_routes::AudioControls::default(),
+            index_wake: None,
         }
     }
 }
@@ -116,6 +119,8 @@ pub struct AppState {
     pub eraser: Option<Arc<dyn crate::data::DataEraser>>,
     /// Audio consent and controls.
     pub audio: crate::audio_routes::AudioControls,
+    /// Wakes the semantic indexer after a rebuild.
+    pub index_wake: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl AppState {
@@ -139,6 +144,7 @@ impl AppState {
             onboarding: deps.onboarding,
             eraser: deps.eraser,
             audio: deps.audio,
+            index_wake: deps.index_wake,
         }
     }
 }

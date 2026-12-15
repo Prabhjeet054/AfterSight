@@ -338,6 +338,13 @@ impl Settings {
                 "hybrid alpha must be from 0.0 to 1.0",
             ));
         }
+        if !crate::phase1::MAX_VECTORS_RANGE.contains(&self.search.max_vectors) {
+            violations.push(Violation::new(
+                "search.max_vectors",
+                "AS-CONFIG-053",
+                "max vectors must be from 1000 to 50000000",
+            ));
+        }
         if !is_loopback_http_url(&self.llm.ollama_url) {
             violations.push(Violation::new(
                 "llm.ollama_url",

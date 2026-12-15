@@ -209,11 +209,25 @@ pub struct SearchSettings {
     /// Weight of semantic results in hybrid ranking, 0.0 (keyword only) to 1.0.
     #[cfg_attr(feature = "openapi", schema(minimum = 0.0, maximum = 1.0))]
     pub hybrid_alpha: f64,
+    /// Most vectors kept in the index. Past it the oldest chunks lose their
+    /// vectors first; their text stays keyword-searchable.
+    #[cfg_attr(feature = "openapi", schema(minimum = 1_000, maximum = 50_000_000))]
+    pub max_vectors: u64,
 }
+
+/// Default of `search.max_vectors`.
+pub const DEFAULT_MAX_VECTORS: u64 = 2_000_000;
+/// Allowed range of `search.max_vectors`.
+pub const MAX_VECTORS_RANGE: std::ops::RangeInclusive<u64> = 1_000..=50_000_000;
 
 impl Default for SearchSettings {
     fn default() -> Self {
-        Self { semantic_enabled: true, embed_model: "default".to_owned(), hybrid_alpha: 0.5 }
+        Self {
+            semantic_enabled: true,
+            embed_model: "default".to_owned(),
+            hybrid_alpha: 0.5,
+            max_vectors: DEFAULT_MAX_VECTORS,
+        }
     }
 }
 

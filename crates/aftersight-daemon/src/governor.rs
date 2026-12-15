@@ -46,8 +46,7 @@ impl GovernorRuntime {
     }
 
     /// The governor, for the ML workers (the audio pipeline is attached by
-    /// Prompt 23, the indexer by Prompt 16).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Prompt 23; the semantic indexer uses it).
     pub(crate) fn governor(&self) -> &Arc<Governor> {
         &self.governor
     }

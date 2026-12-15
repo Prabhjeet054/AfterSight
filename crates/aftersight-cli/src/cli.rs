@@ -47,6 +47,9 @@ pub enum Command {
     },
     /// Resume capture.
     Resume,
+    /// Drop the semantic index and rebuild it in the background. Captured
+    /// text is kept; search uses keywords only until vectors exist again.
+    Reindex,
     /// Permanently delete frames from a time window.
     Forget(ForgetArgs),
     /// Search captured text.

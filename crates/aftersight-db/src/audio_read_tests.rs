@@ -463,6 +463,7 @@ fn phase_0_tokens_keep_their_scope_through_the_phase_1_migrations() {
     use crate::migrate::{migrate, MIGRATIONS};
 
     let mut conn = rusqlite::Connection::open_in_memory().expect("memory");
+    crate::vec_ext::register(&conn).expect("vec0");
     // 0001-0003 are the Phase 0 schema.
     migrate(&mut conn, &MIGRATIONS[..3], "0.1.0", T0).expect("phase 0");
     let phase0 =
@@ -507,6 +508,7 @@ fn forget_leaves_no_canary_bytes_in_an_unencrypted_copy_of_the_schema() {
 
     let dir = tempfile::tempdir().expect("tempdir");
     let mut conn = rusqlite::Connection::open(dir.path().join("plain.db")).expect("open");
+    crate::vec_ext::register(&conn).expect("vec0");
     conn.execute_batch(
         "PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;",
     )

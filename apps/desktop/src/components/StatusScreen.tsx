@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 
 import { formatTime } from "../lib/format";
-import { ipc, type Health, type Storage } from "../lib/ipc";
+import { ipc, type Health, type IndexProgress, type Storage } from "../lib/ipc";
 import { formatCount, REASON_TEXT, SKIP_REASONS, STATE_TEXT } from "../lib/status";
 import { dayBounds } from "../lib/timeline";
 import { useToday } from "../lib/useDebounced";
@@ -168,10 +168,66 @@ export function StatusScreen() {
           </Section>
         </>
       )}
+      {health !== null && <IndexSection index={health.index} />}
       <Section id="disk" title="Disk usage">
         {storage === null ? <p className="text-sm text-muted">Measuring…</p> : <StorageUsage storage={storage} />}
       </Section>
     </div>
+  );
+}
+
+export function IndexSection({ index }: { readonly index: IndexProgress | null }) {
+  if (index === null) {
+    return null;
+  }
+  const ratio = index.total > 0 ? Math.min(1, index.indexed / index.total) : 1;
+  const text = `${formatCount(index.indexed)} of ${formatCount(index.total)} chunks indexed`;
+  return (
+    <Section
+      id="index"
+      title="Semantic index"
+      description="Search by meaning uses vectors of your captured text. They are made on this Mac, newest first, when the battery and temperature allow."
+    >
+      <div className="flex flex-col gap-2">
+        <div className="flex justify-between text-sm">
+          <span className="text-fg">{text}</span>
+          <span className="text-muted">
+            {index.running ? (index.pending + index.sources_waiting > 0 ? "Indexing" : "Up to date") : "Not running"}
+          </span>
+        </div>
+        <div
+          role="progressbar"
+          aria-label="Semantic index"
+          aria-valuemin={0}
+          aria-valuemax={index.total}
+          aria-valuenow={index.indexed}
+          aria-valuetext={text}
+          className="h-2 w-full overflow-hidden rounded-full bg-raised"
+        >
+          <div className="h-full rounded-full bg-accent" style={{ width: `${(ratio * 100).toFixed(1)}%` }} />
+        </div>
+      </div>
+      {!index.running && (
+        <p className="text-sm text-muted">
+          Semantic search is off or its model is not installed. Keyword search works as usual.
+        </p>
+      )}
+      {index.capped > 0 && (
+        <Notice tone="warn">
+          {`The index keeps at most ${formatCount(index.max_vectors)} vectors. The ${formatCount(index.capped)} oldest chunks lost theirs; their text is still found by keyword search.`}
+        </Notice>
+      )}
+      {index.next_model !== null && (
+        <p className="text-sm text-muted">
+          {`Moving to a new model: ${formatCount(index.next_indexed)} of ${formatCount(index.total)} chunks done. Search uses the current vectors until then.`}
+        </p>
+      )}
+      {index.refused > 0 && (
+        <p className="text-xs text-muted">
+          {`${formatCount(index.refused)} chunks were not indexed because they still looked like a secret.`}
+        </p>
+      )}
+    </Section>
   );
 }
 

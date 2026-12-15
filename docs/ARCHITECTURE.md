@@ -183,7 +183,7 @@ Master Key (256-bit, random)  ── macOS Keychain (kSecAttrAccessibleWhenUnloc
 
 ### Phase 1 data model
 
-Migration `0004_phase1` (schema version 4) adds these tables to the SQLCipher capture database. Phase 0 already uses 0001–0003 (`0001_phase0`, `0002_fts`, `0003_lifecycle`). `chunk_vec` is migration `0005` (Prompt P1-16). Migration `0006_speakers` (Prompt P1-10, [ADR 0033](adr/0033-local-diarization-and-speakers.md)) adds speaker scopes to `speakers`. Child rows of Phase 0 tables (`ocr_boxes`) cascade on delete so forget and retention keep working; `transcripts.chunk_id` is set to NULL when audio is pruned, because transcripts outlive audio. A Phase 0 v0.1.0 data directory fixture (`crates/aftersight-db/tests/fixtures/phase0-v0.1.0`) is upgraded in place by `tests/upgrade_v0_1_0.rs`.
+Migration `0004_phase1` (schema version 4) adds these tables to the SQLCipher capture database. Phase 0 already uses 0001–0003 (`0001_phase0`, `0002_fts`, `0003_lifecycle`). `chunk_vec` and the rest of the semantic index are migration `0007_semantic` (Prompt P1-16, [ADR 0024](adr/0024-vector-index-in-sqlcipher.md#implementation-prompt-16)). Migration `0006_speakers` (Prompt P1-10, [ADR 0033](adr/0033-local-diarization-and-speakers.md)) adds speaker scopes to `speakers`. Child rows of Phase 0 tables (`ocr_boxes`) cascade on delete so forget and retention keep working; `transcripts.chunk_id` is set to NULL when audio is pruned, because transcripts outlive audio. A Phase 0 v0.1.0 data directory fixture (`crates/aftersight-db/tests/fixtures/phase0-v0.1.0`) is upgraded in place by `tests/upgrade_v0_1_0.rs`.
 
 | Table | Purpose |
 |---|---|
@@ -198,15 +198,17 @@ Migration `0004_phase1` (schema version 4) adds these tables to the SQLCipher ca
 | `diarization_turns` | transcript_id, speaker_id, start_ts, end_ts, confidence |
 | `meetings` | id, app_bundle_id, title (scrubbed), started_at, ended_at, consent_ack_id, detection_reason |
 | `consent_acks` | id, kind (`audio_enable` / `meeting_notice`), jurisdiction, text_version, acked_at |
-| `chunks` | id, source (`frame` / `transcript`), source_id, ts, text (scrubbed), token_count, embedded_at, model_id |
-| `chunk_vec` | sqlite-vec virtual table (chunk_id, embedding float[dim]) |
+| `chunks` | id, source (`frame` / `transcript`), source_id (first member), ts (newest member), text (scrubbed, with app and title for a frame), token_count, embedded_at, model_id; from `0007_semantic`: skip (`refused` / `capped`), next_embedded_at |
+| `chunk_members` | chunk_id, source, source_id: every frame or transcript a chunk was made from (`0007_semantic`) |
+| `chunk_vec`, `chunk_vec_next` | sqlite-vec `vec0` tables (chunk_id, embedding float[384]): the search model's vectors, and a new model's while it is built (`0007_semantic`) |
+| `index_state` | one row: search model, model being built, chunker position, vectors capped (`0007_semantic`) |
 | `chat_sessions` | id, created_at, title (scrubbed), model_id |
 | `chat_messages` | id, session_id, role, content, citations (JSON), created_at |
 | `models_installed` | model_id, kind, version, sha256, path, licence, verified_at |
 
 Indexes: `audio_chunks(start_ts)`, `audio_chunks(meeting_id)`, `transcripts(start_ts)`, `chunks(source, source_id)`, `chunks(embedded_at)`, `meetings(started_at)`. Migrations stay forward-only, checksummed, and transactional. `transcript_fts` uses the same tokenizer and query sanitizer as `frame_text_fts`. Audio files live at `media/audio/<yyyy>/<mm>/<dd>/<segment_id>/<chunk_id>.asm` (`0600`).
 
-Lifecycle: deleting a frame or transcript deletes its `chunks` and `chunk_vec` rows in the same transaction. `speaker_embeddings` are deleted at meeting end unless `audio.remember_speakers` is on. Vectors and speaker embeddings are never exported or returned by any API. Chat messages store citation ids, not copied content. Retention order is described in Prompt P1-29: audio is crypto-shredded key-first after `keep_audio_days`; transcripts last until `keep_transcripts_days`; chunks and vectors follow their source; chat follows `keep_days`.
+Lifecycle: deleting a frame or transcript deletes every chunk it is a member of, with the chunk's `chunk_vec` and `chunk_vec_next` rows, in the same transaction (`index_sql::drop_chunks_for`, called from the frame and meeting delete paths). `speaker_embeddings` are deleted at meeting end unless `audio.remember_speakers` is on. Vectors and speaker embeddings are never exported or returned by any API. Chat messages store citation ids, not copied content. Retention order is described in Prompt P1-29: audio is crypto-shredded key-first after `keep_audio_days`; transcripts last until `keep_transcripts_days`; chunks and vectors follow their source; chat follows `keep_days`.
 
 ### Phase 1 ADR numbers
 
@@ -411,6 +413,8 @@ Dependencies forbidden: `aftersight-secrets` and everything above rank 4.
 ### aftersight-db
 
 SQLCipher capture database, migrations, the single writer, FTS5 search, and retention. See [ADR 0004](adr/0004-single-db-writer.md).
+
+Unsafe code: only `src/vec_ext.rs`, which registers the statically linked sqlite-vec on each connection in one FFI call with `// SAFETY:` comments and a test (Phase 1 Prompt 16, [ADR 0024](adr/0024-vector-index-in-sqlcipher.md)). The crate root denies `unsafe_code` and `clippy::undocumented_unsafe_blocks`. Index writes (`index_chunks`, `index_vectors`, `index_refuse`, `index_activate`, `index_reset`) go through the writer like every other write.
 
 Public API sketch:
 
@@ -765,11 +769,14 @@ impl GovernedEmbedder {
 enum Provider { Cpu, CoreMl }  // CoreMl (Apple silicon default): fixed 32x256 MLProgram, CPU for longer texts
 const MODEL_SPECS: &[ModelSpec]; // per model card: prefixes, pooling, normalize, dim, max tokens
 fn check_scrubbed(texts: &[&str]) -> Result<(), EmbedError>;  // PrivateKeyBlock, SeedPhrase, API keys
-trait VectorStore;       // search_model, missing, store, refuse, activate (chunk_vec in Prompt 16)
+trait VectorStore;       // search_model, missing, store, refuse, activate
+struct DbVectorStore;    // VectorStore over chunk_vec / chunk_vec_next through DbReader and DbWriter, with the vector cap
 async fn reembed(store: &impl VectorStore, embedder: &Arc<GovernedEmbedder>, stop: &AtomicBool) -> Result<ReembedReport, EmbedError>;
+async fn reembed_until(store, embedder, stop, deadline: Option<Instant>) -> Result<ReembedReport, EmbedError>;
 fn embed_query(e: &dyn Embedder, q: &str) -> Result<Vec<f32>, EmbedError>;  // used by api/llm before hybrid search
-struct Chunker;          // Prompt 16: frames: <=256-token windows, 32 overlap, app+title prefix, near-duplicate merge; transcripts: speaker turns <=256 tokens
-struct Indexer;          // Prompt 16: embedded_at IS NULL, ts DESC; DbWriter batches <=64; reindex; cap 2M
+fn chunk_frame(tokens: &dyn Tokens, frame: &FrameForIndex, previous: Option<(i64, &str)>) -> Result<Vec<NewChunk>, EmbedError>; // <=256-token windows, 32 overlap, app+title header, near-duplicate join (Jaccard > 0.9)
+fn chunk_transcripts(tokens: &dyn Tokens, segments: &[TranscriptForIndex], hold_after: Option<i64>) -> Result<(Vec<NewChunk>, Option<i64>), EmbedError>; // speaker turns <=256 tokens
+struct Indexer;          // rounds: chunk (5 s), embed recent-first in DbWriter batches of 64 under permits (10 s), wait 5 s or wake; stop()
 ```
 
 Engine choices, measurements, and determinism: [ADR 0036](adr/0036-embedding-engine.md).
@@ -821,7 +828,7 @@ Dependencies forbidden (enforced by `scripts/check_deps.py`): `aftersight-audio`
 - **aftersight-config:** `schema_version = 2` with sections `audio`, `consent`, `search`, `llm`, `governor`, and a v1→v2 migration. The stricter-only env/CLI rule covers `audio.enabled`, `llm.ollama_url`, and `consent.jurisdiction`.
 - **aftersight-crypto:** `KeyClass::AudioRoot` and `KeyClass::AudioSegment(SegmentId)`; `SyncRoot` and `Lens` reserved (return `CryptoError::Reserved`). ASM1 version 2 adds a `content_type` byte (0 = JPEG, 1 = Opus) bound into the AAD; version 1 files still decrypt. Phase 0 derived keys stay byte-identical (golden test).
 - **aftersight-scrub:** a spoken detector set for transcripts (number words, "my password is …", "the code is …", spelled emails); `RegionRedactor` paints solid rectangles over image regions that held redacted text ([ADR 0028](adr/0028-image-region-redaction.md)).
-- **aftersight-db:** migrations 0002 (Phase 1 tables) and 0003 (`chunk_vec`); sqlite-vec statically linked and registered in one audited FFI function, the only `unsafe` in the crate; writer commands for audio, transcripts, speakers, meetings, chunks, vectors, chat; hybrid search that takes an already-computed query vector (the caller embeds the query, so `db` stays below `embed`); retention and forget for every new table.
+- **aftersight-db:** migrations 0004 (Phase 1 tables) and 0007 (`chunk_vec`, Prompt 16); sqlite-vec statically linked and registered in one audited FFI function, the only `unsafe` in the crate; writer commands for audio, transcripts, speakers, meetings, chunks, vectors, chat; hybrid search that takes an already-computed query vector (the caller embeds the query, so `db` stays below `embed`); retention and forget for every new table.
 - **aftersight-capture-macos:** OCR bounding boxes and `AXFrame` lookups for scrub hits; implementations of `ThreadQos`, `PowerSource`, `ThermalSource`, and `PortOwnerProbe`.
 - **aftersight-api:** scopes `read`, `read_audio`, `chat`, `control`, `admin` ([ADR 0026](adr/0026-token-scope-split.md)); meetings, transcripts, audio stream, speakers, chat (SSE), models, and LLM-model routes; `sources`, `mode`, `speaker` on search. It may now depend on `aftersight-llm`, `aftersight-embed`, and `aftersight-audio` types; it still never depends on a `-macos` crate.
 - **aftersight-daemon:** wires everything in the startup order keys → DB → model verification → governor → screen → audio (only with consent ack and permission) → meeting detector → indexer → LLM (only if enabled) → API. A Phase 1 failure degrades that component and never stops screen capture.

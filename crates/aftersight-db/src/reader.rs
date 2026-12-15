@@ -169,6 +169,75 @@ impl DbReader {
         self.read(|conn| map_statement(crate::api_read::quick_check(conn))).await
     }
 
+    /// The index's model, next model, chunker position, and cap count.
+    pub async fn index_state(&self) -> Result<crate::IndexState, DbError> {
+        self.read(|conn| map_statement(crate::index_sql::index_state(conn))).await
+    }
+
+    /// Counts for health (`indexed / total`). No content.
+    pub async fn index_progress(&self) -> Result<crate::IndexProgress, DbError> {
+        self.read(|conn| map_statement(crate::index_sql::index_progress(conn))).await
+    }
+
+    /// Up to `limit` frames after `after`, in id order, for the chunker.
+    pub async fn frames_for_index(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> Result<Vec<crate::FrameForIndex>, DbError> {
+        self.read(move |conn| map_statement(crate::index_sql::frames_for_index(conn, after, limit)))
+            .await
+    }
+
+    /// The frame before `before` from the same app and monitor, with its text.
+    pub async fn previous_frame(
+        &self,
+        app_id: i64,
+        monitor_id: i64,
+        before: i64,
+    ) -> Result<Option<(i64, String)>, DbError> {
+        self.read(move |conn| {
+            map_statement(crate::index_sql::previous_frame(conn, app_id, monitor_id, before))
+        })
+        .await
+    }
+
+    /// Up to `limit` transcripts after `after`, in id order, for the chunker.
+    pub async fn transcripts_for_index(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> Result<Vec<crate::TranscriptForIndex>, DbError> {
+        self.read(move |conn| {
+            map_statement(crate::index_sql::transcripts_for_index(conn, after, limit))
+        })
+        .await
+    }
+
+    /// Up to `limit` chunks with no vector from `model`, most recent first.
+    pub async fn pending_chunks(
+        &self,
+        model: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::PendingChunk>, DbError> {
+        let model = model.to_owned();
+        self.read(move |conn| map_statement(crate::index_sql::pending_chunks(conn, &model, limit)))
+            .await
+    }
+
+    /// The `k` chunks nearest `query` among `model`'s vectors; empty when
+    /// `model` is not the search model.
+    pub async fn nearest_chunks(
+        &self,
+        model: &str,
+        query: Vec<f32>,
+        k: usize,
+    ) -> Result<Vec<crate::VectorHit>, DbError> {
+        let model = model.to_owned();
+        self.read(move |conn| map_statement(crate::index_sql::nearest(conn, &model, &query, k)))
+            .await
+    }
+
     /// Active tokens. The query does not read `hmac_hash`.
     pub async fn list_tokens(&self) -> Result<Vec<crate::api_read::ListedToken>, DbError> {
         self.read(|conn| map_statement(crate::api_read::select_tokens(conn))).await

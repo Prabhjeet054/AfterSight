@@ -50,6 +50,7 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         crate::write_routes::pause,
         crate::write_routes::resume,
         crate::write_routes::forget,
+        crate::write_routes::reindex,
         crate::write_routes::list_tokens,
         crate::write_routes::create_token,
         crate::write_routes::delete_token,

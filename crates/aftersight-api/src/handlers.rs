@@ -40,6 +40,7 @@ pub async fn dispatch(
         RouteId::Events => events(state, request).await,
         RouteId::Pause => pause(state, request).await,
         RouteId::Resume => resume(state, request).await,
+        RouteId::Reindex => crate::write_routes::reindex(state, request).await,
         RouteId::Forget => forget(state, request).await,
         RouteId::ListTokens => list_tokens(state).await,
         RouteId::CreateToken => create_token(state, request).await,
@@ -179,6 +180,7 @@ pub fn health(state: &AppState) -> Response {
             restarts: pipeline.restarts,
         },
         governor: report.governor.as_ref().map(HealthGovernor::from),
+        index: report.index.as_ref().map(crate::wire::HealthIndex::from),
     })
     .into_response()
 }

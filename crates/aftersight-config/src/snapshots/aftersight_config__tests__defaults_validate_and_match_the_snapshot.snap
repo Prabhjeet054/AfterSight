@@ -93,6 +93,7 @@ always_mode_version = 0
 semantic_enabled = true
 embed_model = "default"
 hybrid_alpha = 0.5
+max_vectors = 2000000
 
 [llm]
 enabled = false

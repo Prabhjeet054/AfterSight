@@ -109,10 +109,25 @@ pub async fn reembed<S: VectorStore>(
     embedder: &Arc<GovernedEmbedder>,
     stop: &AtomicBool,
 ) -> Result<ReembedReport, EmbedError> {
+    reembed_until(store, embedder, stop, None).await
+}
+
+/// [`reembed`], returning early, not activated, at `deadline`: the indexer
+/// gives each round a budget so new content is chunked between rounds.
+///
+/// # Errors
+///
+/// As [`reembed`].
+pub async fn reembed_until<S: VectorStore>(
+    store: &S,
+    embedder: &Arc<GovernedEmbedder>,
+    stop: &AtomicBool,
+    deadline: Option<Instant>,
+) -> Result<ReembedReport, EmbedError> {
     let model = embedder.model_id().to_owned();
     let mut report = ReembedReport::default();
     loop {
-        if stop.load(Ordering::SeqCst) {
+        if stop.load(Ordering::SeqCst) || deadline.is_some_and(|end| Instant::now() >= end) {
             return Ok(report);
         }
         let chunks = store.missing(&model, REEMBED_BATCH).await?;

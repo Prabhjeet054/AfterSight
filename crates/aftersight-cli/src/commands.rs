@@ -27,6 +27,7 @@ pub async fn status(json: bool) -> Result<(), Failure> {
         paused: health.pause.paused,
         metrics: health.metrics,
         pipeline: health.pipeline,
+        index: health.index,
     };
     if json {
         return output::json(&status);
@@ -52,8 +53,38 @@ pub async fn status(json: bool) -> Result<(), Failure> {
         granted(status.screen_recording),
         granted(status.accessibility)
     );
+    if let Some(index) = &status.index {
+        let state = if index.running { "" } else { ", not running" };
+        let capped = if index.capped > 0 {
+            format!(", {} oldest dropped by the cap of {}", index.capped, index.max_vectors)
+        } else {
+            String::new()
+        };
+        println!(
+            "  semantic:     {} of {} chunks indexed{capped}{state}",
+            index.indexed, index.total
+        );
+    }
     if let Some(recovery) = &status.recovery {
         println!("  recovery:     {}", clean(recovery, 128));
+    }
+    Ok(())
+}
+
+pub async fn reindex(json: bool) -> Result<(), Failure> {
+    let done = auth::client(Scope::Control).await?.reindex().await?;
+    if json {
+        return output::json(&output::Reindex {
+            version: JSON_VERSION,
+            chunks_removed: done.chunks_removed,
+            rebuilding: done.rebuilding,
+        });
+    }
+    println!("Dropped {} chunks and their vectors.", done.chunks_removed);
+    if done.rebuilding {
+        println!("The index is rebuilding in the background; `aftersight status` shows progress.");
+    } else {
+        println!("Semantic search is off or its model is not installed; nothing rebuilds now.");
     }
     Ok(())
 }

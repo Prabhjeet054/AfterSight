@@ -280,6 +280,7 @@ async fn status_uses_the_read_session_and_prints_stable_json() {
             "db_ok",
             "disk_free_bytes",
             "healthy",
+            "index",
             "last_frame_age_ms",
             "last_frame_at",
             "metrics",

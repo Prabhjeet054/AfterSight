@@ -13,7 +13,14 @@ aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-config = { path = "../aftersight-config" }
 aftersight-scrub = { path = "../aftersight-scrub" }
 hmac = "0.12"
-rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
+# `functions`: to replace sqlite-vec's file-reading `vec_npy_file` (vec_ext.rs).
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl", "functions"] }
+# The vec0 virtual table (ADR 0024), compiled from its C source into this
+# binary with SQLITE_CORE and registered per connection by `vec_ext`; never
+# loaded from a path. Pinned: 0.1.9, a stable release whose
+# DELETE zeroes the deleted vector inside its chunk (0.1.6 left the floats in
+# place, upstream issue 54), which forget relies on.
+sqlite-vec = "=0.1.9"
 subtle = "2"
 rustix = { version = "1", features = ["fs"] }
 sha2 = "0.10"

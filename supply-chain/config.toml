@@ -1197,6 +1197,10 @@ criteria = "safe-to-deploy"
 version = "420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.sqlite-vec]]
+version = "0.1.9"
+criteria = "safe-to-deploy"
+
 [[exemptions.sqlite-wasm-rs]]
 version = "0.6.3"
 criteria = "safe-to-deploy"

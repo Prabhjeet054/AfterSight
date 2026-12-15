@@ -170,6 +170,8 @@ pub struct HealthReport {
     pub pipeline: PipelineTotals,
     /// The ML governor, once it runs (Phase 1). No content.
     pub governor: Option<GovernorHealth>,
+    /// The semantic index, once the daemon reports it (Phase 1). Counts only.
+    pub index: Option<crate::IndexHealth>,
     healthy: bool,
 }
 
@@ -193,6 +195,7 @@ impl HealthReport {
             recovery: observation.recovery,
             pipeline: PipelineTotals::default(),
             governor: None,
+            index: None,
             healthy,
         }
     }

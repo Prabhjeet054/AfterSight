@@ -220,3 +220,40 @@ fn probe_memory() {
         drop((one, two));
     }
 }
+
+/// The chunker with the real tokenizer: windows of a long multilingual text
+/// stay within 256 model tokens (prefix, header, and specials included),
+/// overlap, and cover the text to its end.
+#[test]
+#[ignore = "needs evals/embed models"]
+fn chunker_windows_fit_the_real_tokenizer() {
+    use crate::{windows, Tokens, CHUNK_TOKENS, MAX_WINDOWS};
+    let embedder = embedder(OnnxConfig { provider: crate::Provider::Cpu, ..OnnxConfig::default() });
+    let sentences = |count: usize| -> String {
+        use std::fmt::Write as _;
+        (0..count).fold(String::new(), |mut out, i| {
+            let _ = write!(out, "Satz {i}: Überprüfung der Quartalsplanung — 数据 {i} ok. ");
+            out
+        })
+    };
+    let huge = windows(&embedder, "", &sentences(2_000)).expect("windows");
+    assert_eq!(huge.len(), MAX_WINDOWS, "a huge text is capped");
+    let body = sentences(150);
+    let spans = embedder.token_spans(&body).expect("spans");
+    assert!(spans.len() > 512, "overflow past the model maximum is kept: {}", spans.len());
+    assert!(spans.windows(2).all(|pair| pair[0].end <= pair[1].start));
+    let header = "Notes — Q3 plan\n";
+    let out = windows(&embedder, header, &body).expect("windows");
+    assert!(out.len() > 3);
+    for (text, count) in &out {
+        assert!(text.starts_with(header));
+        assert!(*count as usize <= CHUNK_TOKENS);
+        assert!(Tokens::count(&embedder, text).expect("count") <= CHUNK_TOKENS);
+    }
+    let tail = body.trim_end();
+    assert_eq!(spans.last().expect("span").end, body.len());
+    assert!(
+        out.last().expect("one").0.trim_end().ends_with(&tail[tail.len() - 6..]),
+        "covers the end"
+    );
+}

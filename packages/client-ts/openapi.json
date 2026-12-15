@@ -1154,6 +1154,17 @@
             "description": "Running, database ok, and not stalled.",
             "type": "boolean"
           },
+          "index": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HealthIndex",
+                "description": "The semantic index; `null` until the daemon reports it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "last_frame_persisted_at": {
             "description": "Unix milliseconds of the last persisted frame.",
             "format": "int64",
@@ -1219,7 +1230,8 @@
           "pause",
           "metrics",
           "pipeline",
-          "governor"
+          "governor",
+          "index"
         ],
         "type": "object"
       },
@@ -1330,6 +1342,94 @@
           "max_ml_cores",
           "cores_in_use",
           "reasons"
+        ],
+        "type": "object"
+      },
+      "HealthIndex": {
+        "additionalProperties": false,
+        "description": "How far the semantic index is: `indexed / total`. Counts and the model\nid only, no content.",
+        "properties": {
+          "capped": {
+            "description": "Chunks whose vector was dropped to stay under `max_vectors`, oldest\nfirst. Their text is still found by keyword search.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "indexed": {
+            "description": "Chunks with a vector search uses.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_vectors": {
+            "description": "`search.max_vectors`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "description": "The model of the vectors search uses.",
+            "maxLength": 128,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next_indexed": {
+            "description": "Chunks with a vector from `next_model`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_model": {
+            "description": "A new model being built beside the current one.",
+            "maxLength": 128,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pending": {
+            "description": "Chunks waiting for a vector.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "refused": {
+            "description": "Chunks the embedder refused because they still held a secret.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "running": {
+            "description": "The indexer runs: semantic search is on and the model is installed.",
+            "type": "boolean"
+          },
+          "sources_waiting": {
+            "description": "Frames and transcripts not chunked yet.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "description": "Chunks of frame and transcript text.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "indexed",
+          "total",
+          "pending",
+          "capped",
+          "refused",
+          "sources_waiting",
+          "max_vectors",
+          "model",
+          "next_model",
+          "next_indexed",
+          "running"
         ],
         "type": "object"
       },
@@ -3298,6 +3398,27 @@
         ],
         "description": "`AS-API-429` error body."
       },
+      "Reindexed": {
+        "additionalProperties": false,
+        "description": "`POST /v1/index/rebuild`: what was dropped. The indexer rebuilds in the\nbackground; `GET /v1/health` shows its progress.",
+        "properties": {
+          "chunks_removed": {
+            "description": "Chunks deleted, with their vectors.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rebuilding": {
+            "description": "Whether an indexer runs to rebuild them now.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "chunks_removed",
+          "rebuilding"
+        ],
+        "type": "object"
+      },
       "ResumeRequest": {
         "additionalProperties": false,
         "description": "`POST /v1/capture/resume`. The body is empty or `{}`.",
@@ -3497,6 +3618,14 @@
             "minimum": 0,
             "type": "number"
           },
+          "max_vectors": {
+            "default": 2000000,
+            "description": "Most vectors kept in the index. Past it the oldest chunks lose their\nvectors first; their text stays keyword-searchable.",
+            "format": "int64",
+            "maximum": 50000000,
+            "minimum": 1000,
+            "type": "integer"
+          },
           "semantic_enabled": {
             "default": true,
             "description": "Build and query the local vector index.",
@@ -3689,6 +3818,7 @@
             "default": {
               "embed_model": "default",
               "hybrid_alpha": 0.5,
+              "max_vectors": 2000000,
               "semantic_enabled": true
             },
             "description": "Local semantic search."
@@ -7759,6 +7889,138 @@
           "system"
         ],
         "x-aftersight-scope": "read",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/index/rebuild": {
+      "post": {
+        "operationId": "rebuildIndex",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeRequest"
+              }
+            }
+          },
+          "description": "Empty or `{}`.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reindexed"
+                }
+              }
+            },
+            "description": "The index was dropped; it is rebuilt in the background."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The body is not empty or `{}`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "control"
+            ]
+          }
+        ],
+        "summary": "Drops every chunk and vector of the semantic index and starts the\nindexer over from the first frame and transcript. Captured text is kept;\nsearch falls back to keywords until vectors exist again. Audited.",
+        "tags": [
+          "control"
+        ],
+        "x-aftersight-audit": "index.rebuild",
+        "x-aftersight-scope": "control",
         "x-aftersight-timeout-ms": 10000
       }
     },

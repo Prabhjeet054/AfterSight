@@ -71,6 +71,7 @@ async fn routes_against_mock_capture_and_a_real_database() {
     check_settings(&world).await;
     check_events(&world).await;
     check_governor(&world).await;
+    check_index(&world).await;
     check_forget(&world).await;
     world.finish().await;
 }
@@ -579,6 +580,54 @@ async fn check_governor(world: &World) {
     assert_eq!(section["max_ml_cores"], 2);
     assert_eq!(section.as_object().map(serde_json::Map::len), Some(15), "{section}");
     world.health_tx.send_modify(|report| report.governor = None);
+}
+
+/// Prompt 16: the index section of `/v1/health` (counts only) and the
+/// rebuild route, which needs `control`.
+async fn check_index(world: &World) {
+    let health = json_of(&authed(&world.socket, &world.admin, "GET /v1/health HTTP/1.1").await);
+    assert!(health["index"].is_null(), "no index section before it is reported");
+    world.health_tx.send_modify(|report| {
+        report.index = Some(aftersight_core::IndexHealth {
+            indexed: 900,
+            total: 1_000,
+            capped: 100,
+            max_vectors: 1_000,
+            model: Some("multilingual-e5-small".to_owned()),
+            running: true,
+            ..aftersight_core::IndexHealth::default()
+        });
+    });
+    let health = json_of(&authed(&world.socket, &world.admin, "GET /v1/health HTTP/1.1").await);
+    let section = &health["index"];
+    assert_eq!(section["indexed"], 900);
+    assert_eq!(section["capped"], 100);
+    assert_eq!(section["model"], "multilingual-e5-small");
+    assert_eq!(section.as_object().map(serde_json::Map::len), Some(11), "{section}");
+    world.health_tx.send_modify(|report| report.index = None);
+
+    let reader = create_token_local(&world.socket, "index-reader", "read").await.expect("token");
+    let refused = post(&world.socket, &reader, "/v1/index/rebuild", "{}").await;
+    assert_eq!(status_of(&split_http(&refused).0), 403);
+    let rebuilt = json_of(&post(&world.socket, &world.admin, "/v1/index/rebuild", "{}").await);
+    assert_eq!(rebuilt, json!({ "chunks_removed": 0, "rebuilding": false }));
+    let audited: Vec<String> = world
+        .db
+        .reader()
+        .read(|conn| {
+            let mut statement = conn
+                .prepare("SELECT result FROM audit_log WHERE action = 'index.rebuild' ORDER BY id")
+                .map_err(|_| aftersight_db::DbError::Operation)?;
+            let rows = statement
+                .query_map([], |row| row.get(0))
+                .and_then(Iterator::collect)
+                .map_err(|_| aftersight_db::DbError::Operation);
+            rows
+        })
+        .await
+        .expect("audit");
+    assert_eq!(audited.len(), 2, "the refused call and the rebuild are both audited: {audited:?}");
+    assert_ne!(audited[0], audited[1]);
 }
 
 async fn check_forget(world: &World) {

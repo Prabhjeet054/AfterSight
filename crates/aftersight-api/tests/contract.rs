@@ -419,6 +419,11 @@ async fn every_operation_matches_the_openapi_document() {
     c.expect(socket, "POST", pause, pause, Some(&control), Some(r#"{"hours":1}"#), 400).await;
     c.expect(socket, "POST", resume, resume, Some(&control), None, 200).await;
     c.expect(socket, "POST", resume, resume, Some(&control), Some(r#"{"now":true}"#), 400).await;
+    let rebuild = "/v1/index/rebuild";
+    c.expect(socket, "POST", rebuild, rebuild, Some(&control), None, 200).await;
+    c.expect(socket, "POST", rebuild, rebuild, Some(&control), Some("{}"), 200).await;
+    c.expect(socket, "POST", rebuild, rebuild, Some(&control), Some(r#"{"all":true}"#), 400).await;
+    c.expect(socket, "POST", rebuild, rebuild, Some(&read), None, 403).await;
 
     let forget = "/v1/forget";
     let over = format!(r#"{{"last_minutes":{}}}"#, MAX_FORGET_MINUTES + 1);

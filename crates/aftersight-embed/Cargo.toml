@@ -13,6 +13,8 @@ workspace = true
 [dependencies]
 aftersight-config = { path = "../aftersight-config" }
 aftersight-core = { path = "../aftersight-core" }
+# Chunks and vectors live in the capture database (Prompt 16, ADR 0024).
+aftersight-db = { path = "../aftersight-db" }
 aftersight-governor = { path = "../aftersight-governor" }
 aftersight-models = { path = "../aftersight-models", features = ["onnx"] }
 aftersight-scrub = { path = "../aftersight-scrub" }
@@ -31,6 +33,7 @@ tracing = { workspace = true }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["coreml"] }
 
 [dev-dependencies]
+aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-models-testkit = { path = "../aftersight-models-testkit" }
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 serde_json = { workspace = true }

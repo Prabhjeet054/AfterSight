@@ -50,6 +50,8 @@ pub enum RouteId {
     Pause,
     /// `POST /v1/capture/resume`.
     Resume,
+    /// `POST /v1/index/rebuild`.
+    Reindex,
     /// `POST /v1/forget`.
     Forget,
     /// `GET /v1/tokens`.
@@ -246,6 +248,14 @@ pub const ROUTES: &[RouteSpec] = &[
         scope: Some(Scope::Control),
         timeout: REQUEST_TIMEOUT,
         audit: Some("capture.resume"),
+    },
+    RouteSpec {
+        id: RouteId::Reindex,
+        method: &Method::POST,
+        path: "/v1/index/rebuild",
+        scope: Some(Scope::Control),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("index.rebuild"),
     },
     RouteSpec {
         id: RouteId::Forget,

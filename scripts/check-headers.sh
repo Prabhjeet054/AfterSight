@@ -8,6 +8,10 @@
 #   aftersight-audio                  #![deny(unsafe_code)] at the root; unsafe only in
 #                                       src/ffi.rs, which has #![deny(unsafe_op_in_unsafe_fn)];
 #                                       every other `mod` in lib.rs has #[forbid(unsafe_code)]
+#   aftersight-db                     #![deny(unsafe_code)] and
+#                                       #![deny(clippy::undocumented_unsafe_blocks)] at the root;
+#                                       allow(unsafe_code) appears only in src/vec_ext.rs
+#                                       (sqlite-vec registration, ADR 0024)
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -53,6 +57,16 @@ for crate_dir in "${crate_dirs[@]}"; do
                 require '^#!\[deny(unsafe_op_in_unsafe_fn)\]' "missing #![deny(unsafe_op_in_unsafe_fn)]"
                 require '^#!\[cfg_attr(not(target_os = "macos"), forbid(unsafe_code))\]' \
                     "missing the non-macOS #![cfg_attr(..., forbid(unsafe_code))]"
+                ;;
+            aftersight-db)
+                require '^#!\[deny(unsafe_code)\]' "missing #![deny(unsafe_code)]"
+                require '^#!\[deny(clippy::undocumented_unsafe_blocks)\]' \
+                    "missing #![deny(clippy::undocumented_unsafe_blocks)]"
+                others="$(grep -rl 'allow(unsafe_code)' "${crate_dir}src" | grep -v '/src/vec_ext\.rs$' || true)"
+                if [[ -n "$others" ]]; then
+                    echo "FAIL $rel: allow(unsafe_code) outside src/vec_ext.rs: $(echo ${others//"$root"\//})" >&2
+                    failed=1
+                fi
                 ;;
             aftersight-audio)
                 require '^#!\[deny(unsafe_code)\]' "missing #![deny(unsafe_code)]"

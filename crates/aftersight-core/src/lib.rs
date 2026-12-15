@@ -27,6 +27,7 @@ mod error;
 mod governor_health;
 mod health;
 mod id;
+mod index_health;
 mod latency;
 mod metrics;
 mod model_event;
@@ -47,6 +48,7 @@ pub use id::{
     AppId, AudioChunkId, FrameId, IdParseError, MeetingId, SegmentId, SessionId, SpeakerId,
     TokenId, TranscriptId, TurnId,
 };
+pub use index_health::IndexHealth;
 pub use latency::{LatencyHistogram, LATENCY_BOUNDS_MS};
 pub use metrics::{AudioDropReason, Metrics, MetricsSnapshot, GATE_SKIP_SLOTS};
 pub use model_event::{ModelEvent, ModelPhase, ModelTag, MAX_MODEL_TAG_LEN};
