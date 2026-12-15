@@ -99,7 +99,7 @@ Every Phase 0 budget above still applies, and it must still be met **while Phase
 | Hybrid search | p95 under 300 ms on 1M chunks (keyword + semantic + fusion, warm cache) | P1-17 | — |
 | Chat first token | under 3 s with an 8B instruct model (4-bit quantized) in Ollama on 16 GB RAM, 8k-token context | P1-19, P1-20 | — |
 | Audio storage | under 200 MB per 8-hour day of meetings (Opus 24 kbps mono, speech only) | P1-08 | — |
-| Resident memory, models loaded | under 1.2 GB for `aftersightd` with VAD, STT, diarization, and embedding models loaded | P1-23, P1-30 | — |
+| Resident memory, models loaded | under 1.2 GB for `aftersightd` with VAD, STT, diarization, and embedding models loaded | P1-23, P1-30 | Not met by the embedder alone: about 1.56 GB resident with `multilingual-e5-small` loaded (tokenizer about 270 MB, fp32 weights 470 MB), 3.8 GB peak while `CoreML` compiles (P1-15, [ADR 0036](adr/0036-embedding-engine.md)) |
 | Resident memory, models unloaded | under 350 MB for `aftersightd` with audio on and no model resident | P1-23, P1-30 | — |
 | Silent audio loss | zero. Every dropped audio buffer or chunk increments a counter with a reason (`paused`, `locked`, `muted`, `no_meeting`, `excluded`, `overrun`, …) | P1-05, P1-08 | — |
 
@@ -122,7 +122,7 @@ Notes:
 | Device change (AirPods, USB mic) | capture continues on the new default device within 3 s | P1-06 | — |
 | Mute (⌥⌘M) | no chunk persisted later than 500 ms after the mute | P1-12 | — |
 | Meeting detected / ended | start within 15 s of joining; end within 90 s of leaving | P1-11 | — |
-| Embedding throughput | at least 200 passages/s at 128 tokens (CoreML) | P1-15 | — |
+| Embedding throughput | at least 200 passages/s at 128 tokens (CoreML) | P1-15 | M3 Pro (criterion, `cargo bench --profile eval -p aftersight-embed`): **282 to 291 passages/s** with `CoreML` (fixed 32×256 shapes, two runs); CPU 29.8/s at 2 threads, 49 to 50/s at 4. **M1/M2 not measured: deviation recorded in ADR 0036**, M1 run pending. [ADR 0036](adr/0036-embedding-engine.md) |
 | New content indexed | within 60 s when the governor allows | P1-16 | — |
 | Governor reaction | background ML yields within 2 s of a capture-latency breach; within one poll (10 s) of a battery threshold | P1-14 | 0.52 s after an injected breach; a battery threshold revokes in the same poll ([governor tests](testing/governor.md)) |
 | `InsertFrame` and `InsertAudioChunk` under ML load or retention | p99 under 50 ms | P1-14, P1-16, P1-29 | `InsertFrame` during retention under ML load: 19.0, 20.6, 33.7 ms p99 (P1-14); `InsertAudioChunk` not yet |

@@ -30,7 +30,17 @@ fn rig(config: GovernorConfig) -> Rig {
 
 #[test]
 fn item1_battery_25_pauses_embeddings_within_one_poll_and_keeps_meeting_stt() {
-    // A short poll so "within one poll" is measured, not assumed.
+    // "Within one poll", exactly: the first poll after the change revokes.
+    let manual = rig(GovernorConfig::default());
+    let embed = manual.governor.try_acquire(WorkClass::Embed, Cost::ONE).expect("embed on AC");
+    manual.inputs.set_power(PowerSnapshot::battery(25));
+    assert!(!embed.should_yield(), "nothing changes before a poll");
+    manual.governor.poll_now();
+    assert!(embed.should_yield(), "revoked by the first poll after the change");
+    drop(embed);
+
+    // And with the poller's own timer (300 ms here): measured. The bound
+    // allows scheduling delay on a loaded machine; the claim is above.
     let config = GovernorConfig { poll: Duration::from_millis(300), ..GovernorConfig::default() };
     let rig = rig(config);
     let _poller = rig.governor.start().expect("poller");
@@ -41,7 +51,7 @@ fn item1_battery_25_pauses_embeddings_within_one_poll_and_keeps_meeting_stt() {
     let changed = Instant::now();
     rig.inputs.set_power(PowerSnapshot::battery(25));
     while !embed.should_yield() {
-        assert!(changed.elapsed() < Duration::from_millis(300 + 200), "not within one poll");
+        assert!(changed.elapsed() < Duration::from_millis(300 + 2_000), "the poller stalled");
         std::thread::sleep(Duration::from_millis(5));
     }
     let reaction = changed.elapsed();

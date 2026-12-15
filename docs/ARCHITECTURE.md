@@ -223,7 +223,7 @@ The Phase 1 plan names its ADRs 0011–0018, but those numbers were already used
 | ADR 0017 | [0027-local-llm-via-ollama.md](adr/0027-local-llm-via-ollama.md) |
 | ADR 0018 | [0028-image-region-redaction.md](adr/0028-image-region-redaction.md) |
 
-New ADRs written during Phase 1 take the next free number from 0029: [0029](adr/0029-microphone-capture-via-auhal.md) is the microphone capture choice (P1-06); [0030](adr/0030-system-audio-via-process-taps.md) is system audio through process taps (P1-07); [0034](adr/0034-meeting-detection.md) is meeting detection (P1-11); [0035](adr/0035-consent-flow-and-audio-controls.md) is the consent flow and audio controls (P1-12).
+New ADRs written during Phase 1 take the next free number from 0029: [0029](adr/0029-microphone-capture-via-auhal.md) is the microphone capture choice (P1-06); [0030](adr/0030-system-audio-via-process-taps.md) is system audio through process taps (P1-07); [0034](adr/0034-meeting-detection.md) is meeting detection (P1-11); [0035](adr/0035-consent-flow-and-audio-controls.md) is the consent flow and audio controls (P1-12); [0036](adr/0036-embedding-engine.md) is the embedding engine (P1-15).
 
 ## Dependency direction
 
@@ -592,7 +592,7 @@ Tests: `aftersight-models-testkit` runs the production HTTPS client against a lo
 
 Never: download from a URL not in the signed manifest, follow a redirect off the allowlist, use a proxy, accept a licence outside the allowlist, accept pickle or archive content, read captured data, or download at daemon startup.
 
-Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-fs`, `aftersight-crypto`, and `aftersight-scrub` (the documented chain permits them; Prompt 04 uses only `core` and `fs`). External: `reqwest` (rustls, ring provider, no default features), `rustls`, `rustls-platform-verifier`, `ed25519-dalek`, `sha2`.
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-fs`, `aftersight-crypto`, and `aftersight-scrub` (the documented chain permits them; Prompt 04 uses only `core` and `fs`). External: `reqwest` (rustls, ring provider, no default features), `rustls`, `rustls-platform-verifier`, `ed25519-dalek`, `sha2`. With the `onnx` feature (audio and embeddings), `ort`, for `onnx_environment()`: ONNX Runtime's one environment per process, shared by every ONNX model.
 
 Dependencies forbidden: `aftersight-secrets`, `aftersight-db` and everything above it. Install records (`models_installed`) are written by the daemon through `DbWriter`, not by this crate.
 
@@ -753,19 +753,32 @@ enum EmbedKind { Query, Passage }
 trait Embedder: Send + Sync {
     fn embed(&self, texts: &[&str], kind: EmbedKind) -> Result<Vec<Vec<f32>>, EmbedError>;
     fn dim(&self) -> usize;
-    fn model_id(&self) -> &ModelId;
+    fn model_id(&self) -> &str;
 }
-struct OnnxEmbedder;     // ort (CoreML EP when available) + tokenizers; from VerifiedModelPath; model prefixes and pooling per model card
-struct Chunker;          // frames: <=256-token windows, 32 overlap, app+title prefix, near-duplicate merge; transcripts: speaker turns <=256 tokens
-struct Indexer;          // embedded_at IS NULL, ts DESC; governor permits; DbWriter batches <=64; reindex; model-change re-embed; cap 2M
+trait InferenceEngine: Send + Sync;  // one batch of raw inference; reached only through GovernedEmbedder
+struct GovernedEmbedder;  // implements Embedder: scrubber check, WorkClass::Embed permit per call, batches of 32, yields between batches
+impl GovernedEmbedder {
+    fn onnx(model: &VerifiedModelPath, onnx: OnnxConfig, config: EmbedConfig, governor: Arc<Governor>) -> Result<Self, EmbedError>;
+    fn embed_some(&self, texts: &[&str], kind: EmbedKind, deadline: Instant) -> Result<Vec<Vec<f32>>, EmbedError>; // a prefix when revoked
+    fn token_count(&self, text: &str, kind: EmbedKind) -> Result<usize, EmbedError>; // for the chunker
+}
+enum Provider { Cpu, CoreMl }  // CoreMl (Apple silicon default): fixed 32x256 MLProgram, CPU for longer texts
+const MODEL_SPECS: &[ModelSpec]; // per model card: prefixes, pooling, normalize, dim, max tokens
+fn check_scrubbed(texts: &[&str]) -> Result<(), EmbedError>;  // PrivateKeyBlock, SeedPhrase, API keys
+trait VectorStore;       // search_model, missing, store, refuse, activate (chunk_vec in Prompt 16)
+async fn reembed(store: &impl VectorStore, embedder: &Arc<GovernedEmbedder>, stop: &AtomicBool) -> Result<ReembedReport, EmbedError>;
 fn embed_query(e: &dyn Embedder, q: &str) -> Result<Vec<f32>, EmbedError>;  // used by api/llm before hybrid search
+struct Chunker;          // Prompt 16: frames: <=256-token windows, 32 overlap, app+title prefix, near-duplicate merge; transcripts: speaker turns <=256 tokens
+struct Indexer;          // Prompt 16: embedded_at IS NULL, ts DESC; DbWriter batches <=64; reindex; cap 2M
 ```
 
-Invariants: input is already-scrubbed text from the DB, and the embedder refuses text that still matches a high-severity scrubber pattern (defense in depth); output is deterministic on one machine; truncation is by tokens on UTF-8 boundaries; all work runs under `WorkClass::Embed` permits.
+Engine choices, measurements, and determinism: [ADR 0036](adr/0036-embedding-engine.md).
+
+Invariants: input is already-scrubbed text from the DB, and the embedder refuses text that still matches a high-severity scrubber pattern, in every build (defense in depth); output is bitwise identical for the same text on one machine, alone or in any batch; truncation is by tokens on UTF-8 boundaries; all work runs under `WorkClass::Embed` permits; old vectors are deleted only when the new model covers every chunk.
 
 Never: persist vectors outside SQLCipher; return vectors to any API, MCP, export, or log; read live capture; touch the network.
 
-Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-scrub` (defense-in-depth check), `aftersight-models`, `aftersight-db`, `aftersight-governor`.
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-scrub` (defense-in-depth check), `aftersight-models` (with its `onnx` feature), `aftersight-db`, `aftersight-governor`. External: `ort` (the audio crate's pinned build), `tokenizers` without default features (pure Rust, no network).
 
 Dependencies forbidden: `aftersight-audio`, `aftersight-capture` (siblings), the `-macos` crates, `aftersight-llm`, `aftersight-api`, `aftersight-daemon`, `aftersight-secrets`.
 

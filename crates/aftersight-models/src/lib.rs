@@ -44,6 +44,8 @@ mod format;
 mod id;
 mod licence;
 mod manifest;
+#[cfg(feature = "onnx")]
+mod onnx;
 mod policy;
 mod sig;
 mod store;
@@ -59,6 +61,8 @@ pub use manifest::{
     bundled_manifest_bytes, Manifest, ModelEntry, ModelFile, ModelKind, MANIFEST_SCHEMA,
     MAX_FILE_BYTES,
 };
+#[cfg(feature = "onnx")]
+pub use onnx::onnx_environment;
 pub use policy::{
     manifest_url_allowed, redirect_allowed, MANIFEST_HOSTS, MAX_REDIRECTS, REDIRECT_HOSTS,
     REDIRECT_HOST_SUFFIXES,

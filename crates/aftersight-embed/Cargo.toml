@@ -11,3 +11,32 @@ description = "Local text embeddings for semantic search."
 workspace = true
 
 [dependencies]
+aftersight-config = { path = "../aftersight-config" }
+aftersight-core = { path = "../aftersight-core" }
+aftersight-governor = { path = "../aftersight-governor" }
+aftersight-models = { path = "../aftersight-models", features = ["onnx"] }
+aftersight-scrub = { path = "../aftersight-scrub" }
+# ONNX Runtime, the same pinned build the audio crate uses. ADR 0031.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native"] }
+thiserror = { workspace = true }
+# Hugging Face tokenizers. No default features: no onig (C), no esaxx C++, no
+# progress bar, no hf-hub (network). fancy-regex is the pure-Rust regex the
+# pre-tokenizers need. ADR 0036.
+tokenizers = { version = "=0.22.2", default-features = false, features = ["fancy-regex"] }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+# The CoreML execution provider exists only for Apple targets.
+[target.'cfg(target_os = "macos")'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["coreml"] }
+
+[dev-dependencies]
+aftersight-models-testkit = { path = "../aftersight-models-testkit" }
+criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros", "time", "test-util"] }
+tempfile = "3"
+
+[[bench]]
+name = "embed"
+harness = false

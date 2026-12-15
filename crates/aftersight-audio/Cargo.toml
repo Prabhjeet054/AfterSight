@@ -17,7 +17,7 @@ aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-db = { path = "../aftersight-db" }
 aftersight-fs = { path = "../aftersight-fs" }
 aftersight-governor = { path = "../aftersight-governor" }
-aftersight-models = { path = "../aftersight-models" }
+aftersight-models = { path = "../aftersight-models", features = ["onnx"] }
 aftersight-scrub = { path = "../aftersight-scrub" }
 # Ogg container for Opus packets (RFC 7845). Pure Rust.
 ogg = "0.9"

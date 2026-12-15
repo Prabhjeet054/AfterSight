@@ -27,8 +27,17 @@ tokio-util = { version = "0.7", default-features = false }
 tracing = { workspace = true }
 url = "2"
 bytes = "1"
+# Only with the `onnx` feature: the process's one ONNX Runtime environment.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native"], optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["coreml"], optional = true }
 
 [features]
+# The shared ONNX Runtime environment (`onnx_environment`) for the engines
+# that open ONNX models: audio (VAD, Parakeet, diarization) and embeddings.
+# ONNX Runtime allows one environment per process.
+onnx = ["dep:ort"]
 # Lets tests outside this crate verify manifests signed with a throwaway key.
 # Never enabled by the daemon or the CLI.
 test-manifest-key = []

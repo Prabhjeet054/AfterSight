@@ -13,7 +13,7 @@
 //! threshold plus a hangover ends it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use aftersight_models::{ModelKind, VerifiedModelPath};
 use ort::environment::Environment;
@@ -74,34 +74,9 @@ impl VadConfig {
     }
 }
 
-/// `CoreML` first on macOS; ONNX Runtime falls back to the CPU on its own when
-/// a provider cannot take the graph (dispatch fails silently by default).
-fn execution_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
-    #[cfg(target_os = "macos")]
-    {
-        vec![ort::ep::coreml::CoreML::default().build()]
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Vec::new()
-    }
-}
-
-/// ONNX Runtime allows one environment per process, and refuses to build
-/// another even after the first is dropped. Every model shares this one.
-static ENVIRONMENT: OnceLock<Option<Environment>> = OnceLock::new();
-
+/// The process's one ONNX Runtime environment, shared with the embedder.
 pub(crate) fn environment() -> Result<Environment, AudioError> {
-    ENVIRONMENT
-        .get_or_init(|| {
-            ort::init()
-                .with_name("aftersight-vad")
-                .with_execution_providers(execution_providers())
-                .build()
-                .ok()
-        })
-        .clone()
-        .ok_or(AudioError::Engine("ONNX Runtime could not start"))
+    aftersight_models::onnx_environment().ok_or(AudioError::Engine("ONNX Runtime could not start"))
 }
 
 struct Shared {

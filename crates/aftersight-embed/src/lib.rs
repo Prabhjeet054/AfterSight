@@ -5,17 +5,58 @@
 //! Turn scrubbed frame and transcript text into vectors with a local model
 //! verified by `aftersight-models`, for semantic search next to FTS5.
 //!
+//! The engine is [`GovernedEmbedder`]: an [`InferenceEngine`] (ONNX Runtime
+//! and the Hugging Face tokenizer for the bundled model, or a test engine)
+//! reached only through governor permits of class `WorkClass::Embed`, a
+//! batch at a time. [`reembed`] moves the index to a new model.
+//!
 //! # Invariants
 //!
-//! - Input is text that has already been scrubbed.
-//! - The model is local and hash-verified before use.
-//! - Embedding work is bounded and yields to the governor.
+//! - Input is text that has already been scrubbed. Text that still contains
+//!   a private-key block, a seed phrase, or an API key is refused before any
+//!   inference, in every build ([`EmbedError::Unscrubbed`]).
+//! - The model is local and hash-verified before use ([`VerifiedModelPath`]).
+//! - Every inference holds a `WorkClass::Embed` permit and stops at the next
+//!   batch boundary when the permit is revoked.
+//! - Texts are cut by tokens (the model's maximum), never inside a UTF-8
+//!   sequence.
+//! - The same input gives bitwise-identical vectors on the same machine:
+//!   fixed thread counts, deterministic compute, CPU execution by default.
+//! - Vectors are tagged with the model id. A model change re-embeds
+//!   everything, and the old vectors are deleted only once new ones exist
+//!   for every chunk.
 //!
 //! # Must never
 //!
-//! - Call a remote embedding service.
+//! - Call a remote embedding service, or touch the network at all.
 //! - Embed unscrubbed text.
+//! - Put a vector or an input text in a log, an error, or `Debug` output.
 //! - Depend on capture or audio crates.
+//!
+//! [`VerifiedModelPath`]: aftersight_models::VerifiedModelPath
 
 #![forbid(unsafe_code)]
 #![warn(clippy::pedantic)]
+
+mod embedder;
+mod error;
+mod governed;
+mod guard;
+mod onnx;
+mod reembed;
+mod spec;
+
+pub use embedder::{cosine, embed_query, EmbedKind, Embedder, InferenceEngine};
+pub use error::EmbedError;
+pub use governed::{EmbedConfig, EmbedStats, GovernedEmbedder};
+pub use guard::{check_scrubbed, HIGH_SEVERITY};
+pub use onnx::{OnnxConfig, Provider};
+pub use reembed::{reembed, ChunkText, ReembedReport, VectorStore};
+pub use spec::{ModelSpec, Pooling, MODEL_SPECS};
+
+#[cfg(test)]
+mod real_tests;
+#[cfg(test)]
+mod testing15;
+#[cfg(test)]
+mod tests;

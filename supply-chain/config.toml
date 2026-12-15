@@ -31,7 +31,7 @@ criteria = "safe-to-deploy"
 
 [[exemptions.ahash]]
 version = "0.8.17"
-criteria = "safe-to-run"
+criteria = "safe-to-deploy"
 
 [[exemptions.aho-corasick]]
 version = "1.1.5"
@@ -153,6 +153,10 @@ criteria = "safe-to-deploy"
 version = "1.12.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.castaway]]
+version = "0.2.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.cc]]
 version = "1.12.0"
 criteria = "safe-to-deploy"
@@ -201,6 +205,10 @@ criteria = "safe-to-deploy"
 version = "4.6.10"
 criteria = "safe-to-deploy"
 
+[[exemptions.compact_str]]
+version = "0.9.1"
+criteria = "safe-to-deploy"
+
 [[exemptions.console]]
 version = "0.16.6"
 criteria = "safe-to-run"
@@ -229,6 +237,14 @@ criteria = "safe-to-run"
 version = "0.5.0"
 criteria = "safe-to-run"
 
+[[exemptions.crossbeam-deque]]
+version = "0.8.8"
+criteria = "safe-to-deploy"
+
+[[exemptions.crossbeam-epoch]]
+version = "0.9.21"
+criteria = "safe-to-deploy"
+
 [[exemptions.crossbeam-utils]]
 version = "0.8.23"
 criteria = "safe-to-deploy"
@@ -250,7 +266,15 @@ version = "0.1.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.darling]]
+version = "0.20.11"
+criteria = "safe-to-deploy"
+
+[[exemptions.darling]]
 version = "0.24.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.darling_core]]
+version = "0.20.11"
 criteria = "safe-to-deploy"
 
 [[exemptions.darling_core]]
@@ -258,7 +282,15 @@ version = "0.24.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.darling_macro]]
+version = "0.13.4"
+criteria = "safe-to-deploy"
+
+[[exemptions.darling_macro]]
 version = "0.24.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.dary_heap]]
+version = "0.3.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.dashmap]]
@@ -280,6 +312,18 @@ criteria = "safe-to-run"
 [[exemptions.deranged]]
 version = "0.5.9"
 criteria = "safe-to-run"
+
+[[exemptions.derive_builder]]
+version = "0.20.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.derive_builder_core]]
+version = "0.20.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.derive_builder_macro]]
+version = "0.20.2"
+criteria = "safe-to-deploy"
 
 [[exemptions.digest]]
 version = "0.10.7"
@@ -323,6 +367,14 @@ criteria = "safe-to-run"
 
 [[exemptions.equivalent]]
 version = "1.0.3"
+criteria = "safe-to-deploy"
+
+[[exemptions.esaxx-rs]]
+version = "0.1.10"
+criteria = "safe-to-deploy"
+
+[[exemptions.fancy-regex]]
+version = "0.14.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.fancy-regex]]
@@ -649,6 +701,14 @@ criteria = "safe-to-deploy"
 version = "1.2.4"
 criteria = "safe-to-deploy"
 
+[[exemptions.monostate]]
+version = "0.1.18"
+criteria = "safe-to-deploy"
+
+[[exemptions.monostate-impl]]
+version = "0.1.18"
+criteria = "safe-to-deploy"
+
 [[exemptions.mutate_once]]
 version = "0.1.2"
 criteria = "safe-to-run"
@@ -809,6 +869,10 @@ criteria = "safe-to-deploy"
 version = "0.9.12"
 criteria = "safe-to-deploy"
 
+[[exemptions.paste]]
+version = "1.0.10"
+criteria = "safe-to-deploy"
+
 [[exemptions.pem-rfc7468]]
 version = "1.0.0"
 criteria = "safe-to-deploy"
@@ -903,6 +967,14 @@ criteria = "safe-to-run"
 
 [[exemptions.rawpointer]]
 version = "0.2.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.rayon]]
+version = "1.12.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.rayon-cond]]
+version = "0.4.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.rcgen]]
@@ -1117,6 +1189,10 @@ criteria = "safe-to-deploy"
 version = "0.3.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.spm_precompiled]]
+version = "0.1.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.sqlcipher-src]]
 version = "420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2"
 criteria = "safe-to-deploy"
@@ -1179,6 +1255,10 @@ criteria = "safe-to-run"
 
 [[exemptions.tinystr]]
 version = "0.8.5"
+criteria = "safe-to-deploy"
+
+[[exemptions.tokenizers]]
+version = "0.22.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.tokio]]
@@ -1271,6 +1351,14 @@ criteria = "safe-to-deploy"
 
 [[exemptions.unicode-ident]]
 version = "1.0.27"
+criteria = "safe-to-deploy"
+
+[[exemptions.unicode-normalization-alignments]]
+version = "0.1.12"
+criteria = "safe-to-deploy"
+
+[[exemptions.unicode_categories]]
+version = "0.1.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.ureq]]

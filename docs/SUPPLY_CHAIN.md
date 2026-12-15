@@ -176,6 +176,29 @@ request saying why it cannot be audited now.
 The desktop workspace (`apps/desktop/src-tauri`, about 500 crates, mostly Tauri
 and WebKit bindings) is gated by deny and audit but not yet by vet.
 
+
+Phase 1 Prompt 15 (`aftersight-embed`) added Hugging Face `tokenizers`
+0.22.2 with no default features (no `onig` C regex, no `esaxx` C++ build,
+no `hf-hub` network client, no progress bar; `fancy-regex` only), and its
+pure-Rust dependencies: `fancy-regex`, `spm_precompiled`,
+`unicode-normalization-alignments`, `unicode_categories`,
+`unicode-segmentation`, `esaxx-rs` (its Rust suffix array; the C++ feature is
+off), `monostate`, `compact_str`, `castaway`, `dary_heap`, `derive_builder`
+and `darling` 0.20 (build-time macros), `macro_rules_attribute`, `paste`,
+`itertools`, `rayon` (linked, never started: texts are tokenized one at a
+time), `ahash`, `base64` 0.13, and `bit-set`/`bit-vec`. Imported audits cover
+`itertools`, `static_assertions`, `base64`, `rayon-core`, `bit-set`,
+`bit-vec`, `darling_macro`, `macro_rules_attribute`, `paste`, and
+`unicode-segmentation`; the other 22 are exempted as `safe-to-deploy`, and
+`ahash` moved from `safe-to-run` to `safe-to-deploy` because it now ships.
+The tokenizer parses `tokenizer.json`, which comes only from a
+`VerifiedModelPath` (threat T37). `tokenizers` is first in the audit backlog
+among these. [ADR 0036](adr/0036-embedding-engine.md).
+
+```
+Vetting Succeeded (129 fully audited, 9 partially audited, 382 exempted)
+```
+
 ## SBOMs
 
 `scripts/release/sbom.sh` writes CycloneDX 1.5 JSON for each shipped binary

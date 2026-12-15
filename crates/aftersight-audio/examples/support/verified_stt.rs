@@ -58,14 +58,13 @@ pub fn files(id: &str) -> Vec<(String, String)> {
 /// Where `fetch_models.py` keeps `id`'s files.
 pub fn fetched_dir(id: &str) -> PathBuf {
     // STT and VAD models are fetched by evals/stt, diarization models by
-    // evals/diarization.
+    // evals/diarization, text-embedding models by evals/embed.
     let stt = repo().join("evals/stt/.cache/models").join(id);
-    let diarization = repo().join("evals/diarization/.cache/models").join(id);
-    if !stt.exists() && diarization.exists() {
-        diarization
-    } else {
-        stt
-    }
+    ["evals/diarization/.cache/models", "evals/embed/.cache/models"]
+        .iter()
+        .map(|cache| repo().join(cache).join(id))
+        .find(|dir| !stt.exists() && dir.exists())
+        .unwrap_or(stt)
 }
 
 /// Whether every file of `id` has been fetched.
@@ -115,7 +114,10 @@ pub async fn open_or_install(data_dir: &Path, id: &str) -> VerifiedModelPath {
     .with_disk_probe(Arc::new(|_: &Path| Ok(u64::MAX)));
     let model_id = ModelId::parse(id).expect("id");
     {
-        assert!(is_fetched(id), "run python3 -I evals/stt/fetch_models.py {id}");
+        assert!(
+            is_fetched(id),
+            "fetch {id} first: python3 -I evals/<stt|diarization|embed>/fetch_models.py"
+        );
         for (name, url) in files(id) {
             let bytes = std::fs::read(fetched_dir(id).join(&name)).expect("fetched file");
             host.route(&url, Route::File(FileRoute::new(bytes)));
