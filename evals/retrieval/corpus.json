@@ -1,0 +1,176 @@
+{
+  "about": "Hand-written documents for evals/retrieval: what a person might have on screen or say in meetings over 30 days. Stories are labelled by queries.json; documents with ids starting 'x' are distractors that share words with a story but answer none of its queries. The runner adds generated filler around them (see README.md).",
+  "meetings": [
+    {"id": "m-standup-02", "day": 2, "time": "09:30", "app": "us.zoom.xos", "title": "Daily standup", "speakers": ["Priya", "Tom", "Kai"]},
+    {"id": "m-trip-04", "day": 4, "time": "16:00", "app": "us.zoom.xos", "title": "Offsite logistics", "speakers": ["Lena", "Priya"]},
+    {"id": "m-infra-06", "day": 6, "time": "11:00", "app": "com.google.Chrome", "title": "Infra weekly", "speakers": ["Dev", "Sam"]},
+    {"id": "m-hiring-08", "day": 8, "time": "14:00", "app": "us.zoom.xos", "title": "Hiring sync", "speakers": ["Lena", "Tom"]},
+    {"id": "m-security-09", "day": 9, "time": "10:00", "app": "com.microsoft.teams2", "title": "Incident review", "speakers": ["Sam", "Dev", "Priya"]},
+    {"id": "m-allhands-11", "day": 11, "time": "17:00", "app": "us.zoom.xos", "title": "All hands", "speakers": ["Lena", "Marcus"]},
+    {"id": "m-design-12", "day": 12, "time": "15:00", "app": "us.zoom.xos", "title": "Checkout design review", "speakers": ["Priya", "Tom"]},
+    {"id": "m-customer-14", "day": 14, "time": "13:00", "app": "com.google.Chrome", "title": "Account review", "speakers": ["Marcus", "Lena"]},
+    {"id": "m-platform-16", "day": 16, "time": "10:30", "app": "us.zoom.xos", "title": "Platform sync", "speakers": ["Kai", "Sam"]},
+    {"id": "m-standup-18", "day": 18, "time": "09:30", "app": "us.zoom.xos", "title": "Daily standup", "speakers": ["Priya", "Tom", "Kai"]},
+    {"id": "m-board-20", "day": 20, "time": "16:00", "app": "us.zoom.xos", "title": "Board prep", "speakers": ["Lena", "Marcus"]},
+    {"id": "m-mobile-22", "day": 22, "time": "11:00", "app": "com.microsoft.teams2", "title": "Mobile release check-in", "speakers": ["Tom", "Kai"]},
+    {"id": "m-sales-24", "day": 24, "time": "14:30", "app": "us.zoom.xos", "title": "Acme discovery call", "speakers": ["Marcus", "Dana"]},
+    {"id": "m-planning-26", "day": 26, "time": "10:00", "app": "us.zoom.xos", "title": "Quarter planning", "speakers": ["Lena", "Priya", "Sam"]},
+    {"id": "m-hr-28", "day": 28, "time": "15:30", "app": "com.google.Chrome", "title": "People team update", "speakers": ["Lena", "Tom"]}
+  ],
+  "screen": [
+    {"id": "s-bill-1", "day": 1, "time": "10:12", "app": "Linear", "bundle": "com.linear", "title": "BILL-311 Invoice totals off by one cent", "text": "BILL-311 Invoice totals off by one cent when sales tax is applied. Steps: create invoice with three line items at 19.99, tax 8.25%. Expected 64.92, got 64.91. Priority high. Assignee Kai."},
+    {"id": "s-bill-2", "day": 3, "time": "15:40", "app": "Google Chrome", "bundle": "com.google.Chrome", "title": "Fix rounding in invoice tax calculation #482", "text": "Pull request #482 Fix rounding in invoice tax calculation. Round each line item to cents before summing tax instead of rounding the total once. Closes BILL-311. 2 approvals. All checks passed."},
+    {"id": "x-bill-1", "day": 5, "time": "11:05", "app": "Mail", "bundle": "com.apple.mail", "title": "New invoice template", "text": "Marketing sent the new invoice template. The logo is bigger and the footer font changed to Inter. Please use it for all invoices from next month."},
+
+    {"id": "s-trip-1", "day": 3, "time": "08:15", "app": "Mail", "bundle": "com.apple.mail", "title": "Your flight confirmation ABX93Q", "text": "Booking reference ABX93Q. TAP Air Portugal TP1351 London Heathrow to Lisbon. Departs Thursday 14 November 07:40, arrives 10:15. Seat 14C. Checked bag included."},
+    {"id": "s-trip-2", "day": 4, "time": "12:30", "app": "Calendar", "bundle": "com.apple.iCal", "title": "Team offsite Lisbon", "text": "Team offsite Lisbon, 14 to 16 November. All day. Location: Lisbon. Notes: travel day Thursday morning, return Saturday evening."},
+    {"id": "x-trip-1", "day": 7, "time": "14:20", "app": "Terminal", "bundle": "com.apple.Terminal", "title": "perf record", "text": "Recording flight recorder profile for the ingest service. jfr dump saved to /tmp/ingest.jfr, 312 MB. Flight recording duration 120 s."},
+
+    {"id": "s-db-1", "day": 5, "time": "16:45", "app": "Notion", "bundle": "notion.id", "title": "Postgres 16 upgrade plan", "text": "Postgres 16 upgrade plan. Method: pg_upgrade with --link on the primary, replicas rebuilt afterwards. Maintenance window Saturday 02:00 to 03:00 UTC. Owner: Dev. Status: approved."},
+    {"id": "s-db-2", "day": 6, "time": "17:10", "app": "Slack", "bundle": "com.tinyspeck.slackmacgap", "title": "#infra", "text": "#infra Dev: if pg_upgrade fails we restore the primary from the EBS snapshot taken at 01:30 and point the app back at it. Sam: ok, I will take the snapshot and watch the replicas."},
+    {"id": "x-db-1", "day": 10, "time": "09:50", "app": "Google Chrome", "bundle": "com.google.Chrome", "title": "Postgres documentation", "text": "PostgreSQL 16 release notes: logical replication from standby servers, SIMD acceleration for JSON parsing, new pg_stat_io view for I/O statistics."},
+
+    {"id": "s-hire-1", "day": 7, "time": "09:05", "app": "Mail", "bundle": "com.apple.mail", "title": "Offer letter: Maria Chen", "text": "Offer letter for Maria Chen, Senior Backend Engineer. Start date Monday 6 January. Base salary as discussed. Please countersign by Friday."},
+    {"id": "s-hire-2", "day": 6, "time": "18:20", "app": "Notion", "bundle": "notion.id", "title": "Interview scorecard: Maria Chen", "text": "Interview loop scorecard. System design: strong hire, designed a sharded rate limiter with clear trade-offs. Coding: hire. Values: strong hire. Concern: limited frontend experience."},
+    {"id": "x-hire-1", "day": 12, "time": "10:40", "app": "Mail", "bundle": "com.apple.mail", "title": "Offer from Wayfare", "text": "Exclusive offer: 30% off backend storage for engineers who start a trial before Monday. Limited time offer."},
+
+    {"id": "s-sec-1", "day": 9, "time": "08:20", "app": "Slack", "bundle": "com.tinyspeck.slackmacgap", "title": "#security", "text": "#security Sam: the AWS access key from the public gist is rotated. CloudTrail for the last 30 days shows no calls from unknown IPs. Closing the incident as no misuse."},
+    {"id": "s-sec-2", "day": 9, "time": "07:55", "app": "Google Chrome", "bundle": "com.google.Chrome", "title": "IAM Access keys", "text": "IAM Users ci-deploy Security credentials Access keys [REDACTED:AWSKEY] Status Inactive Last used 2 days ago Create access key Make active Delete"},
+
+    {"id": "s-rev-1", "day": 10, "time": "11:30", "app": "Numbers", "bundle": "com.apple.iWork.Numbers", "title": "Q3 revenue.numbers", "text": "Q3 revenue 4.2M, up 12% quarter over quarter. EMEA 1.9M driven by renewals, North America 1.8M, APAC 0.5M. Plan was 3.9M."},
+    {"id": "x-rev-1", "day": 2, "time": "13:15", "app": "Numbers", "bundle": "com.apple.iWork.Numbers", "title": "Q2 revenue.numbers", "text": "Q2 revenue 3.75M. North America 1.7M, EMEA 1.6M, APAC 0.45M. Plan was 3.8M, missed by 1%."},
+
+    {"id": "s-review-1", "day": 10, "time": "16:05", "app": "Calendar", "bundle": "com.apple.iCal", "title": "Design review: Checkout redesign", "text": "Design review: Checkout redesign. Moved to Thursday 15:00 to 16:00. Attendees Priya, Tom, Kai. Figma link in description."},
+    {"id": "s-review-2", "day": 10, "time": "16:07", "app": "Slack", "bundle": "com.tinyspeck.slackmacgap", "title": "#design", "text": "#design Priya: heads up, the checkout review got pushed to Thursday afternoon because Tom is out Wednesday. Figma link in the thread."},
+    {"id": "x-review-1", "day": 1, "time": "14:00", "app": "Calendar", "bundle": "com.apple.iCal", "title": "Logo review", "text": "Logo review with the brand agency. Tuesday 11:00. Three directions to review."},
+
+    {"id": "s-pay-1", "day": 11, "time": "10:20", "app": "Figma", "bundle": "com.figma.Desktop", "title": "Checkout v3", "text": "Checkout v3 Payment step. Apple Pay and Google Pay buttons above the card form. Card number, expiry, CVC. Pay 64.92 button. Variant B."},
+
+    {"id": "s-vpn-1", "day": 0, "time": "10:00", "app": "Notion", "bundle": "notion.id", "title": "IT onboarding: VPN", "text": "Install WireGuard from the Mac App Store. Import the corp0 config from the vault. Connect before opening staging or the admin console. Split tunnel is on, so video calls stay off the VPN."},
+    {"id": "s-vpn-2", "day": 0, "time": "10:25", "app": "Terminal", "bundle": "com.apple.Terminal", "title": "zsh", "text": "$ sudo wg-quick up corp0 [#] ip link add corp0 type wireguard [#] wg setconf corp0 interface: corp0 latest handshake: 3 seconds ago transfer: 1.2 KiB received"},
+
+    {"id": "s-globex-1", "day": 13, "time": "09:40", "app": "Mail", "bundle": "com.apple.mail", "title": "Re: Export keeps failing", "text": "From Globex support lead: exporting to CSV times out for our accounts with more than 50k rows. This blocks our month end close. Please escalate."},
+    {"id": "s-globex-2", "day": 13, "time": "11:15", "app": "Linear", "bundle": "com.linear", "title": "ENG-904 CSV export timeout", "text": "ENG-904 CSV export times out for large accounts. Export runs in the request; move it to a background job and email a download link. Customer: Globex. Priority urgent."},
+
+    {"id": "s-oncall-1", "day": 15, "time": "09:00", "app": "Calendar", "bundle": "com.apple.iCal", "title": "On-call: Dev Patel", "text": "On-call primary: Dev Patel, Monday 18 November to Monday 25 November. Secondary: Sam."},
+    {"id": "s-oncall-2", "day": 17, "time": "18:40", "app": "Slack", "bundle": "com.tinyspeck.slackmacgap", "title": "#oncall", "text": "#oncall Kai: I'll take Dev's shift Thursday night so he can go to the wedding. Updated PagerDuty."},
+
+    {"id": "s-rate-1", "day": 15, "time": "14:10", "app": "Google Chrome", "bundle": "com.google.Chrome", "title": "API reference: Rate limits", "text": "Rate limits. Each token may make 600 requests per minute. Above that the API answers 429 Too Many Requests with a Retry-After header in seconds. Bulk endpoints count as 10 requests."},
+    {"id": "x-rate-1", "day": 21, "time": "10:10", "app": "Google Chrome", "bundle": "com.google.Chrome", "title": "Exchange rates", "text": "EUR to USD exchange rate 1.0842. Rate updated every minute. Historical rates per day."},
+
+    {"id": "s-oom-1", "day": 16, "time": "08:45", "app": "Terminal", "bundle": "com.apple.Terminal", "title": "kubectl", "text": "$ kubectl describe pod ingest-7d9f4 State: Terminated Reason: OOMKilled Exit Code: 137 Restart Count: 14 Limits: memory: 512Mi"},
+    {"id": "s-oom-2", "day": 16, "time": "12:30", "app": "Slack", "bundle": "com.tinyspeck.slackmacgap", "title": "#platform", "text": "#platform Kai: bumped the ingest memory limit to 1Gi, no restarts since. The batch buffer grew after the parser change."},
+
+    {"id": "s-talk-1", "day": 17, "time": "08:10", "app": "Mail", "bundle": "com.apple.mail", "title": "RustConf: your proposal was accepted", "text": "Congratulations, your talk Local-first search on your laptop is accepted for RustConf. 30 minute slot on 12 September. Speaker travel is covered."},
+    {"id": "x-talk-1", "day": 19, "time": "11:00", "app": "Google Chrome", "bundle": "com.google.Chrome", "title": "RustConf schedule", "text": "RustConf schedule day 1. Keynote, async traits in practice, embedded Rust on microcontrollers, lunch."},
+
+    {"id": "s-lunch-1", "day": 19, "time": "11:45", "app": "Slack", "bundle": "com.tinyspeck.slackmacgap", "title": "#office", "text": "#office team lunch Friday 12:30 at Thai Basil on 5th Street. RSVP in thread by noon Thursday."},
+
+    {"id": "s-exp-1", "day": 19, "time": "15:20", "app": "Google Chrome", "bundle": "com.google.Chrome", "title": "Expensify", "text": "Expensify Report Berlin client visit 3 receipts missing: taxi 24 EUR, dinner 86 EUR, train 39 EUR. Submit blocked until receipts are attached."},
+    {"id": "s-exp-2", "day": 20, "time": "09:10", "app": "Mail", "bundle": "com.apple.mail", "title": "Reminder: expenses", "text": "Finance reminder: expense reports for this month must be submitted by the 5th. Late reports are paid next cycle."},
+
+    {"id": "s-lat-1", "day": 20, "time": "10:35", "app": "Google Chrome", "bundle": "com.google.Chrome", "title": "Grafana - Search", "text": "Grafana dashboard Search API p95 latency 840 ms since deploy 2026.11.03, was 190 ms. Error rate 0.2%. Throughput flat."},
+
+    {"id": "s-pw-1", "day": 21, "time": "13:30", "app": "Linear", "bundle": "com.linear", "title": "ENG-877 Password reset links expire too soon", "text": "ENG-877 Password reset email links expire after 5 minutes instead of 24 hours. TTL configured as 24 but read as minutes. Many support tickets."},
+
+    {"id": "s-board-1", "day": 20, "time": "14:00", "app": "Notion", "bundle": "notion.id", "title": "Board deck outline", "text": "Board deck outline. 1 ARR and net retention. 2 Burn multiple 1.4. 3 Hiring plan, 9 roles. 4 Runway 26 months at current burn. 5 Asks."},
+
+    {"id": "s-dent-1", "day": 22, "time": "08:00", "app": "Messages", "bundle": "com.apple.MobileSMS", "title": "Smile Dental", "text": "Reminder: your appointment with Dr. Alvarez is Tuesday at 4:30 PM. Reply C to confirm or R to reschedule."},
+
+    {"id": "s-de-1", "day": 22, "time": "09:30", "app": "Mail", "bundle": "com.apple.mail", "title": "Lieferverzögerung Bestellung 55120", "text": "Sehr geehrte Damen und Herren, die Lieferung der 12 Monitore aus Bestellung 55120 verzögert sich leider bis zum 3. Dezember. Wir entschuldigen uns."},
+    {"id": "s-es-1", "day": 23, "time": "12:10", "app": "Slack", "bundle": "com.tinyspeck.slackmacgap", "title": "#ventas", "text": "#ventas Dana: la demo con el cliente de Madrid se movió al lunes a las 10. Necesitamos la versión nueva del panel."},
+
+    {"id": "s-ret-1", "day": 23, "time": "16:20", "app": "Notion", "bundle": "notion.id", "title": "Data retention policy", "text": "Data retention policy. Application logs: 30 days. Database backups: 90 days. Personal data: deleted within 7 days of a verified request. Audit logs: 1 year."},
+
+    {"id": "s-mob-1", "day": 22, "time": "10:05", "app": "Google Chrome", "bundle": "com.google.Chrome", "title": "App Store Connect", "text": "App Store Connect Aftersight iOS Version 3.4.1 Waiting for Review Build 1187 Submitted 2 days ago Phased release enabled"},
+    {"id": "s-mob-2", "day": 23, "time": "17:30", "app": "Slack", "bundle": "com.tinyspeck.slackmacgap", "title": "#mobile", "text": "#mobile Tom: iOS 3.4.1 is approved, phased release over 7 days starts tomorrow."},
+    {"id": "x-mob-1", "day": 8, "time": "15:00", "app": "Google Chrome", "bundle": "com.google.Chrome", "title": "Release notes 3.3.0", "text": "Release notes 3.3.0: dark mode for settings, faster sync, fixed a crash when opening shared links."},
+
+    {"id": "s-okr-1", "day": 25, "time": "11:40", "app": "Notion", "bundle": "notion.id", "title": "Q1 OKRs", "text": "Q1 OKR 1: reduce customer onboarding time from 14 days to 5 days. KR: 80% of new accounts live in under a week. Owner: Lena."},
+
+    {"id": "s-dsar-1", "day": 24, "time": "09:15", "app": "Mail", "bundle": "com.apple.mail", "title": "Data subject access request", "text": "We received a data subject access request from a customer. Under GDPR we must respond within 30 days, by 24 December. Ticket PRIV-12."},
+
+    {"id": "s-hook-1", "day": 25, "time": "07:50", "app": "Terminal", "bundle": "com.apple.Terminal", "title": "worker-3 logs", "text": "worker-3 ERROR stripe webhook signature verification failed: timestamp outside the tolerance zone (412 s) event evt_1Q retrying"},
+    {"id": "s-hook-2", "day": 25, "time": "10:15", "app": "Slack", "bundle": "com.tinyspeck.slackmacgap", "title": "#payments", "text": "#payments Sam: worker-3's clock drifted 7 minutes, so Stripe rejected the signatures. Restarted chrony, webhooks are green again."},
+
+    {"id": "s-ooo-1", "day": 26, "time": "12:00", "app": "Calendar", "bundle": "com.apple.iCal", "title": "OOO: Priya", "text": "Out of office: Priya, 20 December to 3 January."},
+
+    {"id": "s-initech-1", "day": 26, "time": "14:45", "app": "Mail", "bundle": "com.apple.mail", "title": "Initech renewal", "text": "Initech renewal proposal: 3-year term, 8% price uplift in year one, flat after. Signature needed by 30 November."},
+
+    {"id": "s-code-1", "day": 27, "time": "10:50", "app": "Visual Studio Code", "bundle": "com.microsoft.VSCode", "title": "sync.rs", "text": "// TODO(kai): replace polling with websocket push; polling every 5 s wastes battery fn poll_changes(client: &Client) -> Result<Changes>"},
+    {"id": "s-code-2", "day": 27, "time": "11:20", "app": "Google Chrome", "bundle": "com.google.Chrome", "title": "Review #503", "text": "Review on #503 by Sam: please avoid unwrap() here, the file may be missing. Use ? and map the error to StoreError::Missing."},
+
+    {"id": "s-acme-1", "day": 24, "time": "16:10", "app": "Notion", "bundle": "notion.id", "title": "Acme deal", "text": "Acme deal. 2,000 seats. Blocker: SAML single sign-on with Okta. Target close end of quarter. Champion: Dana."},
+
+    {"id": "s-print-1", "day": 14, "time": "10:30", "app": "Notes", "bundle": "com.apple.Notes", "title": "Office", "text": "Printer on floor 3 needs toner, ticket filed with facilities. Meeting room B projector cable missing."},
+
+    {"id": "s-dns-1", "day": 18, "time": "15:00", "app": "Notion", "bundle": "notion.id", "title": "Postmortem: DNS outage", "text": "Postmortem DNS outage. Duration 47 minutes. Cause: TTL set to 86400 on the new record, old IP cached. Action items: lower TTL before migrations, add synthetic checks."},
+
+    {"id": "s-flag-1", "day": 28, "time": "09:45", "app": "Slack", "bundle": "com.tinyspeck.slackmacgap", "title": "#releases", "text": "#releases new-editor flag enabled for 10% of workspaces. Watching error rates, next step 50% on Monday."},
+
+    {"id": "s-tax-1", "day": 28, "time": "19:10", "app": "Mail", "bundle": "com.apple.mail", "title": "Your 1099-B is ready", "text": "Your 2025 Form 1099-B is available in Documents. Download it before filing your return."},
+
+    {"id": "s-lease-1", "day": 29, "time": "20:05", "app": "Mail", "bundle": "com.apple.mail", "title": "Lease renewal", "text": "Lease renewal for unit 4B: monthly rent increases from $2,300 to $2,450 starting 1 February. Sign by 15 January."},
+
+    {"id": "s-ndcg-1", "day": 29, "time": "11:10", "app": "Google Chrome", "bundle": "com.google.Chrome", "title": "eval.ipynb", "text": "Retrieval eval results: keyword nDCG@10 0.61, hybrid ranking nDCG@10 0.68, recall@20 0.88."},
+
+    {"id": "s-agenda-1", "day": 8, "time": "13:00", "app": "Notion", "bundle": "notion.id", "title": "Offsite agenda", "text": "Offsite agenda. Day 1: strategy and roadmap. Day 2: hackathon. Day 3: free morning, then travel home."},
+
+    {"id": "s-budget-1", "day": 12, "time": "09:20", "app": "Notion", "bundle": "notion.id", "title": "Capture performance budget", "text": "Capture performance budget: InsertFrame p99 under 50 ms while retention runs. Search p95 under 150 ms."},
+
+    {"id": "s-leave-1", "day": 28, "time": "16:40", "app": "Google Chrome", "bundle": "com.google.Chrome", "title": "HR portal: Parental leave", "text": "Parental leave policy: 16 weeks fully paid for every parent, taken within the first year. Apply in the HR portal 8 weeks ahead."},
+
+    {"id": "x-misc-1", "day": 16, "time": "14:30", "app": "Slack", "bundle": "com.tinyspeck.slackmacgap", "title": "#random", "text": "#random anyone know a good place to fix a bike wheel near the office? Mine's bent."},
+    {"id": "x-misc-2", "day": 18, "time": "12:10", "app": "Google Chrome", "bundle": "com.google.Chrome", "title": "Weather", "text": "Weather Friday: rain in the morning, 11 degrees, clearing in the afternoon."}
+  ],
+  "audio": [
+    {"id": "a-bill-1", "meeting": "m-standup-02", "offset": 40, "speaker": "Kai", "text": "We'll ship the invoice fix on Friday, the rounding change is in review."},
+    {"id": "a-std-1", "meeting": "m-standup-02", "offset": 70, "speaker": "Tom", "text": "I'm still on the settings page, nothing blocking."},
+    {"id": "a-std-2", "meeting": "m-standup-02", "offset": 95, "speaker": "Priya", "text": "I'll pair with Kai after this on the test fixtures."},
+
+    {"id": "a-trip-1", "meeting": "m-trip-04", "offset": 30, "speaker": "Lena", "text": "The hotel near Alfama is booked for three nights, everyone gets their own room."},
+    {"id": "a-trip-2", "meeting": "m-trip-04", "offset": 75, "speaker": "Priya", "text": "Can we keep the last day free for a hike along the coast?"},
+
+    {"id": "a-db-1", "meeting": "m-infra-06", "offset": 20, "speaker": "Dev", "text": "The database upgrade will need about twenty minutes of downtime, so we do it in the night window."},
+    {"id": "a-db-2", "meeting": "m-infra-06", "offset": 60, "speaker": "Sam", "text": "I can watch the replicas while you run it."},
+
+    {"id": "a-hire-1", "meeting": "m-hiring-08", "offset": 25, "speaker": "Lena", "text": "Maria accepted, she starts right after new year on the backend team."},
+    {"id": "a-hire-2", "meeting": "m-hiring-08", "offset": 70, "speaker": "Tom", "text": "Great, I'll set up her laptop and accounts the week before."},
+
+    {"id": "a-sec-1", "meeting": "m-security-09", "offset": 30, "speaker": "Sam", "text": "We rotated the credentials within an hour and found no unauthorized access in the logs."},
+    {"id": "a-sec-2", "meeting": "m-security-09", "offset": 65, "speaker": "Dev", "text": "Let's add secret scanning to the pre-commit hooks so it does not happen again."},
+
+    {"id": "a-rev-1", "meeting": "m-allhands-11", "offset": 45, "speaker": "Lena", "text": "Renewals in Europe are the reason we beat the plan this quarter."},
+    {"id": "a-allh-1", "meeting": "m-allhands-11", "offset": 90, "speaker": "Marcus", "text": "Thanks everyone, questions in the channel please."},
+
+    {"id": "a-pay-1", "meeting": "m-design-12", "offset": 35, "speaker": "Priya", "text": "Users kept missing the express pay option, so we moved those buttons to the top of the payment step."},
+    {"id": "a-pay-2", "meeting": "m-design-12", "offset": 80, "speaker": "Tom", "text": "Makes sense, conversion on variant B looks better too."},
+
+    {"id": "a-globex-1", "meeting": "m-customer-14", "offset": 30, "speaker": "Marcus", "text": "Globex says they will not renew unless the export problem is fixed this month."},
+    {"id": "a-cust-1", "meeting": "m-customer-14", "offset": 70, "speaker": "Lena", "text": "Let's put an engineer on it this week."},
+
+    {"id": "a-oom-1", "meeting": "m-platform-16", "offset": 25, "speaker": "Kai", "text": "The pod kept getting killed for using too much memory after the parser change."},
+    {"id": "a-rate-1", "meeting": "m-platform-16", "offset": 60, "speaker": "Sam", "text": "Partners keep hitting the throttling on the public API during their nightly syncs."},
+
+    {"id": "a-talk-1", "meeting": "m-standup-18", "offset": 30, "speaker": "Priya", "text": "I need to finish the slides for my conference talk by next Friday."},
+    {"id": "a-lat-1", "meeting": "m-standup-18", "offset": 60, "speaker": "Kai", "text": "The slowdown came from the new ranking feature, we're rolling it back today."},
+    {"id": "a-pw-1", "meeting": "m-standup-18", "offset": 90, "speaker": "Tom", "text": "The reset links were dying way too fast, the TTL was in minutes not hours."},
+    {"id": "a-dns-1", "meeting": "m-standup-18", "offset": 120, "speaker": "Priya", "text": "The outage lasted about three quarters of an hour before the cache cleared."},
+
+    {"id": "a-board-1", "meeting": "m-board-20", "offset": 30, "speaker": "Marcus", "text": "The board will ask how long the money lasts, we have a bit over two years."},
+    {"id": "a-board-2", "meeting": "m-board-20", "offset": 70, "speaker": "Lena", "text": "Let's open with net retention, it's our best number."},
+
+    {"id": "a-mob-1", "meeting": "m-mobile-22", "offset": 30, "speaker": "Kai", "text": "The Android build is stuck in the Play Store policy review, they flagged the background location wording."},
+    {"id": "a-mob-2", "meeting": "m-mobile-22", "offset": 70, "speaker": "Tom", "text": "I'll rewrite the permission text tonight."},
+
+    {"id": "a-acme-1", "meeting": "m-sales-24", "offset": 30, "speaker": "Dana", "text": "Acme can't roll out to all two thousand seats until we support single sign-on through Okta."},
+    {"id": "a-initech-1", "meeting": "m-sales-24", "offset": 75, "speaker": "Marcus", "text": "Initech wants a discount if they commit for three years."},
+
+    {"id": "a-okr-1", "meeting": "m-planning-26", "offset": 30, "speaker": "Lena", "text": "Our main goal next quarter is getting new customers live in under a week."},
+    {"id": "a-ret-1", "meeting": "m-planning-26", "offset": 70, "speaker": "Sam", "text": "Legal wants backups gone after three months, so the bucket lifecycle needs a change."},
+    {"id": "a-ooo-1", "meeting": "m-planning-26", "offset": 110, "speaker": "Priya", "text": "I'm out over the holidays, send design questions to Tom while I'm away."},
+
+    {"id": "a-leave-1", "meeting": "m-hr-28", "offset": 30, "speaker": "Lena", "text": "HR confirmed the new leave policy covers adoption and foster parents too."},
+    {"id": "a-hr-1", "meeting": "m-hr-28", "offset": 70, "speaker": "Tom", "text": "Benefits enrollment closes on the fifteenth."}
+  ]
+}

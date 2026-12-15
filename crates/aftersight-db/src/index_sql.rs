@@ -41,7 +41,7 @@ pub enum IndexSource {
 }
 
 impl IndexSource {
-    const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Frame => "frame",
             Self::Transcript => "transcript",
@@ -376,7 +376,7 @@ pub(crate) fn pending_chunks(
     rows
 }
 
-fn count(conn: &Connection, sql: &str) -> Result<u64, StatementError> {
+pub(crate) fn count(conn: &Connection, sql: &str) -> Result<u64, StatementError> {
     let value: i64 =
         conn.query_row(sql, [], |row| row.get(0)).map_err(|err| statement_error(&err))?;
     Ok(u64::try_from(value).unwrap_or(0))
@@ -409,7 +409,7 @@ pub(crate) fn index_progress(conn: &Connection) -> Result<IndexProgress, Stateme
     })
 }
 
-fn vector_blob(vector: &[f32]) -> Result<Vec<u8>, StatementError> {
+pub(crate) fn vector_blob(vector: &[f32]) -> Result<Vec<u8>, StatementError> {
     if vector.len() != VECTOR_DIM || vector.iter().any(|value| !value.is_finite()) {
         return Err(invalid());
     }

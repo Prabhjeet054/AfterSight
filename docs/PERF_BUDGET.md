@@ -99,7 +99,7 @@ Every Phase 0 budget above still applies, and it must still be met **while Phase
 | STT real-time factor | under 0.3 for `whisper-base` and `whisper-small` with Metal (30 s of speech transcribed in under 9 s) | P1-09 | 0.014–0.015 (`base.en`), 0.051–0.089 (`small`), M3 Pro; [eval](#stt-eval-results) |
 | Transcript available after speech ends | p95 under 20 s from the end of a spoken phrase to its transcript being searchable | P1-09, P1-23 | — |
 | Embedding backfill CPU | at most 1 core on average; paused when on battery below 30% | P1-14, P1-16 | — |
-| Hybrid search | p95 under 300 ms on 1M chunks (keyword + semantic + fusion, warm cache) | P1-17 | — |
+| Hybrid search | p95 under 300 ms on 1M chunks (keyword + semantic + fusion, warm cache) | P1-17 | **Not met at 1M:** database side p95 2.8–3.0 s (`vec0` scans 1.5 GB of vectors through SQLCipher; keyword alone 15–38 ms), plus about 120 ms of query embedding ([testing/hybrid-search.md](testing/hybrid-search.md#item-5-1000000-chunks)). On the 3,269-chunk retrieval eval: p95 139 ms ([evals/retrieval](../evals/retrieval/README.md)) |
 | Chat first token | under 3 s with an 8B instruct model (4-bit quantized) in Ollama on 16 GB RAM, 8k-token context | P1-19, P1-20 | — |
 | Audio storage | under 200 MB per 8-hour day of meetings (Opus 24 kbps mono, speech only) | P1-08 | — |
 | Resident memory, models loaded | under 1.2 GB for `aftersightd` with VAD, STT, diarization, and embedding models loaded | P1-23, P1-30 | Not met by the embedder alone: about 1.56 GB resident with `multilingual-e5-small` loaded (tokenizer about 270 MB, fp32 weights 470 MB), 3.8 GB peak while `CoreML` compiles (P1-15, [ADR 0036](adr/0036-embedding-engine.md)) |

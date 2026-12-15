@@ -50,6 +50,8 @@ mod audio_sql;
 mod audit;
 mod error;
 mod guard;
+mod hybrid;
+mod hybrid_sql;
 mod index_sql;
 mod lifecycle;
 mod media;
@@ -74,6 +76,10 @@ pub use audio_read::{
 pub use audio_sql::audio_key_id;
 pub use audit::{verify_audit_chain, AuditChainBreak};
 pub use error::{DbError, FaultKind, WriteError};
+pub use hybrid::{
+    Degraded, HitSource, HybridCursor, HybridHit, HybridPage, HybridQuery, HybridSnapshot,
+    MatchedBy, QueryVector, SearchMode, SearchSources, HYBRID_PAGE_MAX, RRF_K,
+};
 pub use index_sql::{
     ChunkBatch, ChunkWriteOutcome, FrameForIndex, IndexProgress, IndexSource, IndexState, NewChunk,
     PendingChunk, TranscriptForIndex, VectorHit, VectorWriteOutcome, DEFAULT_VECTOR_CAP,
@@ -104,6 +110,8 @@ mod audio_read_tests;
 #[cfg(test)]
 mod audio_tests;
 #[cfg(test)]
+mod hybrid_tests;
+#[cfg(test)]
 mod index_tests;
 #[cfg(test)]
 mod lifecycle_tests;
@@ -115,6 +123,8 @@ mod search_tests;
 mod sql_lint;
 #[cfg(test)]
 mod testing16;
+#[cfg(test)]
+mod testing17;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

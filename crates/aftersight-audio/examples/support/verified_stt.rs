@@ -129,3 +129,14 @@ pub async fn open_or_install(data_dir: &Path, id: &str) -> VerifiedModelPath {
     }
     store.open(&model_id).unwrap_or_else(|error| panic!("open {id}: {error}"))
 }
+
+/// Uninstalls `id` from the store under `data_dir`, as the user removing a
+/// model does.
+pub fn remove_installed(data_dir: &Path, id: &str) {
+    let store =
+        ModelStore::new(data_dir, test_manifest(id), Arc::new(TestClock::new(1_700_000_000_000)))
+            .expect("store");
+    store
+        .remove(&ModelId::parse(id).expect("id"))
+        .unwrap_or_else(|error| panic!("remove {id}: {error}"));
+}

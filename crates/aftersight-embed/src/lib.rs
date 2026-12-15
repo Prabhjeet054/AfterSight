@@ -43,6 +43,7 @@ mod embedder;
 mod error;
 mod governed;
 mod guard;
+mod hybrid;
 mod indexer;
 mod onnx;
 mod reembed;
@@ -56,11 +57,14 @@ pub use embedder::{cosine, embed_query, word_spans, EmbedKind, Embedder, Inferen
 pub use error::EmbedError;
 pub use governed::{EmbedConfig, EmbedStats, GovernedEmbedder};
 pub use guard::{check_scrubbed, HIGH_SEVERITY};
+pub use hybrid::{HybridSearcher, Reranker, SearchConfig, QUERY_EMBED_BUDGET};
 pub use indexer::{DbVectorStore, Indexer, IndexerConfig, RoundReport, MIN_VECTOR_CAP};
 pub use onnx::{OnnxConfig, Provider};
 pub use reembed::{reembed, reembed_until, ChunkText, ReembedReport, VectorStore};
 pub use spec::{default_model_id, ModelSpec, Pooling, MODEL_SPECS};
 
+#[cfg(test)]
+mod hybrid_tests;
 #[cfg(test)]
 mod index_tests;
 #[cfg(test)]
@@ -69,5 +73,7 @@ mod real_tests;
 mod testing15;
 #[cfg(test)]
 mod testing16;
+#[cfg(test)]
+mod testing17;
 #[cfg(test)]
 mod tests;

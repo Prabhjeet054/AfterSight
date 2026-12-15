@@ -394,6 +394,10 @@ impl InferenceEngine for OnnxEngine {
         self.spec.dim
     }
 
+    fn installed(&self) -> bool {
+        self.primary.is_file()
+    }
+
     fn model_id(&self) -> &str {
         &self.model_id
     }

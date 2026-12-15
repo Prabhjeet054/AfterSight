@@ -79,7 +79,7 @@ pub(crate) fn governor() -> Arc<Governor> {
     governor
 }
 
-fn embedder(model: &str, governor: &Arc<Governor>) -> Arc<GovernedEmbedder> {
+pub(crate) fn embedder(model: &str, governor: &Arc<Governor>) -> Arc<GovernedEmbedder> {
     let engine = Arc::new(Words { model: model.to_owned(), calls: AtomicU64::new(0) });
     Arc::new(GovernedEmbedder::new(
         engine as Arc<dyn InferenceEngine>,
@@ -217,7 +217,7 @@ pub(crate) fn open(dir: &Path) -> CaptureDb {
     .expect("open")
 }
 
-async fn frames(db: &CaptureDb, count: i64, start: i64, tag: &str) -> Vec<i64> {
+pub(crate) async fn frames(db: &CaptureDb, count: i64, start: i64, tag: &str) -> Vec<i64> {
     let app = db.writer().upsert_app("com.example.notes", "Notes").await.expect("app");
     let segment = db.writer().segment_for(start).await.expect("segment");
     assert!(count * 1_000 < HOUR, "one segment");
@@ -258,7 +258,7 @@ async fn frames(db: &CaptureDb, count: i64, start: i64, tag: &str) -> Vec<i64> {
     ids
 }
 
-fn indexer(db: &CaptureDb, model: &str, governor: &Arc<Governor>, cap: u64) -> Indexer {
+pub(crate) fn indexer(db: &CaptureDb, model: &str, governor: &Arc<Governor>, cap: u64) -> Indexer {
     let store =
         DbVectorStore::new(db.reader().clone(), db.writer().clone(), Arc::new(SystemClock), cap);
     Indexer::new(

@@ -169,6 +169,13 @@ impl GovernedEmbedder {
         self.config
     }
 
+    /// Whether the model's files are still installed: false once the user
+    /// uninstalled it, though its sessions are still loaded.
+    #[must_use]
+    pub fn installed(&self) -> bool {
+        self.engine.installed()
+    }
+
     /// The governor the permits come from.
     #[must_use]
     pub fn governor(&self) -> &Arc<Governor> {

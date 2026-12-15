@@ -636,6 +636,60 @@ pub(crate) fn parse_query(input: &str) -> Result<Parsed, DbError> {
     if input.trim().is_empty() {
         return Ok(Parsed::Timeline);
     }
+    let clauses = clauses(input)?;
+    if clauses.is_empty() {
+        return Ok(Parsed::Empty);
+    }
+    Ok(Parsed::Match(render(&clauses)))
+}
+
+/// Words too common to rank by on their own, left out of [`parse_any`].
+pub(crate) const STOPWORDS: [&str; 44] = [
+    "a", "an", "the", "and", "or", "for", "are", "was", "were", "is", "be", "to", "of", "in", "on",
+    "at", "it", "we", "do", "did", "does", "i", "my", "me", "what", "when", "where", "which",
+    "who", "how", "why", "with", "that", "this", "from", "about", "our", "you", "your", "they",
+    "have", "has", "any", "there",
+];
+
+/// The same clauses as [`parse_query`], any of them matching: the positive
+/// clauses joined by `OR`, leaving out stop words, with the exclusions
+/// still applied. `None` when no positive clause is left. Hybrid search
+/// ranks these below the all-terms matches, so a natural-language question
+/// still gets a keyword list.
+pub(crate) fn parse_any(input: &str) -> Result<Option<String>, DbError> {
+    if input.contains('\0') || input.chars().count() > MAX_CHARS {
+        return Err(DbError::Invalid);
+    }
+    if input.trim().is_empty() {
+        return Ok(None);
+    }
+    let clauses = clauses(input)?;
+    let stop = |text: &str| STOPWORDS.iter().any(|word| word.eq_ignore_ascii_case(text));
+    let (positive, exclude): (Vec<&Clause>, Vec<&Clause>) =
+        clauses.iter().partition(|clause| !matches!(clause, Clause::Exclude(_)));
+    let positive: Vec<&Clause> = positive
+        .into_iter()
+        .filter(|clause| !matches!(clause, Clause::Term(text) if stop(text)))
+        .collect();
+    if positive.is_empty() {
+        return Ok(None);
+    }
+    let mut out = String::from("(");
+    for (index, clause) in positive.iter().enumerate() {
+        if index > 0 {
+            out.push_str(" OR ");
+        }
+        out.push_str(&render(std::slice::from_ref(*clause)));
+    }
+    out.push(')');
+    for clause in exclude {
+        out.push(' ');
+        out.push_str(&render(std::slice::from_ref(clause)));
+    }
+    Ok(Some(out))
+}
+
+fn clauses(input: &str) -> Result<Vec<Clause>, DbError> {
     let mut clauses = Vec::new();
     let mut rest = input;
     while let Some(ch) = rest.chars().next() {
@@ -673,10 +727,7 @@ pub(crate) fn parse_query(input: &str) -> Result<Parsed, DbError> {
         rest = next;
         push_token(&mut clauses, &token, false)?;
     }
-    if clauses.is_empty() {
-        return Ok(Parsed::Empty);
-    }
-    Ok(Parsed::Match(render(&clauses)))
+    Ok(clauses)
 }
 
 fn take_phrase(input: &str) -> (String, &str) {
@@ -887,6 +938,29 @@ mod sanitize_tests {
         assert_eq!(matched("\"unterminated"), "\"unterminated\"");
         assert!(matches!(parse_query("*"), Ok(Parsed::Empty)));
         assert!(matches!(parse_query("a*"), Ok(Parsed::Match(expr)) if expr == "\"a\""));
+    }
+
+    #[test]
+    fn any_term_form_drops_stop_words_and_keeps_exclusions() {
+        use super::parse_any;
+        assert_eq!(
+            parse_any("how do I connect to the vpn").expect("parse").as_deref(),
+            Some("(\"connect\" OR \"vpn\")")
+        );
+        assert_eq!(
+            parse_any("\"design review\" thursday -logo").expect("parse").as_deref(),
+            Some("(\"design review\" OR \"thursday\") NOT \"logo\"")
+        );
+        assert_eq!(parse_any("deploy*").expect("parse").as_deref(), Some("(\"deploy\"*)"));
+        assert_eq!(parse_any("what is the").expect("parse"), None);
+        assert_eq!(parse_any("   ").expect("parse"), None);
+        assert!(matches!(parse_any("a\0b"), Err(DbError::Invalid)));
+        assert!(matches!(parse_any(&"x".repeat(513)), Err(DbError::Invalid)));
+        // OR and NOT typed by the user are still quoted words, never operators.
+        assert_eq!(
+            parse_any("alpha OR NOT beta").expect("parse").as_deref(),
+            Some("(\"alpha\" OR \"beta\")")
+        );
     }
 
     #[test]

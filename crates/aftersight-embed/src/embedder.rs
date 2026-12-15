@@ -49,6 +49,13 @@ pub trait InferenceEngine: Send + Sync {
         1
     }
 
+    /// Whether the model's files are still installed. Sessions loaded
+    /// before an uninstall keep working from memory, so callers check this
+    /// to stop using a model the user removed.
+    fn installed(&self) -> bool {
+        true
+    }
+
     /// Tokens the model would see for `text` as `kind`, prefix and special
     /// tokens included, after the cut to the model's maximum. The default
     /// counts whitespace-separated words, for engines without a tokenizer.

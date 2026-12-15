@@ -66,3 +66,58 @@ What was built, and where it differs from the plan above.
 - **Why not a side-file index.** The alternatives above still apply:
   - A side file holds vectors in pages that SQLCipher does not encrypt, and vectors can be inverted back to text (T38).
   - Forget would need a second deletion path in another format, with its own compaction and tombstones. Proving it had removed a vector would be harder than one SQL transaction under `secure_delete`.
+
+## Hybrid search (Prompt 17)
+
+`DbReader::hybrid_search(HybridQuery, Option<QueryVector>)` in `aftersight-db` and `HybridSearcher` in `aftersight-embed`. The database never embeds: the caller passes the query vector, so `db` stays below `embed`. Nothing is wired into the API or daemon yet. `GET /v1/search` gains `mode`, `sources` and `speaker` in Prompt 26.
+
+- **Lists.**
+  - Frames FTS5 and transcripts FTS5, each by `bm25`.
+  - Semantic: KNN over `chunk_vec`, chunks resolved to their members.
+  - Keyword mode is the Phase 0 all-words search. In hybrid and semantic modes, each keyword list continues past the all-words matches with any-word matches (positive clauses joined by `OR`, stop words removed, exclusions kept). The user's input is still only ever quoted terms, never FTS5 operators. Without this, a question in plain language has no keyword list at all (evals: keyword nDCG@10 0.244; any-word BM25 0.764).
+- **Fusion.** Weighted reciprocal rank fusion, k = 60. Each list adds `w / (60 + rank)`. The keyword lists have `w = 2(1 − alpha)` and the semantic list `w = 2·alpha`; `search.hybrid_alpha` defaults to 0.5. Order: score, then newer `ts`, then frame before transcript, then higher id. Hybrid at alpha 0 needs no query vector.
+- **Filters and the KNN plan.**
+  - Time, app (frames by app; transcripts by their meeting's app), sources and speaker apply to every list.
+  - With no filter, KNN takes `k = depth + 64` nearest.
+  - With filters, the filtered member rows are counted up to 20,001:
+    - none → no semantic list;
+    - at most 20,000 → pre-filter: `chunk_id IN (filtered chunks)` pushed into vec0;
+    - more → post-filter: `k` scaled by total chunks ÷ filtered chunks × 1.5, capped at 4,096 (vec0's limit).
+  - Results are sorted in Rust by (distance, chunk id): vec0 allows no `ORDER BY` but distance, and SQLite flattens an outer one into it.
+- **Representatives.** A chunk becomes one hit:
+  - a frame chunk: its newest frame;
+  - a transcript chunk (one speaker's turn): the segment with the most query words; on a tie, as for a paraphrase sharing no word, the segment with the most words, then the earliest. Testing 17 item 2: the turn "can everyone hear me okay … We'll ship the invoice fix on Friday" was shown as its first line until this tie rule.
+  - An item reached through several chunks is counted once, at its best rank.
+- **Snippets.**
+  - Keyword hits that matched every word: the FTS5 snippet, as in Phase 0.
+  - Other hits: the 32-word window of the matched chunk (or of the item's text) with the most query words, the middle one among equals, falling back to the start. The frame chunk's "App — Title" line is left out.
+  - Running FTS5 `snippet()` with the any-word expression per hit cost about 110 ms a hit under load, so it is not used.
+- **Pagination.**
+  - Each list is read to a fixed depth per query: `min(4,096, 40 × limit)`, that is 10 pages × 4 × limit, not the prompt's `k = 4 × limit`. So every page of one query fuses the same lists, and the keyset cursor `(score, ts, source, id)` gives no duplicates or gaps.
+  - The cursor also pins the first page's highest frame, transcript and chunk ids, so rows written while paging do not shift later pages.
+  - Each page runs in one read transaction.
+- **Scope.**
+  - `sources` defaults to screen only. Audio must be asked for. `HybridQuery::for_caller(read_audio)` drops the audio source and any speaker filter for a token without `read_audio` ([ADR 0026](0026-token-scope-split.md)), as Phase 0 search does: the answer is the same as a plain search. Prompt 26 calls it on every hybrid search.
+  - A speaker filter implies audio only.
+- **Degraded, never an error.** Semantic or hybrid falls back to keyword with `degraded: "semantic_unavailable"` when any of these holds:
+  - no embedder is installed;
+  - the governor does not allow `WorkClass::Embed` (paused, thermal, battery); this is checked before trying, so the answer is immediate;
+  - the scrubber refuses the query text;
+  - the query embedding misses its budget, `min(timeout / 2, 1 s)`;
+  - the embedder's model is not the index's search model, including during a model change;
+  - the model was uninstalled. Its sessions stay loaded in memory, so the engine checks that its model file still exists before each query (`GovernedEmbedder::installed`).
+
+  The whole search has a 2 s timeout.
+- **Reranker slot.** `aftersight_embed::Reranker` (model id, `rerank(query, &mut hits)`) reorders one page after fusion. If it fails, the page keeps its fused order. Phase 1 ships none:
+  - A cross-encoder costs one forward pass per hit: about 20 passes of a model larger than e5-small per page, against a 300 ms p95 that the query embedding already uses about 120 ms of.
+  - It would be another verified model to download (S14).
+  - The eval leaves little room: hybrid nDCG@10 is 0.83.
+- **Evals** ([evals/retrieval](../../evals/retrieval/README.md)): 100 queries over a synthetic 30-day history.
+
+  | Mode | nDCG@10 | Recall@20 |
+  | --- | --- | --- |
+  | keyword | 0.244 | 0.220 |
+  | semantic | 0.764 | 0.807 |
+  | hybrid | 0.828 | 0.880 |
+
+  Hybrid p95 is 134 ms, almost all of it query embedding.

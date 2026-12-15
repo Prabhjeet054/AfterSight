@@ -11,7 +11,7 @@
 
 #[path = "../../aftersight-audio/examples/support/verified_stt.rs"]
 #[allow(clippy::pedantic)]
-mod verified_stt;
+pub(crate) mod verified_stt;
 
 use std::time::Instant;
 

@@ -38,6 +38,8 @@ macro_rules! speaker_join {
     };
 }
 
+pub(crate) use {speaker_columns, speaker_join};
+
 /// Transcripts with any turn by speaker `?`, or every transcript when NULL.
 macro_rules! speaker_filter {
     ($n:literal) => {
