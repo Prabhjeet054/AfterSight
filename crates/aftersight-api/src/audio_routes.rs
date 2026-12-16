@@ -336,8 +336,8 @@ pub trait AudioPlatform: Send + Sync {
 }
 
 /// The running audio pipeline's controls (the meeting controller). The
-/// daemon attaches it once audio runs (Prompt 23); until then the meeting
-/// routes answer 409.
+/// daemon attaches it once audio runs and detaches it when audio stops;
+/// without it the meeting routes answer 409.
 pub trait AudioRuntime: Send + Sync {
     /// Mutes or unmutes; the runtime audits it.
     fn set_muted(&self, muted: bool, actor: Option<TokenId>);

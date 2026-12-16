@@ -225,6 +225,11 @@ impl DbReader {
         self.read(|conn| map_statement(crate::index_sql::index_progress(conn))).await
     }
 
+    /// Audio chunks waiting for transcription, and the oldest one's start.
+    pub async fn transcribe_backlog(&self) -> Result<crate::TranscribeBacklog, DbError> {
+        self.read(|conn| map_statement(crate::index_sql::transcribe_backlog(conn))).await
+    }
+
     /// Up to `limit` frames after `after`, in id order, for the chunker.
     pub async fn frames_for_index(
         &self,

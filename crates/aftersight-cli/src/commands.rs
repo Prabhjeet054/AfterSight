@@ -28,6 +28,9 @@ pub async fn status(json: bool) -> Result<(), Failure> {
         metrics: health.metrics,
         pipeline: health.pipeline,
         index: health.index,
+        audio: health.audio,
+        llm: health.llm,
+        components_healthy: health.components_healthy,
     };
     if json {
         return output::json(&status);
@@ -64,6 +67,27 @@ pub async fn status(json: bool) -> Result<(), Failure> {
             "  semantic:     {} of {} chunks indexed{capped}{state}",
             index.indexed, index.total
         );
+    }
+    if let Some(audio) = &status.audio {
+        let reasons = if audio.reasons.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", clean(&audio.reasons.join(", "), 128))
+        };
+        let lag = audio
+            .transcribe_lag_ms
+            .map_or_else(String::new, |lag| format!(", oldest {} behind", format_age(lag)));
+        println!(
+            "  audio:        {}{reasons}, {} mode, {} waiting for transcription{lag}",
+            clean(&audio.state, 32),
+            clean(&audio.mode, 32),
+            audio.transcribe_backlog
+        );
+    }
+    if let Some(llm) = &status.llm {
+        let reason =
+            llm.reason.as_deref().map_or_else(String::new, |r| format!(" ({})", clean(r, 32)));
+        println!("  local LLM:    {}{reason}", clean(&llm.state, 32));
     }
     if let Some(recovery) = &status.recovery {
         println!("  recovery:     {}", clean(recovery, 128));

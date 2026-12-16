@@ -217,6 +217,29 @@ pub struct IndexProgress {
     pub next_model_id: Option<String>,
     /// Frames and transcripts not yet read by the chunker.
     pub sources_waiting: u64,
+    /// Capture time of the oldest work waiting: a chunk with no vector (not
+    /// refused or capped), or a frame or transcript not chunked yet.
+    pub oldest_waiting_ts: Option<i64>,
+}
+
+/// Audio chunks not transcribed yet, for health. No content.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TranscribeBacklog {
+    /// Chunks `queued` or `pending`.
+    pub chunks: u64,
+    /// Start of the oldest of them.
+    pub oldest_start_ts: Option<i64>,
+}
+
+pub(crate) fn transcribe_backlog(conn: &Connection) -> Result<TranscribeBacklog, StatementError> {
+    let (chunks, oldest): (i64, Option<i64>) = conn
+        .query_row(
+            "SELECT count(*), min(start_ts) FROM audio_chunks WHERE transcribe_state <> 'done'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|err| statement_error(&err))?;
+    Ok(TranscribeBacklog { chunks: u64::try_from(chunks).unwrap_or(0), oldest_start_ts: oldest })
 }
 
 /// A nearest-neighbour hit.
@@ -391,6 +414,24 @@ pub(crate) fn index_progress(conn: &Connection) -> Result<IndexProgress, Stateme
         Ok(u64::try_from(value).unwrap_or(0))
     };
     let frames_waiting = waiting("SELECT count(*) FROM frames WHERE id > ?1", state.frames_done)?;
+    let oldest = |sql: &str, after: Option<i64>| -> Result<Option<i64>, StatementError> {
+        let row = match after {
+            Some(after) => conn.query_row(sql, params![after], |row| row.get(0)),
+            None => conn.query_row(sql, [], |row| row.get(0)),
+        };
+        row.map_err(|err| statement_error(&err))
+    };
+    let oldest_waiting_ts = [
+        oldest("SELECT min(ts) FROM chunks WHERE embedded_at IS NULL AND skip IS NULL", None)?,
+        oldest("SELECT min(ts) FROM frames WHERE id > ?1", Some(state.frames_done))?,
+        oldest(
+            "SELECT min(start_ts) FROM transcripts WHERE id > ?1",
+            Some(state.transcripts_done),
+        )?,
+    ]
+    .into_iter()
+    .flatten()
+    .min();
     let transcripts_waiting =
         waiting("SELECT count(*) FROM transcripts WHERE id > ?1", state.transcripts_done)?;
     Ok(IndexProgress {
@@ -406,6 +447,7 @@ pub(crate) fn index_progress(conn: &Connection) -> Result<IndexProgress, Stateme
         model_id: state.model_id,
         next_model_id: state.next_model_id,
         sources_waiting: frames_waiting + transcripts_waiting,
+        oldest_waiting_ts,
     })
 }
 

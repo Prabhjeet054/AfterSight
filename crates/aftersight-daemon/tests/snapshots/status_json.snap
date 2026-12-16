@@ -4,12 +4,15 @@ expression: status
 ---
 {
   "accessibility": true,
+  "audio": null,
+  "components_healthy": true,
   "db_ok": true,
   "disk_free_bytes": 107374182400,
   "healthy": true,
   "index": null,
   "last_frame_age_ms": "[age_ms]",
   "last_frame_at": 1765000120000,
+  "llm": null,
   "metrics": {
     "db_write_errors": 0,
     "frames_captured": 0,

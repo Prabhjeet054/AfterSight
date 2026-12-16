@@ -1,5 +1,6 @@
 //! User pause. The daemon wraps its system-state source with [`PauseGate`].
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 /// How long a pause may last when the caller sets a duration. One week.
@@ -32,19 +33,31 @@ struct Hold {
 /// In-memory user pause shared by the API and the capture gate.
 pub struct PauseGate {
     hold: Mutex<Hold>,
+    resumes: AtomicU64,
 }
 
 impl PauseGate {
     /// Not paused.
     #[must_use]
     pub fn new() -> Self {
-        Self { hold: Mutex::new(Hold { paused: false, until_ms: None }) }
+        Self {
+            hold: Mutex::new(Hold { paused: false, until_ms: None }),
+            resumes: AtomicU64::new(0),
+        }
     }
 
     /// True while a user pause is in force at `now_ms`.
     #[must_use]
     pub fn is_held(&self, now_ms: i64) -> bool {
         self.status(now_ms).paused
+    }
+
+    /// How many times the user pressed resume. The daemon's audio
+    /// supervisor clears an audio fault only when this changes: a fault
+    /// needs an explicit action, never time alone.
+    #[must_use]
+    pub fn resumes(&self) -> u64 {
+        self.resumes.load(Ordering::SeqCst)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Hold> {
@@ -70,6 +83,7 @@ impl CaptureControl for PauseGate {
         let mut hold = self.lock();
         hold.paused = false;
         hold.until_ms = None;
+        self.resumes.fetch_add(1, Ordering::SeqCst);
     }
 
     fn status(&self, now_ms: i64) -> PauseStatus {

@@ -140,6 +140,26 @@ impl UserPause {
     }
 }
 
+/// Screen lock and the user pause, as audio reads them: audio is not kept
+/// (and devices are released) while the screen is locked or capture is
+/// paused. Never true for "the microphone is in use elsewhere": that is a
+/// meeting signal, read by the meeting detector.
+pub struct AudioPause(pub Arc<dyn SystemState>);
+
+impl aftersight_audio::AudioSystemState for AudioPause {
+    fn mic_in_use_by_others(&self) -> bool {
+        false
+    }
+
+    fn is_screen_locked(&self) -> bool {
+        self.0.is_screen_locked()
+    }
+
+    fn is_paused(&self) -> bool {
+        self.0.is_paused()
+    }
+}
+
 impl SystemState for UserPause {
     fn is_screen_locked(&self) -> bool {
         self.inner.is_screen_locked()
@@ -176,7 +196,6 @@ pub fn live_event(event: PipelineEvent) -> LiveEvent {
 /// counts, and static labels. The device's uid hash is left out. The API
 /// sends these only to `read_audio` callers.
 #[must_use]
-#[allow(dead_code)] // The audio pipeline is wired into the daemon in Prompt 23.
 pub fn audio_live_event(event: AudioEvent) -> LiveEvent {
     let meeting = |meeting: aftersight_core::MeetingId,
                    state: &'static str,

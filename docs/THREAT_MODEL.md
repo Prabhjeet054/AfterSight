@@ -361,7 +361,7 @@ Phase 1 adds audio, local ML, and a local LLM. These limits are stated plainly s
 - **Asset:** Frames (their absence)
 - **Impact:** Medium. The user believes history is complete.
 - **Likelihood:** Medium if liveness is implemented as "the thread is still there."
-- **Mitigation:** Health is `last_frame_persisted_at`, compared with arriving triggers. A stall becomes `Degraded(Stalled)` and is restarted once with backoff. The menu bar shows Recording, Paused, Degraded, or Faulted, including the reason. `HealthReport` cannot claim a healthy `Running` state while the last persisted frame is stale.
+- **Mitigation:** Health is `last_frame_persisted_at`, compared with arriving triggers. A stall becomes `Degraded(Stalled)` and is restarted once with backoff. The menu bar shows Recording, Paused, Degraded, or Faulted, including the reason. `HealthReport` cannot claim a healthy `Running` state while the last persisted frame is stale. Phase 1 applies the same rule to audio ([ADR 0038](adr/0038-phase1-daemon-wiring-and-audio-supervision.md)). Each device's last buffer and last persisted chunk, the oldest chunk waiting for transcription, and the oldest unembedded item are progress. A stall or lag is `Degraded` with a reason, never healthy.
 - **Prompt:** 22, 28
 - **Residual risk:** A large system-clock jump can confuse a wall-clock comparison. The state machine is tested with `TestClock`. The OS clock can still jump on a real Mac.
 

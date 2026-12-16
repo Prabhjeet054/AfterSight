@@ -607,7 +607,11 @@ async fn check_index(world: &World) {
     assert_eq!(section["indexed"], 900);
     assert_eq!(section["capped"], 100);
     assert_eq!(section["model"], "multilingual-e5-small");
-    assert_eq!(section.as_object().map(serde_json::Map::len), Some(11), "{section}");
+    assert_eq!(section.as_object().map(serde_json::Map::len), Some(15), "{section}");
+    assert_eq!(
+        (section["lag_ms"].clone(), section["paused"].clone()),
+        (serde_json::Value::Null, false.into())
+    );
     world.health_tx.send_modify(|report| report.index = None);
 
     let reader = create_token_local(&world.socket, "index-reader", "read").await.expect("token");

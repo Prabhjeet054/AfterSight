@@ -1,7 +1,9 @@
 //! A panic is logged redacted and then the process exits. Launchd starts it again.
 
 use std::panic::{self, PanicHookInfo};
+use std::path::PathBuf;
 use std::process;
+use std::sync::OnceLock;
 
 use aftersight_core::{Redactor, StubRedactor};
 
@@ -15,7 +17,23 @@ pub fn install_panic_hook() {
     panic::set_hook(Box::new(on_panic));
 }
 
+static CRASH_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Where the hook records the crash site class: the runtime directory, once
+/// it is known. Before that a panic is recorded without a class.
+pub fn record_crash_sites_in(runtime_dir: PathBuf) {
+    let _ = CRASH_DIR.set(runtime_dir);
+}
+
 fn on_panic(info: &PanicHookInfo<'_>) {
+    if let Some(dir) = CRASH_DIR.get() {
+        let thread = std::thread::current();
+        let site = crate::crash::CrashSite::classify(
+            thread.name(),
+            info.location().map(std::panic::Location::file),
+        );
+        crate::crash::note_crash_site(dir, site);
+    }
     let scrubbed = redact_panic_message(&payload_text(info));
     eprintln!("aftersightd panicked: {scrubbed}");
     tracing::error!(panic = %scrubbed, "process panicked");

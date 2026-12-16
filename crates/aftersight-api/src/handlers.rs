@@ -129,6 +129,7 @@ pub fn health(state: &AppState) -> Response {
     let metrics = &report.metrics;
     let pipeline = &report.pipeline;
     Json(Health {
+        version: aftersight_core::HEALTH_VERSION,
         state: report.state.into(),
         reasons: report.reasons.iter().copied().map(HealthReasonName::from).collect(),
         last_frame_persisted_at: report.last_frame_persisted_at,
@@ -190,6 +191,9 @@ pub fn health(state: &AppState) -> Response {
         },
         governor: report.governor.as_ref().map(HealthGovernor::from),
         index: report.index.as_ref().map(crate::wire::HealthIndex::from),
+        audio: report.audio.as_ref().map(crate::wire::HealthAudio::from),
+        llm: report.llm.as_ref().map(crate::wire::HealthLlm::from),
+        components_healthy: report.components_healthy(),
     })
     .into_response()
 }

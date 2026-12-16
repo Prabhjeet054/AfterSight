@@ -287,13 +287,16 @@ impl MicSupervisor {
 
     /// One pass of the rules in the module docs.
     pub fn tick(&self) {
+        // The wish is read under the state lock: a tick that waited for
+        // another one acts on the latest wish, never on one read before it
+        // waited (a concurrent off-then-on would otherwise end off).
+        let mut state = lock(&self.inner.state);
         let wanted = {
             let mut wanted = lock(&self.inner.wanted);
             let copy = *wanted;
             wanted.resume = false;
             copy
         };
-        let mut state = lock(&self.inner.state);
         let health = self.decide(&mut state, wanted);
         let previous = std::mem::replace(&mut *lock(&self.inner.health), health);
         if previous != health {

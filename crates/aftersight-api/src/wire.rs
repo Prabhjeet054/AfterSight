@@ -194,6 +194,10 @@ impl From<HealthReason> for HealthReasonName {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Health {
+    /// Layout version: 2 adds `audio`, `llm` and the index lag. The other
+    /// fields are the screen section, unchanged from version 1.
+    #[serde(default = "health_v1")]
+    pub version: u32,
     /// Daemon state.
     pub state: HealthStateName,
     /// Why the state is degraded, faulted, or stopped.
@@ -229,6 +233,123 @@ pub struct Health {
     #[serde(default)]
     #[schema(required = true)]
     pub index: Option<HealthIndex>,
+    /// Audio capture; `null` until the daemon reports it. States, kinds and
+    /// ages only: pinned devices (uid hashes) are in the admin settings route.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub audio: Option<HealthAudio>,
+    /// The local LLM; `null` until the daemon reports it.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub llm: Option<HealthLlm>,
+    /// Every Phase 1 section is healthy (audio running or switched off, the
+    /// index neither lagging nor paused). `healthy` is the screen alone.
+    #[serde(default = "yes")]
+    pub components_healthy: bool,
+}
+
+const fn health_v1() -> u32 {
+    1
+}
+
+const fn yes() -> bool {
+    true
+}
+
+/// The audio section of `GET /v1/health`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HealthAudio {
+    /// `disabled`, `starting`, `running`, `paused`, `muted`, `degraded` or
+    /// `faulted`. `faulted` holds until an explicit resume.
+    #[schema(max_length = 16)]
+    pub state: String,
+    /// Why, when not plainly running.
+    #[schema(max_items = 16)]
+    pub reasons: Vec<String>,
+    /// The mode in effect: `always` or `meetings_only` (disk pressure can
+    /// narrow the setting).
+    #[schema(max_length = 16)]
+    pub mode: String,
+    /// One entry per device, by kind.
+    #[schema(max_items = 8)]
+    pub devices: Vec<HealthAudioDevice>,
+    /// Chunks waiting for transcription.
+    pub transcribe_backlog: u64,
+    /// Age of the oldest chunk waiting for transcription, milliseconds.
+    #[schema(required = true)]
+    pub transcribe_lag_ms: Option<i64>,
+}
+
+/// One audio device: kind, state and ages. No name, no id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HealthAudioDevice {
+    /// `mic` or `system`.
+    #[schema(max_length = 8)]
+    pub kind: String,
+    /// As `audio.state`.
+    #[schema(max_length = 16)]
+    pub state: String,
+    /// Why, when not running.
+    #[schema(required = true, max_length = 32)]
+    pub reason: Option<String>,
+    /// Milliseconds since this device's last stored chunk.
+    #[schema(required = true)]
+    pub last_chunk_age_ms: Option<i64>,
+    /// Milliseconds since this device's last buffer.
+    #[schema(required = true)]
+    pub last_buffer_age_ms: Option<i64>,
+}
+
+/// The LLM section of `GET /v1/health`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HealthLlm {
+    /// `disabled`, `unconfigured`, `ready` or `unavailable`.
+    #[schema(max_length = 16)]
+    pub state: String,
+    /// The pinned model's name.
+    #[schema(required = true, max_length = 128)]
+    pub model: Option<String>,
+    /// Why it is `unavailable`: `no_governor`, `provider_down`, `not_ollama`,
+    /// `model_missing`, `model_changed` or `provider_error`.
+    #[serde(default)]
+    #[schema(required = true, max_length = 32)]
+    pub reason: Option<String>,
+}
+
+impl From<&aftersight_core::AudioHealth> for HealthAudio {
+    fn from(audio: &aftersight_core::AudioHealth) -> Self {
+        Self {
+            state: audio.state.as_str().to_owned(),
+            reasons: audio.reasons.iter().map(|reason| reason.as_str().to_owned()).collect(),
+            mode: audio.mode.to_owned(),
+            devices: audio
+                .devices
+                .iter()
+                .map(|device| HealthAudioDevice {
+                    kind: device.kind.as_str().to_owned(),
+                    state: device.state.as_str().to_owned(),
+                    reason: device.reason.map(|reason| reason.as_str().to_owned()),
+                    last_chunk_age_ms: device.last_chunk_age_ms,
+                    last_buffer_age_ms: device.last_buffer_age_ms,
+                })
+                .collect(),
+            transcribe_backlog: audio.transcribe_backlog,
+            transcribe_lag_ms: audio.transcribe_lag_ms,
+        }
+    }
+}
+
+impl From<&aftersight_core::LlmHealth> for HealthLlm {
+    fn from(llm: &aftersight_core::LlmHealth) -> Self {
+        Self {
+            state: llm.state.as_str().to_owned(),
+            model: llm.model.clone(),
+            reason: llm.reason.map(|reason| reason.as_str().to_owned()),
+        }
+    }
 }
 
 /// How far the semantic index is: `indexed / total`. Counts and the model
@@ -261,6 +382,21 @@ pub struct HealthIndex {
     pub next_indexed: u64,
     /// The indexer runs: semantic search is on and the model is installed.
     pub running: bool,
+    /// Age of the oldest chunk waiting for a vector, milliseconds.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub lag_ms: Option<i64>,
+    /// Paused while free disk is below 5 GB.
+    #[serde(default)]
+    pub paused: bool,
+    /// `lag_ms` is above the threshold: degraded.
+    #[serde(default)]
+    pub lagging: bool,
+    /// Why the indexer does not run: `disabled`, `no_governor`,
+    /// `manifest_unverified`, `model_missing`, `model_corrupt` or `load_failed`.
+    #[serde(default)]
+    #[schema(required = true, max_length = 32)]
+    pub reason: Option<String>,
 }
 
 impl From<&aftersight_core::IndexHealth> for HealthIndex {
@@ -277,6 +413,10 @@ impl From<&aftersight_core::IndexHealth> for HealthIndex {
             next_model: index.next_model.clone(),
             next_indexed: index.next_indexed,
             running: index.running,
+            lag_ms: index.lag_ms,
+            paused: index.paused,
+            lagging: index.lagging,
+            reason: index.reason.map(|reason| reason.as_str().to_owned()),
         }
     }
 }

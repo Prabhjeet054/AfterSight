@@ -29,8 +29,13 @@
 #[cfg(all(not(debug_assertions), feature = "test-keystore"))]
 compile_error!("the release daemon cannot be built with the in-memory test keystore");
 
+mod audio_boot;
 mod audio_consent;
+mod audio_runtime;
+mod audio_supervisor;
 mod boot;
+#[cfg(target_os = "macos")]
+mod boot_mac;
 #[cfg(target_os = "macos")]
 mod chat;
 #[cfg(all(test, target_os = "macos"))]
@@ -52,24 +57,32 @@ mod ml_load_tests;
 mod models;
 mod onboarding;
 mod panic;
+#[cfg(target_os = "macos")]
+mod phase1;
+#[cfg(all(test, target_os = "macos"))]
+mod phase1_tests;
 mod report;
 #[cfg(all(test, target_os = "macos"))]
 mod routes_e2e;
 mod shutdown;
+mod startup;
 mod supervisor;
 #[cfg(feature = "test-keystore")]
 mod test_api;
 
 pub use boot::run;
 pub use crash::{
-    note_clean_shutdown, note_start, StartGate, CRASH_LIMIT, CRASH_WINDOW_MS, DOCTOR_COMMAND,
+    audio_start_gate, forget_audio_crashes, note_clean_shutdown, note_crash_site, note_start,
+    AudioStartGate, CrashSite, StartGate, AUDIO_CRASH_LIMIT, AUDIO_CRASH_WINDOW_MS, CRASH_LIMIT,
+    CRASH_WINDOW_MS, DOCTOR_COMMAND,
 };
 pub use models::{install_model, ModelInstallError};
-pub use panic::{install_panic_hook, redact_panic_message};
+pub use panic::{install_panic_hook, record_crash_sites_in, redact_panic_message};
 pub use report::{publish_health, subscribe_health};
 pub use shutdown::{
     graceful_shutdown, shutdown_plan, wait_for_stop, ShutdownPhase, ShutdownSteps, DRAIN_LIMIT,
 };
+pub use startup::{startup_plan, Boot, PhaseOutcome, StartPhase};
 pub use supervisor::{
     Adjustments, Effect, Sample, Supervisor, DEGRADED_JPEG_QUALITY, DISK_FULL_BYTES,
     DISK_LOW_BYTES, DISK_LOW_CLEAR_BYTES,

@@ -45,8 +45,8 @@ impl GovernorRuntime {
         Ok(Self { governor, _poller: poller, forward: None })
     }
 
-    /// The governor, for the ML workers (the audio pipeline is attached by
-    /// Prompt 23; the semantic indexer uses it).
+    /// The governor, for the ML workers: the audio pipeline's speech to text
+    /// and diarization, and the semantic indexer.
     pub(crate) fn governor(&self) -> &Arc<Governor> {
         &self.governor
     }

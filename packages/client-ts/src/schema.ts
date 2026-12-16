@@ -1866,6 +1866,12 @@ export interface components {
         readonly Grant: string;
         /** @description `GET /v1/health`. */
         readonly Health: {
+            readonly audio: components["schemas"]["HealthAudio"] | null;
+            /**
+             * @description Every Phase 1 section is healthy (audio running or switched off, the
+             *     index neither lagging nor paused). `healthy` is the screen alone.
+             */
+            readonly components_healthy?: boolean;
             /** @description The writer has not reported a fault. */
             readonly db_ok: boolean;
             /**
@@ -1887,6 +1893,7 @@ export interface components {
              * @description Unix milliseconds of the last accepted trigger.
              */
             readonly last_trigger_at: number | null;
+            readonly llm: components["schemas"]["HealthLlm"] | null;
             /** @description Process counters since start. */
             readonly metrics: components["schemas"]["HealthMetrics"];
             /** @description The user pause, which `state` does not show: a held pipeline still reports `running`. */
@@ -1901,6 +1908,58 @@ export interface components {
             readonly recovery: string | null;
             /** @description Daemon state. */
             readonly state: components["schemas"]["HealthStateName"];
+            /**
+             * Format: int32
+             * @description Layout version: 2 adds `audio`, `llm` and the index lag. The other
+             *     fields are the screen section, unchanged from version 1.
+             */
+            readonly version?: number;
+        };
+        /** @description The audio section of `GET /v1/health`. */
+        readonly HealthAudio: {
+            /** @description One entry per device, by kind. */
+            readonly devices: readonly components["schemas"]["HealthAudioDevice"][];
+            /**
+             * @description The mode in effect: `always` or `meetings_only` (disk pressure can
+             *     narrow the setting).
+             */
+            readonly mode: string;
+            /** @description Why, when not plainly running. */
+            readonly reasons: readonly string[];
+            /**
+             * @description `disabled`, `starting`, `running`, `paused`, `muted`, `degraded` or
+             *     `faulted`. `faulted` holds until an explicit resume.
+             */
+            readonly state: string;
+            /**
+             * Format: int64
+             * @description Chunks waiting for transcription.
+             */
+            readonly transcribe_backlog: number;
+            /**
+             * Format: int64
+             * @description Age of the oldest chunk waiting for transcription, milliseconds.
+             */
+            readonly transcribe_lag_ms: number | null;
+        };
+        /** @description One audio device: kind, state and ages. No name, no id. */
+        readonly HealthAudioDevice: {
+            /** @description `mic` or `system`. */
+            readonly kind: string;
+            /**
+             * Format: int64
+             * @description Milliseconds since this device's last buffer.
+             */
+            readonly last_buffer_age_ms: number | null;
+            /**
+             * Format: int64
+             * @description Milliseconds since this device's last stored chunk.
+             */
+            readonly last_chunk_age_ms: number | null;
+            /** @description Why, when not running. */
+            readonly reason: string | null;
+            /** @description As `audio.state`. */
+            readonly state: string;
         };
         /** @description What the ML governor reads and allows. Machine state only: no content. */
         readonly HealthGovernor: {
@@ -1972,6 +2031,13 @@ export interface components {
             readonly indexed: number;
             /**
              * Format: int64
+             * @description Age of the oldest chunk waiting for a vector, milliseconds.
+             */
+            readonly lag_ms: number | null;
+            /** @description `lag_ms` is above the threshold: degraded. */
+            readonly lagging?: boolean;
+            /**
+             * Format: int64
              * @description `search.max_vectors`.
              */
             readonly max_vectors: number;
@@ -1984,11 +2050,18 @@ export interface components {
             readonly next_indexed: number;
             /** @description A new model being built beside the current one. */
             readonly next_model: string | null;
+            /** @description Paused while free disk is below 5 GB. */
+            readonly paused?: boolean;
             /**
              * Format: int64
              * @description Chunks waiting for a vector.
              */
             readonly pending: number;
+            /**
+             * @description Why the indexer does not run: `disabled`, `no_governor`,
+             *     `manifest_unverified`, `model_missing`, `model_corrupt` or `load_failed`.
+             */
+            readonly reason: string | null;
             /**
              * Format: int64
              * @description Chunks the embedder refused because they still held a secret.
@@ -2006,6 +2079,18 @@ export interface components {
              * @description Chunks of frame and transcript text.
              */
             readonly total: number;
+        };
+        /** @description The LLM section of `GET /v1/health`. */
+        readonly HealthLlm: {
+            /** @description The pinned model's name. */
+            readonly model: string | null;
+            /**
+             * @description Why it is `unavailable`: `no_governor`, `provider_down`, `not_ollama`,
+             *     `model_missing`, `model_changed` or `provider_error`.
+             */
+            readonly reason: string | null;
+            /** @description `disabled`, `unconfigured`, `ready` or `unavailable`. */
+            readonly state: string;
         };
         /** @description Process counters. */
         readonly HealthMetrics: {

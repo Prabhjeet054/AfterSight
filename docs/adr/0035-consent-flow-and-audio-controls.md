@@ -37,7 +37,7 @@ The gate keeps a system chunk only if the meeting it was heard in is the meeting
 
 - A script with an admin token can run the same steps the app runs, but it must send `understood: true` with the current text version, and the audit chain shows it. That is the same trust as the app itself (same user, ADR 0021's residual risk).
 - Every meeting in an all-party place starts with only the user's voice. A user who never looks at the banner loses the other side of the call, the intended direction of error.
-- The meeting decision routes answer 409 until the audio runtime is attached to the daemon (Prompt 23). Mute is kept in the daemon meanwhile and applied when it attaches.
+- The meeting decision routes answer 409 while no audio runtime is attached: before audio starts and after it stops ([ADR 0038](0038-phase1-daemon-wiring-and-audio-supervision.md)). Mute is kept in the daemon meanwhile and applied when it attaches.
 - The banner is in the app window. If the window is closed, the meeting is still recorded mic-only until the user opens it and chooses.
 
 ## Alternatives

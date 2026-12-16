@@ -433,3 +433,38 @@ async fn reindex_starts_over_and_run_stops() {
     indexer.stop();
     tokio::time::timeout(Duration::from_secs(5), running).await.expect("stops").expect("join");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paused_indexer_does_nothing_until_it_is_unpaused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db = open(dir.path());
+    let governor = governor();
+    frames(&db, 5, T0, "p").await;
+    let paused = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let indexer =
+        Arc::new(indexer(&db, "model-a", &governor, 2_000_000).with_pause(Arc::clone(&paused)));
+    let running = tokio::spawn({
+        let indexer = Arc::clone(&indexer);
+        async move { indexer.run().await }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let progress = db.reader().index_progress().await.expect("progress");
+    assert_eq!((progress.total, progress.indexed), (0, 0), "paused: nothing chunked");
+    assert_eq!(progress.sources_waiting, 5);
+    assert_eq!(progress.oldest_waiting_ts, Some(T0), "the lag keeps growing while paused");
+
+    paused.store(false, std::sync::atomic::Ordering::SeqCst);
+    indexer.wake();
+    let mut done = false;
+    for _ in 0..500 {
+        let progress = db.reader().index_progress().await.expect("progress");
+        if progress.indexed == 5 {
+            done = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(done, "unpaused: indexed");
+    indexer.stop();
+    running.await.expect("run ends");
+}

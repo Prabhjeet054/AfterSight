@@ -8,9 +8,9 @@ use tokio::sync::watch;
 static HEALTH: OnceLock<watch::Sender<HealthReport>> = OnceLock::new();
 
 /// Publishes `report`. The API reads it with [`subscribe_health`]. A
-/// report without a governor or index section keeps the one already
-/// published (the supervisor knows neither; the governor and the indexer
-/// keep their own sections current).
+/// report without a governor, index, audio or LLM section keeps the one
+/// already published (the screen supervisor knows none of them; each
+/// component keeps its own section current).
 pub fn publish_health(mut report: HealthReport) {
     if let Some(sender) = HEALTH.get() {
         sender.send_modify(|current| {
@@ -19,6 +19,12 @@ pub fn publish_health(mut report: HealthReport) {
             }
             if report.index.is_none() {
                 report.index = current.index.take();
+            }
+            if report.audio.is_none() {
+                report.audio = current.audio.take();
+            }
+            if report.llm.is_none() {
+                report.llm = current.llm.take();
             }
             *current = report;
         });

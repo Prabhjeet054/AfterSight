@@ -7,19 +7,23 @@
 //! hybrid search over the capture database (with the embedding model when
 //! the indexer has loaded it). Without a governor there is no engine and the
 //! ask route answers 503.
+//!
+//! [`DaemonChat::health`] is the health report's `llm` section: with
+//! `llm.enabled` on and a model pinned it asks Ollama (loopback only) for the
+//! pinned model and compares the digest. Nothing else is sent.
 
 use std::sync::{Arc, Mutex};
 
 use aftersight_api::ChatBackend;
 use aftersight_capture_macos::MacPortOwnerProbe;
 use aftersight_config::Settings;
-use aftersight_core::Clock;
+use aftersight_core::{Clock, LlmHealth, LlmReason, LlmState};
 use aftersight_db::DbReader;
 use aftersight_embed::HybridSearcher;
 use aftersight_governor::Governor;
 use aftersight_llm::{
-    AnswerEngine, AskConfig, DbHistory, Governed, LlmProvider, OllamaConfig, OllamaProcessCheck,
-    OllamaProvider, PinnedModel, Timeouts, DIGEST_CHECK_TTL,
+    AnswerEngine, AskConfig, DbHistory, Governed, LlmError, LlmProvider, OllamaConfig,
+    OllamaProcessCheck, OllamaProvider, PinnedModel, Timeouts, DIGEST_CHECK_TTL,
 };
 
 /// What an engine was built from.
@@ -107,6 +111,83 @@ impl DaemonChat {
         )
         .ok()?;
         Some(Arc::new(provider))
+    }
+}
+
+impl DaemonChat {
+    /// The `llm` section: disabled, unconfigured, or whether the pinned
+    /// model is served now. Contacts the provider only when enabled and
+    /// pinned.
+    pub(crate) async fn health(&self, settings: &Settings) -> LlmHealth {
+        let llm = &settings.llm;
+        let unavailable = |reason| LlmHealth {
+            state: LlmState::Unavailable,
+            model: llm.model.clone(),
+            reason: Some(reason),
+        };
+        if !llm.enabled {
+            return LlmHealth { state: LlmState::Disabled, model: llm.model.clone(), reason: None };
+        }
+        if self.governor.is_none() {
+            return unavailable(LlmReason::NoGovernor);
+        }
+        let (Some(model), Some(digest)) = (llm.model.clone(), llm.model_digest.clone()) else {
+            return LlmHealth {
+                state: LlmState::Unconfigured,
+                model: llm.model.clone(),
+                reason: None,
+            };
+        };
+        let key = Key {
+            url: llm.ollama_url.clone(),
+            model: model.clone(),
+            digest: digest.clone(),
+            context: llm.max_context_tokens,
+            scrub: settings.privacy.scrub_level,
+        };
+        let Some(provider) = self.provider(&key) else {
+            return unavailable(LlmReason::ProviderError);
+        };
+        // Nothing listening is "down", not "something else holds the port".
+        #[cfg(test)]
+        let probe = self.mock.is_none();
+        #[cfg(not(test))]
+        let probe = true;
+        if probe && !listening(&llm.ollama_url).await {
+            return unavailable(LlmReason::ProviderDown);
+        }
+        match provider.model_info(&model).await {
+            Ok(info) if same_digest(&info.digest, &digest) => {
+                LlmHealth { state: LlmState::Ready, model: Some(model), reason: None }
+            }
+            Ok(_) => unavailable(LlmReason::ModelChanged),
+            Err(err) => unavailable(llm_reason(&err)),
+        }
+    }
+}
+
+/// Something accepts a connection on the configured loopback address. A URL
+/// that is not loopback is refused by the provider, never connected to.
+async fn listening(url: &str) -> bool {
+    let Ok(endpoint) = aftersight_llm::Endpoint::parse(url) else {
+        return true;
+    };
+    aftersight_llm::reachable(&endpoint, std::time::Duration::from_secs(2)).await
+}
+
+fn same_digest(left: &str, right: &str) -> bool {
+    let plain =
+        |digest: &str| digest.strip_prefix("sha256:").unwrap_or(digest).to_ascii_lowercase();
+    plain(left) == plain(right)
+}
+
+const fn llm_reason(err: &LlmError) -> LlmReason {
+    match err {
+        LlmError::Connect(_) | LlmError::Timeout(_) => LlmReason::ProviderDown,
+        LlmError::NotOllama(_) => LlmReason::NotOllama,
+        LlmError::NoModel | LlmError::ModelMissing => LlmReason::ModelMissing,
+        LlmError::ModelChanged => LlmReason::ModelChanged,
+        _ => LlmReason::ProviderError,
     }
 }
 

@@ -225,7 +225,7 @@ The Phase 1 plan names its ADRs 0011–0018, but those numbers were already used
 | ADR 0017 | [0027-local-llm-via-ollama.md](adr/0027-local-llm-via-ollama.md) |
 | ADR 0018 | [0028-image-region-redaction.md](adr/0028-image-region-redaction.md) |
 
-New ADRs written during Phase 1 take the next free number from 0029: [0029](adr/0029-microphone-capture-via-auhal.md) is the microphone capture choice (P1-06); [0030](adr/0030-system-audio-via-process-taps.md) is system audio through process taps (P1-07); [0034](adr/0034-meeting-detection.md) is meeting detection (P1-11); [0035](adr/0035-consent-flow-and-audio-controls.md) is the consent flow and audio controls (P1-12); [0036](adr/0036-embedding-engine.md) is the embedding engine (P1-15); [0037](adr/0037-ask-your-history-engine.md) is the "ask your history" engine (P1-20).
+New ADRs written during Phase 1 take the next free number from 0029: [0029](adr/0029-microphone-capture-via-auhal.md) is the microphone capture choice (P1-06); [0030](adr/0030-system-audio-via-process-taps.md) is system audio through process taps (P1-07); [0034](adr/0034-meeting-detection.md) is meeting detection (P1-11); [0035](adr/0035-consent-flow-and-audio-controls.md) is the consent flow and audio controls (P1-12); [0036](adr/0036-embedding-engine.md) is the embedding engine (P1-15); [0037](adr/0037-ask-your-history-engine.md) is the "ask your history" engine (P1-20); [0038](adr/0038-phase1-daemon-wiring-and-audio-supervision.md) is the Phase 1 start order, audio supervision and health v2 (P1-23).
 
 ## Dependency direction
 
@@ -533,6 +533,26 @@ The `aftersightd` binary. It constructs the Keychain store, the databases, the m
 
 Public API sketch: process entry, plus `HealthReport` filled for `GET /v1/health`. On a first run (no `settings.toml`) it writes the defaults with capture off; the app turns capture on at the end of onboarding. It never captures the app's own bundle, `com.aftersight.app`. The supervisor watches `last_frame_persisted_at` and `last_trigger_at`. Triggers arriving with nothing persisted for 120 s while `Running` mark `Degraded(Stalled)` and restart the pipeline once, with backoff. Below 5 GB free the daemon degrades (lower JPEG quality, idle captures off). Below 2 GB it enters `Faulted(DiskFull)` and stops. A database fault is `Faulted(DbFault)`. Three crashes within 10 minutes start the next process in `Stopped(CrashLoop)`. `SIGTERM` stops triggers, drains for at most 5 s, flushes the writer, checkpoints the WAL, and ends the session row.
 
+Phase 1 ([ADR 0038](adr/0038-phase1-daemon-wiring-and-audio-supervision.md)) adds the following.
+
+- **Start order.** `startup_plan()`: keys → database → model store verification → governor → screen → audio → meeting detector → indexer → LLM → API. Only keys, database, screen and API are required; any other phase that fails degrades only itself.
+- **When audio starts.** Audio needs:
+  - `audio.enabled`;
+  - an `audio_enable` acknowledgement of the current notice;
+  - microphone permission already `Authorized`, read without prompting;
+  - verified VAD and STT models;
+  - no audio or ML crash loop.
+- **Supervision.** `AudioSupervisor` runs beside the screen supervisor, with the same 1 s tick.
+  - Per device, a device with no buffers for 10 s is restarted once, with a 30 s → 5 min backoff; it stays `Stalled` until a buffer arrives.
+  - Enabled audio that cannot start (no consent, permission or models) is `Degraded` with that reason; the index and LLM sections carry a `reason` too, and the LLM is probed at start and every 60 s (loopback only, no prompt).
+  - Transcription lag over 15 min is `Degraded`; indexer lag over 1 h is `lagging`.
+  - Below 5 GB free, audio narrows to `meetings_only` and the indexer pauses. Below 2 GB, audio is `Faulted(DiskFull)`.
+  - Audio faults clear on `POST /v1/capture/resume`.
+- **Shutdown.** Audio stops first: release the devices, flush the partial chunk, then stop STT (remaining chunks stay pending; the next start puts chunks left `queued` back to `pending` for the backfill). Then the screen steps run.
+- **Seam.** The orchestration lives in `phase1.rs` behind the `AudioBackend` trait; `boot_mac.rs` supplies the macOS backend (Core Audio, the permission read, the model loader), and `phase1_tests.rs` runs the same code over mocks.
+- **Crash loop.** The panic hook records each crash site's class (`audio`, `ml`, `other`). Three audio or ML crashes in a row, within 24 h, start the next process with audio `Disabled(crash_loop_audio)` and screen running. When those crashes also meet the 10-minute screen rule, the audio rule wins once (`supervisor.audio-off`); a further crash stops capture.
+- **Health.** `/v1/health` is `version: 2`: it adds `audio`, `llm` (with `reason`), `index.lag_ms`, `index.paused`, `index.lagging`, `index.reason` and `components_healthy`. `aftersight status --json` includes `audio`, `llm` and `components_healthy`.
+
 Dependencies allowed: every workspace crate except `aftersight-cli`.
 
 Dependencies forbidden: `aftersight-cli`.
@@ -738,7 +758,7 @@ Invariants: device changes restart each capture stream (microphone, system audio
 
 Never: prompt for Microphone permission at daemon start; allocate, lock, or log in the audio callback; capture Aftersight's own process; mix mic and system streams.
 
-Implemented in Prompt 06 (microphone): `MacMicrophone` is both the pipeline's `AudioSource` and the supervisor's `MicPlatform`; every Core Audio call goes through a control thread with deadlines (a timed-out start is never opened late, a late open is closed at once, a stop always runs). `MicSupervisor` is portable and tested with mocks: it follows the default input or a pinned device, restarts the stream for device changes at most once per 10 s (per stream, so 20 changes in 2 s are one restart), stops the stream on lock and pause, needs `Authorized` before any open (opening while undetermined would prompt), and reports `MicHealth` (`Faulted(PermissionRevoked)`, `Degraded(NoDevice | StartFailed | RestartDeferred | Wedged)`, `Paused(Locked | Paused)`), separate from screen health. Wiring into the daemon supervisor and `/health` comes with the consent flow (Prompt 12). [ADR 0029](adr/0029-microphone-capture-via-auhal.md) records the AUHAL choice.
+Implemented in Prompt 06 (microphone): `MacMicrophone` is both the pipeline's `AudioSource` and the supervisor's `MicPlatform`; every Core Audio call goes through a control thread with deadlines (a timed-out start is never opened late, a late open is closed at once, a stop always runs). `MicSupervisor` is portable and tested with mocks: it follows the default input or a pinned device, restarts the stream for device changes at most once per 10 s (per stream, so 20 changes in 2 s are one restart), stops the stream on lock and pause, needs `Authorized` before any open (opening while undetermined would prompt), and reports `MicHealth` (`Faulted(PermissionRevoked)`, `Degraded(NoDevice | StartFailed | RestartDeferred | Wedged)`, `Paused(Locked | Paused)`), separate from screen health. The daemon supervisor and `/health` read it from Prompt 23 ([ADR 0038](adr/0038-phase1-daemon-wiring-and-audio-supervision.md)). [ADR 0029](adr/0029-microphone-capture-via-auhal.md) records the AUHAL choice.
 
 Implemented in Prompt 07 (system audio): `MacSystemAudio` creates a private, unmuted, mono Core Audio process tap in a private aggregate device on its own control thread (`aftersight-tap-ctl`), with the tap functions resolved by `dlsym` so the app still launches on macOS 14.0 (system audio is `Unavailable` below 14.2; the microphone is unaffected). The portable `SystemSupervisor` builds the tap plan (global minus our processes and `audio.excluded_bundle_ids_audio` with their helpers, or only the meeting app's processes in `meetings_only`), applies narrowing changes at once and other changes at most once per 10 s, destroys the tap on lock and pause, and reports `SystemHealth` (`Faulted(PermissionDenied)` by a documented heuristic, since macOS has no status API). `SplitSource` keeps microphone and system audio as separate pipeline devices; segments carry `kind` and `is_self`. [ADR 0030](adr/0030-system-audio-via-process-taps.md) records the verified API surface.
 

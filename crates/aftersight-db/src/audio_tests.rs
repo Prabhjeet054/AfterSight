@@ -383,9 +383,15 @@ async fn pending_chunks_are_claimed_oldest_first_and_survive_a_restart() {
         segments: vec![],
         speakers: Vec::new(),
     };
+    let before = db.reader().transcribe_backlog().await.unwrap();
+    assert_eq!(before.chunks, 3, "queued and pending both wait");
     writer.insert_transcript(done).await.unwrap();
     assert!(writer.mark_audio_pending(b).await.is_err());
     assert_eq!(state(&db, b).await, "done");
+    let after = db.reader().transcribe_backlog().await.unwrap();
+    assert_eq!(after.chunks, 2, "a done chunk is not backlog");
+    assert_eq!(after.oldest_start_ts, before.oldest_start_ts, "a is still the oldest");
+    assert!(after.oldest_start_ts.is_some());
 }
 
 #[tokio::test]

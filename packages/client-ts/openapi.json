@@ -1689,6 +1689,21 @@
         "additionalProperties": false,
         "description": "`GET /v1/health`.",
         "properties": {
+          "audio": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HealthAudio",
+                "description": "Audio capture; `null` until the daemon reports it. States, kinds and\nages only: pinned devices (uid hashes) are in the admin settings route."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "components_healthy": {
+            "description": "Every Phase 1 section is healthy (audio running or switched off, the\nindex neither lagging nor paused). `healthy` is the screen alone.",
+            "type": "boolean"
+          },
           "db_ok": {
             "description": "The writer has not reported a fault.",
             "type": "boolean"
@@ -1744,6 +1759,17 @@
               "null"
             ]
           },
+          "llm": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HealthLlm",
+                "description": "The local LLM; `null` until the daemon reports it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "metrics": {
             "$ref": "#/components/schemas/HealthMetrics",
             "description": "Process counters since start."
@@ -1778,6 +1804,12 @@
           "state": {
             "$ref": "#/components/schemas/HealthStateName",
             "description": "Daemon state."
+          },
+          "version": {
+            "description": "Layout version: 2 adds `audio`, `llm` and the index lag. The other\nfields are the screen section, unchanged from version 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -1794,7 +1826,112 @@
           "metrics",
           "pipeline",
           "governor",
-          "index"
+          "index",
+          "audio",
+          "llm"
+        ],
+        "type": "object"
+      },
+      "HealthAudio": {
+        "additionalProperties": false,
+        "description": "The audio section of `GET /v1/health`.",
+        "properties": {
+          "devices": {
+            "description": "One entry per device, by kind.",
+            "items": {
+              "$ref": "#/components/schemas/HealthAudioDevice"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          "mode": {
+            "description": "The mode in effect: `always` or `meetings_only` (disk pressure can\nnarrow the setting).",
+            "maxLength": 16,
+            "type": "string"
+          },
+          "reasons": {
+            "description": "Why, when not plainly running.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
+          "state": {
+            "description": "`disabled`, `starting`, `running`, `paused`, `muted`, `degraded` or\n`faulted`. `faulted` holds until an explicit resume.",
+            "maxLength": 16,
+            "type": "string"
+          },
+          "transcribe_backlog": {
+            "description": "Chunks waiting for transcription.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "transcribe_lag_ms": {
+            "description": "Age of the oldest chunk waiting for transcription, milliseconds.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "reasons",
+          "mode",
+          "devices",
+          "transcribe_backlog",
+          "transcribe_lag_ms"
+        ],
+        "type": "object"
+      },
+      "HealthAudioDevice": {
+        "additionalProperties": false,
+        "description": "One audio device: kind, state and ages. No name, no id.",
+        "properties": {
+          "kind": {
+            "description": "`mic` or `system`.",
+            "maxLength": 8,
+            "type": "string"
+          },
+          "last_buffer_age_ms": {
+            "description": "Milliseconds since this device's last buffer.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_chunk_age_ms": {
+            "description": "Milliseconds since this device's last stored chunk.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "Why, when not running.",
+            "maxLength": 32,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "As `audio.state`.",
+            "maxLength": 16,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "state",
+          "reason",
+          "last_chunk_age_ms",
+          "last_buffer_age_ms"
         ],
         "type": "object"
       },
@@ -1924,6 +2061,18 @@
             "minimum": 0,
             "type": "integer"
           },
+          "lag_ms": {
+            "description": "Age of the oldest chunk waiting for a vector, milliseconds.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lagging": {
+            "description": "`lag_ms` is above the threshold: degraded.",
+            "type": "boolean"
+          },
           "max_vectors": {
             "description": "`search.max_vectors`.",
             "format": "int64",
@@ -1952,11 +2101,23 @@
               "null"
             ]
           },
+          "paused": {
+            "description": "Paused while free disk is below 5 GB.",
+            "type": "boolean"
+          },
           "pending": {
             "description": "Chunks waiting for a vector.",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
+          },
+          "reason": {
+            "description": "Why the indexer does not run: `disabled`, `no_governor`,\n`manifest_unverified`, `model_missing`, `model_corrupt` or `load_failed`.",
+            "maxLength": 32,
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "refused": {
             "description": "Chunks the embedder refused because they still held a secret.",
@@ -1992,7 +2153,42 @@
           "model",
           "next_model",
           "next_indexed",
-          "running"
+          "running",
+          "lag_ms",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "HealthLlm": {
+        "additionalProperties": false,
+        "description": "The LLM section of `GET /v1/health`.",
+        "properties": {
+          "model": {
+            "description": "The pinned model's name.",
+            "maxLength": 128,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "Why it is `unavailable`: `no_governor`, `provider_down`, `not_ollama`,\n`model_missing`, `model_changed` or `provider_error`.",
+            "maxLength": 32,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "`disabled`, `unconfigured`, `ready` or `unavailable`.",
+            "maxLength": 16,
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "model",
+          "reason"
         ],
         "type": "object"
       },

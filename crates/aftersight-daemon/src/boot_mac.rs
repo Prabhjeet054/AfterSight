@@ -1,0 +1,639 @@
+//! The macOS daemon: every component started in [`crate::startup_plan`]
+//! order, one supervisor loop over screen and audio, and the shutdown in
+//! [`crate::shutdown_plan`] order (Phase 1 Prompt 23).
+//!
+//! Screen capture is Phase 0's, unchanged. Each Phase 1 component (model
+//! store, governor, audio, meeting detector, indexer, LLM) can fail without
+//! stopping it: the failure is recorded, that component's health section
+//! says why, and start goes on.
+
+use std::pin::{pin, Pin};
+use std::sync::Arc;
+use std::time::Duration;
+
+use aftersight_api::{
+    serve, ApiConfig, ApiDeps, AudioControls, CaptureControl, PauseGate, SettingsHandle,
+};
+use aftersight_capture::{
+    CaptureState, DbMediaSealer, DbWriterSink, FrameSink, MediaSealer, OcrEngine, Pipeline,
+    PipelineConfig, ScreenSource, StopReason, SystemState, TextSource, Transition,
+};
+use aftersight_capture_macos::{
+    accessibility_trusted, preflight_screen_recording, AllowedMonitors, MacOcrEngine,
+    MacScreenSource, MacTextSource, MacTriggerSource, ScreenOptions,
+};
+use aftersight_config::{Monitors, Settings};
+use aftersight_core::{Clock, CoreError, LlmState, Metrics, SystemClock};
+use aftersight_db::{CaptureDb, DbWriter};
+use aftersight_fs::{disk_free_bytes, AppPaths};
+use tokio::sync::broadcast;
+
+use crate::audio_runtime::{BrowserUrls, MacAudioBackend};
+use crate::boot::{clear_start_failure, open_stack, record_start_failure, OpenedDb};
+use crate::chat::DaemonChat;
+use crate::governor::GovernorRuntime;
+use crate::indexer::{IndexerDeps, IndexerRuntime};
+use crate::local_api::{ensure_cli_sessions, ensure_desktop_admin, AudioPause, UserPause};
+use crate::phase1::{publish_llm, verify_models, AudioHost, AudioHostParts, TickInputs};
+use crate::report::{health_sender, publish_health, subscribe_health};
+use crate::shutdown::{shutdown_plan, ShutdownPhase, DRAIN_LIMIT, STOP_REASON_SIGNAL};
+use crate::startup::{Boot, PhaseOutcome, StartPhase};
+use crate::supervisor::{Adjustments, Effect, Sample, Supervisor};
+
+/// How often the LLM section is refreshed, in ticks: Ollama may be started
+/// or stopped at any time.
+const LLM_EVERY: u32 = 60;
+
+/// Runs the daemon until SIGTERM or SIGINT.
+///
+/// One function on purpose: the phases read top to bottom in start order.
+#[allow(clippy::too_many_lines)]
+pub(crate) async fn run(paths: &AppPaths, settings: &Settings) -> Result<(), CoreError> {
+    let clock = SystemClock;
+    let mut boot = Boot::new();
+
+    // 1. Keys.
+    let master = {
+        use aftersight_crypto::{KeyStore, MacKeychainStore};
+        match MacKeychainStore::new().load_or_create_master() {
+            Ok(master) => {
+                boot.record(StartPhase::Keys, PhaseOutcome::Started);
+                master
+            }
+            Err(err) => {
+                record_start_failure(
+                    paths.runtime_dir(),
+                    aftersight_api::StartFailureKind::Keychain,
+                    None,
+                );
+                boot.record(StartPhase::Keys, PhaseOutcome::Failed);
+                return Err(err);
+            }
+        }
+    };
+
+    // 2. Database: opened and migrated, then the local sessions.
+    let OpenedDb { db, writer, session, metrics, token_key, secrets } =
+        match open_stack(paths, master, &clock).await {
+            Ok(opened) => opened,
+            Err(err) => {
+                boot.record(StartPhase::Database, PhaseOutcome::Failed);
+                return Err(err);
+            }
+        };
+    let desktop = ensure_desktop_admin(&secrets, &writer, db.reader(), &token_key, &clock).await?;
+    let sessions = ensure_cli_sessions(&secrets, &writer, db.reader(), &token_key, &clock)
+        .await?
+        .with_desktop(desktop);
+    drop(secrets);
+    boot.record(StartPhase::Database, PhaseOutcome::Started);
+    let initial = if settings.capture.enabled {
+        CaptureState::Running
+    } else {
+        CaptureState::Stopped(StopReason::Disabled)
+    };
+    let quality = u8::try_from(settings.capture.jpeg_quality).unwrap_or(70);
+    publish_health(Supervisor::new(initial, quality).health(clock.now_ms()));
+    let health = subscribe_health().ok_or(CoreError::api("health was not published"))?;
+
+    // 3. Model store: the signed manifest and every installed model's hashes.
+    let models = verify_models(paths.data_dir().to_path_buf(), Arc::new(SystemClock)).await;
+    boot.record(
+        StartPhase::ModelStore,
+        if models.is_some() { PhaseOutcome::Started } else { PhaseOutcome::Failed },
+    );
+
+    // 4. Governor.
+    let governor = start_governor(settings, &metrics);
+    boot.record(
+        StartPhase::Governor,
+        if governor.is_some() { PhaseOutcome::Started } else { PhaseOutcome::Failed },
+    );
+
+    // 5. Screen. The trigger source runs either way: audio reads lock and
+    // pause from it.
+    let gate = Arc::new(PauseGate::new());
+    let (events, _hold) = broadcast::channel(64);
+    let triggers = Arc::new(MacTriggerSource::start(Duration::from_secs(u64::from(
+        settings.capture.idle_capture_interval_secs,
+    ))));
+    let system: Arc<dyn SystemState> =
+        Arc::new(UserPause::new(Arc::clone(&triggers) as Arc<dyn SystemState>, Arc::clone(&gate)));
+    let urls = BrowserUrls::default();
+    let screen = settings.capture.enabled.then(|| {
+        Screen::start(
+            paths,
+            settings,
+            (&writer, &metrics),
+            Arc::clone(&system),
+            urls.clone(),
+            events.clone(),
+        )
+    });
+    boot.record(
+        StartPhase::Screen,
+        if screen.is_some() { PhaseOutcome::Started } else { PhaseOutcome::Skipped },
+    );
+
+    // 6. Audio, 7. the meeting detector.
+    let controls = AudioControls::new(Some(Arc::new(crate::audio_consent::DaemonAudio::new(
+        paths.data_dir().to_path_buf(),
+        writer.clone(),
+        Arc::new(SystemClock),
+    ))));
+    let mut audio = AudioHost::new(
+        AudioHostParts {
+            data_dir: paths.data_dir().to_path_buf(),
+            runtime_dir: paths.runtime_dir().to_path_buf(),
+            media_dir: paths.media_dir().to_path_buf(),
+            writer: writer.clone(),
+            reader: db.reader().clone(),
+            metrics: Arc::clone(&metrics),
+            governor: governor.as_ref().map(|runtime| Arc::clone(runtime.governor())),
+            system: Arc::new(AudioPause(Arc::clone(&system))),
+            models: models.clone(),
+            controls: controls.clone(),
+            urls,
+            events: events.clone(),
+            health: health_sender(),
+            clock: Arc::new(SystemClock),
+            backend: Arc::new(MacAudioBackend),
+            resumes: gate.resumes(),
+        },
+        settings,
+    );
+    let (audio_outcome, meetings_outcome) = audio.start(settings).await;
+    boot.record(StartPhase::Audio, audio_outcome);
+    boot.record(StartPhase::MeetingDetector, meetings_outcome);
+
+    // 8. Indexer (and the image-redaction backfill under the governor).
+    let searcher = Arc::new(aftersight_embed::HybridSearcher::new(
+        db.reader().clone(),
+        None,
+        aftersight_embed::SearchConfig::default(),
+    ));
+    let indexer = IndexerRuntime::start(
+        settings,
+        IndexerDeps {
+            models: models.clone(),
+            reader: db.reader().clone(),
+            writer: writer.clone(),
+            clock: Arc::new(SystemClock),
+            governor: governor.as_ref().map(|runtime| Arc::clone(runtime.governor())),
+            health: health_sender(),
+            searcher: Some(Arc::clone(&searcher)),
+        },
+    );
+    boot.record(
+        StartPhase::Indexer,
+        match (settings.search.semantic_enabled, governor.is_some()) {
+            (false, _) => PhaseOutcome::Skipped,
+            (true, true) => PhaseOutcome::Started,
+            (true, false) => PhaseOutcome::Failed,
+        },
+    );
+    let mut backfill = start_backfill(paths, settings, governor.as_ref(), &db, &writer);
+
+    // 9. LLM. With `llm.enabled` on and a model pinned, Ollama is asked
+    // (loopback only) whether it serves the pinned model; down is a reason,
+    // not a failed start.
+    let chat = Arc::new(DaemonChat::new(
+        db.reader().clone(),
+        searcher,
+        governor.as_ref().map(|runtime| Arc::clone(runtime.governor())),
+        Arc::new(SystemClock),
+    ));
+    let llm = publish_llm(&chat, settings, health_sender().as_ref()).await;
+    boot.record(
+        StartPhase::Llm,
+        match llm.state {
+            LlmState::Disabled => PhaseOutcome::Skipped,
+            LlmState::Unavailable => PhaseOutcome::Failed,
+            LlmState::Ready | LlmState::Unconfigured => PhaseOutcome::Started,
+        },
+    );
+
+    // 10. API.
+    let settings_handle =
+        SettingsHandle::persisted(settings.clone(), paths.config_dir().to_path_buf());
+    let onboarding = Arc::new(crate::onboarding::MacOnboarding::new(
+        settings_handle.clone(),
+        writer.clone(),
+        paths.media_dir().to_path_buf(),
+        Arc::clone(&gate),
+        Arc::clone(&metrics),
+    ));
+    let served = serve(
+        ApiConfig::from_settings(paths.runtime_dir().to_path_buf(), &settings.api)?,
+        ApiDeps {
+            reader: db.reader().clone(),
+            writer: writer.clone(),
+            token_hmac_key: token_key,
+            clock: Arc::new(SystemClock),
+            health,
+            control: Some(Arc::clone(&gate) as Arc<dyn CaptureControl>),
+            events: events.clone(),
+            settings: settings_handle.clone(),
+            media_dir: paths.media_dir().to_path_buf(),
+            sessions,
+            onboarding: Some(onboarding as Arc<dyn aftersight_api::Onboarding>),
+            audio: controls,
+            eraser: Some(Arc::new(crate::erase::Eraser::new(
+                paths.clone(),
+                Arc::clone(&gate),
+                Box::new(|| {
+                    use aftersight_crypto::{KeyStore, MacKeychainStore};
+                    MacKeychainStore::new().destroy_master()
+                }),
+            ))),
+            index_wake: Some(indexer.waker()),
+            chat: Some(Arc::clone(&chat) as Arc<dyn aftersight_api::ChatBackend>),
+        },
+    )
+    .await;
+    let api = match served {
+        Ok(api) => api,
+        Err(err) => {
+            record_start_failure(
+                paths.runtime_dir(),
+                aftersight_api::StartFailureKind::Other,
+                None,
+            );
+            boot.record(StartPhase::Api, PhaseOutcome::Failed);
+            audio.stop().await;
+            return Err(err);
+        }
+    };
+    boot.record(StartPhase::Api, PhaseOutcome::Started);
+    clear_start_failure(paths.runtime_dir());
+
+    let mut indexer = Some(indexer);
+    let mut world = World {
+        paths,
+        writer: &writer,
+        metrics: &metrics,
+        triggers: &triggers,
+        gate: &gate,
+        settings: &settings_handle,
+        indexer: indexer.as_ref(),
+        chat: &chat,
+    };
+    let mut screen = world.supervise(screen, &mut audio, &events).await;
+
+    // Shutdown, in `shutdown_plan` order.
+    for phase in shutdown_plan() {
+        match phase {
+            ShutdownPhase::StopAudioSources => audio.stop_sources().await,
+            ShutdownPhase::FlushChunker => audio.flush_chunker().await,
+            ShutdownPhase::StopStt => audio.stop_stt().await,
+            ShutdownPhase::StopTriggers => triggers.request_stop(),
+            ShutdownPhase::Drain => {
+                if let Some(screen) = screen.as_mut() {
+                    screen.forward.abort();
+                    screen.pipeline.drain(DRAIN_LIMIT).await;
+                }
+            }
+            ShutdownPhase::FlushWriter => {
+                // The background writers stop first, so the flush is the last.
+                if let Some(backfill) = backfill.take() {
+                    backfill.stop().await;
+                }
+                if let Some(indexer) = indexer.take() {
+                    indexer.stop().await;
+                }
+                if writer.flush_and_checkpoint().await.is_err() {
+                    tracing::error!("the writer could not flush");
+                }
+            }
+            ShutdownPhase::CheckpointWal => {
+                if writer.flush_and_checkpoint().await.is_err() {
+                    tracing::error!("the writer could not checkpoint");
+                }
+            }
+            ShutdownPhase::EndSession => {
+                let reason = if screen.is_some() { STOP_REASON_SIGNAL } else { "disabled" };
+                if writer.end_session(session, clock.now_ms(), Some(reason)).await.is_err() {
+                    tracing::error!("the capture session could not be closed");
+                }
+            }
+        }
+    }
+    if api.shutdown().await.is_err() {
+        tracing::error!("the api server could not stop");
+    }
+    drop(governor);
+    drop(db);
+    Ok(())
+}
+
+fn start_governor(settings: &Settings, metrics: &Arc<Metrics>) -> Option<GovernorRuntime> {
+    let Ok(mut runtime) = GovernorRuntime::start(
+        &settings.governor,
+        crate::governor::platform_sources(),
+        Arc::clone(metrics),
+    ) else {
+        tracing::error!("the governor could not start");
+        return None;
+    };
+    if let Some(sender) = health_sender() {
+        runtime.forward_to(sender);
+    }
+    Some(runtime)
+}
+
+/// The opt-in stored-image redaction backfill (ADR 0028), when it is on and
+/// the governor runs.
+fn start_backfill(
+    paths: &AppPaths,
+    settings: &Settings,
+    governor: Option<&GovernorRuntime>,
+    db: &CaptureDb,
+    writer: &DbWriter,
+) -> Option<crate::image_backfill::BackfillRuntime> {
+    crate::image_backfill::BackfillRuntime::start(
+        settings,
+        governor.map(|runtime| crate::image_backfill::BackfillDeps {
+            reader: db.reader().clone(),
+            writer: writer.clone(),
+            media_dir: paths.media_dir().to_path_buf(),
+            clock: Arc::new(SystemClock),
+            governor: Arc::clone(runtime.governor()),
+            ocr: Arc::new(MacOcrEngine::new()),
+            decode: aftersight_capture_macos::decode_jpeg,
+        }),
+    )
+}
+
+/// The screen pipeline and what a restart needs.
+struct Screen {
+    pipeline: Arc<Pipeline>,
+    forward: tokio::task::JoinHandle<()>,
+    parts: ScreenParts,
+    supervisor: Supervisor,
+}
+
+#[derive(Clone)]
+struct ScreenParts {
+    screen: Arc<dyn ScreenSource>,
+    text: Arc<dyn TextSource>,
+    ocr: Arc<dyn OcrEngine>,
+    system: Arc<dyn SystemState>,
+    sink: Arc<dyn FrameSink>,
+    sealer: Arc<dyn MediaSealer>,
+    config: PipelineConfig,
+    metrics: Arc<Metrics>,
+}
+
+impl ScreenParts {
+    fn pipeline(&self) -> Pipeline {
+        Pipeline::start(aftersight_capture::PipelineParts {
+            screen: Arc::clone(&self.screen),
+            text: Arc::clone(&self.text),
+            ocr: Arc::clone(&self.ocr),
+            system: Arc::clone(&self.system),
+            sink: Arc::clone(&self.sink),
+            sealer: Arc::clone(&self.sealer),
+            config: self.config.clone(),
+            metrics: Arc::clone(&self.metrics),
+        })
+    }
+}
+
+impl Screen {
+    /// Starts the Phase 0 screen pipeline, unchanged.
+    fn start(
+        paths: &AppPaths,
+        settings: &Settings,
+        (writer, metrics): (&DbWriter, &Arc<Metrics>),
+        system: Arc<dyn SystemState>,
+        urls: BrowserUrls,
+        events: broadcast::Sender<aftersight_api::LiveEvent>,
+    ) -> Self {
+        let allowed = match &settings.capture.monitors {
+            Monitors::All => AllowedMonitors::All,
+            Monitors::List(ids) => AllowedMonitors::List(ids.clone()),
+        };
+        let mut config = PipelineConfig::from_settings(settings);
+        // The app shows captured history; capturing it would copy history into itself.
+        config.excluded_bundles.push(crate::onboarding::APP_BUNDLE_ID.to_owned());
+        let parts = ScreenParts {
+            screen: Arc::new(MacScreenSource::new(ScreenOptions {
+                max_frame_dimension: settings.capture.max_frame_dimension,
+                excluded_bundles: settings.privacy.excluded_bundle_ids.clone(),
+                own_bundles: vec![crate::onboarding::APP_BUNDLE_ID.to_owned()],
+                allowed,
+                ..ScreenOptions::default()
+            })),
+            text: Arc::new(MacTextSource::start()),
+            ocr: Arc::new(MacOcrEngine::new()),
+            system,
+            sink: Arc::new(crate::audio_runtime::UrlNotingSink::new(
+                Arc::new(DbWriterSink::new(writer.clone())),
+                urls,
+            )),
+            sealer: Arc::new(DbMediaSealer::new(writer.clone(), paths.media_dir())),
+            config,
+            metrics: Arc::clone(metrics),
+        };
+        let pipeline = Arc::new(parts.pipeline());
+        let forward = forward_events(pipeline.subscribe(), events);
+        let quality = u8::try_from(settings.capture.jpeg_quality).unwrap_or(70);
+        Self {
+            pipeline,
+            forward,
+            parts,
+            supervisor: Supervisor::new(CaptureState::Running, quality),
+        }
+    }
+}
+
+/// What the supervisor loop reads and drives.
+struct World<'a> {
+    paths: &'a AppPaths,
+    writer: &'a DbWriter,
+    metrics: &'a Arc<Metrics>,
+    triggers: &'a Arc<MacTriggerSource>,
+    gate: &'a Arc<PauseGate>,
+    settings: &'a SettingsHandle,
+    indexer: Option<&'a IndexerRuntime>,
+    chat: &'a Arc<DaemonChat>,
+}
+
+impl World<'_> {
+    /// One loop for screen and audio, once a second, until a stop signal.
+    /// Returns the screen pipeline for the shutdown.
+    async fn supervise(
+        &mut self,
+        mut screen: Option<Screen>,
+        audio: &mut AudioHost,
+        events: &broadcast::Sender<aftersight_api::LiveEvent>,
+    ) -> Option<Screen> {
+        let clock = SystemClock;
+        let mut triggers = pin!(MacTriggerSource::trigger_stream(self.triggers));
+        let Ok(mut terminate) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        else {
+            tracing::error!("the stop signal could not be installed");
+            return screen;
+        };
+        let Ok(mut interrupt) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+        else {
+            tracing::error!("the stop signal could not be installed");
+            return screen;
+        };
+        let mut interval = tokio::time::interval(Duration::from_secs(1));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut tick: u32 = 0;
+        let mut llm: Option<tokio::task::JoinHandle<()>> = None;
+        loop {
+            tokio::select! {
+                _ = terminate.recv() => break,
+                _ = interrupt.recv() => break,
+                _ = interval.tick() => {
+                    tick = tick.wrapping_add(1);
+                    let now = clock.now_ms();
+                    let disk = disk_free_bytes(self.paths.data_dir()).ok();
+                    if let Some(screen) = screen.as_mut() {
+                        self.poll_screen(screen, now, disk, events);
+                    }
+                    let settings = self.settings.get();
+                    let paused = self.triggers.is_screen_locked()
+                        || self.gate.status(now).paused
+                        || self.triggers.is_paused();
+                    let indexer = self.indexer;
+                    let pause_indexer = move |paused: bool| {
+                        if let Some(indexer) = indexer {
+                            indexer.set_paused(paused);
+                        }
+                    };
+                    audio
+                        .tick(
+                            &settings,
+                            TickInputs {
+                                now_ms: now,
+                                paused,
+                                disk_free_bytes: disk,
+                                resumes: self.gate.resumes(),
+                            },
+                            &pause_indexer,
+                        )
+                        .await;
+                    let idle = llm.as_ref().is_none_or(tokio::task::JoinHandle::is_finished);
+                    if tick.is_multiple_of(LLM_EVERY) && idle {
+                        let chat = Arc::clone(self.chat);
+                        llm = Some(tokio::spawn(async move {
+                            let _ = publish_llm(&chat, &settings, health_sender().as_ref()).await;
+                        }));
+                    }
+                }
+                next = next_trigger(triggers.as_mut()) => {
+                    match next {
+                        Some(trigger) => {
+                            if let Some(screen) = screen.as_ref() {
+                                screen.pipeline.push(trigger);
+                            }
+                        }
+                        None => break,
+                    }
+                }
+            }
+        }
+        screen
+    }
+
+    /// The Phase 0 screen poll, unchanged: progress, disk, database,
+    /// permissions; a stall restarts the pipeline with backoff.
+    fn poll_screen(
+        &self,
+        screen: &mut Screen,
+        now: i64,
+        disk: Option<u64>,
+        events: &broadcast::Sender<aftersight_api::LiveEvent>,
+    ) {
+        let effects = screen.supervisor.poll(&Sample {
+            now_ms: now,
+            stats: screen.pipeline.stats(),
+            disk_free_bytes: disk,
+            db_fault: self.writer.faults().borrow().is_some(),
+            screen_recording: preflight_screen_recording(),
+            accessibility: accessibility_trusted(),
+            metrics: self.metrics.snapshot(),
+        });
+        if apply(&screen.pipeline, self.triggers, &effects) {
+            screen.forward.abort();
+            screen.pipeline = Arc::new(screen.parts.pipeline());
+            screen.forward = forward_events(screen.pipeline.subscribe(), events.clone());
+            reapply(&screen.pipeline, self.triggers, screen.supervisor.adjustments());
+        }
+        publish_health(screen.supervisor.health(now));
+    }
+}
+
+fn forward_events(
+    mut incoming: broadcast::Receiver<aftersight_capture::PipelineEvent>,
+    outgoing: broadcast::Sender<aftersight_api::LiveEvent>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            match incoming.recv().await {
+                Ok(event) => {
+                    let _ = outgoing.send(crate::local_api::live_event(event));
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    })
+}
+
+fn apply(pipeline: &Pipeline, source: &MacTriggerSource, effects: &[Effect]) -> bool {
+    let mut restart = false;
+    for effect in effects {
+        match effect {
+            Effect::Degrade(reason) => {
+                let _ = pipeline.apply(Transition::Degrade(*reason));
+            }
+            Effect::Fault(reason) => {
+                let _ = pipeline.apply(Transition::Fault(*reason));
+            }
+            Effect::Resume => {
+                let _ = pipeline.apply(Transition::Resume);
+            }
+            Effect::RestartPipeline => restart = true,
+            Effect::SetJpegQuality(quality) => pipeline.set_jpeg_quality(*quality),
+            Effect::SetIdleCaptures(enabled) => source.set_idle_captures(*enabled),
+            Effect::SetDiskBlocked(blocked) => pipeline.set_disk_blocked(*blocked),
+            Effect::NotifyUser(message) => tracing::error!("{message}"),
+        }
+    }
+    restart
+}
+
+fn reapply(pipeline: &Pipeline, source: &MacTriggerSource, adjustments: Adjustments) {
+    pipeline.set_jpeg_quality(adjustments.jpeg_quality);
+    source.set_idle_captures(adjustments.idle_captures);
+    pipeline.set_disk_blocked(adjustments.disk_blocked);
+    match adjustments.state {
+        CaptureState::Degraded(reason) => {
+            let _ = pipeline.apply(Transition::Degrade(reason));
+        }
+        CaptureState::Faulted(reason) => {
+            let _ = pipeline.apply(Transition::Fault(reason));
+        }
+        CaptureState::Paused => {
+            let _ = pipeline.apply(Transition::Pause);
+        }
+        CaptureState::Stopped(reason) => {
+            let _ = pipeline.apply(Transition::Stop(reason));
+        }
+        CaptureState::Running | CaptureState::Starting => {}
+    }
+}
+
+async fn next_trigger<S>(mut stream: Pin<&mut S>) -> Option<aftersight_capture::Trigger>
+where
+    S: futures_core::Stream<Item = aftersight_capture::Trigger> + Unpin,
+{
+    std::future::poll_fn(|context| stream.as_mut().poll_next(context)).await
+}

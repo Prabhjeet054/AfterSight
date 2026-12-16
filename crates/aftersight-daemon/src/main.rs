@@ -30,8 +30,8 @@ use std::time::Duration;
 use aftersight_capture::{CaptureState, StopReason};
 use aftersight_core::{init_tracing, Clock, CoreError, SystemClock, TracingConfig};
 use aftersight_daemon::{
-    install_panic_hook, note_clean_shutdown, note_start, publish_health, run, wait_for_stop,
-    StartGate, Supervisor,
+    install_panic_hook, note_clean_shutdown, note_start, publish_health, record_crash_sites_in,
+    run, wait_for_stop, StartGate, Supervisor,
 };
 #[cfg(feature = "test-keystore")]
 use aftersight_daemon::{print_audit, run_load_inspect, run_load_test, run_test_api, tamper_audit};
@@ -60,6 +60,7 @@ fn run_process() -> Result<(), CoreError> {
             paths.runtime_dir().to_path_buf()
         };
         let _gate = note_start(&runtime, SystemClock.now_ms())?;
+        record_crash_sites_in(runtime);
         panic!("supervisor test panic");
     }
     let paths = match &args.data_root {
@@ -72,6 +73,7 @@ fn run_process() -> Result<(), CoreError> {
     ensure_runtime(&runtime)?;
     sweep_stale_tmp(&runtime);
     let gate = note_start(&runtime, SystemClock.now_ms())?;
+    record_crash_sites_in(runtime.clone());
     let runtime_for_stop = runtime.clone();
     let load_test = args.load_test;
     let load_inspect = args.load_inspect;

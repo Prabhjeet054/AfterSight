@@ -99,19 +99,33 @@ fn only_the_daemon_consent_flow_links_the_audio_backend() {
         !text.contains("aftersight-audio-macos"),
         "{desktop} depends on aftersight-audio-macos"
     );
-    // The daemon links it (Prompt 12) and names it in one file, which only
-    // the consent routes reach; nothing calls it at startup. If this
-    // changes, re-run the launch check in docs/testing/macos-audio-mic.md
-    // (item 5) and update this test.
+    // The daemon links it in three files.
+    // - The consent flow (Prompt 12) holds every prompt-capable name (the
+    //   test above) and builds the system-audio tap, which starts only after
+    //   its prompt was answered there.
+    // - The audio runtime (Prompt 23) captures. Its microphone supervisor
+    //   opens the device only once permission is `Authorized`, so the
+    //   daemon's start cannot prompt.
+    // - The runtime's tests, which use fakes.
+    // A change to this list means re-running the launch check in
+    // docs/testing/macos-audio-mic.md (item 5).
     let root = Path::new(ROOT).canonicalize().unwrap();
     let mut files = Vec::new();
     rust_files(&root.join("crates/aftersight-daemon/src"), &mut files);
-    let users: Vec<String> = files
+    let mut users: Vec<String> = files
         .iter()
         .filter(|file| std::fs::read_to_string(file).unwrap().contains("aftersight_audio_macos"))
         .map(|file| file.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"))
         .collect();
-    assert_eq!(users, ["crates/aftersight-daemon/src/audio_consent.rs"]);
+    users.sort();
+    assert_eq!(
+        users,
+        [
+            "crates/aftersight-daemon/src/audio_consent.rs",
+            "crates/aftersight-daemon/src/audio_runtime.rs",
+            "crates/aftersight-daemon/src/audio_runtime_tests.rs",
+        ]
+    );
     let consent =
         std::fs::read_to_string(root.join("crates/aftersight-daemon/src/audio_consent.rs"))
             .unwrap();
@@ -119,11 +133,17 @@ fn only_the_daemon_consent_flow_links_the_audio_backend() {
         !consent.contains("MicSupervisor") && !consent.contains("MacMicrophone"),
         "no capture here"
     );
-    let boot = std::fs::read_to_string(root.join("crates/aftersight-daemon/src/boot.rs")).unwrap();
-    assert!(
-        !boot.contains("ask_microphone") && !boot.contains("ask_system_audio"),
-        "startup never asks"
-    );
+    // Startup reads the microphone permission; it never asks.
+    for start in ["boot.rs", "boot_mac.rs", "audio_runtime.rs", "audio_boot.rs"] {
+        let text =
+            std::fs::read_to_string(root.join("crates/aftersight-daemon/src").join(start)).unwrap();
+        assert!(
+            !text.contains("ask_microphone")
+                && !text.contains("ask_system_audio")
+                && !text.contains("request_microphone_access"),
+            "{start}: startup never asks"
+        );
+    }
 }
 
 /// Prompt 07: the tap functions exist only from macOS 14.2 while the app

@@ -1,0 +1,18 @@
+# Scheduling for tests that measure time or share one system service.
+# Nothing here relaxes a limit; it only keeps such tests from running beside
+# the whole workspace.
+
+[test-groups]
+# Vision OCR runs on the Neural Engine. Several OCR binaries at once queue
+# behind each other (and behind `ANECompilerService`) past their deadline.
+vision = { max-threads = 1 }
+
+[[profile.default.overrides]]
+# The audio callback latency test asserts a p99; it runs with the machine
+# to itself.
+filter = 'package(aftersight-audio) & binary(rt_overflow)'
+threads-required = "num-test-threads"
+
+[[profile.default.overrides]]
+filter = 'package(aftersight-capture-macos) & (binary(stored_redaction) | binary(region_redaction) | binary(ocr_fixtures))'
+test-group = 'vision'

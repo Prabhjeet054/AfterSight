@@ -88,8 +88,8 @@ pub use hybrid::{
 };
 pub use index_sql::{
     ChunkBatch, ChunkWriteOutcome, FrameForIndex, IndexProgress, IndexSource, IndexState, NewChunk,
-    PendingChunk, TranscriptForIndex, VectorHit, VectorWriteOutcome, DEFAULT_VECTOR_CAP,
-    MAX_CHUNK_MEMBERS, MAX_CHUNK_TEXT, MAX_VECTORS_PER_WRITE, VECTOR_DIM,
+    PendingChunk, TranscribeBacklog, TranscriptForIndex, VectorHit, VectorWriteOutcome,
+    DEFAULT_VECTOR_CAP, MAX_CHUNK_MEMBERS, MAX_CHUNK_TEXT, MAX_VECTORS_PER_WRITE, VECTOR_DIM,
 };
 pub use lifecycle::SEGMENT_MS;
 pub use media::{sweep_orphan_files, DirectoryMediaCleanup, MediaCleanup, NopMediaCleanup};

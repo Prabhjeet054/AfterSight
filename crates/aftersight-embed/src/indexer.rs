@@ -171,6 +171,7 @@ pub struct Indexer {
     embedder: Arc<GovernedEmbedder>,
     config: IndexerConfig,
     stop: AtomicBool,
+    paused: Arc<AtomicBool>,
     wake: Arc<Notify>,
 }
 
@@ -196,6 +197,7 @@ impl Indexer {
             embedder,
             config,
             stop: AtomicBool::new(false),
+            paused: Arc::new(AtomicBool::new(false)),
             wake: Arc::new(Notify::new()),
         }
     }
@@ -205,6 +207,15 @@ impl Indexer {
     #[must_use]
     pub fn with_wake(mut self, wake: Arc<Notify>) -> Self {
         self.wake = wake;
+        self
+    }
+
+    /// The same indexer paused while `paused` is set (the daemon sets it
+    /// under disk pressure). Nothing is chunked or embedded while paused; the
+    /// round in progress finishes.
+    #[must_use]
+    pub fn with_pause(mut self, paused: Arc<AtomicBool>) -> Self {
+        self.paused = paused;
         self
     }
 
@@ -229,6 +240,10 @@ impl Indexer {
     /// content) and retried after the idle wait.
     pub async fn run(&self) {
         while !self.stop.load(Ordering::SeqCst) {
+            if self.paused.load(Ordering::SeqCst) {
+                let _ = tokio::time::timeout(self.config.idle, self.wake.notified()).await;
+                continue;
+            }
             let more = match self.round().await {
                 Ok(report) => {
                     if report.chunks + report.embed.embedded > 0 {

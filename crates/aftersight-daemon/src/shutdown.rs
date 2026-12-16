@@ -1,4 +1,6 @@
-//! SIGTERM order: stop triggers, drain, flush, checkpoint, end the session.
+//! SIGTERM order: audio first (release devices, keep the partial speech
+//! chunk, let speech to text finish the chunk in hand), then the screen:
+//! stop triggers, drain, flush, checkpoint, end the session.
 
 use std::path::Path;
 use std::time::Duration;
@@ -15,6 +17,13 @@ pub const STOP_REASON_SIGNAL: &str = "sigterm";
 /// One step of a graceful shutdown, in the order they run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShutdownPhase {
+    /// Audio sources stop and release the microphone and the tap.
+    StopAudioSources,
+    /// The chunker's partial speech chunk is cut and stored.
+    FlushChunker,
+    /// Speech to text stops after the chunk in hand. Chunks not transcribed
+    /// stay `pending` for the next start's backfill.
+    StopStt,
     /// The trigger source stops accepting new work.
     StopTriggers,
     /// Queued frames get [`DRAIN_LIMIT`] to persist.
@@ -29,8 +38,11 @@ pub enum ShutdownPhase {
 
 /// The shutdown sequence. Callers run it in this order and then clear the crash marker.
 #[must_use]
-pub const fn shutdown_plan() -> [ShutdownPhase; 5] {
+pub const fn shutdown_plan() -> [ShutdownPhase; 8] {
     [
+        ShutdownPhase::StopAudioSources,
+        ShutdownPhase::FlushChunker,
+        ShutdownPhase::StopStt,
         ShutdownPhase::StopTriggers,
         ShutdownPhase::Drain,
         ShutdownPhase::FlushWriter,
@@ -41,6 +53,12 @@ pub const fn shutdown_plan() -> [ShutdownPhase; 5] {
 
 /// A capture host the supervisor can stop without knowing the platform backend.
 pub trait ShutdownSteps {
+    /// Stop every audio source, releasing the devices.
+    fn stop_audio_sources(&mut self);
+    /// Cut and store the partial speech chunk.
+    fn flush_chunker(&mut self);
+    /// Stop speech to text after the chunk in hand.
+    fn stop_stt(&mut self);
     /// Stop the trigger source.
     fn stop_triggers(&mut self);
     /// Drain the pipeline. `limit` is [`DRAIN_LIMIT`].
@@ -90,6 +108,9 @@ pub fn graceful_shutdown(
 ) -> Result<(), CoreError> {
     for phase in shutdown_plan() {
         match phase {
+            ShutdownPhase::StopAudioSources => host.stop_audio_sources(),
+            ShutdownPhase::FlushChunker => host.flush_chunker(),
+            ShutdownPhase::StopStt => host.stop_stt(),
             ShutdownPhase::StopTriggers => host.stop_triggers(),
             ShutdownPhase::Drain => host.drain(DRAIN_LIMIT),
             ShutdownPhase::FlushWriter => host.flush_writer(),
@@ -113,6 +134,15 @@ mod tests {
     }
 
     impl ShutdownSteps for Host {
+        fn stop_audio_sources(&mut self) {
+            self.steps.push("audio");
+        }
+        fn flush_chunker(&mut self) {
+            self.steps.push("chunker");
+        }
+        fn stop_stt(&mut self) {
+            self.steps.push("stt");
+        }
         fn stop_triggers(&mut self) {
             self.steps.push("stop");
         }
@@ -137,11 +167,15 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut host = Host { steps: Vec::new(), drain: None, reason: None };
         graceful_shutdown(&mut host, dir.path()).expect("shutdown");
-        assert_eq!(host.steps, ["stop", "drain", "flush", "checkpoint", "session"]);
+        assert_eq!(
+            host.steps,
+            ["audio", "chunker", "stt", "stop", "drain", "flush", "checkpoint", "session"],
+            "audio releases its devices first; the writer flushes after both"
+        );
         assert_eq!(host.drain, Some(DRAIN_LIMIT));
         assert_eq!(DRAIN_LIMIT, Duration::from_secs(5));
         assert_eq!(host.reason.as_deref(), Some(STOP_REASON_SIGNAL));
-        assert_eq!(super::shutdown_plan()[0], ShutdownPhase::StopTriggers);
+        assert_eq!(super::shutdown_plan()[0], ShutdownPhase::StopAudioSources);
         assert!(!dir.path().join("supervisor.running").exists());
     }
 }

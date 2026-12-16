@@ -140,7 +140,11 @@ async fn chunks_get_vectors_recent_first_and_the_nearest_is_found() {
             T0 + i * 1_000,
         ));
     }
+    let unchunked = db.reader().index_progress().await.expect("progress");
+    assert_eq!(unchunked.oldest_waiting_ts, Some(T0), "frames not chunked yet wait too");
     chunk_frames(&db, &frames).await;
+    let chunked = db.reader().index_progress().await.expect("progress");
+    assert_eq!(chunked.oldest_waiting_ts, Some(T0), "the oldest chunk without a vector");
     let pending = db.reader().pending_chunks("model-a", 3).await.expect("pending");
     let ts: Vec<i64> = pending.iter().map(|chunk| chunk.ts).collect();
     assert_eq!(ts, vec![T0 + 9_000, T0 + 8_000, T0 + 7_000], "recent first");
@@ -154,6 +158,7 @@ async fn chunks_get_vectors_recent_first_and_the_nearest_is_found() {
     assert_eq!((progress.total, progress.indexed, progress.pending), (10, 10, 0));
     assert_eq!(progress.model_id.as_deref(), Some("model-a"));
     assert_eq!(progress.sources_waiting, 0);
+    assert_eq!(progress.oldest_waiting_ts, None, "nothing waits");
 
     let target = all[4].id;
     let hits = db

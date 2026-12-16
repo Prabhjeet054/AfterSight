@@ -51,6 +51,7 @@ pub use ask::{
 pub use endpoint::Endpoint;
 pub use error::{LlmError, TimeoutKind};
 pub use governed::Governed;
+pub use http::reachable;
 pub use listener::{ListenerCheck, NoProbe, OllamaProcessCheck, OLLAMA_SIGNING_ID, OLLAMA_TEAM_ID};
 pub use ollama::{OllamaConfig, OllamaProvider, PinnedModel, Timeouts, DIGEST_CHECK_TTL};
 pub use provider::{BoxFuture, LlmProvider, TokenStream};

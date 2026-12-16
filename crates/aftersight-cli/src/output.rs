@@ -36,6 +36,12 @@ pub struct Status {
     pub pipeline: aftersight_api::HealthPipeline,
     /// Added in 0.2.0 (additive): the semantic index's progress.
     pub index: Option<aftersight_api::HealthIndex>,
+    /// Added in 0.2.0 (additive): audio capture and the local LLM (states,
+    /// reasons, ages and counts only), and whether every Phase 1 section is
+    /// healthy.
+    pub audio: Option<aftersight_api::HealthAudio>,
+    pub llm: Option<aftersight_api::HealthLlm>,
+    pub components_healthy: bool,
 }
 
 /// `reindex --json`.

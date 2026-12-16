@@ -485,7 +485,7 @@ fn read_scoped_env_token() -> Result<Option<String>, Failure> {
     // refuses any MCP call from a token that can change something.
     match parse_token(&token).map(|parsed| parsed.scope) {
         Some(Scope::Read | Scope::ReadAudio) => Ok(Some(token)),
-        _ => Err(Failure::new(Exit::Usage, "aftersight mcp accepts only a read-only token")
+        _ => Err(Failure::new(Exit::Usage, "aftersight mcp accepts only a read-scoped token")
             .with_fix(
                 "Unset AFTERSIGHT_TOKEN to use the daemon's read session (screen only), or \
                  create one with `aftersight token create --name mcp --scope read`. Add \

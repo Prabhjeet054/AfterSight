@@ -39,6 +39,14 @@ async fn within_connect<T, E>(
         .map_err(|_| LlmError::Connect(addr))
 }
 
+/// Something accepts a TCP connection at `endpoint`'s pinned address within
+/// `limit`. Nothing is sent; the socket is closed at once. The daemon's
+/// health probe uses this to tell "nothing is listening" from a listener
+/// that is not Ollama.
+pub async fn reachable(endpoint: &Endpoint, limit: Duration) -> bool {
+    matches!(tokio::time::timeout(limit, TcpStream::connect(endpoint.addr())).await, Ok(Ok(_)))
+}
+
 /// Opens a connection to `endpoint` (within `connect`), sends one request
 /// and waits for the response head until `head_deadline`.
 pub(crate) async fn send(

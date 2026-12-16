@@ -172,6 +172,10 @@ pub struct HealthReport {
     pub governor: Option<GovernorHealth>,
     /// The semantic index, once the daemon reports it (Phase 1). Counts only.
     pub index: Option<crate::IndexHealth>,
+    /// Audio capture, once the daemon reports it (Phase 1). No names.
+    pub audio: Option<crate::AudioHealth>,
+    /// The local LLM, once the daemon reports it (Phase 1).
+    pub llm: Option<crate::LlmHealth>,
     healthy: bool,
 }
 
@@ -196,6 +200,8 @@ impl HealthReport {
             pipeline: PipelineTotals::default(),
             governor: None,
             index: None,
+            audio: None,
+            llm: None,
             healthy,
         }
     }
@@ -212,6 +218,26 @@ impl HealthReport {
     pub fn with_governor(mut self, governor: Option<GovernorHealth>) -> Self {
         self.governor = governor;
         self
+    }
+
+    /// Every Phase 1 section is healthy: audio (when reported and not
+    /// disabled) is plainly running, and the index (when reported) is neither
+    /// lagging nor paused. Screen health is [`HealthReport::healthy`],
+    /// unchanged from version 1.
+    #[must_use]
+    pub fn components_healthy(&self) -> bool {
+        let audio = self.audio.as_ref().is_none_or(|audio| {
+            let switched_off = audio.state == crate::AudioState::Disabled
+                && audio.reasons.iter().all(|reason| *reason == crate::AudioReason::Off);
+            switched_off || audio.healthy()
+        });
+        let index = self.index.as_ref().is_none_or(|index| {
+            !index.lagging
+                && !index.paused
+                && index.reason.is_none_or(|reason| reason == crate::IndexReason::Disabled)
+        });
+        let llm = self.llm.as_ref().is_none_or(|llm| llm.state != crate::LlmState::Unavailable);
+        audio && index && llm
     }
 
     /// True when capture is running, the database is ok, and progress is fresh.

@@ -457,13 +457,15 @@ impl SystemSupervisor {
 
     /// One pass of the rules in the module docs.
     pub fn tick(&self) {
+        // The wish is read under the state lock, as in the microphone's
+        // supervisor: a tick that waited acts on the latest wish.
+        let mut state = lock(&self.inner.state);
         let wanted = {
             let mut wanted = lock(&self.inner.wanted);
             let copy = wanted.clone();
             wanted.resume = false;
             copy
         };
-        let mut state = lock(&self.inner.state);
         let now = self.inner.parts.clock.now_ms();
         let elapsed = state.last_tick.map_or(0, |last| now.saturating_sub(last));
         state.last_tick = Some(now);

@@ -23,7 +23,7 @@ Accepted (Phase 1, Prompt 11).
   - Both reads go through the existing audio control threads and their 2 s deadline.
 - **Apps.** `NSWorkspace.runningApplications`, plus the owners of on-screen windows. The front app is the owner of the frontmost on-screen window, as in screen capture.
 - **Window titles.** Read with `CGWindowListCopyWindowInfo`; without Screen Recording permission they are simply absent. A title is kept only when its app is a listed meeting app or browser, or when the title itself names a meeting. Titles are never logged, and `Debug` output hides them.
-- **Browser URLs.** The detector does not walk accessibility trees. Screen capture already reads the front browser's URL and scrubs it; the daemon passes that URL to `BrowserUrls::note` (Prompt 23 wires it). A URL counts for 10 minutes, since the meeting tab need not stay in front.
+- **Browser URLs.** The detector does not walk accessibility trees. Screen capture already reads the front browser's URL and scrubs it; the daemon passes that URL to `BrowserUrls::note` from a wrapper around the screen frame sink (Prompt 23, [ADR 0038](0038-phase1-daemon-wiring-and-audio-supervision.md)). A URL counts for 10 minutes, since the meeting tab need not stay in front.
 
 The app list is a data file, `crates/aftersight-audio/data/meeting_apps.txt`, compiled in and checked by a unit test. It holds:
 - **Apps:** Zoom, Teams (new and classic), Webex, FaceTime, and Slack and Discord marked `strict`.

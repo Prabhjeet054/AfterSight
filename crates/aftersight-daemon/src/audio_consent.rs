@@ -1,10 +1,14 @@
 //! The OS side of the audio enable flow (Prompt 12): the Microphone and
 //! system-audio prompts, and the VAD and speech-to-text installs.
 //!
-//! The API calls these only inside a consent window ("I understand"), so
-//! nothing here runs at startup, and the daemon never prompts on its own
-//! (docs/testing/macos-audio-mic.md, item 5). This is the one file in the
-//! daemon that may name a prompt-capable call (`tests/no_prompt.rs`).
+//! The API calls these only inside a consent window ("I understand"), and
+//! the daemon never prompts on its own (docs/testing/macos-audio-mic.md,
+//! item 5). This is the one file in the daemon that may name a
+//! prompt-capable call (`tests/no_prompt.rs`), so it also builds the audio
+//! devices for the daemon's start ([`boot_devices`]). That start opens the
+//! microphone only when permission is already `Authorized`, and starts the
+//! system-audio tap only after the user answered its prompt here: a marker
+//! ([`SYSTEM_AUDIO_REQUESTED`]) records that the prompt was shown.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -22,6 +26,18 @@ use aftersight_models::{
 /// The VAD model `audio_enable` installs (with [`InstallReason::AudioConsent`]).
 pub const VAD_MODEL: &str = "silero-vad";
 
+/// In the data directory: the system-audio prompt was shown, and the user
+/// answered it, in the consent flow. Without it the daemon never starts a
+/// process tap, since that start would show the prompt unasked. Empty; it
+/// records no answer (macOS keeps that).
+pub const SYSTEM_AUDIO_REQUESTED: &str = "system-audio.requested";
+
+/// The user answered the system-audio prompt in the consent flow.
+#[must_use]
+pub fn system_audio_requested(data_dir: &std::path::Path) -> bool {
+    data_dir.join(SYSTEM_AUDIO_REQUESTED).is_file()
+}
+
 /// The daemon's [`AudioPlatform`].
 pub struct DaemonAudio {
     data_dir: std::path::PathBuf,
@@ -36,11 +52,11 @@ impl DaemonAudio {
     #[must_use]
     pub fn new(data_dir: std::path::PathBuf, writer: DbWriter, clock: Arc<dyn Clock>) -> Self {
         Self {
-            data_dir,
             writer,
             clock,
             store: Mutex::new(None),
-            system_requested: AtomicBool::new(false),
+            system_requested: AtomicBool::new(system_audio_requested(&data_dir)),
+            data_dir,
         }
     }
 
@@ -86,6 +102,13 @@ impl AudioPlatform for DaemonAudio {
                         let asked = tokio::task::spawn_blocking(move || ask_system_audio(wait));
                         if asked.await.unwrap_or(false) {
                             self.system_requested.store(true, Ordering::SeqCst);
+                            let marker = self.data_dir.join(SYSTEM_AUDIO_REQUESTED);
+                            if std::fs::write(marker, b"").is_err() {
+                                tracing::warn!(
+                                    "the system-audio answer could not be recorded; \
+                                     system audio starts after the next request"
+                                );
+                            }
                         }
                     }
                 }
@@ -229,10 +252,57 @@ fn ask_system_audio(_wait: std::time::Duration) -> bool {
     false
 }
 
+/// The system-audio tap for the daemon's start, when the user enabled it
+/// and answered its prompt here ([`SYSTEM_AUDIO_REQUESTED`]), and the
+/// meeting signals over `mic` and the tap (process list, microphone in use,
+/// the browser URLs screen capture saw). Starts nothing: the tap starts
+/// only when the system-audio supervisor plans it, so the daemon never
+/// shows the prompt unasked. Blocking (a control thread starts).
+#[cfg(target_os = "macos")]
+pub(crate) fn system_devices<M>(
+    data_dir: &std::path::Path,
+    settings: &aftersight_config::Settings,
+    mic: M,
+    urls: aftersight_audio_macos::BrowserUrls,
+) -> Option<(
+    Option<crate::audio_runtime::SystemAudio>,
+    Box<dyn aftersight_audio::MeetingSignalSource>,
+)>
+where
+    M: aftersight_audio_macos::MicPlatform + Send + 'static,
+{
+    use aftersight_audio_macos::{MacMeetingPlatform, MacSystemAudio, PlatformSignals, Wake};
+    let wake = Arc::new(Wake::default());
+    let tap = MacSystemAudio::new(Arc::clone(&wake)).ok()?;
+    let with_system = settings.audio.system_audio
+        && settings.audio.mode != aftersight_config::AudioMode::MicOnly
+        && system_supported()
+        && system_audio_requested(data_dir);
+    if settings.audio.system_audio && !with_system {
+        tracing::info!("system audio stays off until its prompt is answered in the audio settings");
+    }
+    let signals = PlatformSignals::new(
+        MacMeetingPlatform::new(mic, tap.clone()),
+        aftersight_audio::MeetingApps::builtin(),
+        urls,
+    );
+    let system = with_system.then(|| crate::audio_runtime::SystemAudio {
+        source: Arc::new(tap.clone()),
+        platform: Arc::new(tap),
+        wake,
+    });
+    Some((system, Box::new(signals)))
+}
+
+/// Microphone permission is `Authorized`. Reads the status; never asks.
+#[must_use]
+pub fn microphone_authorized() -> bool {
+    mic_grant() == MicGrant::Authorized
+}
+
 /// The meeting controller as the API's [`aftersight_api::AudioRuntime`].
 /// [`aftersight_api::AudioControls::attach_runtime`] takes it once the audio
-/// pipeline runs (Prompt 23 wires the pipeline into the daemon).
-#[allow(dead_code)] // Constructed by the audio wiring in Prompt 23.
+/// pipeline runs, and drops it when audio stops.
 pub struct MeetingRuntime(pub Arc<aftersight_audio::MeetingController>);
 
 impl aftersight_api::AudioRuntime for MeetingRuntime {

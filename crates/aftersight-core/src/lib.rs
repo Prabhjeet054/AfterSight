@@ -23,6 +23,7 @@
 
 #![forbid(unsafe_code)]
 
+mod component_health;
 mod error;
 mod governor_health;
 mod health;
@@ -38,6 +39,10 @@ mod text;
 mod time;
 mod tracing_setup;
 
+pub use component_health::{
+    AudioDeviceHealth, AudioDeviceKind, AudioHealth, AudioReason, AudioState, LlmHealth, LlmReason,
+    LlmState, HEALTH_VERSION,
+};
 pub use error::{CoreError, ErrorKind};
 pub use governor_health::{
     GovernorHealth, GovernorReason, PowerKind, SttMode, SttModelChoice, ThermalLevel,
@@ -50,7 +55,7 @@ pub use id::{
     AppId, AudioChunkId, FrameId, IdParseError, MeetingId, SegmentId, SessionId, SpeakerId,
     TokenId, TranscriptId, TurnId,
 };
-pub use index_health::IndexHealth;
+pub use index_health::{IndexHealth, IndexReason};
 pub use latency::{LatencyHistogram, LATENCY_BOUNDS_MS};
 pub use metrics::{AudioDropReason, Metrics, MetricsSnapshot, GATE_SKIP_SLOTS};
 pub use model_event::{ModelEvent, ModelPhase, ModelTag, MAX_MODEL_TAG_LEN};
