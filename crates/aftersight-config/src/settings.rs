@@ -520,6 +520,9 @@ impl Settings {
         if self.llm.ollama_url != next.llm.ollama_url {
             fields.push("llm.ollama_url");
         }
+        if self.llm.model != next.llm.model || self.llm.model_digest != next.llm.model_digest {
+            fields.push("llm.model");
+        }
         if next.llm.max_context_tokens > self.llm.max_context_tokens {
             fields.push("llm.max_context_tokens");
         }

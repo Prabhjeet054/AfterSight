@@ -1966,6 +1966,13 @@ export interface components {
              */
             readonly model: string | null;
             /**
+             * @description SHA-256 digest Ollama reported for `model` when the user chose it: 64
+             *     lowercase hex characters. Every request checks it (ADR 0027); a model
+             *     replaced under the same name is refused until re-confirmed.
+             * @default null
+             */
+            readonly model_digest: string | null;
+            /**
              * @description Ollama base URL. Must be `http://` on `127.0.0.1`, `[::1]`, or `localhost`.
              * @default http://127.0.0.1:11434
              */

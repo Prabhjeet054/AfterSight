@@ -811,7 +811,8 @@ impl AnswerEngine {
 struct ContextBuilder;   // <untrusted_screen_content>/<untrusted_audio_transcript>, escaped, NFKC, zero-width/bidi stripped, per-hit cap
 struct AnswerValidator;  // citations must be provided ids; "not grounded" flag; links/images inert; scrub output
 fn parse_time_range(q: &str, clock: &dyn Clock) -> Option<TimeRange>;   // deterministic, no LLM
-trait PortOwnerProbe { fn owner_of(&self, addr: SocketAddr) -> Option<ProcessIdentity>; } // defined in aftersight-core; implemented in a -macos crate; injected
+trait PortOwnerProbe { fn owners(&self, addr: SocketAddr) -> Result<Vec<ProcessIdentity>, ProbeError>; } // aftersight-core; MacPortOwnerProbe in aftersight-capture-macos; injected into OllamaProcessCheck
+struct Governed<P>;      // wraps a provider: each answer holds a WorkClass::Llm permit, so embedding and backfill yield
 ```
 
 Invariants: retrieval runs with the caller's scopes (no transcripts without `read_audio`); the system prompt is a versioned file under CODEOWNERS review; budgets are 1 retrieval round, 8k context tokens, 1,024 answer tokens, 60 s total; chat acquires a `WorkClass::Llm` permit.
@@ -824,7 +825,7 @@ Dependencies forbidden (enforced by `scripts/check_deps.py`): `aftersight-audio`
 
 #### Phase 1 changes to Phase 0 crates
 
-- **aftersight-core:** `PortOwnerProbe` and `ProcessIdentity` (path, team id); `HealthReport` v2 sections (audio, index, llm, governor), still content-free; `Sensitive` coverage for transcripts, speaker names, prompts, and outputs.
+- **aftersight-core:** `PortOwnerProbe`, `ProcessIdentity` (pid, path, Developer ID signer) and `CodeSigner` (team id, identifier); `HealthReport` v2 sections (audio, index, llm, governor), still content-free; `Sensitive` coverage for transcripts, speaker names, prompts, and outputs.
 - **aftersight-config:** `schema_version = 2` with sections `audio`, `consent`, `search`, `llm`, `governor`, and a v1→v2 migration. The stricter-only env/CLI rule covers `audio.enabled`, `llm.ollama_url`, and `consent.jurisdiction`.
 - **aftersight-crypto:** `KeyClass::AudioRoot` and `KeyClass::AudioSegment(SegmentId)`; `SyncRoot` and `Lens` reserved (return `CryptoError::Reserved`). ASM1 version 2 adds a `content_type` byte (0 = JPEG, 1 = Opus) bound into the AAD; version 1 files still decrypt. Phase 0 derived keys stay byte-identical (golden test).
 - **aftersight-scrub:** a spoken detector set for transcripts (number words, "my password is …", "the code is …", spelled emails); `RegionRedactor` paints solid rectangles over image regions that held redacted text ([ADR 0028](adr/0028-image-region-redaction.md)).

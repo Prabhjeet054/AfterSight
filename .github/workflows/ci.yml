@@ -107,6 +107,10 @@ jobs:
         # #[ignore] tests are the ones that need Screen Recording or Accessibility.
         run: cargo nextest run -p aftersight-capture-macos
 
+      - name: Chat content is never logged (release profile)
+        # Prompt 19: a chat at TRACE with release_max_level_info in effect.
+        run: cargo nextest run --release -p aftersight-llm --test no_content_logs
+
       - name: Desktop app (src-tauri), its own workspace
         # Excluded from the root workspace: it needs the macOS webview. These
         # checks need no built frontend; `tauri build` is a release step.

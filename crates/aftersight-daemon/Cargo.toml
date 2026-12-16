@@ -37,6 +37,8 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 sha2 = "0.10"
+# The fake-Ollama process check with the real macOS probe (Prompt 19).
+aftersight-llm = { path = "../aftersight-llm" }
 # The local HTTPS model host for the install test. Test-only crate.
 aftersight-models-testkit = { path = "../aftersight-models-testkit" }
 assert_cmd = "2"

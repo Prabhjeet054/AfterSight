@@ -15,3 +15,24 @@ workspace = true
 cloud-providers = []
 
 [dependencies]
+aftersight-config = { path = "../aftersight-config" }
+aftersight-core = { path = "../aftersight-core" }
+aftersight-governor = { path = "../aftersight-governor" }
+bytes = "1"
+futures-core = "0.3"
+http = "1"
+http-body-util = "0.1"
+# HTTP/1 client only: no connection pool, no DNS, no proxy, no redirects.
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { version = "0.7", default-features = false }
+tracing = { workspace = true }
+
+
+[dev-dependencies]
+axum = "0.8"
+tracing-subscriber = "0.3"

@@ -3,17 +3,24 @@
 //!
 //! # Purpose
 //!
-//! Run a local, hash-verified model over scrubbed text read from the database
-//! (read-only types) and from `aftersight-embed` search results.
+//! Talk to a local chat model (Ollama on loopback, ADR 0027) through the
+//! [`LlmProvider`] trait: list models, describe one, stream an answer.
 //!
 //! # Invariants
 //!
-//! - Models are local and verified by `aftersight-models`.
-//! - Inputs are scrubbed text; screen text is untrusted content, never
-//!   instructions.
+//! - Loopback only: the Ollama address is `127.0.0.1`, `[::1]` or literal
+//!   `localhost`, pinned once without DNS. No proxy, no redirect.
+//! - The model is pinned by digest; a changed digest is refused.
+//! - The program on the Ollama port must be Ollama's signed binary
+//!   ([`OllamaProcessCheck`]); this raises the bar, it is not a boundary.
+//! - The trait has no tool calling: the model cannot act.
+//! - Chat holds a governor permit ([`Governed`]) so background ML yields.
+//! - Prompts, retrieved context and answers are never logged, at any level.
 //! - Depends on `aftersight-db` (read-only types) and `aftersight-embed` only
-//!   among the Phase 1 crates; never on audio or capture.
+//!   among the Phase 1 data crates; never on audio or capture.
 //! - The `cloud-providers` feature does not compile.
+//! - No `unsafe`: the process lookup behind [`OllamaProcessCheck`] is the
+//!   injected `aftersight_core::PortOwnerProbe` (macOS: `aftersight-capture-macos`).
 //!
 //! # Must never
 //!
@@ -26,3 +33,24 @@
 
 #[cfg(feature = "cloud-providers")]
 compile_error!("Cloud providers are not allowed in Phase 1. See ADR 0023.");
+
+mod endpoint;
+mod error;
+mod governed;
+mod http;
+mod listener;
+mod ollama;
+mod provider;
+mod types;
+
+pub use endpoint::Endpoint;
+pub use error::{LlmError, TimeoutKind};
+pub use governed::Governed;
+pub use listener::{ListenerCheck, NoProbe, OllamaProcessCheck, OLLAMA_SIGNING_ID, OLLAMA_TEAM_ID};
+pub use ollama::{OllamaConfig, OllamaProvider, PinnedModel, Timeouts, DIGEST_CHECK_TTL};
+pub use provider::{BoxFuture, LlmProvider, TokenStream};
+pub use tokio_util::sync::CancellationToken;
+pub use types::{
+    Finish, FinishReason, GenerateRequest, Message, ModelInfo, ModelSummary, Role, Token,
+    MAX_MESSAGES, MAX_OUTPUT_TOKENS, MAX_REQUEST_BYTES, MAX_STOPS, MAX_STOP_BYTES,
+};

@@ -43,8 +43,8 @@ pub use jurisdiction::{
 pub use load::{Env, LoadReport, Overrides};
 pub use migrate::{Migration, Migrator, CURRENT_SCHEMA_VERSION};
 pub use phase1::{
-    is_loopback_http_url, valid_jurisdiction, AudioDevices, AudioMode, AudioSettings,
-    ConsentSettings, GovernorSettings, LlmProvider, LlmSettings, MeetingNoticeLevel,
+    is_loopback_http_url, valid_jurisdiction, valid_model_id, AudioDevices, AudioMode,
+    AudioSettings, ConsentSettings, GovernorSettings, LlmProvider, LlmSettings, MeetingNoticeLevel,
     SearchSettings, SttEngine, ALWAYS_MODE_NOTICE_VERSION, AUDIO_NOTICE_VERSION,
     BIOMETRIC_NOTICE_VERSION, DEFAULT_MAX_VECTORS, DEFAULT_OLLAMA_URL, DEFAULT_STT_MODEL,
     JURISDICTION_UNSET, MAX_AUDIO_EXCLUDED_BUNDLE_IDS, MAX_VECTORS_RANGE, MEETING_NOTICE_VERSION,

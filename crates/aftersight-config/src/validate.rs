@@ -365,6 +365,26 @@ impl Settings {
             )),
             _ => {}
         }
+        match (&self.llm.model, &self.llm.model_digest) {
+            (_, Some(digest)) if !crate::phase1::valid_uid_hash(digest) => {
+                violations.push(Violation::new(
+                    "llm.model_digest",
+                    "AS-CONFIG-054",
+                    "model digest must be 64 lowercase hex characters",
+                ));
+            }
+            (None, Some(_)) => violations.push(Violation::new(
+                "llm.model_digest",
+                "AS-CONFIG-055",
+                "a model digest needs the model it belongs to",
+            )),
+            (Some(_), None) if self.llm.enabled => violations.push(Violation::new(
+                "llm.model_digest",
+                "AS-CONFIG-056",
+                "chat cannot be enabled until the model's digest is pinned",
+            )),
+            _ => {}
+        }
         check_range(
             violations,
             "llm.max_context_tokens",

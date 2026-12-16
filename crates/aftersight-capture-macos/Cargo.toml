@@ -20,6 +20,9 @@ tokio.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+# The port-owner probe (ADR 0027): code-signing checks by pid.
+core-foundation = "0.10"
+security-framework-sys = "2"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", features = ["NSWorkspace", "NSRunningApplication", "libc"] }

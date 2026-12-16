@@ -36,13 +36,18 @@ const CLIENT_PATTERNS: &[&str] = &[
 ];
 
 /// Files outside this crate allowed to match, the patterns each may use, and
-/// why. Prompt P1-19 adds the loopback-only Ollama client in `aftersight-llm`
-/// here, with its own test.
+/// why.
 const ALLOWED: &[(&str, &[&str], &str)] = &[
     (
         "crates/aftersight-api/src/client.rs",
         &["hyper::client", "hyper_util::client"],
         "the CLI's and app's client for the daemon's own Unix socket; never TCP",
+    ),
+    (
+        "crates/aftersight-llm/src/http.rs",
+        &["hyper::client", "TcpStream"],
+        "the Ollama client (P1-19): one TCP connection to a pinned loopback address, \
+         no DNS, no proxy, no redirects; its own tests in aftersight-llm/tests",
     ),
     (
         "crates/aftersight-models-testkit/src/lib.rs",
@@ -133,8 +138,12 @@ fn no_crate_but_aftersight_models_depends_on_an_http_client() {
             if CLIENT_CRATES.contains(&key) && name != "aftersight-models" {
                 problems.push(format!("{name} depends on {key}"));
             }
-            // hyper's client is allowed only in the API, for its Unix-socket client.
-            if key == "hyper" && line.contains("\"client\"") && name != "aftersight-api" {
+            // hyper's client is allowed only in the API, for its Unix-socket
+            // client, and in the loopback-only Ollama client (P1-19).
+            if key == "hyper"
+                && line.contains("\"client\"")
+                && !["aftersight-api", "aftersight-llm"].contains(&name.as_str())
+            {
                 problems.push(format!("{name} enables hyper's client"));
             }
         }

@@ -97,8 +97,11 @@ impl Slots {
                 SttMode::Paused => false,
             },
             WorkClass::Diarize => self.decision.diarize,
-            WorkClass::Backfill => self.decision.backfill,
-            WorkClass::Embed => self.decision.embed,
+            // Background work waits while the user is chatting: running
+            // permits see `should_yield`, new ones are granted when the chat
+            // permit drops. Live speech-to-text and diarization keep going.
+            WorkClass::Backfill => self.decision.backfill && self.llm_used == 0,
+            WorkClass::Embed => self.decision.embed && self.llm_used == 0,
         }
     }
 

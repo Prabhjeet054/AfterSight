@@ -249,6 +249,11 @@ pub struct LlmSettings {
     /// Model name chosen by the user from the installed Ollama models. No default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// SHA-256 digest Ollama reported for `model` when the user chose it: 64
+    /// lowercase hex characters. Every request checks it (ADR 0027); a model
+    /// replaced under the same name is refused until re-confirmed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_digest: Option<String>,
     /// Most tokens of retrieved context in one prompt.
     #[cfg_attr(feature = "openapi", schema(minimum = 512, maximum = 131_072))]
     pub max_context_tokens: u32,
@@ -261,6 +266,7 @@ impl Default for LlmSettings {
             provider: LlmProvider::Ollama,
             ollama_url: DEFAULT_OLLAMA_URL.to_owned(),
             model: None,
+            model_digest: None,
             max_context_tokens: 8_192,
         }
     }

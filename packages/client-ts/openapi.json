@@ -2166,6 +2166,14 @@
               "null"
             ]
           },
+          "model_digest": {
+            "default": null,
+            "description": "SHA-256 digest Ollama reported for `model` when the user chose it: 64\nlowercase hex characters. Every request checks it (ADR 0027); a model\nreplaced under the same name is refused until re-confirmed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ollama_url": {
             "default": "http://127.0.0.1:11434",
             "description": "Ollama base URL. Must be `http://` on `127.0.0.1`, `[::1]`, or `localhost`.",

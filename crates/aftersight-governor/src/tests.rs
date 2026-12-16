@@ -377,3 +377,36 @@ fn the_state_is_machine_readings_and_decisions_only() {
     }
     assert_eq!(debug.matches(':').count(), 15, "{debug}");
 }
+
+#[test]
+fn a_chat_makes_embedding_and_backfill_yield_until_it_ends() {
+    let rig = rig(config());
+    let governor = Arc::clone(&rig.governor);
+    let embed = governor.try_acquire(WorkClass::Embed, Cost::ONE).expect("embed");
+    let backfill = governor.try_acquire(WorkClass::Backfill, Cost::ONE).expect("backfill");
+    assert!(!embed.should_yield() && !backfill.should_yield());
+
+    let chat = governor.try_acquire(WorkClass::Llm, Cost::ONE).expect("chat");
+    assert!(embed.should_yield(), "embedding yields while the user is chatting");
+    assert!(backfill.should_yield(), "backfill yields while the user is chatting");
+    drop((embed, backfill));
+    assert!(governor.try_acquire(WorkClass::Embed, Cost::ONE).is_none());
+    assert!(governor.try_acquire(WorkClass::Backfill, Cost::ONE).is_none());
+    // Live transcription is not background work: it keeps running.
+    let stt = governor.try_acquire(WorkClass::Stt, Cost::ONE).expect("stt runs beside chat");
+    assert!(!stt.should_yield());
+    drop(stt);
+
+    // A waiting embed is granted once the chat ends.
+    let waiter = {
+        let governor = Arc::clone(&governor);
+        std::thread::spawn(move || {
+            governor
+                .acquire_until(WorkClass::Embed, Cost::ONE, Instant::now() + Duration::from_secs(5))
+                .map(|permit| permit.class())
+        })
+    };
+    std::thread::sleep(Duration::from_millis(50));
+    drop(chat);
+    assert_eq!(waiter.join().expect("join"), Some(WorkClass::Embed));
+}

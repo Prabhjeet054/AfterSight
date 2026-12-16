@@ -719,6 +719,23 @@ fn unknown_phase_1_keys_and_providers_are_refused() {
 }
 
 #[test]
+fn chat_needs_a_pinned_digest_of_the_right_shape() {
+    let mut settings = Settings::defaults();
+    settings.llm.model = Some("llama3.2:latest".to_owned());
+    settings.llm.enabled = true;
+    assert!(codes(&settings).contains(&"AS-CONFIG-056"), "enabled without a digest");
+    settings.llm.model_digest = Some("A".repeat(64));
+    assert!(codes(&settings).contains(&"AS-CONFIG-054"), "uppercase");
+    settings.llm.model_digest = Some("ab".repeat(31));
+    assert!(codes(&settings).contains(&"AS-CONFIG-054"), "short");
+    settings.llm.model_digest = Some("ab".repeat(32));
+    assert_eq!(codes(&settings), Vec::<&str>::new());
+    settings.llm.model = None;
+    settings.llm.enabled = false;
+    assert!(codes(&settings).contains(&"AS-CONFIG-055"), "a digest without a model");
+}
+
+#[test]
 fn turning_phase_1_features_on_is_a_weakening() {
     let current = Settings::defaults();
     let next = audio_ready();
@@ -729,7 +746,12 @@ fn turning_phase_1_features_on_is_a_weakening() {
     chat.llm.enabled = true;
     chat.llm.model = Some("llama3.2".to_owned());
     chat.llm.ollama_url = "http://localhost:11434".to_owned();
-    assert_eq!(current.weakening_fields(&chat), vec!["llm.enabled", "llm.ollama_url"]);
+    chat.llm.model_digest = Some("ab".repeat(32));
+    assert_eq!(current.weakening_fields(&chat), vec!["llm.enabled", "llm.ollama_url", "llm.model"]);
+    // Re-pinning a model under the same name is a weakening too.
+    let mut repinned = chat.clone();
+    repinned.llm.model_digest = Some("cd".repeat(32));
+    assert_eq!(chat.weakening_fields(&repinned), vec!["llm.model"]);
     let mut narrower = current.clone();
     narrower.audio.mode = AudioMode::MicOnly;
     narrower.audio.keep_audio_days = 1;

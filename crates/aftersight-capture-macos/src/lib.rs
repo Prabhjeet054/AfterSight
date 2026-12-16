@@ -38,6 +38,10 @@
 //! - `unsafe` is paired with a `// SAFETY:` comment and a test.
 //! - The governor's readers (power sources, Low Power Mode, thermal state,
 //!   process CPU time, thread `QoS`) cannot prompt and read no content.
+//! - `MacPortOwnerProbe` lists this user's processes listening on a port
+//!   (libproc) and reports a team id only for running code whose signature
+//!   is valid and chains to Apple's Developer ID (ADR 0027). It cannot
+//!   prompt and reads no content.
 //!
 //! # Must never
 //!
@@ -66,6 +70,9 @@ mod source;
 mod text;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod trigger;
+
+#[cfg(target_os = "macos")]
+mod port_owner;
 
 #[cfg(target_os = "macos")]
 mod sck;
@@ -98,6 +105,9 @@ pub use trigger::{
     Decision, Feed, SessionSignal, TriggerEngine, AWAY_AFTER, FOCUS_DEBOUNCE,
     TRIGGER_QUEUE_CAPACITY,
 };
+
+#[cfg(target_os = "macos")]
+pub use port_owner::MacPortOwnerProbe;
 
 #[cfg(target_os = "macos")]
 pub use sck::MacScreenSource;

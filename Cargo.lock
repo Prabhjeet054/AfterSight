@@ -134,6 +134,7 @@ dependencies = [
  "aftersight-governor",
  "aftersight-scrub",
  "block2",
+ "core-foundation",
  "futures-core",
  "libc",
  "objc2",
@@ -145,6 +146,7 @@ dependencies = [
  "objc2-screen-capture-kit",
  "objc2-vision",
  "png",
+ "security-framework-sys",
  "tempfile",
  "tokio",
 ]
@@ -225,6 +227,7 @@ dependencies = [
  "aftersight-embed",
  "aftersight-fs",
  "aftersight-governor",
+ "aftersight-llm",
  "aftersight-models",
  "aftersight-models-testkit",
  "aftersight-secrets",
@@ -310,6 +313,25 @@ dependencies = [
 [[package]]
 name = "aftersight-llm"
 version = "0.1.0"
+dependencies = [
+ "aftersight-config",
+ "aftersight-core",
+ "aftersight-governor",
+ "axum",
+ "bytes",
+ "futures-core",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+]
 
 [[package]]
 name = "aftersight-models"
