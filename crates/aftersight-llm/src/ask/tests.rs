@@ -323,7 +323,7 @@ async fn the_context_stays_within_the_budget() {
     assert!(total <= config.max_context_tokens, "{total}");
     assert!(answer.retrieval.used >= 1 && answer.retrieval.dropped >= 1, "{:?}", answer.retrieval);
     // Every block was cut to the per-hit cap.
-    assert!(prompt(&rig).contains(" […]"));
+    assert!(prompt(&rig).contains(" [...]"));
 }
 
 #[tokio::test]

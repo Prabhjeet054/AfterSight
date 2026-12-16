@@ -34,6 +34,7 @@ mod model_event;
 mod port_owner;
 mod redact;
 mod sensitive;
+mod text;
 mod time;
 mod tracing_setup;
 
@@ -56,5 +57,6 @@ pub use model_event::{ModelEvent, ModelPhase, ModelTag, MAX_MODEL_TAG_LEN};
 pub use port_owner::{CodeSigner, PortOwnerProbe, ProbeError, ProcessIdentity};
 pub use redact::{Redactor, StubRedactor, REDACTED_FIELDS};
 pub use sensitive::{Sensitive, REDACTED};
+pub use text::{bidi_control, invisible};
 pub use time::{format_utc_date, format_utc_timestamp, Clock, SystemClock, TestClock};
 pub use tracing_setup::{init_tracing, render_redacted_json_line, TracingConfig};

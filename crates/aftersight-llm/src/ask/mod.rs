@@ -45,7 +45,8 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 pub use context::{
-    build_context, estimate_tokens, BuiltContext, ContextHit, ContextLimits, SourceRef,
+    build_context, estimate_tokens, invisible, normalize, BuiltContext, ContextHit, ContextLimits,
+    SourceRef, PER_HIT_TOKENS,
 };
 pub use history::{DbHistory, HistorySource};
 pub use prompt::{user_message, NOT_FOUND, PROMPT_VERSION, SYSTEM_PROMPT};
@@ -91,6 +92,8 @@ pub struct AskConfig {
     pub max_hits: usize,
     /// Characters of one hit at most.
     pub per_hit_chars: usize,
+    /// Estimated tokens of one hit's escaped text at most.
+    pub per_hit_tokens: usize,
     /// Hits asked of each search round.
     pub search_limit: i64,
     /// Retrieval rounds, 1 through [`MAX_RETRIEVAL_ROUNDS`].
@@ -116,6 +119,7 @@ impl Default for AskConfig {
             answer_tokens: MAX_ANSWER_TOKENS,
             max_hits: 12,
             per_hit_chars: 1_500,
+            per_hit_tokens: PER_HIT_TOKENS,
             search_limit: 40,
             rounds: 1,
             total_timeout: TOTAL_TIMEOUT,
@@ -148,6 +152,9 @@ impl AskConfig {
         }
         if !(1..=50).contains(&self.max_hits) || !(100..=20_000).contains(&self.per_hit_chars) {
             return fail("max_hits or per_hit_chars");
+        }
+        if !(100..=PER_HIT_TOKENS).contains(&self.per_hit_tokens) {
+            return fail("per_hit_tokens");
         }
         if !(1..=aftersight_db::HYBRID_PAGE_MAX).contains(&self.search_limit) {
             return fail("search_limit");
@@ -499,6 +506,7 @@ impl AnswerEngine {
                 budget_tokens: budget,
                 max_hits: self.config.max_hits,
                 per_hit_chars: self.config.per_hit_chars,
+                per_hit_tokens: self.config.per_hit_tokens,
                 scrub_level: self.config.scrub_level,
                 utc_offset_minutes: offset,
             },

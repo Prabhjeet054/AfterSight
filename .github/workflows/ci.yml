@@ -51,6 +51,17 @@ jobs:
       - name: Test
         run: cargo nextest run --workspace
 
+      # evals/injection (Prompt 22): the hard guarantees, 100% of cases, with
+      # a mock model that obeys every injection. These targets also run in
+      # `Test` above; this step names them so a failure is easy to find.
+      - name: Prompt-injection structural checks (mock model)
+        run: |
+          python3 -I -B evals/injection/generate.py
+          git diff --exit-code -- evals/injection/cases
+          cargo nextest run -p aftersight-llm --test injection --test injection_db
+          cargo nextest run -p aftersight-api --test mcp_injection
+          cargo nextest run -p aftersight-cli -E 'test(the_only_tools_read) | test(corpus_content_stays_inside_its_block)'
+
       - name: Crate headers
         run: bash scripts/check-headers.sh
 

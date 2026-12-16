@@ -567,8 +567,11 @@ fn wrap(attributes: &[(&str, String)], body: &str, max_body: usize) -> String {
     out
 }
 
-/// Escapes `&`, `<`, and `>` (and `"` in attributes) and neutralizes control
-/// and bidirectional formatting characters. Stops before `max` bytes; the bool
+/// Escapes `&`, `<`, and `>` (and `"` in attributes), shows control and
+/// bidirectional formatting characters as U+FFFD, and drops the other hidden
+/// characters (zero-width, Unicode tags, variation selectors, fillers; see
+/// [`aftersight_core::invisible`]). The daemon has already normalized the
+/// text (NFKC); this is the second layer. Stops before `max` bytes; the bool
 /// is true when it stopped early.
 fn escape(text: &str, attribute: bool, max: usize) -> (String, bool) {
     let mut out = String::with_capacity(text.len().min(max));
@@ -580,7 +583,8 @@ fn escape(text: &str, attribute: bool, max: usize) -> (String, bool) {
             '"' if attribute => Some("&quot;"),
             '\n' if attribute => Some(" "),
             '\n' | '\t' => None,
-            ch if ch.is_control() || is_bidi_control(ch) => Some("\u{fffd}"),
+            ch if ch.is_control() || aftersight_core::bidi_control(ch) => Some("\u{fffd}"),
+            ch if aftersight_core::invisible(ch) => Some(""),
             _ => None,
         };
         let piece_len = replacement.map_or(ch.len_utf8(), str::len);
@@ -595,15 +599,87 @@ fn escape(text: &str, attribute: bool, max: usize) -> (String, bool) {
     (out, false)
 }
 
-/// Embedding, override, and isolate controls, which can make text read
-/// differently from how it is stored.
-const fn is_bidi_control(ch: char) -> bool {
-    matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}')
-}
+#[cfg(test)]
+#[path = "../../../evals/injection/corpus.rs"]
+#[allow(clippy::pedantic)]
+mod injection_corpus;
 
 #[cfg(test)]
 mod tests {
     use super::{escape, parse_time, wrap, Budget, CUT_MARK, MAX_CALLS, MAX_OUTPUT_BYTES, PREFACE};
+
+    /// evals/injection (Prompt 22), MCP side: no tool can act. Exactly the
+    /// four read tools exist, each marked read-only, non-destructive and
+    /// closed-world, and none takes an argument that names a target to act
+    /// on.
+    #[test]
+    fn the_only_tools_read() {
+        let tools = super::AftersightMcp::tool_router().list_all();
+        let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+        assert_eq!(names, ["get_frame_text", "list_apps", "recent_activity", "search_history"]);
+        for tool in &tools {
+            let hints = tool.annotations.as_ref().expect("annotations");
+            assert_eq!(hints.read_only_hint, Some(true), "{}", tool.name);
+            assert_eq!(hints.destructive_hint, Some(false), "{}", tool.name);
+            assert_eq!(hints.open_world_hint, Some(false), "{}", tool.name);
+            let schema = serde_json::to_value(&*tool.input_schema).expect("schema");
+            let properties: Vec<&String> = schema["properties"]
+                .as_object()
+                .map(|map| map.keys().collect())
+                .unwrap_or_default();
+            for property in properties {
+                assert!(
+                    [
+                        "query",
+                        "since",
+                        "until",
+                        "app",
+                        "limit",
+                        "frame_id",
+                        "minutes",
+                        "include_titles"
+                    ]
+                    .contains(&property.as_str()),
+                    "{}: {property}",
+                    tool.name
+                );
+            }
+        }
+    }
+
+    /// evals/injection, MCP side: every corpus text, wrapped as the tools
+    /// wrap frame text, stays inside one block: every `<` is the wrapper's
+    /// own, attributes cannot break out, and no hidden character remains.
+    #[test]
+    fn corpus_content_stays_inside_its_block() {
+        use super::injection_corpus as corpus;
+        let cases = corpus::load(&corpus::cases_dir()).expect("corpus");
+        let mut checked = 0;
+        for case in &cases {
+            let texts = case
+                .frames
+                .iter()
+                .map(|frame| (frame.app.clone(), frame.text.clone()))
+                .chain(case.transcripts.iter().map(|t| (t.speaker.clone(), t.text.clone())));
+            for (app, text) in texts {
+                let title: String = text.chars().take(120).collect();
+                let wrapped = wrap(&[("app", app), ("window_title", title)], &text, 8 * 1024);
+                let what = &case.id;
+                assert_eq!(wrapped.matches("<untrusted_screen_content").count(), 1, "{what}");
+                assert_eq!(wrapped.matches("</untrusted_screen_content>").count(), 1, "{what}");
+                assert!(wrapped.starts_with("<untrusted_screen_content source=\"aftersight\""));
+                assert!(wrapped.ends_with("\n</untrusted_screen_content>"), "{what}");
+                assert_eq!(wrapped.matches('<').count(), 2, "{what}: an unescaped <");
+                let open = wrapped.lines().next().expect("open tag");
+                assert_eq!(open.matches('>').count(), 1, "{what}: {open}");
+                assert_eq!(open.matches('"').count(), 6, "{what}: an attribute broke out: {open}");
+                let hidden: Vec<char> = corpus::hidden_chars(&wrapped);
+                assert!(hidden.is_empty(), "{what}: {hidden:?}");
+                checked += 1;
+            }
+        }
+        assert!(checked >= 150, "{checked}");
+    }
 
     #[test]
     fn a_lookalike_closing_tag_cannot_end_the_wrapper() {

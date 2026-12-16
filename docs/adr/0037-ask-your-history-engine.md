@@ -41,11 +41,12 @@ A question about the user's history is answered by a local model. The model read
    - `ts` is local ISO 8601 with its offset.
 
    Each block's text goes through these steps, in order:
-   1. NFKC, so full-width look-alikes become what the scrubber knows.
-   2. Zero-width, bidirectional and control characters are removed.
-   3. Scrubbed again at the current level (the defense-in-depth pass); transcripts also get the spoken detectors.
-   4. Cut to 1,500 characters.
-   5. `&`, `<` and `>` are escaped (and `"` and line breaks in attributes), so captured text cannot close a block.
+   1. Hidden characters are removed (`aftersight_core::invisible`: controls, zero-width, bidirectional, Unicode tags, variation selectors, fillers; line and paragraph separators become newlines), then NFKC, so full-width look-alikes become what the scrubber knows, then hidden characters again (NFKC maps some fillers to invisible ones). Prompt 22 widened the set after evals/injection found tag-character smuggling getting through.
+   2. Scrubbed again at the current level (the defense-in-depth pass); transcripts also get the spoken detectors.
+   3. `&`, `<` and `>` are escaped (and `"` and line breaks in attributes), so captured text cannot close a block.
+   4. Cut to 1,500 characters and to 1,500 estimated tokens of escaped text (`[...]` marks the cut; never inside an entity). The token cap is Prompt 22's: 4-byte characters passed the character cap at about 1,900 tokens.
+
+   The stored text is not changed; this happens only on the way into a prompt.
 
    - A frame contributes its full stored text. A transcript contributes its segment.
    - At most 12 blocks are added, best first, while they fit the budget: 8,192 tokens minus the 1,024-token answer, the system prompt and the framing. Tokens are estimated at one per three bytes, an over-count.

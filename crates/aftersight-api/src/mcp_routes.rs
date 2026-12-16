@@ -5,6 +5,11 @@
 //! - bounds the time window (24 hours by default, 30 days at most);
 //! - drops apps listed in `mcp.excluded_bundle_ids`, and answers an excluded
 //!   frame exactly as a missing one;
+//! - normalizes every captured string as the chat engine does before a
+//!   prompt (NFKC; zero-width, bidirectional, Unicode-tag, variation-selector
+//!   and other hidden characters removed; Prompt 22), because what these
+//!   routes return goes into an AI client's prompt; the stored text is not
+//!   changed;
 //! - scrubs every captured string again at the scrub level in force now, in
 //!   case it is stricter than when the frame was stored;
 //! - writes an `mcp.<tool>` audit row with a hash of the arguments and the
@@ -219,7 +224,7 @@ impl Rescrub {
     }
 
     fn text(&self, value: &str) -> String {
-        scrub(value, self.level).text
+        scrub(&aftersight_llm::ask::normalize(value), self.level).text
     }
 
     fn optional(&self, value: Option<&str>) -> Option<String> {

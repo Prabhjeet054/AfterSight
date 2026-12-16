@@ -809,8 +809,8 @@ impl AnswerEngine {
     fn ask(self: &Arc<Self>, req: AskRequest, cancel: CancellationToken) -> AnswerStream; // Retrieved | Text | Done(Answer) | Failed
 }
 trait HistorySource;     // hybrid search, meetings, frame text; DbHistory over HybridSearcher + DbReader
-fn build_context(..);    // <untrusted_screen_content>/<untrusted_audio_transcript>, NFKC, invisible chars stripped, scrubbed again, 1,500 chars a hit, escaped
-fn validate_answer(..);  // citations must be provided ids; "not grounded" flag; links/images as plain text; scrubbed again
+fn build_context(..);    // <untrusted_screen_content>/<untrusted_audio_transcript>, hidden chars stripped (core::invisible) + NFKC, scrubbed again, escaped, 1,500 chars and 1,500 est. tokens a hit
+fn validate_answer(..);  // citations must be provided ids; "not grounded" flag; links/images as plain text, then every `](` -> `] (`; scrubbed again
 fn parse_question(q: &str, at: TimeContext) -> ParsedQuestion;   // deterministic, no LLM; local days from the caller's UTC offset
 trait PortOwnerProbe { fn owners(&self, addr: SocketAddr) -> Result<Vec<ProcessIdentity>, ProbeError>; } // aftersight-core; MacPortOwnerProbe in aftersight-capture-macos; injected into OllamaProcessCheck
 struct Governed<P>;      // wraps a provider: each answer holds a WorkClass::Llm permit, so embedding and backfill yield

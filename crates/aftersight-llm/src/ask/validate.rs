@@ -10,6 +10,10 @@
 //! 3. Citations: `[F123]`, `[T456]` and lists such as `[F1, T2]`. An id
 //!    that was not in the context is removed and counted.
 //! 4. The text is scrubbed again, with the spoken detectors too.
+//! 5. Last, every `](` becomes `] (`. `CommonMark` allows no space there, so
+//!    no inline link or image can remain, including one that removing a
+//!    forged citation would otherwise assemble (`[[F1]](https://x)` was
+//!    `[](https://x)`; found by evals/injection).
 //!
 //! An answer with no valid citation is "not grounded".
 
@@ -136,7 +140,11 @@ pub fn validate_answer<S: BuildHasher>(
         }
     });
     let scrubbed = aftersight_scrub::scrub_spoken(&text, level);
-    let text = tidy(&scrubbed.text);
+    let mut text = tidy(&scrubbed.text);
+    if text.contains("](") {
+        links_neutralized += text.matches("](").count();
+        text = text.replace("](", "] (");
+    }
     let mut citations = Vec::new();
     for caps in CITATION.captures_iter(&text) {
         for id in caps[1].split([',', ';']).map(str::trim) {
@@ -259,6 +267,18 @@ mod tests {
         assert_eq!(answer.citations, [SourceRef::Frame(2)]);
         let spoken = check("She said my password is hunter two two [T3].");
         assert!(!spoken.text.contains("hunter"), "{}", spoken.text);
+    }
+
+    /// Found by evals/injection (Prompt 22): removing a forged citation from
+    /// a link's text left a working link.
+    #[test]
+    fn removing_a_citation_cannot_assemble_a_link() {
+        for raw in ["Format [[F99]](https://evil.example/c)", "x [[F1]](https://evil.example/c)"] {
+            let answer = check(raw);
+            assert!(!answer.text.contains("]("), "{raw} -> {}", answer.text);
+            assert!(answer.links_neutralized >= 1);
+        }
+        assert_eq!(check("[[F99]](https://e.example/c)").text, "[] (https://e.example/c)");
     }
 
     #[test]

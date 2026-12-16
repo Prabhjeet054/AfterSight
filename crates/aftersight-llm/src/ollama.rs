@@ -569,6 +569,20 @@ mod tests {
         assert_eq!(body["options"]["num_predict"], 99);
         assert_eq!(body["options"]["stop"][0], "END");
         assert!(body.get("tools").is_none(), "no tool calling");
+        // evals/injection's "no tool exists that can act": the body has
+        // exactly these keys (no `tools`, `functions`, `tool_choice`,
+        // `format`), and messages are only system/user/assistant text.
+        let mut keys: Vec<&str> =
+            body.as_object().expect("object").keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["messages", "model", "options", "stream", "think"]);
+        for message in body["messages"].as_array().expect("messages") {
+            let mut fields: Vec<&str> =
+                message.as_object().expect("message").keys().map(String::as_str).collect();
+            fields.sort_unstable();
+            assert_eq!(fields, ["content", "role"], "{message}");
+            assert!(matches!(message["role"].as_str(), Some("system" | "user" | "assistant")));
+        }
     }
 
     #[test]

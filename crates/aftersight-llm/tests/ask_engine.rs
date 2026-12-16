@@ -204,6 +204,7 @@ fn the_context_respects_the_token_budget() {
                 budget_tokens: budget,
                 max_hits: 40,
                 per_hit_chars: 1_500,
+                per_hit_tokens: aftersight_llm::ask::PER_HIT_TOKENS,
                 scrub_level: ScrubLevel::Strict,
                 utc_offset_minutes: PST,
             },
