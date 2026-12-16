@@ -40,6 +40,7 @@ async fn proxy_variables_are_ignored() {
         max_tokens: 8,
         temperature: 0.0,
         stop: vec![],
+        context_tokens: None,
     };
     let mut stream =
         provider.generate_stream(request, CancellationToken::new()).await.expect("direct");

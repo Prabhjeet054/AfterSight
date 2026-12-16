@@ -3,5 +3,7 @@
 /crates/aftersight-crypto/ @Prabhjeet054
 /crates/aftersight-api/ @Prabhjeet054
 /crates/aftersight-scrub/ @Prabhjeet054
+# The chat system prompt (ADR 0037): a change is a new versioned file.
+/crates/aftersight-llm/prompts/ @Prabhjeet054
 /deny.toml @Prabhjeet054
 /.github/ @Prabhjeet054

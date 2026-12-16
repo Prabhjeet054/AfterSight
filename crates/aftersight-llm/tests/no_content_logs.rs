@@ -53,6 +53,7 @@ fn request() -> GenerateRequest {
         max_tokens: 64,
         temperature: 0.1,
         stop: vec![],
+        context_tokens: None,
     }
 }
 
@@ -99,6 +100,65 @@ async fn a_chat_logs_no_prompt_context_or_answer_at_trace() {
         provider.generate_stream(request(), CancellationToken::new()).await.err(),
         Some(LlmError::ModelChanged)
     );
+    // The answer engine: a question, retrieved context, an answer with an
+    // invalid citation and a link, a timeout, and its Debug forms.
+    {
+        use aftersight_llm::ask::testing::{
+            EchoProvider, MemoryFrame, MemoryHistory, MemoryMeeting, MemoryTranscript,
+        };
+        use aftersight_llm::{AnswerEngine, AskConfig, AskRequest, AskScopes, HistorySource};
+        let now = 1_797_463_800_000;
+        let history = Arc::new(MemoryHistory {
+            frames: vec![MemoryFrame {
+                id: 1,
+                ts: now - 3_600_000,
+                app: "APPMARKER-3e1f".to_owned(),
+                bundle_id: "com.example.app".to_owned(),
+                text: format!("deploy {CONTEXT}"),
+            }],
+            transcripts: vec![MemoryTranscript {
+                id: 2,
+                ts: now - 7_200_000,
+                meeting: Some(9),
+                speaker: Some("SPEAKERMARKER-77aa".to_owned()),
+                text: "deploy TRANSCRIPTMARKER-0b9c plan".to_owned(),
+            }],
+            meetings: vec![MemoryMeeting {
+                id: 9,
+                title: Some("MEETINGMARKER-d4e5 deploy".to_owned()),
+                started_at: now - 8_000_000,
+                ended_at: Some(now - 1_000_000),
+            }],
+            ..MemoryHistory::default()
+        });
+        let script = format!("{} [F1] [F404] ![x](https://ANSWERLINK.example/a)", ANSWER.concat());
+        for (provider, timeout) in [
+            (EchoProvider::new(), Duration::from_secs(60)),
+            (EchoProvider::scripted(script), Duration::from_secs(60)),
+            (
+                EchoProvider::new().with_token_delay(Duration::from_millis(200)),
+                Duration::from_millis(100),
+            ),
+        ] {
+            let engine = Arc::new(
+                AnswerEngine::new(
+                    Arc::new(provider),
+                    Arc::clone(&history) as Arc<dyn HistorySource>,
+                    Arc::new(aftersight_core::TestClock::new(now)),
+                    AskConfig { total_timeout: timeout, ..AskConfig::default() },
+                )
+                .expect("engine"),
+            );
+            let request = AskRequest {
+                question: format!("{QUESTION} deploy in the MEETINGMARKER-d4e5 call yesterday"),
+                scopes: AskScopes { read_audio: true, excluded_bundle_ids: vec![] },
+                utc_offset_minutes: -480,
+            };
+            tracing::trace!(request = ?request, "debug form");
+            let events = engine.ask(request, CancellationToken::new()).collect().await;
+            tracing::trace!(events = ?events, "debug forms");
+        }
+    }
     // Debug output of the request types is lengths only.
     tracing::trace!(request = ?request(), token = ?Token::Text(ANSWER.concat()), "debug forms");
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -119,6 +179,12 @@ async fn a_chat_logs_no_prompt_context_or_answer_at_trace() {
         "c42e",
         "5d10",
         "runner crashed",
+        "APPMARKER",
+        "SPEAKERMARKER",
+        "TRANSCRIPTMARKER",
+        "MEETINGMARKER",
+        "ANSWERLINK",
+        "untrusted_",
     ] {
         assert!(!logs.contains(marker), "{marker} appeared in the logs");
     }

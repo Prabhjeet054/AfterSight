@@ -316,7 +316,11 @@ version = "0.1.0"
 dependencies = [
  "aftersight-config",
  "aftersight-core",
+ "aftersight-crypto",
+ "aftersight-db",
+ "aftersight-embed",
  "aftersight-governor",
+ "aftersight-scrub",
  "axum",
  "bytes",
  "futures-core",
@@ -324,13 +328,16 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "regex",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "unicode-normalization",
 ]
 
 [[package]]

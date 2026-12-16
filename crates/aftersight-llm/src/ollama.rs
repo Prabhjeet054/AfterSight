@@ -326,6 +326,9 @@ fn chat_body(model: &str, request: &GenerateRequest) -> Vec<u8> {
     if !request.stop.is_empty() {
         options["stop"] = json!(request.stop);
     }
+    if let Some(tokens) = request.context_tokens {
+        options["num_ctx"] = json!(tokens);
+    }
     // `think: false`: a reasoning model (qwen3, deepseek-r1) answers
     // directly. With thinking on, its reasoning goes to `message.thinking`,
     // which is never shown, and can use the whole `num_predict` budget, so
@@ -549,9 +552,15 @@ mod tests {
             max_tokens: 99,
             temperature: 0.5,
             stop: vec!["END".to_owned()],
+            context_tokens: Some(8_192),
         };
         let body: serde_json::Value =
             serde_json::from_slice(&chat_body("m:latest", &request)).expect("json");
+        assert_eq!(body["options"]["num_ctx"], 8_192);
+        let default_window = GenerateRequest { context_tokens: None, ..request.clone() };
+        let plain: serde_json::Value =
+            serde_json::from_slice(&chat_body("m:latest", &default_window)).expect("json");
+        assert!(plain["options"].get("num_ctx").is_none());
         assert_eq!(body["model"], "m:latest");
         assert_eq!(body["stream"], true);
         assert_eq!(body["think"], false);

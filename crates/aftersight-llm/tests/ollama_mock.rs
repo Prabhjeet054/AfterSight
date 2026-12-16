@@ -22,6 +22,7 @@ fn request() -> GenerateRequest {
         max_tokens: 32,
         temperature: 0.0,
         stop: vec!["\n\n".to_owned()],
+        context_tokens: None,
     }
 }
 

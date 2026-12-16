@@ -83,7 +83,15 @@ pub struct GenerateRequest {
     /// Stop sequences (at most [`MAX_STOPS`], each 1 through
     /// [`MAX_STOP_BYTES`] bytes).
     pub stop: Vec<String>,
+    /// The context window to run with, in tokens (512 through
+    /// [`MAX_CONTEXT_TOKENS`]). `None` leaves the runtime's default, which
+    /// for Ollama 0.40 depends on memory (4,096 on a 16 GB Mac) and cuts a
+    /// longer prompt from the front, system prompt first.
+    pub context_tokens: Option<u32>,
 }
+
+/// The largest context window a request may ask for.
+pub const MAX_CONTEXT_TOKENS: u32 = 131_072;
 
 impl GenerateRequest {
     /// Checks the documented bounds.
@@ -111,6 +119,9 @@ impl GenerateRequest {
         {
             return Err(LlmError::Invalid("at most 8 stop sequences of 1 to 64 bytes"));
         }
+        if self.context_tokens.is_some_and(|tokens| !(512..=MAX_CONTEXT_TOKENS).contains(&tokens)) {
+            return Err(LlmError::Invalid("context_tokens must be from 512 to 131072"));
+        }
         Ok(())
     }
 }
@@ -124,6 +135,7 @@ impl fmt::Debug for GenerateRequest {
             .field("max_tokens", &self.max_tokens)
             .field("temperature", &self.temperature)
             .field("stops", &self.stop.len())
+            .field("context_tokens", &self.context_tokens)
             .finish()
     }
 }
@@ -209,6 +221,7 @@ mod tests {
             max_tokens: 64,
             temperature: 0.2,
             stop: vec![],
+            context_tokens: None,
         }
     }
 
@@ -237,5 +250,12 @@ mod tests {
         let mut bad = request();
         bad.messages = vec![Message::user("x".repeat(MAX_REQUEST_BYTES + 1))];
         assert!(bad.validate().is_err());
+        for (tokens, ok) in
+            [(511, false), (512, true), (MAX_CONTEXT_TOKENS, true), (MAX_CONTEXT_TOKENS + 1, false)]
+        {
+            let mut window = request();
+            window.context_tokens = Some(tokens);
+            assert_eq!(window.validate().is_ok(), ok, "{tokens}");
+        }
     }
 }

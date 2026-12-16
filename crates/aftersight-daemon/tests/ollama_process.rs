@@ -64,6 +64,7 @@ async fn a_fake_ollama_on_11434_is_refused() {
         max_tokens: 8,
         temperature: 0.0,
         stop: vec![],
+        context_tokens: None,
     };
     let started = provider.generate_stream(request, CancellationToken::new()).await;
     let Err(LlmError::NotOllama(why)) = started else { panic!("not refused") };
@@ -102,6 +103,7 @@ async fn the_provider_sends_nothing_to_a_fake_ollama() {
         max_tokens: 8,
         temperature: 0.0,
         stop: vec![],
+        context_tokens: None,
     };
     let started = provider.generate_stream(request, CancellationToken::new()).await;
     assert!(matches!(started, Err(LlmError::NotOllama(_))));
@@ -158,6 +160,7 @@ async fn real_ollama_says_hello() {
         max_tokens: 32,
         temperature: 0.0,
         stop: vec![],
+        context_tokens: None,
     };
     let sent = Instant::now();
     let mut stream =

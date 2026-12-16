@@ -17,11 +17,17 @@ cloud-providers = []
 [dependencies]
 aftersight-config = { path = "../aftersight-config" }
 aftersight-core = { path = "../aftersight-core" }
+# Ask your history (Prompt 20): hybrid search, meetings and frame text read
+# from the capture database; the scrubber's second pass.
+aftersight-db = { path = "../aftersight-db" }
+aftersight-embed = { path = "../aftersight-embed" }
+aftersight-scrub = { path = "../aftersight-scrub" }
 aftersight-governor = { path = "../aftersight-governor" }
 bytes = "1"
 futures-core = "0.3"
 http = "1"
 http-body-util = "0.1"
+regex = { workspace = true }
 # HTTP/1 client only: no connection pool, no DNS, no proxy, no redirects.
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -31,8 +37,11 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { version = "0.7", default-features = false }
 tracing = { workspace = true }
+unicode-normalization = "0.1"
 
 
 [dev-dependencies]
+aftersight-crypto = { path = "../aftersight-crypto" }
 axum = "0.8"
+tempfile = "3"
 tracing-subscriber = "0.3"

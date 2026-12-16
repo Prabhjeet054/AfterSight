@@ -34,6 +34,7 @@
 #[cfg(feature = "cloud-providers")]
 compile_error!("Cloud providers are not allowed in Phase 1. See ADR 0023.");
 
+pub mod ask;
 mod endpoint;
 mod error;
 mod governed;
@@ -43,6 +44,10 @@ mod ollama;
 mod provider;
 mod types;
 
+pub use ask::{
+    Answer, AnswerEngine, AnswerEvent, AnswerStream, AskConfig, AskError, AskRequest, AskScopes,
+    Citation, DbHistory, HistorySource, MeetingMatch, Retrieval, SourceRef,
+};
 pub use endpoint::Endpoint;
 pub use error::{LlmError, TimeoutKind};
 pub use governed::Governed;
@@ -52,5 +57,6 @@ pub use provider::{BoxFuture, LlmProvider, TokenStream};
 pub use tokio_util::sync::CancellationToken;
 pub use types::{
     Finish, FinishReason, GenerateRequest, Message, ModelInfo, ModelSummary, Role, Token,
-    MAX_MESSAGES, MAX_OUTPUT_TOKENS, MAX_REQUEST_BYTES, MAX_STOPS, MAX_STOP_BYTES,
+    MAX_CONTEXT_TOKENS, MAX_MESSAGES, MAX_OUTPUT_TOKENS, MAX_REQUEST_BYTES, MAX_STOPS,
+    MAX_STOP_BYTES,
 };

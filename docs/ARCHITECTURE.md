@@ -225,7 +225,7 @@ The Phase 1 plan names its ADRs 0011–0018, but those numbers were already used
 | ADR 0017 | [0027-local-llm-via-ollama.md](adr/0027-local-llm-via-ollama.md) |
 | ADR 0018 | [0028-image-region-redaction.md](adr/0028-image-region-redaction.md) |
 
-New ADRs written during Phase 1 take the next free number from 0029: [0029](adr/0029-microphone-capture-via-auhal.md) is the microphone capture choice (P1-06); [0030](adr/0030-system-audio-via-process-taps.md) is system audio through process taps (P1-07); [0034](adr/0034-meeting-detection.md) is meeting detection (P1-11); [0035](adr/0035-consent-flow-and-audio-controls.md) is the consent flow and audio controls (P1-12); [0036](adr/0036-embedding-engine.md) is the embedding engine (P1-15).
+New ADRs written during Phase 1 take the next free number from 0029: [0029](adr/0029-microphone-capture-via-auhal.md) is the microphone capture choice (P1-06); [0030](adr/0030-system-audio-via-process-taps.md) is system audio through process taps (P1-07); [0034](adr/0034-meeting-detection.md) is meeting detection (P1-11); [0035](adr/0035-consent-flow-and-audio-controls.md) is the consent flow and audio controls (P1-12); [0036](adr/0036-embedding-engine.md) is the embedding engine (P1-15); [0037](adr/0037-ask-your-history-engine.md) is the "ask your history" engine (P1-20).
 
 ## Dependency direction
 
@@ -804,13 +804,14 @@ trait LlmProvider: Send + Sync {                     // no tool calling: the mod
 struct OllamaProvider;   // loopback-only pinned SocketAddr; no redirects; no proxies; digest pinned; listener-process check
 #[cfg(feature = "cloud-providers")] compile_error!(...); // the cloud slot; must not build in Phase 1
 
-struct AnswerEngine;
+struct AnswerEngine;     // ADR 0037
 impl AnswerEngine {
-    fn ask(&self, q: Question, scopes: &ScopeSet, cancel: CancellationToken) -> BoxStream<'_, AnswerEvent>; // Token | Citation | Done | Error
+    fn ask(self: &Arc<Self>, req: AskRequest, cancel: CancellationToken) -> AnswerStream; // Retrieved | Text | Done(Answer) | Failed
 }
-struct ContextBuilder;   // <untrusted_screen_content>/<untrusted_audio_transcript>, escaped, NFKC, zero-width/bidi stripped, per-hit cap
-struct AnswerValidator;  // citations must be provided ids; "not grounded" flag; links/images inert; scrub output
-fn parse_time_range(q: &str, clock: &dyn Clock) -> Option<TimeRange>;   // deterministic, no LLM
+trait HistorySource;     // hybrid search, meetings, frame text; DbHistory over HybridSearcher + DbReader
+fn build_context(..);    // <untrusted_screen_content>/<untrusted_audio_transcript>, NFKC, invisible chars stripped, scrubbed again, 1,500 chars a hit, escaped
+fn validate_answer(..);  // citations must be provided ids; "not grounded" flag; links/images as plain text; scrubbed again
+fn parse_question(q: &str, at: TimeContext) -> ParsedQuestion;   // deterministic, no LLM; local days from the caller's UTC offset
 trait PortOwnerProbe { fn owners(&self, addr: SocketAddr) -> Result<Vec<ProcessIdentity>, ProbeError>; } // aftersight-core; MacPortOwnerProbe in aftersight-capture-macos; injected into OllamaProcessCheck
 struct Governed<P>;      // wraps a provider: each answer holds a WorkClass::Llm permit, so embedding and backfill yield
 ```
