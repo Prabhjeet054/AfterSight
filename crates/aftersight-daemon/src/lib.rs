@@ -31,6 +31,10 @@ compile_error!("the release daemon cannot be built with the in-memory test keyst
 
 mod audio_consent;
 mod boot;
+#[cfg(target_os = "macos")]
+mod chat;
+#[cfg(all(test, target_os = "macos"))]
+mod chat_e2e;
 mod crash;
 #[cfg(any(target_os = "macos", feature = "test-keystore"))]
 mod erase;

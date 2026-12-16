@@ -48,6 +48,7 @@ mod api_read;
 mod audio_read;
 mod audio_sql;
 mod audit;
+mod chat_sql;
 mod error;
 mod guard;
 mod hybrid;
@@ -75,6 +76,11 @@ pub use audio_read::{
 };
 pub use audio_sql::audio_key_id;
 pub use audit::{verify_audit_chain, AuditChainBreak};
+pub use chat_sql::{
+    ChatCitation, ChatExchangeIds, ChatExchangeWrite, ChatForgotten, ChatMessageRow, ChatRole,
+    ChatSessionRow, CHAT_ANSWER_MAX_BYTES, CHAT_MAX_CITATIONS, CHAT_QUESTION_MAX_BYTES,
+    CHAT_SESSIONS_PAGE_MAX, CHAT_SESSION_MESSAGES_MAX, CHAT_TITLE_MAX_CHARS,
+};
 pub use error::{DbError, FaultKind, WriteError};
 pub use hybrid::{
     Degraded, HitSource, HybridCursor, HybridHit, HybridPage, HybridQuery, HybridSnapshot,
@@ -110,6 +116,8 @@ pub use writer::{CaptureDb, DbWriter, WriterSecrets, WRITE_CHANNEL_CAPACITY};
 mod audio_read_tests;
 #[cfg(test)]
 mod audio_tests;
+#[cfg(test)]
+mod chat_tests;
 #[cfg(test)]
 mod hybrid_tests;
 #[cfg(test)]

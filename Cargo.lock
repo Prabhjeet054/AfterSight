@@ -27,6 +27,7 @@ dependencies = [
  "aftersight-crypto",
  "aftersight-db",
  "aftersight-fs",
+ "aftersight-llm",
  "aftersight-scrub",
  "axum",
  "base64 0.22.1",

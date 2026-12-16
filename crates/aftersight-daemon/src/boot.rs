@@ -226,7 +226,7 @@ async fn open_database(paths: &AppPaths, clock: &SystemClock) -> Result<OpenedDb
 }
 
 #[cfg(target_os = "macos")]
-/// The governor, then the semantic indexer under it. The governor comes up
+/// The governor, then the semantic indexer under it, and the chat backend that shares the indexer's embedder. The governor comes up
 /// before the screen (and before audio). Its only failure is a thread that
 /// cannot start; screen capture is not affected, and without a governor the
 /// indexer does not run.
@@ -236,7 +236,18 @@ fn start_ml(
     metrics: &Arc<Metrics>,
     db: &aftersight_db::CaptureDb,
     writer: &aftersight_db::DbWriter,
-) -> (Option<crate::governor::GovernorRuntime>, crate::indexer::IndexerRuntime) {
+) -> (
+    Option<crate::governor::GovernorRuntime>,
+    crate::indexer::IndexerRuntime,
+    Arc<crate::chat::DaemonChat>,
+) {
+    // Chat's search: keyword at first, hybrid once the indexer loads the
+    // embedding model.
+    let searcher = Arc::new(aftersight_embed::HybridSearcher::new(
+        db.reader().clone(),
+        None,
+        aftersight_embed::SearchConfig::default(),
+    ));
     let governor = crate::governor::GovernorRuntime::start(
         &settings.governor,
         crate::governor::platform_sources(),
@@ -260,9 +271,16 @@ fn start_ml(
             clock: Arc::new(SystemClock),
             governor: governor.as_ref().map(|runtime| Arc::clone(runtime.governor())),
             health: crate::report::health_sender(),
+            searcher: Some(Arc::clone(&searcher)),
         },
     );
-    (governor, indexer)
+    let chat = Arc::new(crate::chat::DaemonChat::new(
+        db.reader().clone(),
+        searcher,
+        governor.as_ref().map(|runtime| Arc::clone(runtime.governor())),
+        Arc::new(SystemClock),
+    ));
+    (governor, indexer, chat)
 }
 
 #[cfg(target_os = "macos")]
@@ -316,7 +334,7 @@ async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result
     let supervisor = Supervisor::new(state, quality);
     publish_health(supervisor.health(clock.now_ms()));
     let health = subscribe_health().ok_or(CoreError::api("health was not published"))?;
-    let (governor, indexer) = start_ml(paths, settings, &metrics, &db, &writer);
+    let (governor, indexer, chat) = start_ml(paths, settings, &metrics, &db, &writer);
     let backfill = start_backfill(paths, settings, governor.as_ref(), &db, &writer);
     let gate = Arc::new(PauseGate::new());
     let (events, _hold) = broadcast::channel(64);
@@ -359,6 +377,7 @@ async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result
                 }),
             ))),
             index_wake: Some(indexer.waker()),
+            chat: Some(chat as Arc<dyn aftersight_api::ChatBackend>),
         },
     )
     .await

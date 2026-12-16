@@ -155,7 +155,11 @@ async fn main() {
         let mut stream = engine.ask(
             AskRequest {
                 question: question.clone(),
-                scopes: AskScopes { read_audio: true, excluded_bundle_ids: vec![] },
+                scopes: AskScopes {
+                    read_screen: true,
+                    read_audio: true,
+                    excluded_bundle_ids: vec![],
+                },
                 utc_offset_minutes: 0,
             },
             CancellationToken::new(),

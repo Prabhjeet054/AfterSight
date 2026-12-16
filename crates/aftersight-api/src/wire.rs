@@ -697,6 +697,14 @@ pub struct PauseState {
 pub struct Forgotten {
     /// Frames deleted, with their text and media.
     pub frames_removed: u64,
+    /// Chat questions and answers deleted because an answer cited what was
+    /// forgotten (`delete_cited_chats`).
+    #[serde(default)]
+    pub chat_messages_deleted: u64,
+    /// Chat answers kept with the forgotten citations removed and marked
+    /// "sources forgotten".
+    #[serde(default)]
+    pub chat_messages_marked: u64,
 }
 
 /// `GET /v1/tokens`.
@@ -774,6 +782,11 @@ pub struct ForgetLast {
     /// Minutes back from now.
     #[schema(minimum = 1, maximum = 1_440)]
     pub last_minutes: u32,
+    /// Also delete chats whose answer cited something forgotten (the
+    /// default, as in the app). `false` keeps them with those citations
+    /// removed; the answer text may still mention what it said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_cited_chats: Option<bool>,
 }
 
 /// Forget frames with `from <= ts <= to`. `from` must not be after `to`.
@@ -784,6 +797,9 @@ pub struct ForgetRange {
     pub from: i64,
     /// Inclusive end, Unix milliseconds.
     pub to: i64,
+    /// As in [`ForgetLast::delete_cited_chats`]. Default `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_cited_chats: Option<bool>,
 }
 
 /// `POST /v1/tokens`.

@@ -456,15 +456,28 @@ pub async fn stream_chunk(state: AppState, request: Request<Body>) -> Response {
 
 // ---------------------------------------------------------------- control
 
+/// `POST /v1/meetings/{id}/forget`. The body is optional.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ForgetMeetingRequest {
+    /// Also delete chats whose answer cited the meeting (the default, as in
+    /// the app). `false` keeps them with those citations removed.
+    #[serde(default)]
+    pub delete_cited_chats: Option<bool>,
+}
+
 /// Deletes a meeting: its audio (files and, when nothing else uses it, the
 /// hour's key), transcripts, search rows, and speaker turns, then
-/// checkpoints the database so the text is not left in the WAL. Audited.
+/// checkpoints the database so the text is not left in the WAL. Chats whose
+/// answer cited it are deleted unless `delete_cited_chats` is `false`.
+/// Audited.
 #[utoipa::path(
     post,
     path = "/v1/meetings/{id}/forget",
     tag = "control",
     operation_id = "forgetMeeting",
     params(("id" = i64, Path, minimum = 1, description = "Meeting id.")),
+    request_body = Option<ForgetMeetingRequest>,
     responses(
         (status = 200, description = "What was deleted.", body = MeetingDecisionResult),
         (status = 400, description = "The id is not a positive integer."),
@@ -477,10 +490,15 @@ pub async fn forget_meeting(state: AppState, request: Request<Body>) -> Response
         Ok(id) => MeetingId::from_raw(id),
         Err(response) => return response,
     };
+    let body: ForgetMeetingRequest = match crate::http_util::json_or_empty(request).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
     if state.audio.current_meeting().is_some_and(|current| current.id == id.as_raw()) {
         return conflict("the meeting is in progress");
     }
-    match state.writer.forget_meeting(id, state.clock.now_ms()).await {
+    let chats = body.delete_cited_chats.unwrap_or(true);
+    match state.writer.forget_meeting_with(id, state.clock.now_ms(), chats).await {
         Ok(forgotten) => Json(MeetingDecisionResult {
             meeting: id.as_raw(),
             deleted_chunks: forgotten.chunks,

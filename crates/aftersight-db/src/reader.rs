@@ -137,6 +137,24 @@ impl DbReader {
         self.read(move |conn| crate::meeting_sql::meetings(conn, from, to)).await
     }
 
+    /// Chat sessions, newest first: at most `limit` (1 to
+    /// [`crate::CHAT_SESSIONS_PAGE_MAX`]), with ids below `before` when given.
+    pub async fn chat_sessions(
+        &self,
+        limit: usize,
+        before: Option<i64>,
+    ) -> Result<Vec<crate::ChatSessionRow>, DbError> {
+        self.read(move |conn| crate::chat_sql::list_sessions(conn, limit, before)).await
+    }
+
+    /// One chat session and its latest messages, oldest first.
+    pub async fn chat_session(
+        &self,
+        id: i64,
+    ) -> Result<Option<(crate::ChatSessionRow, Vec<crate::ChatMessageRow>)>, DbError> {
+        self.read(move |conn| crate::chat_sql::session(conn, id)).await
+    }
+
     /// Frames captured during `meeting`, by time range (to `now` while it
     /// is in progress).
     pub async fn meeting_frames(

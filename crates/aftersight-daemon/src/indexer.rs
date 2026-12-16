@@ -48,6 +48,8 @@ pub(crate) struct IndexerDeps {
     pub clock: Arc<dyn Clock>,
     pub governor: Option<Arc<Governor>>,
     pub health: Option<watch::Sender<HealthReport>>,
+    /// Chat's searcher: given the embedding model once it loads.
+    pub searcher: Option<Arc<aftersight_embed::HybridSearcher>>,
 }
 
 impl IndexerRuntime {
@@ -145,6 +147,9 @@ async fn load_and_run(
         }
         Err(_) => return,
     };
+    if let Some(searcher) = deps.searcher.as_ref() {
+        searcher.set_embedder(Some(Arc::clone(&embedder)));
+    }
     let store =
         DbVectorStore::new(deps.reader, deps.writer, deps.clock, settings.search.max_vectors);
     let config =

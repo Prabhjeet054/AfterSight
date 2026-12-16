@@ -98,7 +98,7 @@ fn rig() -> Rig {
 fn request(question: &str, read_audio: bool) -> AskRequest {
     AskRequest {
         question: question.to_owned(),
-        scopes: AskScopes { read_audio, excluded_bundle_ids: vec![] },
+        scopes: AskScopes { read_screen: true, read_audio, excluded_bundle_ids: vec![] },
         utc_offset_minutes: PST,
     }
 }
@@ -214,6 +214,27 @@ async fn without_read_audio_there_are_no_transcripts_or_meetings() {
     let query = &rig.history.queries()[0];
     assert!(!query.sources.audio);
     assert!(!prompt(&rig).contains("untrusted_audio_transcript"));
+}
+
+#[tokio::test]
+async fn without_read_there_is_no_screen_text_and_without_either_no_model_call() {
+    let rig = rig();
+    let mut audio_only = request("Acme", true);
+    audio_only.scopes.read_screen = false;
+    let (_, answer) = ask(&rig, audio_only).await;
+    let answer = answer.expect("answer");
+    assert!(answer.citations.iter().all(|c| matches!(c.id, SourceRef::Transcript(_))));
+    let text = prompt(&rig);
+    assert!(!text.contains("untrusted_screen_content"), "{text}");
+    assert!(text.contains("untrusted_audio_transcript"));
+
+    let rig = rig_with(EchoProvider::new(), history(), AskConfig::default());
+    let mut nothing = request("Acme", false);
+    nothing.scopes.read_screen = false;
+    let (_, answer) = ask(&rig, nothing).await;
+    assert!(answer.expect("answer").not_found);
+    assert_eq!(rig.provider.calls(), 0);
+    assert!(rig.history.queries().is_empty(), "nothing was searched");
 }
 
 #[tokio::test]

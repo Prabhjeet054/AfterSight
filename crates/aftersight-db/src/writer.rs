@@ -161,7 +161,24 @@ enum Command {
     ForgetMeeting {
         meeting: MeetingId,
         at: i64,
+        delete_cited_chats: bool,
         reply: Reply<crate::MeetingForgotten>,
+    },
+    ChatCreateSession {
+        created_at: i64,
+        model_id: String,
+        reply: Reply<i64>,
+    },
+    ChatAppend {
+        exchange: crate::ChatExchangeWrite,
+        reply: Reply<crate::ChatExchangeIds>,
+    },
+    ChatDeleteSession {
+        id: i64,
+        reply: Reply<bool>,
+    },
+    ChatDeleteAll {
+        reply: Reply<u64>,
     },
     UpsertApp {
         bundle_id: String,
@@ -196,6 +213,7 @@ enum Command {
         from_ts: i64,
         to_ts: i64,
         requested_at: i64,
+        delete_cited_chats: bool,
         reply: Reply<ForgetOutcome>,
     },
     ShredSegment {
@@ -642,13 +660,64 @@ impl DbWriter {
     /// row itself, in one transaction. An audio hour left with no chunks has
     /// its key shredded. A chunk of the meeting written later is refused (its
     /// meeting no longer exists).
+    ///
+    /// Chats whose answer cited the meeting are deleted with their question
+    /// (the app's default); [`DbWriter::forget_meeting_with`] can keep them.
     pub async fn forget_meeting(
         &self,
         meeting: MeetingId,
         at: i64,
     ) -> Result<crate::MeetingForgotten, WriteError> {
+        self.forget_meeting_with(meeting, at, true).await
+    }
+
+    /// [`DbWriter::forget_meeting`], choosing what happens to chats that
+    /// cited it: deleted with their question (`delete_cited_chats`), or kept
+    /// with those citations removed and marked "sources forgotten".
+    pub async fn forget_meeting_with(
+        &self,
+        meeting: MeetingId,
+        at: i64,
+        delete_cited_chats: bool,
+    ) -> Result<crate::MeetingForgotten, WriteError> {
         let (reply, rx) = oneshot::channel();
-        self.send_wait(Command::ForgetMeeting { meeting, at, reply }, rx).await
+        self.send_wait(Command::ForgetMeeting { meeting, at, delete_cited_chats, reply }, rx).await
+    }
+
+    /// Starts a chat session for `model_id`. Its title is set by the first question.
+    pub async fn create_chat_session(
+        &self,
+        created_at: i64,
+        model_id: &str,
+    ) -> Result<i64, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        let command =
+            Command::ChatCreateSession { created_at, model_id: model_id.to_owned(), reply };
+        self.send_wait(command, rx).await
+    }
+
+    /// Stores a question and its validated answer in one transaction. A cited
+    /// source deleted meanwhile is dropped and the answer marked. An unknown
+    /// session is a constraint error.
+    pub async fn append_chat_exchange(
+        &self,
+        exchange: crate::ChatExchangeWrite,
+    ) -> Result<crate::ChatExchangeIds, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::ChatAppend { exchange, reply }, rx).await
+    }
+
+    /// Deletes a chat session and its messages, then checkpoints so the WAL
+    /// keeps no copy. `false` when there was no such session.
+    pub async fn delete_chat_session(&self, id: i64) -> Result<bool, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::ChatDeleteSession { id, reply }, rx).await
+    }
+
+    /// "Delete all chat history", then a checkpoint. Returns sessions deleted.
+    pub async fn delete_all_chats(&self) -> Result<u64, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::ChatDeleteAll { reply }, rx).await
     }
 
     /// At startup, before transcription starts: chunks a previous run left
@@ -751,14 +820,33 @@ impl DbWriter {
     /// are queued for [`crate::MediaCleanup`]. `PRAGMA wal_checkpoint(TRUNCATE)`
     /// runs before the request is marked complete. Work yields between batches
     /// of 128 rows so capture inserts can commit.
+    ///
+    /// Chats whose answer cited a deleted frame or transcript are deleted
+    /// with their question (the app's default); [`DbWriter::forget_range_with`]
+    /// can keep them.
     pub async fn forget_range(
         &self,
         from_ts: i64,
         to_ts: i64,
         requested_at: i64,
     ) -> Result<ForgetOutcome, WriteError> {
+        self.forget_range_with(from_ts, to_ts, requested_at, true).await
+    }
+
+    /// [`DbWriter::forget_range`], choosing what happens to chats that cited
+    /// what was deleted: deleted with their question (`delete_cited_chats`),
+    /// or kept with those citations removed and marked "sources forgotten".
+    /// The choice is stored with the request, so a resumed forget keeps it.
+    pub async fn forget_range_with(
+        &self,
+        from_ts: i64,
+        to_ts: i64,
+        requested_at: i64,
+        delete_cited_chats: bool,
+    ) -> Result<ForgetOutcome, WriteError> {
         let (reply, rx) = oneshot::channel();
-        let command = Command::ForgetRange { from_ts, to_ts, requested_at, reply };
+        let command =
+            Command::ForgetRange { from_ts, to_ts, requested_at, delete_cited_chats, reply };
         self.send_wait(command, rx).await
     }
 
@@ -950,11 +1038,21 @@ impl DbWriter {
         minutes: u32,
         now_ms: i64,
     ) -> Result<ForgetOutcome, WriteError> {
+        self.forget_last_with(minutes, now_ms, true).await
+    }
+
+    /// [`DbWriter::forget_last`] with the chat choice of [`DbWriter::forget_range_with`].
+    pub async fn forget_last_with(
+        &self,
+        minutes: u32,
+        now_ms: i64,
+        delete_cited_chats: bool,
+    ) -> Result<ForgetOutcome, WriteError> {
         if !FORGET_LAST_MINUTES.contains(&minutes) {
             return Err(WriteError::Db(DbError::Invalid));
         }
         let from = now_ms.saturating_sub(i64::from(minutes).saturating_mul(60_000));
-        self.forget_range(from, now_ms, now_ms).await
+        self.forget_range_with(from, now_ms, now_ms, delete_cited_chats).await
     }
 
     async fn send_wait<T>(
@@ -1489,7 +1587,7 @@ impl Actor {
                 })
                 .await;
             }
-            Command::ForgetMeeting { meeting, at, reply } => {
+            Command::ForgetMeeting { meeting, at, delete_cited_chats, reply } => {
                 // The index is merged so no old segment keeps the words, then
                 // checkpointed like a range forget, so the WAL keeps no copy
                 // of what was deleted (`secure_delete` zeroes the pages).
@@ -1497,11 +1595,39 @@ impl Actor {
                 // an hour shared with other meetings keeps its key.
                 let cleanup = Arc::clone(&self.cleanup);
                 self.run_sql(reply, move |conn| {
-                    let forgotten = meeting_sql::forget_meeting(conn, meeting, at)?;
+                    let mut forgotten = meeting_sql::forget_meeting(conn, meeting, at)?;
+                    forgotten.chats = crate::chat_sql::sweep_citations(conn, delete_cited_chats)?;
                     meeting_sql::purge_transcript_index(conn)?;
                     lifecycle::unlink_queued(conn, cleanup.as_ref())?;
                     lifecycle::checkpoint(conn)?;
                     Ok(forgotten)
+                })
+                .await;
+            }
+            Command::ChatCreateSession { created_at, model_id, reply } => {
+                self.run_sql(reply, move |conn| {
+                    crate::chat_sql::create_session(conn, created_at, &model_id)
+                })
+                .await;
+            }
+            Command::ChatAppend { exchange, reply } => {
+                self.run_sql(reply, move |conn| crate::chat_sql::append_exchange(conn, &exchange))
+                    .await;
+            }
+            Command::ChatDeleteSession { id, reply } => {
+                // `secure_delete` zeroes the pages; the checkpoint empties the WAL.
+                self.run_sql(reply, move |conn| {
+                    let deleted = crate::chat_sql::delete_session(conn, id)?;
+                    lifecycle::checkpoint(conn)?;
+                    Ok(deleted)
+                })
+                .await;
+            }
+            Command::ChatDeleteAll { reply } => {
+                self.run_sql(reply, |conn| {
+                    let deleted = crate::chat_sql::delete_all(conn)?;
+                    lifecycle::checkpoint(conn)?;
+                    Ok(deleted)
                 })
                 .await;
             }
@@ -1539,12 +1665,16 @@ impl Actor {
             Command::InsertAudit { audit, reply } => {
                 self.run_sql(reply, move |conn| write_sql::insert_audit(conn, &audit)).await;
             }
-            Command::ForgetRange { from_ts, to_ts, requested_at, reply } => {
+            Command::ForgetRange { from_ts, to_ts, requested_at, delete_cited_chats, reply } => {
                 if from_ts > to_ts {
                     let _ = reply.send(Err(DbError::Invalid));
                 } else {
-                    let job =
-                        Job::Forget(lifecycle::ForgetJob::start(from_ts, to_ts, requested_at));
+                    let job = Job::Forget(lifecycle::ForgetJob::start(
+                        from_ts,
+                        to_ts,
+                        requested_at,
+                        delete_cited_chats,
+                    ));
                     self.enqueue(Active { job, waiter: Waiter::Forget(reply) });
                 }
             }
@@ -2108,6 +2238,10 @@ fn reject(command: Command) {
         Command::RecordConsentAck { reply, .. } => fail(reply),
         Command::ConsentAck { reply, .. } => fail(reply),
         Command::ForgetMeeting { reply, .. } => fail(reply),
+        Command::ChatCreateSession { reply, .. } => fail(reply),
+        Command::ChatAppend { reply, .. } => fail(reply),
+        Command::ChatDeleteSession { reply, .. } => fail(reply),
+        Command::ChatDeleteAll { reply } => fail(reply),
         Command::UpsertApp { reply, .. } => fail(reply),
         Command::RecordModel { reply, .. } => fail(reply),
         Command::InsertSegment { reply, .. } => fail(reply),

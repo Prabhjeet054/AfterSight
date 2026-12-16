@@ -53,6 +53,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "0008_image_redaction",
         sql: include_str!("../migrations/0008_image_redaction.sql"),
     },
+    Migration { version: 9, name: "0009_chat", sql: include_str!("../migrations/0009_chat.sql") },
 ];
 
 const MIGRATIONS_TABLE: &str = "

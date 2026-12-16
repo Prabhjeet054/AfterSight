@@ -30,6 +30,7 @@
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
 mod audio_routes;
+mod chat_routes;
 mod client;
 mod control;
 mod data;
@@ -71,6 +72,12 @@ pub use audio_routes::{
     ModelsState, MuteRequest, MuteState, SystemAudioGrant, CONSENT_MESSAGE, CONSENT_WINDOW_MS,
     MAX_MUTE_MINUTES,
 };
+pub use chat_routes::{
+    ChatAskRequest, ChatBackend, ChatCitationRef, ChatDoneEvent, ChatErrorEvent,
+    ChatHistoryDeleted, ChatMessage, ChatSessionCreated, ChatSessionDeleted, ChatSessionDetail,
+    ChatSessionList, ChatSessionSummary, ChatStreamEvent, ChatTokenEvent, CHAT_AUDIT_ACTION,
+    CHAT_BODY_LIMIT, CHAT_QUESTIONS_PER_MINUTE,
+};
 pub use client::{
     create_token_local, default_socket_path, ClientError, FrameMeta, LocalClient, SearchHit,
     SearchQuery, TokenSummary, CLIENT_TIMEOUT, MAX_RESPONSE_BYTES,
@@ -80,7 +87,7 @@ pub use data::{
     measure as measure_storage, DataEraser, DeleteAllRequest, DeletedAll, EraseError, Storage,
     DELETE_ALL_PHRASE,
 };
-pub use error::{ErrorBody, ErrorCode};
+pub use error::{ErrorBody, ErrorCode, ErrorHint};
 pub use events::LiveEvent;
 pub use listen::{current_uid, peer_uid_allowed, serve, ApiConfig, RunningApi, SOCKET_NAME};
 pub use mcp_routes::audit_action as mcp_audit_action;
@@ -91,8 +98,8 @@ pub use mcp_wire::{
     MCP_MAX_MINUTES, MCP_MAX_QUERY, MCP_MAX_TEXT_BYTES, MCP_MAX_TITLES, MCP_MAX_WINDOW_MS,
 };
 pub use meeting_routes::{
-    Meeting, MeetingDetailBody, MeetingList, MeetingOverride, SpeakerDeleted, SpeakerMerge,
-    SpeakerRef, SpeakerRename, SpeakerRenamed, SpeakersMerged, TranscriptHitBody,
+    ForgetMeetingRequest, Meeting, MeetingDetailBody, MeetingList, MeetingOverride, SpeakerDeleted,
+    SpeakerMerge, SpeakerRef, SpeakerRename, SpeakerRenamed, SpeakersMerged, TranscriptHitBody,
     TranscriptSearchPage, Turn, MAX_SPEAKER_LABEL,
 };
 pub use middleware::{require_loopback, Caller, Transport};

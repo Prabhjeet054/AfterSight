@@ -570,6 +570,480 @@
         ],
         "type": "object"
       },
+      "ChatAskRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/chat/sessions/{id}/messages`.",
+        "properties": {
+          "question": {
+            "description": "The question, 1 to 2,000 characters.",
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "utc_offset_minutes": {
+            "description": "The caller's offset from UTC in minutes (Pacific Standard Time is\n-480), for \"yesterday\" and \"this morning\". Default 0.",
+            "format": "int32",
+            "maximum": 840,
+            "minimum": -840,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "type": "object"
+      },
+      "ChatCitationRef": {
+        "description": "What a message cites. Ids only: fetch the frame or transcript to see it.",
+        "properties": {
+          "id": {
+            "description": "`F<frame id>` or `T<transcript id>`, as written in the answer.",
+            "maxLength": 20,
+            "pattern": "^[FT][1-9][0-9]*$",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`frame` or `transcript`.",
+            "pattern": "^(frame|transcript)$",
+            "type": "string"
+          },
+          "source_id": {
+            "description": "The frame or transcript segment id.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "ts": {
+            "description": "Its time, Unix milliseconds, when known (live answers only).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "source_id"
+        ],
+        "type": "object"
+      },
+      "ChatDoneEvent": {
+        "additionalProperties": false,
+        "description": "SSE `done`: the saved, validated answer. The last event.",
+        "properties": {
+          "grounded": {
+            "description": "At least one valid citation. Show \"not grounded\" when false.",
+            "type": "boolean"
+          },
+          "invalid_citations": {
+            "description": "Citations removed because their id was not given to the model.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "links_neutralized": {
+            "description": "Links and images turned into plain text.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "message_id": {
+            "description": "The saved answer's message id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "not_found": {
+            "description": "The answer is \"I couldn't find that in your history.\"",
+            "type": "boolean"
+          },
+          "question_id": {
+            "description": "The saved question's message id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "redactions": {
+            "description": "Secrets redacted from the answer.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sources_forgotten": {
+            "description": "A cited source was forgotten while the answer was written.",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "The whole answer: scrubbed, links as plain text, invalid citations removed.",
+            "type": "string"
+          },
+          "truncated": {
+            "description": "The model stopped at the answer budget.",
+            "type": "boolean"
+          },
+          "untrusted": {
+            "description": "The answer is built from captured text.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "untrusted",
+          "question_id",
+          "message_id",
+          "text",
+          "grounded",
+          "not_found",
+          "truncated",
+          "sources_forgotten",
+          "invalid_citations",
+          "links_neutralized",
+          "redactions"
+        ],
+        "type": "object"
+      },
+      "ChatErrorEvent": {
+        "description": "SSE `error`: no answer was saved. The last event.",
+        "properties": {
+          "code": {
+            "description": "`invalid_question`, `search_failed`, `timeout`, `cancelled`,\n`model_changed`, `model_missing`, `not_ollama`,\n`ollama_unavailable`, `model_failed`, or `save_failed`.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "message": {
+            "description": "Fixed sentence. Never the question or any captured text.",
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "ChatHistoryDeleted": {
+        "additionalProperties": false,
+        "description": "`DELETE /v1/chat/sessions`.",
+        "properties": {
+          "sessions_deleted": {
+            "description": "Sessions deleted, with all their messages.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sessions_deleted"
+        ],
+        "type": "object"
+      },
+      "ChatMessage": {
+        "description": "One saved message.",
+        "properties": {
+          "citations": {
+            "description": "Ids the answer cites. Empty for questions.",
+            "items": {
+              "$ref": "#/components/schemas/ChatCitationRef"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "description": "Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "grounded": {
+            "description": "The answer had at least one valid citation. `null` for questions.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Message id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "role": {
+            "description": "`user` (the question) or `assistant` (the validated answer).",
+            "pattern": "^(user|assistant)$",
+            "type": "string"
+          },
+          "sources_forgotten": {
+            "description": "A cited source was deleted after the answer was saved; its id was\nremoved. The text may still mention what it said.",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "The text. `null` when withheld (see `withheld`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "withheld": {
+            "description": "The answer used data this token cannot read (screen text without\n`read`, or transcripts without `read_audio`), so its text and\ncitations are left out.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "withheld",
+          "citations",
+          "sources_forgotten",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ChatSessionCreated": {
+        "additionalProperties": false,
+        "description": "`POST /v1/chat/sessions`.",
+        "properties": {
+          "created_at": {
+            "description": "Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Session id.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "model": {
+            "description": "The model chosen in settings when it was created.",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "model"
+        ],
+        "type": "object"
+      },
+      "ChatSessionDeleted": {
+        "additionalProperties": false,
+        "description": "`DELETE /v1/chat/sessions/{id}`.",
+        "properties": {
+          "deleted": {
+            "description": "Always `true`.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Session id.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "ChatSessionDetail": {
+        "description": "`GET /v1/chat/sessions/{id}`.",
+        "properties": {
+          "messages": {
+            "description": "The latest 500 messages at most, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "type": "array"
+          },
+          "session": {
+            "$ref": "#/components/schemas/ChatSessionSummary",
+            "description": "The session."
+          },
+          "untrusted": {
+            "description": "Answers are built from captured text.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "untrusted",
+          "session",
+          "messages"
+        ],
+        "type": "object"
+      },
+      "ChatSessionList": {
+        "additionalProperties": false,
+        "description": "`GET /v1/chat/sessions`.",
+        "properties": {
+          "next": {
+            "description": "Pass as `cursor` for the next page. Absent on the last page.",
+            "maxLength": 20,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessions": {
+            "description": "Sessions, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ChatSessionSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sessions"
+        ],
+        "type": "object"
+      },
+      "ChatSessionSummary": {
+        "additionalProperties": false,
+        "description": "One session in the list.",
+        "properties": {
+          "created_at": {
+            "description": "Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Session id.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "last_message_at": {
+            "description": "The latest message, Unix milliseconds.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "messages": {
+            "description": "Questions and answers in it.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "description": "The model the session was created with.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "title": {
+            "description": "The first 60 characters of the first question, scrubbed. `null`\nuntil a question is asked.",
+            "maxLength": 60,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "model",
+          "messages"
+        ],
+        "type": "object"
+      },
+      "ChatStreamEvent": {
+        "description": "The SSE event schemas, for the `OpenAPI` document.",
+        "oneOf": [
+          {
+            "description": "A piece of the answer.",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/ChatTokenEvent",
+                "description": "A piece of the answer."
+              },
+              "event": {
+                "enum": [
+                  "token"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "event"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "One source the answer cites (after validation, before `done`).",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/ChatCitationRef",
+                "description": "One source the answer cites (after validation, before `done`)."
+              },
+              "event": {
+                "enum": [
+                  "citation"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "event"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The saved answer.",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/ChatDoneEvent",
+                "description": "The saved answer."
+              },
+              "event": {
+                "enum": [
+                  "done"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "event"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The answer failed.",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/ChatErrorEvent",
+                "description": "The answer failed."
+              },
+              "event": {
+                "enum": [
+                  "error"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "event"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ChatTokenEvent": {
+        "additionalProperties": false,
+        "description": "SSE `token`: a validated piece of the answer as it arrives. The `done`\nevent's `text` replaces the pieces.",
+        "properties": {
+          "text": {
+            "description": "The piece.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
       "CheckStatus": {
         "description": "Outcome of one check.",
         "enum": [
@@ -834,6 +1308,17 @@
             "$ref": "#/components/schemas/ErrorCode",
             "description": "Stable code such as `AS-API-401`."
           },
+          "hint": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ErrorHint",
+                "description": "Stable next step, on the errors that have one (the chat routes' 409)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "message": {
             "description": "Fixed sentence. It does not include a path, SQL, or captured text.",
             "maxLength": 128,
@@ -863,6 +1348,14 @@
           "AS-API-500",
           "AS-API-501",
           "AS-API-503"
+        ],
+        "type": "string"
+      },
+      "ErrorHint": {
+        "description": "What the user can do about an error, when the code alone does not say.",
+        "enum": [
+          "enable_chat",
+          "choose_model"
         ],
         "type": "string"
       },
@@ -923,6 +1416,13 @@
         "additionalProperties": false,
         "description": "Forget the last `last_minutes` minutes.",
         "properties": {
+          "delete_cited_chats": {
+            "description": "Also delete chats whose answer cited something forgotten (the\ndefault, as in the app). `false` keeps them with those citations\nremoved; the answer text may still mention what it said.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "last_minutes": {
             "description": "Minutes back from now.",
             "format": "int32",
@@ -936,10 +1436,31 @@
         ],
         "type": "object"
       },
+      "ForgetMeetingRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/meetings/{id}/forget`. The body is optional.",
+        "properties": {
+          "delete_cited_chats": {
+            "description": "Also delete chats whose answer cited the meeting (the default, as in\nthe app). `false` keeps them with those citations removed.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ForgetRange": {
         "additionalProperties": false,
         "description": "Forget frames with `from <= ts <= to`. `from` must not be after `to`.",
         "properties": {
+          "delete_cited_chats": {
+            "description": "As in [`ForgetLast::delete_cited_chats`]. Default `true`.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "from": {
             "description": "Inclusive start, Unix milliseconds.",
             "format": "int64",
@@ -974,6 +1495,18 @@
         "additionalProperties": false,
         "description": "`POST /v1/forget`.",
         "properties": {
+          "chat_messages_deleted": {
+            "description": "Chat questions and answers deleted because an answer cited what was\nforgotten (`delete_cited_chats`).",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "chat_messages_marked": {
+            "description": "Chat answers kept with the forgotten citations removed and marked\n\"sources forgotten\".",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "frames_removed": {
             "description": "Frames deleted, with their text and media.",
             "format": "int64",
@@ -6929,6 +7462,847 @@
         "x-aftersight-timeout-ms": 20000
       }
     },
+    "/v1/chat/sessions": {
+      "delete": {
+        "operationId": "deleteChatHistory",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatHistoryDeleted"
+                }
+              }
+            },
+            "description": "Chat history was deleted."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "chat"
+            ]
+          }
+        ],
+        "summary": "\"Delete all chat history\": every session and message, then a checkpoint.\nAudited. Frames, transcripts, and the rest of the history are untouched.",
+        "tags": [
+          "chat"
+        ],
+        "x-aftersight-audit": "chat.delete_all",
+        "x-aftersight-scope": "chat",
+        "x-aftersight-timeout-ms": 10000
+      },
+      "get": {
+        "operationId": "listChatSessions",
+        "parameters": [
+          {
+            "description": "Page size. Default 20.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next` from the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 20,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSessionList"
+                }
+              }
+            },
+            "description": "One page of sessions."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "`limit` or `cursor` is invalid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "chat"
+            ]
+          }
+        ],
+        "summary": "Chat sessions, newest first. Titles are scrubbed. Works while chat is off,\nso history can still be read and deleted.",
+        "tags": [
+          "chat"
+        ],
+        "x-aftersight-scope": "chat",
+        "x-aftersight-timeout-ms": 10000
+      },
+      "post": {
+        "operationId": "createChatSession",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSessionCreated"
+                }
+              }
+            },
+            "description": "The new session."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            },
+            "description": "Chat is turned off, or no model is chosen. `hint` says which."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "chat"
+            ]
+          }
+        ],
+        "summary": "Starts a chat session for the model chosen in settings. The title is set\nby the first question.",
+        "tags": [
+          "chat"
+        ],
+        "x-aftersight-scope": "chat",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/chat/sessions/{id}": {
+      "delete": {
+        "operationId": "deleteChatSession",
+        "parameters": [
+          {
+            "description": "Session id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSessionDeleted"
+                }
+              }
+            },
+            "description": "The session was deleted."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The id is not a positive integer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "The session was not found."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "chat"
+            ]
+          }
+        ],
+        "summary": "Deletes a session and its messages, then checkpoints the database so no\ncopy is left in the WAL. Audited.",
+        "tags": [
+          "chat"
+        ],
+        "x-aftersight-audit": "chat.delete",
+        "x-aftersight-scope": "chat",
+        "x-aftersight-timeout-ms": 10000
+      },
+      "get": {
+        "operationId": "getChatSession",
+        "parameters": [
+          {
+            "description": "Session id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSessionDetail"
+                }
+              }
+            },
+            "description": "The session and its messages."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The id is not a positive integer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "The session was not found."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "chat"
+            ]
+          }
+        ],
+        "summary": "One session and its messages, oldest first. An answer built from data\nthis token cannot read (screen text without `read`, transcripts without\n`read_audio`) is listed with its text withheld.",
+        "tags": [
+          "chat"
+        ],
+        "x-aftersight-scope": "chat",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/chat/sessions/{id}/messages": {
+      "post": {
+        "description": "Screen text is searched only if the token also holds `read`, and\ntranscripts only with `read_audio`. The body is at most 8 KiB. A token\nmay ask 10 questions a minute and have one answer in progress. Each\nquestion appends a `chat.ask` audit row with the session, the hit count,\nand the model digest, never the question.",
+        "operationId": "askChat",
+        "parameters": [
+          {
+            "description": "Session id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatAskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "contentMediaType": "text/event-stream",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The answer as Server-Sent Events."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The body or the question is invalid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "The session was not found."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            },
+            "description": "Chat is turned off, or no model is chosen. `hint` says which."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 8 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "10 questions a minute, or an answer for this token is already in progress."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The chat model cannot run here, or the database is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "chat"
+            ]
+          }
+        ],
+        "summary": "Asks a question about your history. The answer streams as Server-Sent\nEvents: `token` pieces, then one `citation` per cited source, then\n`done` with the saved answer, or `error`. Each event's `data` is one JSON\nobject (see `ChatStreamEvent`). The question and answer are saved when\nthe answer is done; a failed or cancelled answer saves nothing. Closing\nthe connection cancels the answer.",
+        "tags": [
+          "chat"
+        ],
+        "x-aftersight-scope": "chat",
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
     "/v1/data/delete-all": {
       "post": {
         "operationId": "deleteAllData",
@@ -7573,7 +8947,7 @@
             ]
           }
         ],
-        "summary": "Deletes frames, their text, and their media. Audited. This cannot be undone.",
+        "summary": "Deletes frames, their text, and their media, and the audio, transcripts,\nand search data of that time. Chats whose answer cited any of it are\ndeleted too unless `delete_cited_chats` is `false`, which keeps them with\nthose citations removed. Audited. This cannot be undone.",
         "tags": [
           "control"
         ],
@@ -9558,6 +10932,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgetMeetingRequest"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -9687,7 +11071,7 @@
             ]
           }
         ],
-        "summary": "Deletes a meeting: its audio (files and, when nothing else uses it, the\nhour's key), transcripts, search rows, and speaker turns, then\ncheckpoints the database so the text is not left in the WAL. Audited.",
+        "summary": "Deletes a meeting: its audio (files and, when nothing else uses it, the\nhour's key), transcripts, search rows, and speaker turns, then\ncheckpoints the database so the text is not left in the WAL. Chats whose\nanswer cited it are deleted unless `delete_cited_chats` is `false`.\nAudited.",
         "tags": [
           "control"
         ],
@@ -12090,6 +13474,10 @@
     {
       "description": "Meetings, transcripts, and audio playback. Needs `read_audio`, which `read` does not include (ADR 0026).",
       "name": "audio"
+    },
+    {
+      "description": "Ask your history, on this Mac only. Needs `chat`; retrieval also needs `read` for screen text and `read_audio` for transcripts (ADR 0026, ADR 0037).",
+      "name": "chat"
     }
   ],
   "x-aftersight-unix-socket": {

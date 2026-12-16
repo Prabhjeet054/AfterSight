@@ -545,13 +545,14 @@ pub(crate) fn insert_forget(
     from_ts: i64,
     to_ts: i64,
     requested_at: i64,
+    delete_cited_chats: bool,
 ) -> Result<i64, StatementError> {
     let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
     let id = tx
         .query_row(
-            "INSERT INTO forget_requests (from_ts, to_ts, requested_at)
-             VALUES (?1, ?2, ?3) RETURNING id",
-            params![from_ts, to_ts, requested_at],
+            "INSERT INTO forget_requests (from_ts, to_ts, requested_at, delete_cited_chats)
+             VALUES (?1, ?2, ?3, ?4) RETURNING id",
+            params![from_ts, to_ts, requested_at, i64::from(delete_cited_chats)],
             |row| row.get(0),
         )
         .map_err(|err| statement_error(&err))?;

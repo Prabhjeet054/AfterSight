@@ -37,3 +37,22 @@ pub trait LlmProvider: Send + Sync {
         cancel: CancellationToken,
     ) -> BoxFuture<'_, Result<TokenStream, LlmError>>;
 }
+
+/// A shared provider is a provider (the daemon keeps one behind an `Arc`).
+impl<P: LlmProvider + ?Sized> LlmProvider for std::sync::Arc<P> {
+    fn list_models(&self) -> BoxFuture<'_, Result<Vec<ModelSummary>, LlmError>> {
+        (**self).list_models()
+    }
+
+    fn model_info<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<ModelInfo, LlmError>> {
+        (**self).model_info(id)
+    }
+
+    fn generate_stream(
+        &self,
+        request: GenerateRequest,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'_, Result<TokenStream, LlmError>> {
+        (**self).generate_stream(request, cancel)
+    }
+}

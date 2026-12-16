@@ -83,6 +83,16 @@ an 8k prompt (the system prompt first), so requests now carry
 default). `scrub_spoken` on the answer redacts ISO dates as spoken
 digit runs; it is left as is, pending a decision (see the report).
 
+## Chat history (Prompt 21)
+
+Answers are saved by the API, not the engine: the question (scrubbed) and
+the validated answer in one transaction once the answer is done, with
+citations as ids. `AskScopes` gained `read_screen`, so a `chat` token
+without `read` retrieves no screen text (ADR 0026); each saved answer
+records whether screen text and transcripts were available, and reading it
+back needs the same scopes. Forgetting a cited source deletes the exchange
+by default or unlinks it (`delete_cited_chats = false`); see PRIVACY.md.
+
 ## Consequences
 
 - The structural guarantees do not depend on the model obeying the prompt:

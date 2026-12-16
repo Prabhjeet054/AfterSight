@@ -1117,7 +1117,12 @@ mod meetings {
         let forgotten = writer.forget_meeting(meeting, T0 + 2 * HOUR).await.unwrap();
         assert_eq!(
             forgotten,
-            crate::MeetingForgotten { chunks: 3, transcripts: 3, segments_shredded: 1 }
+            crate::MeetingForgotten {
+                chunks: 3,
+                transcripts: 3,
+                segments_shredded: 1,
+                ..Default::default()
+            }
         );
         assert_eq!(scalar(&db, canary).await, 0, "no FTS row is left");
         assert_eq!(scalar(&db, "SELECT count(*) FROM audio_chunks").await, 1);

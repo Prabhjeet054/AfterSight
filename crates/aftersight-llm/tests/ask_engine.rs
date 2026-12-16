@@ -149,7 +149,7 @@ async fn ask(provider: EchoProvider, read_audio: bool, question: &str) -> Run {
     );
     let request = AskRequest {
         question: question.to_owned(),
-        scopes: AskScopes { read_audio, excluded_bundle_ids: vec![] },
+        scopes: AskScopes { read_screen: true, read_audio, excluded_bundle_ids: vec![] },
         utc_offset_minutes: PST,
     };
     let events = engine.ask(request, CancellationToken::new()).collect().await;

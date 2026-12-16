@@ -316,6 +316,88 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/v1/chat/sessions": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Chat sessions, newest first. Titles are scrubbed. Works while chat is off,
+         *     so history can still be read and deleted.
+         */
+        readonly get: operations["listChatSessions"];
+        readonly put?: never;
+        /**
+         * Starts a chat session for the model chosen in settings. The title is set
+         *     by the first question.
+         */
+        readonly post: operations["createChatSession"];
+        /**
+         * "Delete all chat history": every session and message, then a checkpoint.
+         *     Audited. Frames, transcripts, and the rest of the history are untouched.
+         */
+        readonly delete: operations["deleteChatHistory"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/chat/sessions/{id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * One session and its messages, oldest first. An answer built from data
+         *     this token cannot read (screen text without `read`, transcripts without
+         *     `read_audio`) is listed with its text withheld.
+         */
+        readonly get: operations["getChatSession"];
+        readonly put?: never;
+        readonly post?: never;
+        /**
+         * Deletes a session and its messages, then checkpoints the database so no
+         *     copy is left in the WAL. Audited.
+         */
+        readonly delete: operations["deleteChatSession"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/chat/sessions/{id}/messages": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Asks a question about your history. The answer streams as Server-Sent
+         *     Events: `token` pieces, then one `citation` per cited source, then
+         *     `done` with the saved answer, or `error`. Each event's `data` is one JSON
+         *     object (see `ChatStreamEvent`). The question and answer are saved when
+         *     the answer is done; a failed or cancelled answer saves nothing. Closing
+         *     the connection cancels the answer.
+         * @description Screen text is searched only if the token also holds `read`, and
+         *     transcripts only with `read_audio`. The body is at most 8 KiB. A token
+         *     may ask 10 questions a minute and have one answer in progress. Each
+         *     question appends a `chat.ask` audit row with the session, the hit count,
+         *     and the model digest, never the question.
+         */
+        readonly post: operations["askChat"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/v1/data/delete-all": {
         readonly parameters: {
             readonly query?: never;
@@ -407,7 +489,12 @@ export interface paths {
         };
         readonly get?: never;
         readonly put?: never;
-        /** Deletes frames, their text, and their media. Audited. This cannot be undone. */
+        /**
+         * Deletes frames, their text, and their media, and the audio, transcripts,
+         *     and search data of that time. Chats whose answer cited any of it are
+         *     deleted too unless `delete_cited_chats` is `false`, which keeps them with
+         *     those citations removed. Audited. This cannot be undone.
+         */
         readonly post: operations["forget"];
         readonly delete?: never;
         readonly options?: never;
@@ -675,7 +762,9 @@ export interface paths {
         /**
          * Deletes a meeting: its audio (files and, when nothing else uses it, the
          *     hour's key), transcripts, search rows, and speaker turns, then
-         *     checkpoints the database so the text is not left in the WAL. Audited.
+         *     checkpoints the database so the text is not left in the WAL. Chats whose
+         *     answer cited it are deleted unless `delete_cited_chats` is `false`.
+         *     Audited.
          */
         readonly post: operations["forgetMeeting"];
         readonly delete?: never;
@@ -1239,6 +1328,226 @@ export interface components {
              */
             readonly monitors: components["schemas"]["Monitors"];
         };
+        /** @description `POST /v1/chat/sessions/{id}/messages`. */
+        readonly ChatAskRequest: {
+            /** @description The question, 1 to 2,000 characters. */
+            readonly question: string;
+            /**
+             * Format: int32
+             * @description The caller's offset from UTC in minutes (Pacific Standard Time is
+             *     -480), for "yesterday" and "this morning". Default 0.
+             */
+            readonly utc_offset_minutes?: number;
+        };
+        /** @description What a message cites. Ids only: fetch the frame or transcript to see it. */
+        readonly ChatCitationRef: {
+            /** @description `F<frame id>` or `T<transcript id>`, as written in the answer. */
+            readonly id: string;
+            /** @description `frame` or `transcript`. */
+            readonly kind: string;
+            /**
+             * Format: int64
+             * @description The frame or transcript segment id.
+             */
+            readonly source_id: number;
+            /**
+             * Format: int64
+             * @description Its time, Unix milliseconds, when known (live answers only).
+             */
+            readonly ts?: number | null;
+        };
+        /** @description SSE `done`: the saved, validated answer. The last event. */
+        readonly ChatDoneEvent: {
+            /** @description At least one valid citation. Show "not grounded" when false. */
+            readonly grounded: boolean;
+            /**
+             * Format: int64
+             * @description Citations removed because their id was not given to the model.
+             */
+            readonly invalid_citations: number;
+            /**
+             * Format: int64
+             * @description Links and images turned into plain text.
+             */
+            readonly links_neutralized: number;
+            /**
+             * Format: int64
+             * @description The saved answer's message id.
+             */
+            readonly message_id: number;
+            /** @description The answer is "I couldn't find that in your history." */
+            readonly not_found: boolean;
+            /**
+             * Format: int64
+             * @description The saved question's message id.
+             */
+            readonly question_id: number;
+            /**
+             * Format: int64
+             * @description Secrets redacted from the answer.
+             */
+            readonly redactions: number;
+            /** @description A cited source was forgotten while the answer was written. */
+            readonly sources_forgotten: boolean;
+            /** @description The whole answer: scrubbed, links as plain text, invalid citations removed. */
+            readonly text: string;
+            /** @description The model stopped at the answer budget. */
+            readonly truncated: boolean;
+            /** @description The answer is built from captured text. */
+            readonly untrusted: boolean;
+        };
+        /** @description SSE `error`: no answer was saved. The last event. */
+        readonly ChatErrorEvent: {
+            /**
+             * @description `invalid_question`, `search_failed`, `timeout`, `cancelled`,
+             *     `model_changed`, `model_missing`, `not_ollama`,
+             *     `ollama_unavailable`, `model_failed`, or `save_failed`.
+             */
+            readonly code: string;
+            /** @description Fixed sentence. Never the question or any captured text. */
+            readonly message: string;
+        };
+        /** @description `DELETE /v1/chat/sessions`. */
+        readonly ChatHistoryDeleted: {
+            /**
+             * Format: int64
+             * @description Sessions deleted, with all their messages.
+             */
+            readonly sessions_deleted: number;
+        };
+        /** @description One saved message. */
+        readonly ChatMessage: {
+            /** @description Ids the answer cites. Empty for questions. */
+            readonly citations: readonly components["schemas"]["ChatCitationRef"][];
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            readonly created_at: number;
+            /** @description The answer had at least one valid citation. `null` for questions. */
+            readonly grounded?: boolean | null;
+            /**
+             * Format: int64
+             * @description Message id.
+             */
+            readonly id: number;
+            /** @description `user` (the question) or `assistant` (the validated answer). */
+            readonly role: string;
+            /**
+             * @description A cited source was deleted after the answer was saved; its id was
+             *     removed. The text may still mention what it said.
+             */
+            readonly sources_forgotten: boolean;
+            /** @description The text. `null` when withheld (see `withheld`). */
+            readonly text?: string | null;
+            /**
+             * @description The answer used data this token cannot read (screen text without
+             *     `read`, or transcripts without `read_audio`), so its text and
+             *     citations are left out.
+             */
+            readonly withheld: boolean;
+        };
+        /** @description `POST /v1/chat/sessions`. */
+        readonly ChatSessionCreated: {
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            readonly created_at: number;
+            /**
+             * Format: int64
+             * @description Session id.
+             */
+            readonly id: number;
+            /** @description The model chosen in settings when it was created. */
+            readonly model: string;
+        };
+        /** @description `DELETE /v1/chat/sessions/{id}`. */
+        readonly ChatSessionDeleted: {
+            /** @description Always `true`. */
+            readonly deleted: boolean;
+            /**
+             * Format: int64
+             * @description Session id.
+             */
+            readonly id: number;
+        };
+        /** @description `GET /v1/chat/sessions/{id}`. */
+        readonly ChatSessionDetail: {
+            /** @description The latest 500 messages at most, oldest first. */
+            readonly messages: readonly components["schemas"]["ChatMessage"][];
+            /** @description The session. */
+            readonly session: components["schemas"]["ChatSessionSummary"];
+            /** @description Answers are built from captured text. */
+            readonly untrusted: boolean;
+        };
+        /** @description `GET /v1/chat/sessions`. */
+        readonly ChatSessionList: {
+            /** @description Pass as `cursor` for the next page. Absent on the last page. */
+            readonly next?: string | null;
+            /** @description Sessions, newest first. */
+            readonly sessions: readonly components["schemas"]["ChatSessionSummary"][];
+        };
+        /** @description One session in the list. */
+        readonly ChatSessionSummary: {
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            readonly created_at: number;
+            /**
+             * Format: int64
+             * @description Session id.
+             */
+            readonly id: number;
+            /**
+             * Format: int64
+             * @description The latest message, Unix milliseconds.
+             */
+            readonly last_message_at?: number | null;
+            /**
+             * Format: int64
+             * @description Questions and answers in it.
+             */
+            readonly messages: number;
+            /** @description The model the session was created with. */
+            readonly model: string;
+            /**
+             * @description The first 60 characters of the first question, scrubbed. `null`
+             *     until a question is asked.
+             */
+            readonly title?: string | null;
+        };
+        /** @description The SSE event schemas, for the `OpenAPI` document. */
+        readonly ChatStreamEvent: {
+            /** @description A piece of the answer. */
+            readonly data: components["schemas"]["ChatTokenEvent"];
+            /** @enum {string} */
+            readonly event: "token";
+        } | {
+            /** @description One source the answer cites (after validation, before `done`). */
+            readonly data: components["schemas"]["ChatCitationRef"];
+            /** @enum {string} */
+            readonly event: "citation";
+        } | {
+            /** @description The saved answer. */
+            readonly data: components["schemas"]["ChatDoneEvent"];
+            /** @enum {string} */
+            readonly event: "done";
+        } | {
+            /** @description The answer failed. */
+            readonly data: components["schemas"]["ChatErrorEvent"];
+            /** @enum {string} */
+            readonly event: "error";
+        };
+        /**
+         * @description SSE `token`: a validated piece of the answer as it arrives. The `done`
+         *     event's `text` replaces the pieces.
+         */
+        readonly ChatTokenEvent: {
+            /** @description The piece. */
+            readonly text: string;
+        };
         /**
          * @description Outcome of one check.
          * @enum {string}
@@ -1371,6 +1680,7 @@ export interface components {
         readonly ErrorBody: {
             /** @description Stable code such as `AS-API-401`. */
             readonly code: components["schemas"]["ErrorCode"];
+            readonly hint?: components["schemas"]["ErrorHint"] | null;
             /** @description Fixed sentence. It does not include a path, SQL, or captured text. */
             readonly message: string;
         };
@@ -1380,6 +1690,11 @@ export interface components {
          * @enum {string}
          */
         readonly ErrorCode: "AS-API-400" | "AS-API-401" | "AS-API-403" | "AS-API-404" | "AS-API-408" | "AS-API-409" | "AS-API-413" | "AS-API-415" | "AS-API-421" | "AS-API-429" | "AS-API-500" | "AS-API-501" | "AS-API-503";
+        /**
+         * @description What the user can do about an error, when the code alone does not say.
+         * @enum {string}
+         */
+        readonly ErrorHint: "enable_chat" | "choose_model";
         /** @description `POST /v1/export`. Records the start of a decrypted export in the audit log. */
         readonly ExportRequest: {
             /**
@@ -1409,13 +1724,29 @@ export interface components {
         /** @description Forget the last `last_minutes` minutes. */
         readonly ForgetLast: {
             /**
+             * @description Also delete chats whose answer cited something forgotten (the
+             *     default, as in the app). `false` keeps them with those citations
+             *     removed; the answer text may still mention what it said.
+             */
+            readonly delete_cited_chats?: boolean | null;
+            /**
              * Format: int32
              * @description Minutes back from now.
              */
             readonly last_minutes: number;
         };
+        /** @description `POST /v1/meetings/{id}/forget`. The body is optional. */
+        readonly ForgetMeetingRequest: {
+            /**
+             * @description Also delete chats whose answer cited the meeting (the default, as in
+             *     the app). `false` keeps them with those citations removed.
+             */
+            readonly delete_cited_chats?: boolean | null;
+        };
         /** @description Forget frames with `from <= ts <= to`. `from` must not be after `to`. */
         readonly ForgetRange: {
+            /** @description As in [`ForgetLast::delete_cited_chats`]. Default `true`. */
+            readonly delete_cited_chats?: boolean | null;
             /**
              * Format: int64
              * @description Inclusive start, Unix milliseconds.
@@ -1431,6 +1762,18 @@ export interface components {
         readonly ForgetRequest: components["schemas"]["ForgetLast"] | components["schemas"]["ForgetRange"];
         /** @description `POST /v1/forget`. */
         readonly Forgotten: {
+            /**
+             * Format: int64
+             * @description Chat questions and answers deleted because an answer cited what was
+             *     forgotten (`delete_cited_chats`).
+             */
+            readonly chat_messages_deleted?: number;
+            /**
+             * Format: int64
+             * @description Chat answers kept with the forgotten citations removed and marked
+             *     "sources forgotten".
+             */
+            readonly chat_messages_marked?: number;
             /**
              * Format: int64
              * @description Frames deleted, with their text and media.
@@ -5053,6 +5396,675 @@ export interface operations {
             };
         };
     };
+    readonly listChatSessions: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Page size. Default 20. */
+                readonly limit?: number;
+                /** @description `next` from the previous page. */
+                readonly cursor?: string;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description One page of sessions. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ChatSessionList"];
+                };
+            };
+            /** @description `limit` or `cursor` is invalid. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly createChatSession: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The new session. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ChatSessionCreated"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description Chat is turned off, or no model is chosen. `hint` says which. */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConflictError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly deleteChatHistory: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Chat history was deleted. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ChatHistoryDeleted"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly getChatSession: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description Session id. */
+                readonly id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The session and its messages. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ChatSessionDetail"];
+                };
+            };
+            /** @description The id is not a positive integer. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The session was not found. */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["NotFoundError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly deleteChatSession: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description Session id. */
+                readonly id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The session was deleted. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ChatSessionDeleted"];
+                };
+            };
+            /** @description The id is not a positive integer. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The session was not found. */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["NotFoundError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly askChat: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description Session id. */
+                readonly id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ChatAskRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The answer as Server-Sent Events. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "text/event-stream": string;
+                };
+            };
+            /** @description The body or the question is invalid. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The session was not found. */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["NotFoundError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description Chat is turned off, or no model is chosen. `hint` says which. */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConflictError"];
+                };
+            };
+            /** @description The body is larger than 8 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description 10 questions a minute, or an answer for this token is already in progress. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The chat model cannot run here, or the database is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
     readonly deleteAllData: {
         readonly parameters: {
             readonly query?: never;
@@ -7136,7 +8148,11 @@ export interface operations {
             };
             readonly cookie?: never;
         };
-        readonly requestBody?: never;
+        readonly requestBody?: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ForgetMeetingRequest"];
+            };
+        };
         readonly responses: {
             /** @description What was deleted. */
             readonly 200: {
@@ -9067,10 +10083,23 @@ type ReadonlyArray<T> = [
 export const audioDevicesOneOf0Values: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["AudioDevices"]> = ["default"];
 export const audioModeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["AudioMode"]> = ["mic_only", "meetings_only", "always"];
 export const audioPermissionKindValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["AudioPermissionKind"]> = ["microphone", "system_audio"];
+export const chatStreamEventOneOf0EventValues: ReadonlyArray<Extract<FlattenedDeepRequired<components>["schemas"]["ChatStreamEvent"], {
+    event: unknown;
+}>["event"]> = ["token"];
+export const chatStreamEventOneOf1EventValues: ReadonlyArray<Extract<FlattenedDeepRequired<components>["schemas"]["ChatStreamEvent"], {
+    event: unknown;
+}>["event"]> = ["citation"];
+export const chatStreamEventOneOf2EventValues: ReadonlyArray<Extract<FlattenedDeepRequired<components>["schemas"]["ChatStreamEvent"], {
+    event: unknown;
+}>["event"]> = ["done"];
+export const chatStreamEventOneOf3EventValues: ReadonlyArray<Extract<FlattenedDeepRequired<components>["schemas"]["ChatStreamEvent"], {
+    event: unknown;
+}>["event"]> = ["error"];
 export const checkStatusValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["CheckStatus"]> = ["ok", "warn", "fail"];
 export const consentRuleValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ConsentRule"]> = ["one_party", "all_party"];
 export const doctorCheckIdValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["DoctorCheckId"]> = ["database", "audit_chain", "settings", "keychain", "disk", "screen_recording", "accessibility", "capture"];
 export const errorCodeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ErrorCode"]> = ["AS-API-400", "AS-API-401", "AS-API-403", "AS-API-404", "AS-API-408", "AS-API-409", "AS-API-413", "AS-API-415", "AS-API-421", "AS-API-429", "AS-API-500", "AS-API-501", "AS-API-503"];
+export const errorHintValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ErrorHint"]> = ["enable_chat", "choose_model"];
 export const governorReasonNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["GovernorReasonName"]> = ["battery_low", "low_power_mode", "thermal", "capture_latency", "process_cpu"];
 export const healthReasonNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthReasonName"]> = ["stalled", "disk_low", "disk_full", "db_fault", "crash_loop", "permission_revoked", "no_ax", "capture_wedge", "key_unavailable", "stt_fallback"];
 export const healthStateNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthStateName"]> = ["stopped", "starting", "running", "paused", "degraded", "faulted"];

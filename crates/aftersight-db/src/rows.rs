@@ -735,12 +735,19 @@ pub struct ForgetOutcome {
     pub request_id: i64,
     /// Frames removed.
     pub frames_removed: u64,
+    /// Chats that cited what was deleted: deleted, or kept with the citations removed.
+    pub chats: crate::ChatForgotten,
     media_paths: Vec<String>,
 }
 
 impl ForgetOutcome {
-    pub(crate) fn new(request_id: i64, frames_removed: u64, media_paths: Vec<String>) -> Self {
-        Self { request_id, frames_removed, media_paths }
+    pub(crate) fn new(
+        request_id: i64,
+        frames_removed: u64,
+        chats: crate::ChatForgotten,
+        media_paths: Vec<String>,
+    ) -> Self {
+        Self { request_id, frames_removed, chats, media_paths }
     }
 
     /// Encrypted-image paths that belonged to the deleted frames.
@@ -756,6 +763,7 @@ impl std::fmt::Debug for ForgetOutcome {
             .debug_struct("ForgetOutcome")
             .field("request_id", &self.request_id)
             .field("frames_removed", &self.frames_removed)
+            .field("chats", &self.chats)
             .finish_non_exhaustive()
     }
 }
@@ -771,6 +779,10 @@ pub struct RetentionReport {
     pub media_removed: u64,
     /// Media paths still queued.
     pub media_remaining: u64,
+    /// Chat messages older than `keep_days` deleted.
+    pub chat_messages_removed: u64,
+    /// Answers whose cited source this pass deleted, kept with the ids removed.
+    pub chat_messages_marked: u64,
 }
 
 /// Result of a shred command.
@@ -945,4 +957,6 @@ pub struct MeetingForgotten {
     pub transcripts: u64,
     /// Audio hours whose key was shredded because the meeting was all they held.
     pub segments_shredded: u64,
+    /// Chats that cited the meeting: deleted, or kept with the citations removed.
+    pub chats: crate::ChatForgotten,
 }

@@ -138,6 +138,18 @@ pub enum RouteId {
     MergeSpeakers,
     /// `DELETE /v1/speakers/{id}`.
     DeleteSpeaker,
+    /// `POST /v1/chat/sessions`.
+    CreateChatSession,
+    /// `GET /v1/chat/sessions`.
+    ListChatSessions,
+    /// `DELETE /v1/chat/sessions`.
+    DeleteChatHistory,
+    /// `GET /v1/chat/sessions/{id}`.
+    ChatSession,
+    /// `DELETE /v1/chat/sessions/{id}`.
+    DeleteChatSession,
+    /// `POST /v1/chat/sessions/{id}/messages`.
+    AskChat,
 }
 
 impl RouteId {
@@ -607,6 +619,58 @@ pub const ROUTES: &[RouteSpec] = &[
         scope: Some(Scope::Admin),
         timeout: REQUEST_TIMEOUT,
         audit: Some("speakers.delete"),
+    },
+    // Chat (Prompt 21). Retrieval also needs `read` (screen) or
+    // `read_audio` (transcripts); the ask handler audits each question.
+    RouteSpec {
+        id: RouteId::CreateChatSession,
+        method: &Method::POST,
+        path: "/v1/chat/sessions",
+        scope: Some(Scope::Chat),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::ListChatSessions,
+        method: &Method::GET,
+        path: "/v1/chat/sessions",
+        scope: Some(Scope::Chat),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::DeleteChatHistory,
+        method: &Method::DELETE,
+        path: "/v1/chat/sessions",
+        scope: Some(Scope::Chat),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("chat.delete_all"),
+    },
+    RouteSpec {
+        id: RouteId::ChatSession,
+        method: &Method::GET,
+        path: "/v1/chat/sessions/{id}",
+        scope: Some(Scope::Chat),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::DeleteChatSession,
+        method: &Method::DELETE,
+        path: "/v1/chat/sessions/{id}",
+        scope: Some(Scope::Chat),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("chat.delete"),
+    },
+    // The deadline covers the checks before the stream starts; the answer
+    // itself is bounded by the engine (60 s).
+    RouteSpec {
+        id: RouteId::AskChat,
+        method: &Method::POST,
+        path: "/v1/chat/sessions/{id}/messages",
+        scope: Some(Scope::Chat),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
     },
 ];
 

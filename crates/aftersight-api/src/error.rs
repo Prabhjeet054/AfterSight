@@ -118,6 +118,16 @@ impl ErrorCode {
 /// Longest fixed error message. The schema bounds `message` with it.
 pub const MAX_MESSAGE_LEN: usize = 128;
 
+/// What the user can do about an error, when the code alone does not say.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorHint {
+    /// Chat is turned off (`llm.enabled = false`): turn it on in settings.
+    EnableChat,
+    /// No chat model is chosen: choose one in settings.
+    ChooseModel,
+}
+
 /// Body of every error response.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -127,13 +137,23 @@ pub struct ErrorBody {
     /// Fixed sentence. It does not include a path, SQL, or captured text.
     #[schema(min_length = 1, max_length = 128)]
     pub message: &'static str,
+    /// Stable next step, on the errors that have one (the chat routes' 409).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<ErrorHint>,
 }
 
 /// Builds a JSON error response. The status comes from the code.
 #[must_use]
 pub fn json_error(code: ErrorCode, message: &'static str) -> Response {
     debug_assert!(!message.is_empty() && message.len() <= MAX_MESSAGE_LEN);
-    (code.status(), Json(ErrorBody { code, message })).into_response()
+    (code.status(), Json(ErrorBody { code, message, hint: None })).into_response()
+}
+
+/// [`json_error`] with a [`ErrorHint`].
+#[must_use]
+pub fn json_error_hint(code: ErrorCode, message: &'static str, hint: ErrorHint) -> Response {
+    debug_assert!(!message.is_empty() && message.len() <= MAX_MESSAGE_LEN);
+    (code.status(), Json(ErrorBody { code, message, hint: Some(hint) })).into_response()
 }
 
 /// `AS-API-400`. Route handlers use this when a body fails validation.

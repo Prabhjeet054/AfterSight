@@ -92,9 +92,16 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         crate::meeting_routes::rename_speaker,
         crate::meeting_routes::merge_speakers,
         crate::meeting_routes::delete_speaker,
+        crate::chat_routes::create_session,
+        crate::chat_routes::list_sessions,
+        crate::chat_routes::delete_all,
+        crate::chat_routes::get_session,
+        crate::chat_routes::delete_session,
+        crate::chat_routes::ask,
     ),
     components(schemas(
         crate::error::ErrorBody,
+        crate::error::ErrorHint,
         ErrorCode,
         crate::events::LiveEvent,
         Scope,
@@ -106,6 +113,7 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         (name = "control", description = "Pause, resume, and forget. Needs `control`."),
         (name = "admin", description = "Tokens, settings, and speakers. Needs `admin`."),
         (name = "audio", description = "Meetings, transcripts, and audio playback. Needs `read_audio`, which `read` does not include (ADR 0026)."),
+        (name = "chat", description = "Ask your history, on this Mac only. Needs `chat`; retrieval also needs `read` for screen text and `read_audio` for transcripts (ADR 0026, ADR 0037)."),
     ),
 )]
 struct ApiDoc;

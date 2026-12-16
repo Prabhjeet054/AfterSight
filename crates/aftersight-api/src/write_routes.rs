@@ -110,7 +110,10 @@ pub async fn reindex(state: AppState, request: Request<Body>) -> Response {
     }
 }
 
-/// Deletes frames, their text, and their media. Audited. This cannot be undone.
+/// Deletes frames, their text, and their media, and the audio, transcripts,
+/// and search data of that time. Chats whose answer cited any of it are
+/// deleted too unless `delete_cited_chats` is `false`, which keeps them with
+/// those citations removed. Audited. This cannot be undone.
 #[utoipa::path(
     post,
     path = "/v1/forget",
@@ -129,13 +132,27 @@ pub async fn forget(state: AppState, request: Request<Body>) -> Response {
         Err(response) => return response,
     };
     let now = state.clock.now_ms();
+    let chats = match &body {
+        ForgetRequest::Last(last) => last.delete_cited_chats,
+        ForgetRequest::Range(range) => range.delete_cited_chats,
+    }
+    .unwrap_or(true);
     let outcome = match forget_form(&body) {
-        Ok(ForgetForm::Last { minutes }) => state.writer.forget_last(minutes, now).await,
-        Ok(ForgetForm::Range { from, to }) => state.writer.forget_range(from, to, now).await,
+        Ok(ForgetForm::Last { minutes }) => {
+            state.writer.forget_last_with(minutes, now, chats).await
+        }
+        Ok(ForgetForm::Range { from, to }) => {
+            state.writer.forget_range_with(from, to, now, chats).await
+        }
         Err(response) => return response,
     };
     match outcome {
-        Ok(outcome) => Json(Forgotten { frames_removed: outcome.frames_removed }).into_response(),
+        Ok(outcome) => Json(Forgotten {
+            frames_removed: outcome.frames_removed,
+            chat_messages_deleted: outcome.chats.messages_deleted,
+            chat_messages_marked: outcome.chats.messages_marked,
+        })
+        .into_response(),
         Err(err) => map_write(err),
     }
 }
@@ -313,14 +330,14 @@ enum ForgetForm {
 
 fn forget_form(body: &ForgetRequest) -> Result<ForgetForm, Response> {
     match *body {
-        ForgetRequest::Last(ForgetLast { last_minutes }) => {
+        ForgetRequest::Last(ForgetLast { last_minutes, .. }) => {
             if (1..=MAX_FORGET_MINUTES).contains(&last_minutes) {
                 Ok(ForgetForm::Last { minutes: last_minutes })
             } else {
                 Err(invalid("the forget window is invalid"))
             }
         }
-        ForgetRequest::Range(ForgetRange { from, to }) if from <= to => {
+        ForgetRequest::Range(ForgetRange { from, to, .. }) if from <= to => {
             Ok(ForgetForm::Range { from, to })
         }
         ForgetRequest::Range(_) => Err(invalid("from is after to")),

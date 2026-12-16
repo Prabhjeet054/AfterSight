@@ -52,6 +52,8 @@ pub struct ApiDeps {
     pub audio: crate::audio_routes::AudioControls,
     /// Wakes the semantic indexer after a rebuild. `None` when it does not run.
     pub index_wake: Option<Arc<tokio::sync::Notify>>,
+    /// Builds the chat answer engine. `None` makes asking answer 503.
+    pub chat: Option<Arc<dyn crate::chat_routes::ChatBackend>>,
 }
 
 impl ApiDeps {
@@ -80,6 +82,7 @@ impl ApiDeps {
             eraser: None,
             audio: crate::audio_routes::AudioControls::default(),
             index_wake: None,
+            chat: None,
         }
     }
 }
@@ -121,6 +124,12 @@ pub struct AppState {
     pub audio: crate::audio_routes::AudioControls,
     /// Wakes the semantic indexer after a rebuild.
     pub index_wake: Option<Arc<tokio::sync::Notify>>,
+    /// Builds the chat answer engine.
+    pub chat: Option<Arc<dyn crate::chat_routes::ChatBackend>>,
+    /// Questions per token per minute.
+    pub chat_limiter: Arc<Limiter>,
+    /// One answer in progress per token id.
+    pub chat_slots: crate::chat_routes::ChatSlots,
 }
 
 impl AppState {
@@ -145,6 +154,9 @@ impl AppState {
             eraser: deps.eraser,
             audio: deps.audio,
             index_wake: deps.index_wake,
+            chat: deps.chat,
+            chat_limiter: crate::chat_routes::question_limiter(),
+            chat_slots: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }

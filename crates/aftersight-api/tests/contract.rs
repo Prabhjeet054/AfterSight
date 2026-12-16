@@ -705,6 +705,53 @@ async fn every_operation_matches_the_openapi_document() {
     )
     .await;
 
+    // Chat (Prompt 21): a session, a question answered over SSE by the echo
+    // model, history, and deletes. A `read,chat` token: screen text only.
+    let chat = make("contract-chat", "read,chat").await;
+    let c = &mut contract;
+    let sessions = "/v1/chat/sessions";
+    let created = c.expect(socket, "POST", sessions, sessions, Some(&chat), None, 200).await;
+    let session_id = created.body_json()["id"].as_i64().expect("session id");
+    let session = format!("/v1/chat/sessions/{session_id}");
+    let ask = "/v1/chat/sessions/{id}/messages";
+    let asked = c
+        .expect(
+            socket,
+            "POST",
+            ask,
+            &format!("{session}/messages"),
+            Some(&chat),
+            Some(r#"{"question":"what about alpha","utc_offset_minutes":-480}"#),
+            200,
+        )
+        .await;
+    let stream = asked.text();
+    assert!(stream.contains("event: done"), "{stream}");
+    for line in stream.lines().filter_map(|line| line.strip_prefix("data: ")) {
+        let event: Value = serde_json::from_str(line).expect("event json");
+        let kind = if event.get("message_id").is_some() {
+            "ChatDoneEvent"
+        } else if event.get("source_id").is_some() {
+            "ChatCitationRef"
+        } else if event.get("code").is_some() {
+            "ChatErrorEvent"
+        } else {
+            "ChatTokenEvent"
+        };
+        c.validate_component(kind, &event, "chat stream event");
+    }
+    c.expect(socket, "GET", sessions, &format!("{sessions}?limit=5"), Some(&chat), None, 200).await;
+    c.expect(socket, "GET", sessions, &format!("{sessions}?limit=0"), Some(&chat), None, 400).await;
+    let detail = "/v1/chat/sessions/{id}";
+    c.expect(socket, "GET", detail, &session, Some(&chat), None, 200).await;
+    c.expect(socket, "GET", detail, "/v1/chat/sessions/999", Some(&chat), None, 404).await;
+    let too_big = json!({ "question": "x".repeat(9_000) }).to_string();
+    c.expect(socket, "POST", ask, &format!("{session}/messages"), Some(&chat), Some(&too_big), 413)
+        .await;
+    c.expect(socket, "DELETE", detail, &session, Some(&chat), None, 200).await;
+    c.expect(socket, "DELETE", detail, &session, Some(&chat), None, 404).await;
+    c.expect(socket, "DELETE", sessions, sessions, Some(&chat), None, 200).await;
+
     // Scope sweep, driven by the route table: no token is 401 everywhere, and
     // a token one scope too low is 403. This checks `x-aftersight-scope`.
     // There are more routes than the anonymous burst, so the sweep goes at
@@ -730,7 +777,7 @@ async fn every_operation_matches_the_openapi_document() {
         }
         let lower = match scope.as_str() {
             // `read` does not include `read_audio` (ADR 0026).
-            "control" | "read_audio" => Some(&read_sweep),
+            "control" | "read_audio" | "chat" => Some(&read_sweep),
             "admin" => Some(&control_sweep),
             _ => None,
         };
@@ -1225,8 +1272,13 @@ impl World {
             Arc::new(SystemClock),
             health(),
         );
-        deps.settings = SettingsHandle::persisted(Settings::default(), root.join("config"));
+        let mut settings = Settings::default();
+        settings.llm.enabled = true;
+        settings.llm.model = Some("contract-model:latest".to_owned());
+        settings.llm.model_digest = Some("ab".repeat(32));
+        deps.settings = SettingsHandle::persisted(settings, root.join("config"));
         deps.media_dir = root.join("media");
+        deps.chat = Some(Arc::new(EchoChat));
         let token_key = derive_key(&master, KeyClass::TokenHmac, b"").expect("phase 0 key class");
         let session =
             issue_token(db.writer(), &token_key, &SystemClock, "cli-session-read", Scope::Read)
@@ -1262,6 +1314,33 @@ impl World {
         self.running.shutdown().await.expect("shutdown");
         drop(self.db);
         let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Chat with the echo model over one remembered frame (id 42, as seeded).
+struct EchoChat;
+
+impl aftersight_api::ChatBackend for EchoChat {
+    fn engine(&self, _settings: &Settings) -> Option<Arc<aftersight_llm::AnswerEngine>> {
+        use aftersight_llm::ask::testing::{EchoProvider, MemoryFrame, MemoryHistory};
+        let history = MemoryHistory {
+            frames: vec![MemoryFrame {
+                id: 42,
+                ts: SystemClock.now_ms() - 60_000,
+                app: "Notes".to_owned(),
+                bundle_id: "com.example.notes".to_owned(),
+                text: "alpha plan".to_owned(),
+            }],
+            ..MemoryHistory::default()
+        };
+        aftersight_llm::AnswerEngine::new(
+            Arc::new(EchoProvider::scripted("Alpha is the plan [F42].")),
+            Arc::new(history),
+            Arc::new(SystemClock),
+            aftersight_llm::AskConfig::default(),
+        )
+        .ok()
+        .map(Arc::new)
     }
 }
 

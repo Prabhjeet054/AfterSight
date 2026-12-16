@@ -138,7 +138,7 @@ fn print_pause(state: &aftersight_api::PauseState, json: bool) -> Result<(), Fai
 pub async fn forget(args: ForgetArgs, json: bool) -> Result<(), Failure> {
     let (request, window) = match (args.last, args.from, args.to) {
         (Some(minutes), _, _) => (
-            ForgetRequest::Last(ForgetLast { last_minutes: minutes }),
+            ForgetRequest::Last(ForgetLast { last_minutes: minutes, delete_cited_chats: None }),
             format!("the last {minutes} minute{}", if minutes == 1 { "" } else { "s" }),
         ),
         (None, Some(from), Some(to)) => {
@@ -146,7 +146,7 @@ pub async fn forget(args: ForgetArgs, json: bool) -> Result<(), Failure> {
                 return Err(Failure::usage("--from is after --to"));
             }
             (
-                ForgetRequest::Range(ForgetRange { from, to }),
+                ForgetRequest::Range(ForgetRange { from, to, delete_cited_chats: None }),
                 format!("{} to {}", format_utc(from), format_utc(to)),
             )
         }

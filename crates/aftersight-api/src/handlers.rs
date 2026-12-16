@@ -90,6 +90,12 @@ pub async fn dispatch(
         RouteId::RenameSpeaker => crate::meeting_routes::rename_speaker(state, request).await,
         RouteId::MergeSpeakers => crate::meeting_routes::merge_speakers(state, request).await,
         RouteId::DeleteSpeaker => crate::meeting_routes::delete_speaker(state, request).await,
+        RouteId::CreateChatSession => crate::chat_routes::create_session(state).await,
+        RouteId::ListChatSessions => crate::chat_routes::list_sessions(state, request).await,
+        RouteId::DeleteChatHistory => crate::chat_routes::delete_all(state).await,
+        RouteId::ChatSession => crate::chat_routes::get_session(state, request).await,
+        RouteId::DeleteChatSession => crate::chat_routes::delete_session(state, request).await,
+        RouteId::AskChat => crate::chat_routes::ask(state, request).await,
     }
 }
 

@@ -168,6 +168,9 @@ impl AskConfig {
 /// What the caller may read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AskScopes {
+    /// Screen text may be searched (the caller holds `read`, ADR 0026).
+    /// Without it no frame is retrieved or cited.
+    pub read_screen: bool,
     /// Transcripts and meetings may be searched (ADR 0026). Without it the
     /// answer uses screen text only and says nothing about meetings.
     pub read_audio: bool,
@@ -661,7 +664,13 @@ impl AnswerEngine {
         query.sources = SearchSources::ALL;
         query.limit = self.config.search_limit;
         let mut query = query.for_caller(scopes.read_audio);
+        query.sources.screen = scopes.read_screen;
         let mut hits: Vec<HybridHit> = Vec::new();
+        if !query.sources.screen && !query.sources.audio {
+            // Nothing this caller may read: no search, so no blocks and no
+            // model call.
+            return Ok((hits, false, 0));
+        }
         let mut seen = HashSet::new();
         let mut degraded = false;
         let mut rounds = 0;
@@ -671,6 +680,13 @@ impl AnswerEngine {
             let page = self.history.search(query.clone()).await.map_err(|_| AskError::Search)?;
             degraded |= page.degraded.is_some();
             for hit in page.hits {
+                let allowed = match hit.source {
+                    HitSource::Frame => scopes.read_screen,
+                    HitSource::Transcript => scopes.read_audio,
+                };
+                if !allowed {
+                    continue;
+                }
                 let excluded = hit.source == HitSource::Frame
                     && hit.bundle_id.as_ref().is_some_and(|bundle| {
                         scopes.excluded_bundle_ids.iter().any(|excluded| excluded == bundle)

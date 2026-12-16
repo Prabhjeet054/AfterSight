@@ -202,8 +202,8 @@ Migration `0004_phase1` (schema version 4) adds these tables to the SQLCipher ca
 | `chunk_members` | chunk_id, source, source_id: every frame or transcript a chunk was made from (`0007_semantic`) |
 | `chunk_vec`, `chunk_vec_next` | sqlite-vec `vec0` tables (chunk_id, embedding float[384]): the search model's vectors, and a new model's while it is built (`0007_semantic`) |
 | `index_state` | one row: search model, model being built, chunker position, vectors capped (`0007_semantic`) |
-| `chat_sessions` | id, created_at, title (scrubbed), model_id |
-| `chat_messages` | id, session_id, role, content, citations (JSON), created_at |
+| `chat_sessions` | id, created_at, title (scrubbed first question, ≤ 60 chars), model_id |
+| `chat_messages` | id, session_id, role, content (scrubbed question / validated answer), citations (JSON ids `"F12"`/`"T7"`), sources_forgotten, grounded, used_screen, used_audio, created_at (migration 0009) |
 | `models_installed` | model_id, kind, version, sha256, path, licence, verified_at |
 
 Indexes: `audio_chunks(start_ts)`, `audio_chunks(meeting_id)`, `transcripts(start_ts)`, `chunks(source, source_id)`, `chunks(embedded_at)`, `meetings(started_at)`. Migrations stay forward-only, checksummed, and transactional. `transcript_fts` uses the same tokenizer and query sanitizer as `frame_text_fts`. Audio files live at `media/audio/<yyyy>/<mm>/<dd>/<segment_id>/<chunk_id>.asm` (`0600`).
@@ -816,9 +816,22 @@ trait PortOwnerProbe { fn owners(&self, addr: SocketAddr) -> Result<Vec<ProcessI
 struct Governed<P>;      // wraps a provider: each answer holds a WorkClass::Llm permit, so embedding and backfill yield
 ```
 
-Invariants: retrieval runs with the caller's scopes (no transcripts without `read_audio`); the system prompt is a versioned file under CODEOWNERS review; budgets are 1 retrieval round, 8k context tokens, 1,024 answer tokens, 60 s total; chat acquires a `WorkClass::Llm` permit.
+Invariants: retrieval runs with the caller's scopes (no screen text without `read`, no transcripts without `read_audio`); the system prompt is a versioned file under CODEOWNERS review; budgets are 1 retrieval round, 8k context tokens, 1,024 answer tokens, 60 s total; chat acquires a `WorkClass::Llm` permit.
 
 Never: reach a non-loopback host; read `HTTP(S)_PROXY`; log prompts, context, or outputs at any level in release; give the model a tool; generate session titles with the model; depend on live capture.
+
+Chat history and routes (Prompt 21). `aftersight-db` writer commands `create_chat_session`, `append_chat_exchange` (question and validated answer in one transaction, after the answer is done; a citation whose source vanished meanwhile is dropped), `delete_chat_session` and `delete_all_chats` (each checkpoints). Every path that deletes frames or transcripts runs a citation sweep: a forget (range, last N minutes, meeting) either deletes each exchange whose answer cited a deleted source (`delete_cited_chats`, default on, stored in `forget_requests` so a resumed forget keeps it) or removes those ids and sets `sources_forgotten`; shred, retention age, and the storage cap only mark. Retention deletes chat messages older than `keep_days`. The API's chat routes need `chat`:
+
+```
+POST   /v1/chat/sessions                      create (409 + hint when llm is off or no model is pinned)
+GET    /v1/chat/sessions?limit&cursor         list, titles scrubbed
+DELETE /v1/chat/sessions                      delete all chat history (audited chat.delete_all)
+GET    /v1/chat/sessions/{id}                 messages; an answer built with read/read_audio is withheld from a token without it
+DELETE /v1/chat/sessions/{id}                 delete (audited chat.delete)
+POST   /v1/chat/sessions/{id}/messages        {question, utc_offset_minutes} -> SSE: token, citation, done | error
+```
+
+The ask route takes ≤ 8 KiB, allows 10 questions a minute and one answer in progress per token, writes one `chat.ask` audit row (actor token, `session= hits= model=sha256:`) and never the question, and cancels the answer when the client disconnects. The daemon's `ChatBackend` builds the engine from settings (pinned Ollama model, signed-process check, governor, hybrid search sharing the indexer's embedder) and caches it until they change.
 
 Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-scrub` (output scrub), `aftersight-db` (read-only types and reader for retrieval), `aftersight-governor`, `aftersight-embed` (query embedding). External: an HTTP client restricted to loopback.
 

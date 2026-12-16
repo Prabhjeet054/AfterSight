@@ -109,6 +109,7 @@ async fn a_question_is_answered_from_the_database() {
     let request = AskRequest {
         question: "What was the Acme invoice total yesterday?".to_owned(),
         scopes: AskScopes {
+            read_screen: true,
             read_audio: false,
             excluded_bundle_ids: vec!["com.example.vault".to_owned()],
         },

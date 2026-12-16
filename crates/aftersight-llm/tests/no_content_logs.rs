@@ -151,7 +151,11 @@ async fn a_chat_logs_no_prompt_context_or_answer_at_trace() {
             );
             let request = AskRequest {
                 question: format!("{QUESTION} deploy in the MEETINGMARKER-d4e5 call yesterday"),
-                scopes: AskScopes { read_audio: true, excluded_bundle_ids: vec![] },
+                scopes: AskScopes {
+                    read_screen: true,
+                    read_audio: true,
+                    excluded_bundle_ids: vec![],
+                },
                 utc_offset_minutes: -480,
             };
             tracing::trace!(request = ?request, "debug form");

@@ -113,8 +113,11 @@ pub(crate) struct ForgetJob {
     pub to_ts: i64,
     pub requested_at: i64,
     pub request_id: Option<i64>,
+    /// Chats citing what is deleted are deleted too, else only unlinked.
+    pub delete_cited_chats: bool,
     phase: ForgetPhase,
     frames_removed: u64,
+    chats: crate::ChatForgotten,
     paths: Vec<String>,
 }
 
@@ -123,6 +126,7 @@ enum ForgetPhase {
     ShredKeys,
     DeleteRows,
     Media,
+    Chats,
     Finish,
 }
 
@@ -153,11 +157,14 @@ pub(crate) struct RetainJob {
     frames_removed: u64,
     segments: u64,
     media_removed: u64,
+    chat_removed: u64,
+    chat_marked: u64,
 }
 
 enum RetainPhase {
     Age,
     Cap,
+    Chats,
     Media,
 }
 
@@ -172,14 +179,21 @@ enum SweepPhase {
 }
 
 impl ForgetJob {
-    pub(crate) fn start(from_ts: i64, to_ts: i64, requested_at: i64) -> Self {
+    pub(crate) fn start(
+        from_ts: i64,
+        to_ts: i64,
+        requested_at: i64,
+        delete_cited_chats: bool,
+    ) -> Self {
         Self {
             from_ts,
             to_ts,
             requested_at,
             request_id: None,
+            delete_cited_chats,
             phase: ForgetPhase::Persist,
             frames_removed: 0,
+            chats: crate::ChatForgotten::default(),
             paths: Vec::new(),
         }
     }
@@ -207,6 +221,8 @@ impl RetainJob {
             frames_removed: 0,
             segments: 0,
             media_removed: 0,
+            chat_removed: 0,
+            chat_marked: 0,
         }
     }
 }
@@ -251,8 +267,8 @@ pub(crate) fn step(
 
 /// A job to finish after a restart, if a forget or a shred was left incomplete.
 pub(crate) fn resume_job(conn: &Connection) -> Result<Option<Job>, StatementError> {
-    if let Some((id, from_ts, to_ts, requested_at)) = incomplete_forget(conn)? {
-        let mut job = ForgetJob::start(from_ts, to_ts, requested_at);
+    if let Some((id, from_ts, to_ts, requested_at, delete_cited_chats)) = incomplete_forget(conn)? {
+        let mut job = ForgetJob::start(from_ts, to_ts, requested_at, delete_cited_chats);
         job.request_id = Some(id);
         job.phase = ForgetPhase::ShredKeys;
         return Ok(Some(Job::Forget(job)));
@@ -270,8 +286,13 @@ fn step_forget(
 ) -> Result<Progress, StatementError> {
     match job.phase {
         ForgetPhase::Persist => {
-            job.request_id =
-                Some(write_sql::insert_forget(conn, job.from_ts, job.to_ts, job.requested_at)?);
+            job.request_id = Some(write_sql::insert_forget(
+                conn,
+                job.from_ts,
+                job.to_ts,
+                job.requested_at,
+                job.delete_cited_chats,
+            )?);
             job.phase = ForgetPhase::ShredKeys;
             Ok(Progress::More)
         }
@@ -287,8 +308,15 @@ fn step_forget(
         }
         ForgetPhase::Media => {
             if unlink_some(conn, ctx.cleanup)? == 0 {
-                job.phase = ForgetPhase::Finish;
+                job.phase = ForgetPhase::Chats;
             }
+            Ok(Progress::More)
+        }
+        ForgetPhase::Chats => {
+            // Before the checkpoint in `finish_forget`, so a deleted answer
+            // leaves no copy in the WAL either.
+            job.chats = crate::chat_sql::sweep_citations(conn, job.delete_cited_chats)?;
+            job.phase = ForgetPhase::Finish;
             Ok(Progress::More)
         }
         ForgetPhase::Finish => finish_forget(conn, job, ctx),
@@ -339,6 +367,9 @@ fn step_shred(
             Ok(Progress::More)
         }
         ShredPhase::Audit => {
+            // A shred is not a user's forget: chats that cited the hour keep
+            // their text and lose those citations.
+            crate::chat_sql::sweep_citations(conn, false)?;
             audit_segment(conn, ctx.audit, job.id, job.at)?;
             let count = job.frames_removed;
             let paths = std::mem::take(&mut job.paths);
@@ -355,6 +386,14 @@ fn step_retain(
     match job.phase {
         RetainPhase::Age => age_step(conn, job, ctx),
         RetainPhase::Cap => cap_step(conn, job, ctx),
+        RetainPhase::Chats => {
+            // Chat history follows `keep_days` (not the storage cap); an
+            // answer that cited what age or the cap deleted loses the ids.
+            job.chat_removed = crate::chat_sql::retain(conn, job.cutoff)?;
+            job.chat_marked = crate::chat_sql::sweep_citations(conn, false)?.messages_marked;
+            job.phase = RetainPhase::Media;
+            Ok(Progress::More)
+        }
         RetainPhase::Media => {
             let removed = unlink_some(conn, ctx.cleanup)?;
             job.media_removed = job.media_removed.saturating_add(removed);
@@ -364,6 +403,8 @@ fn step_retain(
                     frames_removed: job.frames_removed,
                     media_removed: job.media_removed,
                     media_remaining: media_left(conn)?,
+                    chat_messages_removed: job.chat_removed,
+                    chat_messages_marked: job.chat_marked,
                 })))
             } else {
                 Ok(Progress::More)
@@ -399,19 +440,19 @@ fn cap_step(
         let usage = usage_bytes(ctx);
         if !job.reducing {
             if usage <= job.limit_bytes {
-                job.phase = RetainPhase::Media;
+                job.phase = RetainPhase::Chats;
                 return Ok(Progress::More);
             }
             job.reducing = true;
         }
         if usage <= job.target_bytes {
             job.reducing = false;
-            job.phase = RetainPhase::Media;
+            job.phase = RetainPhase::Chats;
             return Ok(Progress::More);
         }
         job.current = next_segment(conn, None, job.live)?;
         if job.current.is_none() {
-            job.phase = RetainPhase::Media;
+            job.phase = RetainPhase::Chats;
             return Ok(Progress::More);
         }
     }
@@ -508,7 +549,7 @@ fn finish_forget(
     tx.commit().map_err(|err| statement_error(&err))?;
     let frames = job.frames_removed;
     let paths = std::mem::take(&mut job.paths);
-    Ok(Progress::Finished(Outcome::Forget(ForgetOutcome::new(id, frames, paths))))
+    Ok(Progress::Finished(Outcome::Forget(ForgetOutcome::new(id, frames, job.chats, paths))))
 }
 
 enum Clear {
@@ -631,14 +672,16 @@ fn next_partial(conn: &Connection) -> Result<Option<SegmentId>, StatementError> 
     Ok(id.map(SegmentId::from_raw))
 }
 
-fn incomplete_forget(conn: &Connection) -> Result<Option<(i64, i64, i64, i64)>, StatementError> {
+type IncompleteForget = (i64, i64, i64, i64, bool);
+
+fn incomplete_forget(conn: &Connection) -> Result<Option<IncompleteForget>, StatementError> {
     conn.query_row(
-        "SELECT id, from_ts, to_ts, requested_at FROM forget_requests
+        "SELECT id, from_ts, to_ts, requested_at, delete_cited_chats FROM forget_requests
          WHERE completed_at IS NULL
          ORDER BY id
          LIMIT 1",
         [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get::<_, i64>(4)? != 0)),
     )
     .optional()
     .map_err(|err| statement_error(&err))

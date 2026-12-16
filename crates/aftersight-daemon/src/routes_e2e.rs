@@ -76,8 +76,8 @@ async fn routes_against_mock_capture_and_a_real_database() {
     world.finish().await;
 }
 
-/// `GET /v1/ping` is the only route without a scope, and audio reads need
-/// `read_audio`.
+/// `GET /v1/ping` is the only route without a scope, audio reads need
+/// `read_audio`, and chat routes need `chat`.
 #[test]
 fn every_route_declares_a_scope() {
     let mut open = 0_usize;
@@ -89,8 +89,12 @@ fn every_route_declares_a_scope() {
                 open += 1;
             }
             Some(scope) => {
-                // ADR 0026: what was said is read only with `read_audio`; no
-                // route uses `chat` before the ask endpoints exist.
+                // ADR 0026: what was said is read only with `read_audio`;
+                // chat routes, and only they, need `chat` (Prompt 21).
+                if spec.path.starts_with("/v1/chat/") || spec.path == "/v1/chat" {
+                    assert_eq!(scope, Scope::Chat, "{}", spec.path);
+                    continue;
+                }
                 let reads_audio = spec.method.as_str() == "GET"
                     && ["/v1/meetings", "/v1/transcripts", "/v1/audio/chunks"]
                         .iter()
