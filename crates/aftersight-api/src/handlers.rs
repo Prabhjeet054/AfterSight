@@ -6,7 +6,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 
 use crate::error::not_found;
-use crate::read_routes::{apps, events, frame, frame_image, search, timeline};
+use crate::read_routes::{apps, events, frame, frame_boxes, frame_image, search, timeline};
 use crate::route::{find_route, RouteId};
 use crate::state::AppState;
 use crate::wire::{
@@ -36,6 +36,7 @@ pub async fn dispatch(
         RouteId::Timeline => timeline(state, request).await,
         RouteId::Frame => frame(state, request).await,
         RouteId::FrameImage => frame_image(state, request).await,
+        RouteId::FrameBoxes => frame_boxes(state, request).await,
         RouteId::Apps => apps(state).await,
         RouteId::Events => events(state, request).await,
         RouteId::Pause => pause(state, request).await,
@@ -147,6 +148,8 @@ pub fn health(state: &AppState) -> Response {
             ocr_runs: metrics.ocr_runs,
             scrub_hits: metrics.scrub_hits,
             db_write_errors: metrics.db_write_errors,
+            frames_image_redacted: metrics.frames_image_redacted,
+            frames_image_dropped_unmapped: metrics.frames_image_dropped_unmapped,
             gate_skips: metrics.gate_skips.to_vec(),
         },
         pipeline: HealthPipeline {

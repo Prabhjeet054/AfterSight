@@ -7,6 +7,7 @@ const COMMANDS: &[&str] = &[
     "search",
     "timeline",
     "get_frame",
+    "get_frame_boxes",
     "list_apps",
     "pause",
     "resume",

@@ -42,6 +42,8 @@ pub enum RouteId {
     Frame,
     /// `GET /v1/frames/{id}/image`.
     FrameImage,
+    /// `GET /v1/frames/{id}/boxes`.
+    FrameBoxes,
     /// `GET /v1/apps`.
     Apps,
     /// `GET /v1/events`.
@@ -216,6 +218,14 @@ pub const ROUTES: &[RouteSpec] = &[
         scope: Some(Scope::Read),
         timeout: REQUEST_TIMEOUT,
         audit: Some("frames.image"),
+    },
+    RouteSpec {
+        id: RouteId::FrameBoxes,
+        method: &Method::GET,
+        path: "/v1/frames/{id}/boxes",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
     },
     RouteSpec {
         id: RouteId::Apps,

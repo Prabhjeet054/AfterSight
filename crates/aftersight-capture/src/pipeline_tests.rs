@@ -10,8 +10,10 @@ use crate::event::{DropReason, SkipReason};
 use crate::mock::{MockOcr, MockScreen, MockSealer, MockSink, MockSystem, MockText};
 use crate::model::{AxSnapshot, PipelineConfig, TextBlock, Trigger, TriggerKind};
 use crate::pipeline::{Pipeline, PipelineParts};
+use crate::region::{place_rect, NodeFrame, Placement, ScreenRect};
 use crate::sink::TextOrigin;
 use crate::source::OcrLevel;
+use aftersight_scrub::{NormalizedBox, RegionRedactor};
 
 fn snapshot(bundle: &str, nodes: &[&str]) -> AxSnapshot {
     AxSnapshot {
@@ -53,6 +55,7 @@ struct Rig {
     text: Arc<MockText>,
     sealer: Arc<MockSealer>,
     sink: Arc<MockSink>,
+    metrics: Arc<Metrics>,
 }
 
 fn start(
@@ -64,6 +67,7 @@ fn start(
     config: PipelineConfig,
 ) -> Rig {
     let sealer = Arc::new(MockSealer::new());
+    let metrics = Arc::new(Metrics::new());
     let pipeline = Pipeline::start(PipelineParts {
         screen: Arc::clone(&screen) as Arc<dyn crate::ScreenSource>,
         text: Arc::clone(&text) as Arc<dyn crate::TextSource>,
@@ -72,9 +76,9 @@ fn start(
         sink: Arc::clone(sink) as Arc<dyn crate::FrameSink>,
         sealer: Arc::clone(&sealer) as Arc<dyn crate::MediaSealer>,
         config,
-        metrics: Arc::new(Metrics::new()),
+        metrics: Arc::clone(&metrics),
     });
-    Rig { pipeline, screen, text, sealer, sink: Arc::clone(sink) }
+    Rig { pipeline, screen, text, sealer, sink: Arc::clone(sink), metrics }
 }
 
 async fn quiet() {
@@ -478,13 +482,36 @@ async fn title_and_url_are_scrubbed_before_the_row_is_stored() {
     assert!(url.contains("[REDACTED:STRIPEKEY]"));
     assert!(url.contains("page=2"));
     assert!(url.contains("token=[REDACTED]"));
+    // The title and address bars have no box: the frame is stored as text only.
+    assert!(stored[0].media_path.is_none());
+    assert_eq!(rig.metrics.snapshot().frames_image_dropped_unmapped, 1);
+}
+
+/// The JPEG the pipeline must produce for a `width` × `height` frame of
+/// `fill` with `regions` painted over, at the test quality.
+fn painted_jpeg(width: u32, height: u32, fill: u8, regions: &[NormalizedBox]) -> Vec<u8> {
+    let mut buffer = crate::RgbaBuffer::new();
+    buffer.prepare(width, height);
+    buffer.bytes_mut().fill(fill);
+    RegionRedactor.paint(buffer.bytes_mut(), width, height, regions).expect("paint");
+    let mut jpeg = Vec::new();
+    crate::encode::encode_jpeg_into(&buffer, config().jpeg_quality, &mut jpeg).expect("encode");
+    jpeg
 }
 
 #[tokio::test(start_paused = true)]
-async fn another_scrub_hit_keeps_the_image_and_the_redaction_count() {
+async fn an_accessibility_hit_is_painted_over_before_encoding() {
+    // A Retina display at (100, 50) pt, 20 × 10 pt, captured at 2×: 40 × 20 px.
+    let screen = Arc::new(MockScreen::new(1, 40, 20, 20));
+    let shown = ScreenRect { x: 100.0, y: 50.0, width: 20.0, height: 10.0 };
+    screen.set_shown(Some(shown));
+    let text =
+        Arc::new(MockText::new(snapshot("com.example.Notes", &["Invoices", "sk_live_abcdefghij"])));
+    let node = ScreenRect { x: 102.0, y: 52.0, width: 5.0, height: 2.0 };
+    text.set_frames(vec![NodeFrame { node: 1, rect: node }]);
     let rig = start(
-        Arc::new(MockScreen::new(1, 8, 8, 20)),
-        Arc::new(MockText::new(snapshot("com.example.Notes", &["sk_live_abcdefghij"]))),
+        screen,
+        text,
         Arc::new(MockOcr::new(vec![], Duration::ZERO)),
         Arc::new(MockSystem::new()),
         &Arc::new(MockSink::new()),
@@ -493,13 +520,153 @@ async fn another_scrub_hit_keeps_the_image_and_the_redaction_count() {
     rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
     quiet().await;
     rig.pipeline.settled().await;
-    assert_eq!(rig.sealer.frames(), 1);
     let stored = rig.sink.frames();
     assert_eq!(stored.len(), 1);
-    assert!(stored[0].media_path.is_some());
-    assert!(stored[0].text.contains("[REDACTED:STRIPEKEY]"));
+    assert!(stored[0].media_path.is_some(), "a placed hit keeps the painted image");
     assert!(!stored[0].text.contains("sk_live_abcdefghij"));
-    assert!(stored[0].redaction_count >= 1);
+    let Placement::Paint(region) = place_rect(node, Some(shown)) else {
+        panic!("the node is on the image");
+    };
+    let sealed = rig.sealer.last_jpeg().expect("sealed bytes");
+    assert_eq!(sealed, painted_jpeg(40, 20, 20, &[region]), "the sealed JPEG is the painted frame");
+    assert_ne!(sealed, painted_jpeg(40, 20, 20, &[]), "the frame was painted");
+    assert_eq!(stored[0].boxes.len(), 1);
+    assert!(stored[0].boxes[0].redacted);
+    assert_eq!(stored[0].boxes[0].text, "[REDACTED:STRIPEKEY]");
+    let metrics = rig.metrics.snapshot();
+    assert_eq!(metrics.frames_image_redacted, 1);
+    assert_eq!(metrics.frames_image_dropped_unmapped, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hit_that_cannot_be_placed_stores_text_only_and_is_counted() {
+    // No element frame, no screen geometry, a frame from another display,
+    // and a degenerate frame: each one is a mapping failure.
+    let shown = ScreenRect { x: 0.0, y: 0.0, width: 40.0, height: 20.0 };
+    let cases: [(Option<ScreenRect>, Vec<NodeFrame>); 3] = [
+        (Some(shown), Vec::new()),
+        (
+            None,
+            vec![NodeFrame {
+                node: 0,
+                rect: ScreenRect { x: 1.0, y: 1.0, width: 4.0, height: 2.0 },
+            }],
+        ),
+        (
+            Some(shown),
+            vec![NodeFrame {
+                node: 0,
+                rect: ScreenRect { x: 1.0, y: 1.0, width: 0.0, height: 2.0 },
+            }],
+        ),
+    ];
+    for (shown, frames) in cases {
+        let screen = Arc::new(MockScreen::new(1, 40, 20, 20));
+        screen.set_shown(shown);
+        let text = Arc::new(MockText::new(snapshot("com.example.Notes", &["sk_live_abcdefghij"])));
+        text.set_frames(frames);
+        let rig = start(
+            screen,
+            text,
+            Arc::new(MockOcr::new(vec![], Duration::ZERO)),
+            Arc::new(MockSystem::new()),
+            &Arc::new(MockSink::new()),
+            config(),
+        );
+        rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
+        quiet().await;
+        rig.pipeline.settled().await;
+        assert_eq!(rig.sealer.frames(), 0, "no image is sealed");
+        let stored = rig.sink.frames();
+        assert_eq!(stored.len(), 1, "the text is still stored");
+        assert!(stored[0].media_path.is_none());
+        assert!(stored[0].text.contains("[REDACTED:STRIPEKEY]"));
+        assert!(stored[0].redaction_count >= 1);
+        assert_eq!(rig.metrics.snapshot().frames_image_dropped_unmapped, 1);
+        assert_eq!(rig.metrics.snapshot().frames_image_redacted, 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hit_on_another_display_needs_no_paint() {
+    let screen = Arc::new(MockScreen::new(1, 40, 20, 20));
+    screen.set_shown(Some(ScreenRect { x: 0.0, y: 0.0, width: 40.0, height: 20.0 }));
+    let text = Arc::new(MockText::new(snapshot("com.example.Notes", &["sk_live_abcdefghij"])));
+    let elsewhere = ScreenRect { x: -500.0, y: 0.0, width: 40.0, height: 10.0 };
+    text.set_frames(vec![NodeFrame { node: 0, rect: elsewhere }]);
+    let rig = start(
+        screen,
+        text,
+        Arc::new(MockOcr::new(vec![], Duration::ZERO)),
+        Arc::new(MockSystem::new()),
+        &Arc::new(MockSink::new()),
+        config(),
+    );
+    rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
+    quiet().await;
+    rig.pipeline.settled().await;
+    let stored = rig.sink.frames();
+    assert!(stored[0].media_path.is_some());
+    assert_eq!(rig.sealer.last_jpeg().expect("sealed"), painted_jpeg(40, 20, 20, &[]));
+    assert_eq!(rig.metrics.snapshot().frames_image_dropped_unmapped, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn ocr_hits_are_painted_from_their_blocks_and_boxes_are_stored() {
+    let key = NormalizedBox { x: 0.25, y: 0.5, width: 0.5, height: 0.25 };
+    let blocks = vec![
+        TextBlock { text: "Invoices".to_owned(), x: 0.0, y: 0.0, width: 0.5, height: 0.25 },
+        TextBlock {
+            text: "sk_live_abcdefghij".to_owned(),
+            x: key.x,
+            y: key.y,
+            width: key.width,
+            height: key.height,
+        },
+    ];
+    let mut config = config();
+    config.ocr_preferred = vec!["com.example.Notes".to_owned()];
+    let rig = start(
+        Arc::new(MockScreen::new(1, 40, 20, 20)),
+        Arc::new(MockText::new(snapshot("com.example.Notes", &["ax text"]))),
+        Arc::new(MockOcr::new(blocks, Duration::ZERO)),
+        Arc::new(MockSystem::new()),
+        &Arc::new(MockSink::new()),
+        config,
+    );
+    rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
+    quiet().await;
+    settled_after_ocr(&rig.pipeline).await;
+    let stored = rig.sink.frames();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].origin, TextOrigin::Ocr);
+    assert!(stored[0].media_path.is_some());
+    assert_eq!(rig.sealer.last_jpeg().expect("sealed"), painted_jpeg(40, 20, 20, &[key]));
+    let boxes = &stored[0].boxes;
+    assert_eq!(boxes.len(), 2, "clean OCR boxes are stored too");
+    assert!(!boxes[0].redacted && boxes[0].text == "Invoices");
+    assert!(boxes[1].redacted && boxes[1].text == "[REDACTED:STRIPEKEY]");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ocr_hit_without_a_box_drops_the_image() {
+    let mut config = config();
+    config.ocr_preferred = vec!["com.example.Notes".to_owned()];
+    let rig = start(
+        Arc::new(MockScreen::new(1, 40, 20, 20)),
+        Arc::new(MockText::new(snapshot("com.example.Notes", &["ax text"]))),
+        Arc::new(MockOcr::new(vec![TextBlock::new("sk_live_abcdefghij")], Duration::ZERO)),
+        Arc::new(MockSystem::new()),
+        &Arc::new(MockSink::new()),
+        config,
+    );
+    rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
+    quiet().await;
+    settled_after_ocr(&rig.pipeline).await;
+    let stored = rig.sink.frames();
+    assert!(stored[0].media_path.is_none());
+    assert_eq!(rig.sealer.frames(), 0);
+    assert_eq!(rig.metrics.snapshot().frames_image_dropped_unmapped, 1);
 }
 
 #[tokio::test(start_paused = true)]

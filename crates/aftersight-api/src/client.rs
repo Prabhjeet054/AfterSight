@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 
 use crate::scope::{Grant, Scope};
 use crate::wire::{
-    CreatedToken, DoctorReport, ExportRequest, ExportStarted, ForgetRequest, Forgotten,
+    CreatedToken, DoctorReport, ExportRequest, ExportStarted, ForgetRequest, Forgotten, FrameBoxes,
     FrameResponse, Health, PauseRequest, PauseState, Ping, Revoked, SearchPage, SessionClient,
     SessionRequest, SessionToken, TokenList,
 };
@@ -238,6 +238,11 @@ impl LocalClient {
     /// `GET /v1/frames/{id}`.
     pub async fn frame(&self, id: i64) -> Result<FrameResponse, ClientError> {
         self.json(Method::GET, format!("/v1/frames/{id}"), Body::None, true).await
+    }
+
+    /// `GET /v1/frames/{id}/boxes`.
+    pub async fn frame_boxes(&self, id: i64) -> Result<FrameBoxes, ClientError> {
+        self.json(Method::GET, format!("/v1/frames/{id}/boxes"), Body::None, true).await
     }
 
     /// `GET /v1/frames/{id}/image`. JPEG bytes. Audited by the daemon.

@@ -303,6 +303,108 @@ pub struct FrameWrite {
     pub text: String,
 }
 
+/// A Phase 0 frame whose stored image has not been region-redacted yet
+/// (ADR 0028). [`Debug`] prints the id only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ImageBacklogFrame {
+    /// Frame id; the ASM1 header binds it.
+    pub id: FrameId,
+    /// Capture time; selects the segment key.
+    pub ts: i64,
+    /// Relative path of the encrypted image.
+    pub media_path: String,
+    /// Spans the text scrubber removed from the frame's text, title and URL.
+    pub redaction_count: i64,
+    /// A stopped run stored the boxes to paint but did not finish: the file
+    /// may already be the painted image. Repaint the stored boxes; do not OCR.
+    pub staged: bool,
+}
+
+impl std::fmt::Debug for ImageBacklogFrame {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("ImageBacklogFrame").field("id", &self.id).finish_non_exhaustive()
+    }
+}
+
+/// What [`crate::DbWriter::finish_image_redaction`] or
+/// [`crate::DbWriter::stage_image_redaction`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImageRedactionFinish {
+    /// Marked done (or staged); the image stays.
+    Kept,
+    /// Marked done and `media_path` cleared. The caller deletes this file.
+    Dropped {
+        /// The path that was cleared.
+        media_path: String,
+    },
+    /// The frame was deleted or already done. A file the caller just wrote
+    /// for it must be deleted.
+    Gone,
+}
+
+/// One text box of a frame, for `ocr_boxes` (ADR 0028).
+///
+/// Coordinates are normalized to the frame's image, top-left origin. `text`
+/// is scrubbed: a redacted span reads `[REDACTED:<LABEL>]`. [`Debug`] does not
+/// print the text.
+#[derive(Clone, PartialEq)]
+pub struct OcrBoxWrite {
+    /// Left edge.
+    pub x: f32,
+    /// Top edge.
+    pub y: f32,
+    /// Width.
+    pub w: f32,
+    /// Height.
+    pub h: f32,
+    /// Scrubbed text of the box.
+    pub text: String,
+    /// The box held a redacted span and was painted over.
+    pub redacted: bool,
+}
+
+impl std::fmt::Debug for OcrBoxWrite {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OcrBoxWrite")
+            .field("x", &self.x)
+            .field("y", &self.y)
+            .field("w", &self.w)
+            .field("h", &self.h)
+            .field("redacted", &self.redacted)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One stored `ocr_boxes` row. [`Debug`] does not print the text.
+#[derive(Clone, PartialEq)]
+pub struct OcrBoxRow {
+    /// Position in the frame's reading order.
+    pub block_idx: i64,
+    /// Left edge, 0 through 1.
+    pub x: f64,
+    /// Top edge, 0 through 1.
+    pub y: f64,
+    /// Width, 0 through 1.
+    pub w: f64,
+    /// Height, 0 through 1.
+    pub h: f64,
+    /// Scrubbed text.
+    pub text: String,
+    /// Painted over in the stored image.
+    pub redacted: bool,
+}
+
+impl std::fmt::Debug for OcrBoxRow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OcrBoxRow")
+            .field("block_idx", &self.block_idx)
+            .field("redacted", &self.redacted)
+            .finish_non_exhaustive()
+    }
+}
+
 impl std::fmt::Debug for FrameWrite {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("FrameWrite")

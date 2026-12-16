@@ -16,8 +16,9 @@ use crate::media::MediaCleanup;
 use crate::open::connect_reader;
 use crate::reader::DbReader;
 use crate::rows::{
-    AudioChunkWrite, AuditWrite, ChunkTranscriptWrite, ForgetOutcome, FrameWrite, OpenedAudioChunk,
-    OpenedSegmentKey, RetentionReport, ShredOutcome,
+    AudioChunkWrite, AuditWrite, ChunkTranscriptWrite, ForgetOutcome, FrameWrite,
+    ImageRedactionFinish, OcrBoxWrite, OpenedAudioChunk, OpenedSegmentKey, RetentionReport,
+    ShredOutcome,
 };
 use crate::write_sql::{self, validate_frame};
 use crate::{meeting_sql, speaker_sql};
@@ -55,11 +56,18 @@ type Reply<T> = oneshot::Sender<Result<T, DbError>>;
 enum Command {
     InsertFrame {
         frame: FrameWrite,
+        boxes: Vec<OcrBoxWrite>,
         reply: Reply<FrameId>,
     },
     InsertAudioChunk {
         chunk: AudioChunkWrite,
         reply: Reply<AudioChunkId>,
+    },
+    FinishImageRedaction {
+        frame_id: FrameId,
+        boxes: Vec<OcrBoxWrite>,
+        step: write_sql::ImageStep,
+        reply: Reply<ImageRedactionFinish>,
     },
     UpsertAudioDevice {
         uid_hash: String,
@@ -275,6 +283,7 @@ enum Command {
 
 struct PendingFrame {
     frame: FrameWrite,
+    boxes: Vec<OcrBoxWrite>,
     reply: Reply<FrameId>,
 }
 
@@ -298,8 +307,8 @@ impl Batch {
     /// Adds an insert command; any other command is handed back.
     fn absorb(&mut self, command: Command) -> Option<Command> {
         match command {
-            Command::InsertFrame { frame, reply } => {
-                self.frames.push(PendingFrame { frame, reply });
+            Command::InsertFrame { frame, boxes, reply } => {
+                self.frames.push(PendingFrame { frame, boxes, reply });
             }
             Command::InsertAudioChunk { chunk, reply } => {
                 self.audio.push(PendingAudio { chunk, reply });
@@ -352,12 +361,30 @@ impl DbWriter {
         &self,
         frame: FrameWrite,
     ) -> Result<oneshot::Receiver<Result<FrameId, DbError>>, WriteError> {
+        self.try_insert_frame_with_boxes(frame, Vec::new())
+    }
+
+    /// [`try_insert_frame`](Self::try_insert_frame) plus the frame's text
+    /// boxes for `ocr_boxes`, written in the same transaction (ADR 0028).
+    ///
+    /// Box text must already be scrubbed. Coordinates are clamped to 0..1.
+    ///
+    /// # Errors
+    ///
+    /// As [`try_insert_frame`](Self::try_insert_frame); too many boxes, or a
+    /// box that is not finite, is [`DbError::Invalid`].
+    pub fn try_insert_frame_with_boxes(
+        &self,
+        frame: FrameWrite,
+        boxes: Vec<OcrBoxWrite>,
+    ) -> Result<oneshot::Receiver<Result<FrameId, DbError>>, WriteError> {
         if self.faults.borrow().is_some() {
             return Err(WriteError::Db(DbError::Faulted));
         }
         validate_frame(&frame)?;
+        write_sql::validate_boxes(&boxes)?;
         let (reply, rx) = oneshot::channel();
-        match self.tx.try_send(Command::InsertFrame { frame, reply }) {
+        match self.tx.try_send(Command::InsertFrame { frame, boxes, reply }) {
             Ok(()) => Ok(rx),
             Err(mpsc::error::TrySendError::Full(_)) => {
                 self.metrics.record_frame_dropped_backpressure();
@@ -386,6 +413,43 @@ impl DbWriter {
             Err(mpsc::error::TrySendError::Full(_)) => Err(WriteError::Backpressure),
             Err(mpsc::error::TrySendError::Closed(_)) => Err(WriteError::Closed),
         }
+    }
+
+    /// Marks a Phase 0 or staged frame's image as region-redacted and stores
+    /// its boxes (ADR 0028). With `drop_image`, `media_path` is cleared and
+    /// returned for the caller to delete. A deleted or already-done frame is
+    /// [`ImageRedactionFinish::Gone`].
+    pub async fn finish_image_redaction(
+        &self,
+        frame_id: FrameId,
+        boxes: Vec<OcrBoxWrite>,
+        drop_image: bool,
+    ) -> Result<ImageRedactionFinish, WriteError> {
+        self.image_step(frame_id, boxes, write_sql::ImageStep::Finish { drop_image }).await
+    }
+
+    /// Stores the boxes the backfill is about to paint and marks the frame
+    /// staged, before its file is replaced: a run stopped after the replace
+    /// repaints these boxes instead of reading the painted image with OCR.
+    /// A deleted or already-handled frame is [`ImageRedactionFinish::Gone`].
+    pub async fn stage_image_redaction(
+        &self,
+        frame_id: FrameId,
+        boxes: Vec<OcrBoxWrite>,
+    ) -> Result<ImageRedactionFinish, WriteError> {
+        self.image_step(frame_id, boxes, write_sql::ImageStep::Stage).await
+    }
+
+    async fn image_step(
+        &self,
+        frame_id: FrameId,
+        boxes: Vec<OcrBoxWrite>,
+        step: write_sql::ImageStep,
+    ) -> Result<ImageRedactionFinish, WriteError> {
+        write_sql::validate_boxes(&boxes)?;
+        let (reply, rx) = oneshot::channel();
+        let command = Command::FinishImageRedaction { frame_id, boxes, step, reply };
+        self.send_wait(command, rx).await
     }
 
     /// The `audio_devices` row for a device hash (64 hex characters) of kind
@@ -1261,7 +1325,7 @@ impl Actor {
         let mut replies = Vec::with_capacity(frames.len());
         let mut owned = Vec::with_capacity(frames.len());
         for pending in frames {
-            owned.push(pending.frame);
+            owned.push((pending.frame, pending.boxes));
             replies.push(pending.reply);
         }
         let joined = tokio::task::spawn_blocking(move || {
@@ -1317,11 +1381,17 @@ impl Actor {
     #[allow(clippy::too_many_lines)]
     async fn dispatch(&mut self, command: Command) {
         match command {
-            Command::InsertFrame { frame, reply } => {
-                self.commit_frames(vec![PendingFrame { frame, reply }]).await;
+            Command::InsertFrame { frame, boxes, reply } => {
+                self.commit_frames(vec![PendingFrame { frame, boxes, reply }]).await;
             }
             Command::InsertAudioChunk { chunk, reply } => {
                 self.commit_audio(vec![PendingAudio { chunk, reply }]).await;
+            }
+            Command::FinishImageRedaction { frame_id, boxes, step, reply } => {
+                self.run_sql(reply, move |conn| {
+                    write_sql::image_redaction_step(conn, frame_id, &boxes, step)
+                })
+                .await;
             }
             Command::UpsertAudioDevice { uid_hash, kind, seen_at, reply } => {
                 self.run_sql(reply, move |conn| {
@@ -2017,6 +2087,7 @@ fn reject(command: Command) {
         Command::InsertFrame { reply, .. } => fail(reply),
         Command::InsertAudioChunk { reply, .. } => fail(reply),
         Command::UpsertAudioDevice { reply, .. } => fail(reply),
+        Command::FinishImageRedaction { reply, .. } => fail(reply),
         Command::OpenAudioSegment { reply, .. } => fail(reply),
         Command::OpenAudioChunk { reply, .. } => fail(reply),
         Command::InsertTranscript { reply, .. } => fail(reply),

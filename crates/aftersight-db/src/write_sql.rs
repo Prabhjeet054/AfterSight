@@ -5,7 +5,7 @@ use aftersight_crypto::{wrap_segment_key, DerivedKey};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::error::{statement_error, StatementError};
-use crate::rows::{AuditWrite, FrameWrite, ModelInstalledRow};
+use crate::rows::{AuditWrite, FrameWrite, ImageRedactionFinish, ModelInstalledRow, OcrBoxWrite};
 use crate::store::{optional_text, require_text};
 use crate::DbError;
 
@@ -271,14 +271,30 @@ pub(crate) fn touch_token(
 ///
 /// A constraint rolls back that frame only. A fatal SQLite code rolls the
 /// whole batch back and returns [`StatementError::Fatal`].
+/// Most `ocr_boxes` rows one frame may carry.
+pub(crate) const MAX_FRAME_BOXES: usize = 1_000;
+
+pub(crate) fn validate_boxes(boxes: &[OcrBoxWrite]) -> Result<(), DbError> {
+    if boxes.len() > MAX_FRAME_BOXES {
+        return Err(DbError::Invalid);
+    }
+    for entry in boxes {
+        if ![entry.x, entry.y, entry.w, entry.h].iter().all(|v| v.is_finite()) {
+            return Err(DbError::Invalid);
+        }
+        require_text(&entry.text, 0, 65_536)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn commit_frame_batch(
     conn: &Connection,
-    frames: &[FrameWrite],
+    frames: &[(FrameWrite, Vec<OcrBoxWrite>)],
 ) -> Result<Vec<Result<FrameId, DbError>>, StatementError> {
     let mut tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
     let mut out = Vec::with_capacity(frames.len());
-    for frame in frames {
-        match insert_one_frame(&mut tx, frame) {
+    for (frame, boxes) in frames {
+        match insert_one_frame(&mut tx, frame, boxes) {
             Ok(id) => out.push(Ok(id)),
             Err(StatementError::Fatal(kind)) => return Err(StatementError::Fatal(kind)),
             Err(StatementError::Db(err)) => out.push(Err(err)),
@@ -291,11 +307,14 @@ pub(crate) fn commit_frame_batch(
 fn insert_one_frame(
     tx: &mut Transaction<'_>,
     frame: &FrameWrite,
+    boxes: &[OcrBoxWrite],
 ) -> Result<FrameId, StatementError> {
     validate_frame(frame).map_err(StatementError::Db)?;
+    validate_boxes(boxes).map_err(StatementError::Db)?;
     let savepoint = tx.savepoint().map_err(|err| statement_error(&err))?;
     let id = write_frame_row(&savepoint, frame)?;
     write_text_and_index(&savepoint, id, frame)?;
+    write_boxes(&savepoint, id, boxes)?;
     savepoint.commit().map_err(|err| statement_error(&err))?;
     Ok(id)
 }
@@ -305,14 +324,14 @@ fn write_frame_row(conn: &Connection, frame: &FrameWrite) -> Result<FrameId, Sta
     let sql = if assigned.is_some() {
         "INSERT INTO frames (
             id, ts, segment_id, monitor_id, app_id, window_title, url, media_path, phash,
-            text_source, redaction_count
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            text_source, redaction_count, image_redaction
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1)
          RETURNING id"
     } else {
         "INSERT INTO frames (
             ts, segment_id, monitor_id, app_id, window_title, url, media_path, phash,
-            text_source, redaction_count
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            text_source, redaction_count, image_redaction
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1)
          RETURNING id"
     };
     let id = if let Some(id) = assigned {
@@ -353,6 +372,98 @@ fn write_frame_row(conn: &Connection, frame: &FrameWrite) -> Result<FrameId, Sta
     }
     .map_err(|err| statement_error(&err))?;
     Ok(FrameId::from_raw(id))
+}
+
+pub(crate) fn write_boxes(
+    conn: &Connection,
+    frame_id: FrameId,
+    boxes: &[OcrBoxWrite],
+) -> Result<(), StatementError> {
+    if boxes.is_empty() {
+        return Ok(());
+    }
+    let mut insert = conn
+        .prepare_cached(
+            "INSERT INTO ocr_boxes (frame_id, block_idx, x, y, w, h, text, redacted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )
+        .map_err(|err| statement_error(&err))?;
+    for (index, entry) in boxes.iter().enumerate() {
+        let index = i64::try_from(index).map_err(|_| StatementError::Db(DbError::Invalid))?;
+        let (x, w) = clamp_span(entry.x, entry.w);
+        let (y, h) = clamp_span(entry.y, entry.h);
+        insert
+            .execute(params![
+                frame_id.as_raw(),
+                index,
+                x,
+                y,
+                w,
+                h,
+                entry.text,
+                i64::from(entry.redacted)
+            ])
+            .map_err(|err| statement_error(&err))?;
+    }
+    Ok(())
+}
+
+/// One backfill step on a frame's image (ADR 0028), replacing its boxes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ImageStep {
+    /// 0 → 2: the boxes to paint are stored before the file is replaced.
+    Stage,
+    /// 0 or 2 → 1, clearing `media_path` when the image is dropped.
+    Finish { drop_image: bool },
+}
+
+/// Applies `step` to a frame that still has an unprotected image.
+pub(crate) fn image_redaction_step(
+    conn: &Connection,
+    frame_id: FrameId,
+    boxes: &[OcrBoxWrite],
+    step: ImageStep,
+) -> Result<ImageRedactionFinish, StatementError> {
+    validate_boxes(boxes).map_err(StatementError::Db)?;
+    let (from_staged, to, drop_image) = match step {
+        ImageStep::Stage => (false, 2_i64, false),
+        ImageStep::Finish { drop_image } => (true, 1_i64, drop_image),
+    };
+    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    let current: Option<Option<String>> = tx
+        .query_row(
+            "SELECT media_path FROM frames
+             WHERE id = ?1 AND (image_redaction = 0 OR (?2 = 1 AND image_redaction = 2))",
+            params![frame_id.as_raw(), i64::from(from_staged)],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|err| statement_error(&err))?;
+    let Some(media_path) = current else {
+        return Ok(ImageRedactionFinish::Gone);
+    };
+    tx.execute("DELETE FROM ocr_boxes WHERE frame_id = ?1", params![frame_id.as_raw()])
+        .map_err(|err| statement_error(&err))?;
+    write_boxes(&tx, frame_id, boxes)?;
+    tx.execute(
+        "UPDATE frames SET image_redaction = ?3,
+                media_path = CASE WHEN ?2 = 1 THEN NULL ELSE media_path END
+         WHERE id = ?1",
+        params![frame_id.as_raw(), i64::from(drop_image), to],
+    )
+    .map_err(|err| statement_error(&err))?;
+    tx.commit().map_err(|err| statement_error(&err))?;
+    Ok(match (drop_image, media_path) {
+        (true, Some(media_path)) => ImageRedactionFinish::Dropped { media_path },
+        _ => ImageRedactionFinish::Kept,
+    })
+}
+
+/// Clips `start..start + extent` to 0..1 and returns the clipped start and extent.
+fn clamp_span(start: f32, extent: f32) -> (f64, f64) {
+    let low = f64::from(start).clamp(0.0, 1.0);
+    let high = (f64::from(start) + f64::from(extent)).clamp(0.0, 1.0);
+    (low, (high - low).max(0.0))
 }
 
 fn write_text_and_index(

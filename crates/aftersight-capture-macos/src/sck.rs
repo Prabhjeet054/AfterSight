@@ -6,6 +6,7 @@
 
 use std::ptr::NonNull;
 
+use aftersight_capture::ScreenRect;
 use aftersight_core::CoreError;
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -52,7 +53,17 @@ impl FrameGrabber for SckGrabber {
         let filter = content_filter(&content, &display, request);
         let config = stream_config(width, height);
         let image = capture_image(&filter, &config)?;
-        frame_from_image(&image, request.max_edge)
+        let mut frame = frame_from_image(&image, request.max_edge)?;
+        // The output is the whole display, scaled: its global frame in points
+        // is the area the image shows.
+        let shown = display_frame(&display);
+        frame.shown = Some(ScreenRect {
+            x: shown.origin.x,
+            y: shown.origin.y,
+            width: shown.size.width,
+            height: shown.size.height,
+        });
+        Ok(frame)
     }
 }
 
@@ -294,7 +305,7 @@ fn frame_from_image(image: &CGImage, max_edge: u32) -> Result<CapturedFrame, Cor
     let stride = CGImage::bytes_per_row(Some(image));
     let rgba = copy_packed_rgba(&data.to_vec(), width, height, stride, bgra)
         .ok_or_else(|| CoreError::capture("the captured frame has no pixels"))?;
-    Ok(CapturedFrame { width, height, rgba })
+    Ok(CapturedFrame { width, height, rgba, shown: None })
 }
 
 fn bgra_layout(image: &CGImage) -> Result<bool, CoreError> {

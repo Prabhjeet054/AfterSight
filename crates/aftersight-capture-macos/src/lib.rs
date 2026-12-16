@@ -85,6 +85,9 @@ mod ocr_mac;
 #[cfg(target_os = "macos")]
 mod governor_mac;
 
+#[cfg(target_os = "macos")]
+mod jpeg_mac;
+
 pub use monitor::{PermissionEvent, PermissionMonitor, POLL_INTERVAL, RESTART_INTERVAL};
 pub use screen::{
     copy_packed_rgba, exclusion_ids, fit_longest_edge, select_monitors, AllowedMonitors,
@@ -107,6 +110,9 @@ pub use trigger_mac::MacTriggerSource;
 
 #[cfg(target_os = "macos")]
 pub use governor_mac::{governor_sources, MacCpu, MacPower, MacQos, MacThermal};
+
+#[cfg(target_os = "macos")]
+pub use jpeg_mac::{decode_jpeg, DECODE_MAX_EDGE};
 
 #[cfg(target_os = "macos")]
 pub use ocr_mac::{deny_outbound_network, MacOcrEngine, OCR_MAX_EDGE};

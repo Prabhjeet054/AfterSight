@@ -43,15 +43,18 @@ mod permission;
 mod pipeline;
 mod pool;
 mod queue;
+mod region;
 mod seal;
 mod sink;
 mod source;
 mod state;
 
+pub use aftersight_scrub::NormalizedBox;
 pub use diff::{
     grab_and_diff, hamming, hash_into, mean_abs_diff, perceptual_hash, same_picture, PixelDigest,
     DIFF_HEIGHT, DIFF_WIDTH, GRAY_LEN, SAME_DISTANCE,
 };
+pub use encode::encode_jpeg_into;
 pub use error::CaptureError;
 pub use event::{
     DropReason, FaultReason, PipelineEvent, PipelineStats, SkipReason, StageId, DROP_COUNT,
@@ -65,6 +68,11 @@ pub use model::{
 pub use permission::{permission_effect, PermissionEffect};
 pub use pipeline::{drive_triggers, Pipeline, PipelineParts};
 pub use pool::{BufferPool, PooledBuffer, RgbaBuffer};
+pub use region::{
+    hit_nodes, join_with_ranges, place_block, place_rect, redact_stored_image,
+    repaint_stored_image, LocatedText, NodeFrame, Placement, ScreenRect, StoredImage,
+    MAX_LOCATED_NODES, MAX_STORED_BOXES,
+};
 pub use seal::{media_relative, next_frame_id, DbMediaSealer};
 pub use sink::{stored_text_source, DbWriterSink, FrameSink, PersistFrame, SinkError, TextOrigin};
 pub use source::{

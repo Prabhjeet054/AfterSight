@@ -10,11 +10,13 @@ use std::time::{Duration, Instant};
 
 use futures_core::Stream;
 
+use aftersight_config::ScrubLevel;
 use aftersight_core::{CoreError, FrameId};
 
 use crate::error::CaptureError;
 use crate::model::{AxSnapshot, Image, Monitor, TextBlock, Trigger};
 use crate::pool::RgbaBuffer;
+use crate::region::{LocatedText, NodeFrame, ScreenRect};
 use crate::sink::{FrameSink, PersistFrame, SinkError};
 use crate::source::{
     MediaSealer, OcrEngine, OcrLevel, ScreenSource, SealedMedia, SystemState, TextSource,
@@ -32,6 +34,7 @@ pub struct MockScreen {
     calls: AtomicU64,
     delay: Mutex<Duration>,
     protected: AtomicBool,
+    shown: Mutex<Option<ScreenRect>>,
 }
 
 impl MockScreen {
@@ -44,7 +47,13 @@ impl MockScreen {
             calls: AtomicU64::new(0),
             delay: Mutex::new(Duration::ZERO),
             protected: AtomicBool::new(false),
+            shown: Mutex::new(None),
         }
+    }
+
+    /// The screen area, in global points, each grab reports it shows.
+    pub fn set_shown(&self, shown: Option<ScreenRect>) {
+        *lock(&self.shown) = shown;
     }
 
     /// The next gate treats this screen as protected content.
@@ -95,6 +104,7 @@ impl ScreenSource for MockScreen {
         };
         dest.prepare(monitor.width, monitor.height);
         dest.bytes_mut().fill(self.fill.load(Ordering::Relaxed));
+        dest.set_shown(*lock(&self.shown));
         Ok(())
     }
 
@@ -105,6 +115,7 @@ impl ScreenSource for MockScreen {
 
 /// A text backend with one replaceable snapshot.
 pub struct MockText {
+    frames: Mutex<Vec<NodeFrame>>,
     snapshot: Mutex<AxSnapshot>,
     calls: AtomicU64,
     delay: Mutex<Duration>,
@@ -115,6 +126,7 @@ impl MockText {
     #[must_use]
     pub fn new(snapshot: AxSnapshot) -> Self {
         Self {
+            frames: Mutex::new(Vec::new()),
             snapshot: Mutex::new(snapshot),
             calls: AtomicU64::new(0),
             delay: Mutex::new(Duration::ZERO),
@@ -122,6 +134,11 @@ impl MockText {
     }
 
     /// Replaces the snapshot returned by the next call.
+    /// Element frames returned with every snapshot that has a hit.
+    pub fn set_frames(&self, frames: Vec<NodeFrame>) {
+        *lock(&self.frames) = frames;
+    }
+
     pub fn set_snapshot(&self, snapshot: AxSnapshot) {
         *lock(&self.snapshot) = snapshot;
     }
@@ -159,6 +176,18 @@ impl TextSource for MockText {
             is_private_window: snapshot.is_private_window,
             truncated: snapshot.truncated,
         })
+    }
+
+    fn located_text(&self, deadline: Instant, level: ScrubLevel) -> Result<LocatedText, CoreError> {
+        let snapshot = self.focused_text(deadline)?;
+        let hits = crate::region::hit_nodes(&snapshot.text_nodes, level);
+        let frames = lock(&self.frames)
+            .iter()
+            .filter(|frame| hits.contains(&frame.node))
+            .take(crate::region::MAX_LOCATED_NODES)
+            .copied()
+            .collect();
+        Ok(LocatedText { snapshot, frames })
     }
 }
 
@@ -384,13 +413,24 @@ impl FrameSink for MockSink {
 pub struct MockSealer {
     frames: AtomicU64,
     discarded: Mutex<Vec<String>>,
+    last: Mutex<Option<Vec<u8>>>,
 }
 
 impl MockSealer {
     /// An empty sealer.
     #[must_use]
     pub fn new() -> Self {
-        Self { frames: AtomicU64::new(0), discarded: Mutex::new(Vec::new()) }
+        Self {
+            frames: AtomicU64::new(0),
+            discarded: Mutex::new(Vec::new()),
+            last: Mutex::new(None),
+        }
+    }
+
+    /// The JPEG bytes of the last seal request, kept in memory only.
+    #[must_use]
+    pub fn last_jpeg(&self) -> Option<Vec<u8>> {
+        lock(&self.last).clone()
     }
 
     /// How many images were sealed.
@@ -415,11 +455,12 @@ impl Default for MockSealer {
 impl MediaSealer for MockSealer {
     fn seal<'a>(
         &'a self,
-        _jpeg: &'a [u8],
+        jpeg: &'a [u8],
         ts: i64,
         frame_id: FrameId,
     ) -> Pin<Box<dyn Future<Output = Result<SealedMedia, CoreError>> + Send + 'a>> {
         self.frames.fetch_add(1, Ordering::Relaxed);
+        *lock(&self.last) = Some(jpeg.to_vec());
         let mut path = String::from("mem/");
         path.push_str(&frame_id.as_raw().to_string());
         path.push('-');

@@ -72,6 +72,8 @@ pub struct Metrics {
     ocr_runs: AtomicU64,
     scrub_hits: AtomicU64,
     db_write_errors: AtomicU64,
+    frames_image_redacted: AtomicU64,
+    frames_image_dropped_unmapped: AtomicU64,
     gate_skips: [AtomicU64; GATE_SKIP_SLOTS],
     audio_dropped_ms: [AtomicU64; 9],
     capture_latency: LatencyRecorder,
@@ -92,6 +94,11 @@ pub struct MetricsSnapshot {
     pub scrub_hits: u64,
     /// Failed database writes.
     pub db_write_errors: u64,
+    /// Frames stored with at least one region painted over (ADR 0028).
+    pub frames_image_redacted: u64,
+    /// Frames stored without their image because a redaction could not be
+    /// placed on it (ADR 0028).
+    pub frames_image_dropped_unmapped: u64,
     /// Privacy-gate skips, indexed by reason discriminant.
     pub gate_skips: [u64; GATE_SKIP_SLOTS],
     /// Audio dropped by the audio gate, in milliseconds: off or no consent.
@@ -125,6 +132,8 @@ impl Metrics {
             ocr_runs: AtomicU64::new(0),
             scrub_hits: AtomicU64::new(0),
             db_write_errors: AtomicU64::new(0),
+            frames_image_redacted: AtomicU64::new(0),
+            frames_image_dropped_unmapped: AtomicU64::new(0),
             gate_skips: [const { AtomicU64::new(0) }; GATE_SKIP_SLOTS],
             audio_dropped_ms: [const { AtomicU64::new(0) }; 9],
             capture_latency: LatencyRecorder::new(),
@@ -169,6 +178,17 @@ impl Metrics {
         self.scrub_hits.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Records one frame whose image was stored with regions painted over.
+    pub fn record_frame_image_redacted(&self) {
+        self.frames_image_redacted.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Records one frame stored as text only because a redaction had no
+    /// usable region on the image.
+    pub fn record_frame_image_dropped_unmapped(&self) {
+        self.frames_image_dropped_unmapped.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Records the time from an accepted trigger to its frame being
     /// persisted, in milliseconds. The governor sheds background ML when the
     /// p95 of a recent window is over budget.
@@ -196,6 +216,10 @@ impl Metrics {
             ocr_runs: self.ocr_runs.load(Ordering::Relaxed),
             scrub_hits: self.scrub_hits.load(Ordering::Relaxed),
             db_write_errors: self.db_write_errors.load(Ordering::Relaxed),
+            frames_image_redacted: self.frames_image_redacted.load(Ordering::Relaxed),
+            frames_image_dropped_unmapped: self
+                .frames_image_dropped_unmapped
+                .load(Ordering::Relaxed),
             gate_skips: std::array::from_fn(|index| self.gate_skips[index].load(Ordering::Relaxed)),
             audio_dropped_no_consent: self.audio(AudioDropReason::NoConsent),
             audio_dropped_paused: self.audio(AudioDropReason::Paused),
@@ -248,6 +272,9 @@ mod tests {
         metrics.record_ocr_run();
         metrics.record_scrub_hit();
         metrics.record_db_write_error();
+        metrics.record_frame_image_redacted();
+        metrics.record_frame_image_dropped_unmapped();
+        metrics.record_frame_image_dropped_unmapped();
         metrics.record_audio_dropped(AudioDropReason::NoMeeting, 120);
         metrics.record_audio_dropped(AudioDropReason::NoMeeting, 180);
         assert_eq!(
@@ -259,6 +286,8 @@ mod tests {
                 ocr_runs: 1,
                 scrub_hits: 1,
                 db_write_errors: 1,
+                frames_image_redacted: 1,
+                frames_image_dropped_unmapped: 2,
                 gate_skips: {
                     let mut skips = [0; GATE_SKIP_SLOTS];
                     skips[3] = 1;

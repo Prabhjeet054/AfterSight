@@ -548,6 +548,13 @@ pub struct HealthMetrics {
     pub scrub_hits: u64,
     /// Failed database writes.
     pub db_write_errors: u64,
+    /// Frames stored with regions of the image painted over (ADR 0028).
+    #[serde(default)]
+    pub frames_image_redacted: u64,
+    /// Frames stored as text only because a redaction could not be placed
+    /// on the image (ADR 0028).
+    #[serde(default)]
+    pub frames_image_dropped_unmapped: u64,
     /// Privacy-gate skips, one counter per gate slot.
     #[schema(min_items = 16, max_items = 16)]
     pub gate_skips: Vec<u64>,
@@ -580,6 +587,43 @@ pub struct FrameResponse {
     pub untrusted: Untrusted,
     /// The frame.
     pub frame: Frame,
+}
+
+/// `GET /v1/frames/{id}/boxes`: where text sits on the stored image
+/// (ADR 0028).
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FrameBoxes {
+    /// Always `true`.
+    pub untrusted: Untrusted,
+    /// Frame id.
+    #[schema(minimum = 1)]
+    pub frame_id: i64,
+    /// Boxes in reading order. Empty for a frame captured before Phase 1.
+    #[schema(max_items = 1000)]
+    pub boxes: Vec<TextBox>,
+}
+
+/// One text box, normalized to the image with a top-left origin.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TextBox {
+    /// Left edge, 0 through 1.
+    #[schema(minimum = 0.0, maximum = 1.0)]
+    pub x: f64,
+    /// Top edge, 0 through 1.
+    #[schema(minimum = 0.0, maximum = 1.0)]
+    pub y: f64,
+    /// Width, 0 through 1.
+    #[schema(minimum = 0.0, maximum = 1.0)]
+    pub w: f64,
+    /// Height, 0 through 1.
+    #[schema(minimum = 0.0, maximum = 1.0)]
+    pub h: f64,
+    /// Scrubbed text: a redacted span reads `[REDACTED:<LABEL>]`.
+    pub text: String,
+    /// Painted over in the stored image.
+    pub redacted: bool,
 }
 
 /// One frame. Text fields are scrubbed captured data.

@@ -132,6 +132,18 @@ fn counts_of(spans: &[Span]) -> BTreeMap<crate::label::Label, usize> {
     counts
 }
 
+/// `text` with each of `spans` replaced by `[REDACTED:<LABEL>]`, exactly as
+/// one pass of [`scrub`] does. Spans must be ordered and must not overlap.
+///
+/// [`scrub`] repeats its pass when a replacement exposes a new match, so its
+/// text can redact more than its spans. A caller that maps spans back to
+/// screen regions compares this with [`Scrubbed::text`]: a difference means a
+/// redaction has no span.
+#[must_use]
+pub fn replace_spans(text: &str, spans: &[Span]) -> String {
+    replace(text, spans)
+}
+
 fn replace(text: &str, spans: &[Span]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0;

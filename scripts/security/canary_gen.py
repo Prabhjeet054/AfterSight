@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generates 25 fresh fake secrets for scripts/security/canary.sh.
 
-    python3 scripts/security/canary_gen.py <out dir>
+    python3 scripts/security/canary_gen.py <out dir> [--image-redaction]
 
 Writes canaries.json, notes.txt (TextEdit), form.html (Safari), and
 terminal.txt (Terminal). Every value is random for this run, is not a real
@@ -12,6 +12,9 @@ Each canary has a `core`: the random part, at least 8 characters, which the
 scan looks for (whole and in fragments). Each surface also gets a `control`
 word that is not secret and must be captured and searchable; without it the
 run is inconclusive rather than clean.
+
+--image-redaction (Testing P1-18): 10 canaries, TextEdit and Safari only, so
+the run checks stored images of the apps that showed them.
 """
 
 import html
@@ -104,13 +107,22 @@ def build() -> list[dict]:
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    images = "--image-redaction" in args
+    args = [arg for arg in args if arg != "--image-redaction"]
+    if len(args) != 1:
         print(__doc__, file=sys.stderr)
         return 2
-    out = Path(sys.argv[1])
+    out = Path(args[0])
     out.mkdir(parents=True, exist_ok=True)
     items = build()
-    controls = {surface: f"canarycontrol{surface}{rand(LOWER, 8)}" for surface in ("textedit", "safari", "terminal")}
+    surfaces = ("textedit", "safari", "terminal")
+    if images:
+        surfaces = ("textedit", "safari")
+        items = [item for item in items if item["surface"] in surfaces][:10]
+        for number, item in enumerate(items, start=1):
+            item["id"] = number
+    controls = {surface: f"canarycontrol{surface}{rand(LOWER, 8)}" for surface in surfaces}
     by = {surface: [item for item in items if item["surface"] == surface] for surface in controls}
 
     lines = [f"Aftersight canary run. Control word: {controls['textedit']}", ""]
@@ -127,8 +139,9 @@ def main() -> int:
         "<p><label>Login password (a real password field)<br><input type=password value=\"not-a-real-password\"></label></p>"
         "</form>")
 
-    term = [f"# Control word: {controls['terminal']}"] + [f"{item['kind']}: {item['value']}" for item in by["terminal"]]
-    (out / "terminal.txt").write_text("\n".join(term) + "\n")
+    if "terminal" in controls:
+        term = [f"# Control word: {controls['terminal']}"] + [f"{item['kind']}: {item['value']}" for item in by["terminal"]]
+        (out / "terminal.txt").write_text("\n".join(term) + "\n")
     (out / "canaries.json").write_text(json.dumps({"canaries": items, "controls": controls}, indent=2) + "\n")
     print(f"{len(items)} canaries: " + ", ".join(f"{s} {len(v)}" for s, v in by.items()))
     return 0

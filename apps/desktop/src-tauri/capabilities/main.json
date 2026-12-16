@@ -13,6 +13,7 @@
     "allow-search",
     "allow-timeline",
     "allow-get-frame",
+    "allow-get-frame-boxes",
     "allow-list-apps",
     "allow-pause",
     "allow-resume",

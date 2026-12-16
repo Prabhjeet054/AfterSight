@@ -51,6 +51,7 @@ export const MOCK_COMMANDS = [
   "search",
   "timeline",
   "get_frame",
+  "get_frame_boxes",
   "list_apps",
   "pause",
   "resume",
@@ -606,6 +607,16 @@ export class MockDaemon {
           throw new Refusal("not_found", "That frame no longer exists.");
         }
         return { untrusted: true, frame: this.detail(row) };
+      }
+      case "get_frame_boxes": {
+        const id = number("id");
+        if (id <= 0) {
+          throw new Refusal("invalid_input", "the frame id must be positive");
+        }
+        if (!this.frames.some((frame) => frame.id === id)) {
+          throw new Refusal("not_found", "That frame no longer exists.");
+        }
+        return { untrusted: true, frame_id: id, boxes: [] };
       }
       case "list_apps": {
         const counts = new Map<number, number>();

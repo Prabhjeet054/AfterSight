@@ -5,6 +5,12 @@
 # raw database, WAL, SHM, media, and logs, and optionally in image OCR.
 #
 #   scripts/security/canary.sh [--out DIR] [--wait 90] [--ocr-images] [--keep-frames]
+#   scripts/security/canary.sh --image-redaction [--hold 300] [--out DIR] [--keep-frames]
+#
+# --image-redaction (Testing P1-18): 10 canaries in TextEdit and Safari only,
+# kept on screen for --hold seconds (switching between the two apps), then
+# every stored image is OCR'd and any canary found in one is a leak. The
+# report lists each with the app that was in front in that frame.
 #
 # Exit 0 clean, 1 leak, 2 inconclusive (a control word was not captured or not
 # searchable), 3 setup failure. Reports: <out>/leak-report.md and .json.
@@ -28,17 +34,28 @@ OUT=""
 WAIT=90
 OCR=""
 KEEP=0
+IMAGES=0
+HOLD=300
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT="${2:?}"; shift 2 ;;
     --wait) WAIT="${2:?}"; shift 2 ;;
     --ocr-images) OCR="--ocr-images"; shift ;;
     --keep-frames) KEEP=1; shift ;;
+    --image-redaction) IMAGES=1; OCR="--ocr-images"; shift ;;
+    --hold) HOLD="${2:?}"; shift 2 ;;
     -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 3 ;;
   esac
 done
 [[ "$WAIT" =~ ^[0-9]+$ ]] || { echo "--wait is seconds" >&2; exit 3; }
+[[ "$HOLD" =~ ^[0-9]+$ ]] || { echo "--hold is seconds" >&2; exit 3; }
+GEN_FLAGS=()
+SCAN_FLAGS=()
+if [[ "$IMAGES" == 1 ]]; then
+  GEN_FLAGS=(--image-redaction)
+  SCAN_FLAGS=(--images-are-leaks)
+fi
 
 die() { echo "canary: $*" >&2; exit 3; }
 as() { osascript -e "$1" >/dev/null 2>&1 || true; }
@@ -60,7 +77,7 @@ fi
 mkdir -p "$OUT"
 chmod 700 "$OUT"
 
-python3 "$ROOT/scripts/security/canary_gen.py" "$OUT"
+python3 "$ROOT/scripts/security/canary_gen.py" "$OUT" ${GEN_FLAGS[@]+"${GEN_FLAGS[@]}"}
 
 # Every canary must be one the scrubber is meant to catch, or a "leak" would
 # say nothing about the daemon.
@@ -88,16 +105,27 @@ open -a TextEdit "$OUT/notes.txt"
 sleep 3
 open -a Safari "$OUT/form.html"
 sleep 3
-as "tell application \"Terminal\" to do script \"clear; cat '$OUT/terminal.txt'\""
-sleep 3
-
-# Bring each surface forward a few times: every switch is a capture trigger.
-for _ in 1 2 3; do
-  for app in TextEdit Safari Terminal; do
-    as "tell application \"$app\" to activate"
-    sleep 6
+if [[ "$IMAGES" == 1 ]]; then
+  # Hold both surfaces on screen for --hold seconds; each switch is a trigger.
+  END=$(( $(date +%s) + HOLD ))
+  while (( $(date +%s) < END )); do
+    for app in TextEdit Safari; do
+      as "tell application \"$app\" to activate"
+      sleep 6
+    done
   done
-done
+else
+  as "tell application \"Terminal\" to do script \"clear; cat '$OUT/terminal.txt'\""
+  sleep 3
+
+  # Bring each surface forward a few times: every switch is a capture trigger.
+  for _ in 1 2 3; do
+    for app in TextEdit Safari Terminal; do
+      as "tell application \"$app\" to activate"
+      sleep 6
+    done
+  done
+fi
 
 echo "==> Waiting ${WAIT}s for OCR, scrubbing, and the writer"
 sleep "$WAIT"
@@ -121,7 +149,7 @@ for name, query in queries:
 PY
 
 set +e
-python3 "$ROOT/scripts/security/canary_scan.py" "$OUT" --data "$DATA" --logs "$LOGS" $OCR
+python3 "$ROOT/scripts/security/canary_scan.py" "$OUT" --data "$DATA" --logs "$LOGS" $OCR ${SCAN_FLAGS[@]+"${SCAN_FLAGS[@]}"}
 VERDICT=$?
 set -e
 

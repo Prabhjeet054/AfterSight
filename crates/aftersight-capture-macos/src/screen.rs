@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use aftersight_capture::{
-    CaptureError, DegradeReason, Monitor, RgbaBuffer, ScreenSource, TriggerKind,
+    CaptureError, DegradeReason, Monitor, RgbaBuffer, ScreenRect, ScreenSource, TriggerKind,
 };
 use aftersight_core::CoreError;
 
@@ -112,7 +112,7 @@ pub struct GrabRequest {
 }
 
 /// Packed RGBA, 4 bytes per pixel, no row padding.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CapturedFrame {
     /// Width in pixels.
     pub width: u32,
@@ -120,6 +120,10 @@ pub struct CapturedFrame {
     pub height: u32,
     /// Length is `width * height * 4`.
     pub rgba: Vec<u8>,
+    /// The area of global screen space the frame shows, in points. The
+    /// pipeline places accessibility boxes through it (ADR 0028); `None`
+    /// means a frame with an accessibility hit is stored without its image.
+    pub shown: Option<ScreenRect>,
 }
 
 /// Lists displays and grabs one of them. Implementations may block.
@@ -372,6 +376,7 @@ fn write_frame(
     }
     dest.prepare(width, height);
     dest.bytes_mut().copy_from_slice(&frame.rgba);
+    dest.set_shown(frame.shown);
     Ok(())
 }
 
@@ -490,7 +495,7 @@ mod tests {
                 fit_longest_edge(display.width, display.height, request.max_edge)
             };
             let pixels = usize::try_from(width).unwrap_or(0) * usize::try_from(height).unwrap_or(0);
-            Ok(CapturedFrame { width, height, rgba: vec![7_u8; pixels * 4] })
+            Ok(CapturedFrame { width, height, rgba: vec![7_u8; pixels * 4], shown: None })
         }
     }
 
@@ -513,6 +518,7 @@ mod tests {
                 width: 2,
                 height: 2,
                 rgba: vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+                shown: None,
             })
         }
     }

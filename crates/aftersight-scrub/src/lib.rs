@@ -18,6 +18,9 @@
 //!   not on the harmless-key allowlist.
 //! - [`scrub_title`] scrubs, then keeps at most 512 characters.
 //! - [`ScrubRedactor`] is the [`Redactor`] the tracing layer runs on string fields.
+//! - [`RegionRedactor`] fills image regions with solid opaque rectangles, padded
+//!   by [`REDACTION_PADDING_PX`]. Reversible effects that smear or average pixels
+//!   do not exist in this crate; `tests/no_reversible_redaction.rs` enforces it.
 //! - [`scrub_spoken`] adds the spoken detectors for speech transcripts: digits
 //!   said as words, said passwords and codes, and spelled-out emails.
 //!
@@ -38,13 +41,14 @@ mod iban;
 mod label;
 mod patterns;
 mod pem;
+mod region;
 mod seed;
 mod spoken;
 mod url;
 
 pub use aftersight_config::ScrubLevel;
 pub use aftersight_core::Redactor;
-pub use apply::{scrub, scrub_spoken, scrub_title, scrub_title_at};
+pub use apply::{replace_spans, scrub, scrub_spoken, scrub_title, scrub_title_at};
 pub use card::CardDetector;
 pub use context::ContextDetector;
 pub use detect::Detector;
@@ -55,6 +59,10 @@ pub use iban::IbanDetector;
 pub use label::{Label, Scrubbed, Span, TITLE_MAX_CHARS};
 pub use patterns::PatternDetector;
 pub use pem::PemDetector;
+pub use region::{
+    NormalizedBox, PixelRect, RegionError, RegionRedactor, REDACTION_ALIGN_PX, REDACTION_FILL,
+    REDACTION_PADDING_PX,
+};
 pub use seed::SeedDetector;
 pub use spoken::SpokenDetector;
 pub use url::scrub_url;

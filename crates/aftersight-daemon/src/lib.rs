@@ -35,6 +35,8 @@ mod crash;
 #[cfg(any(target_os = "macos", feature = "test-keystore"))]
 mod erase;
 mod governor;
+#[cfg(target_os = "macos")]
+mod image_backfill;
 mod indexer;
 #[cfg(feature = "test-keystore")]
 mod load;

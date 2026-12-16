@@ -27,8 +27,8 @@ use crate::http_util::{path_frame_id, query_first, query_map};
 use crate::middleware::Caller;
 use crate::state::AppState;
 use crate::wire::{
-    AppCount, AppList, Frame, FrameResponse, SearchPage as PageBody, Untrusted, DEFAULT_LIMIT,
-    MAX_APP, MAX_CURSOR, MAX_LIMIT, MAX_QUERY,
+    AppCount, AppList, Frame, FrameBoxes, FrameResponse, SearchPage as PageBody, TextBox,
+    Untrusted, DEFAULT_LIMIT, MAX_APP, MAX_CURSOR, MAX_LIMIT, MAX_QUERY,
 };
 
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
@@ -105,6 +105,51 @@ pub async fn frame(state: AppState, request: Request<Body>) -> Response {
             Json(FrameResponse { untrusted: Untrusted, frame: frame_body(&detail) }).into_response()
         }
         Ok(None) => missing("the frame was not found"),
+        Err(_err) => unavailable(),
+    }
+}
+
+/// The stored text boxes of one frame, scrubbed (ADR 0028). The desktop
+/// app's debug view draws them over the image.
+#[utoipa::path(
+    get,
+    path = "/v1/frames/{id}/boxes",
+    tag = "read",
+    operation_id = "getFrameBoxes",
+    params(("id" = i64, Path, minimum = 1, description = "Frame id.")),
+    responses(
+        (status = 200, description = "The frame's boxes.", body = FrameBoxes),
+        (status = 400, description = "The id is not a positive integer."),
+        (status = 404, description = "The frame was not found."),
+    ),
+)]
+pub async fn frame_boxes(state: AppState, request: Request<Body>) -> Response {
+    let id = match path_frame_id(request.uri().path()) {
+        Ok(id) => id,
+        Err(response) => return response,
+    };
+    match state.reader.frame_detail(id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return missing("the frame was not found"),
+        Err(_err) => return unavailable(),
+    }
+    match state.reader.frame_boxes(id).await {
+        Ok(rows) => Json(FrameBoxes {
+            untrusted: Untrusted,
+            frame_id: id.as_raw(),
+            boxes: rows
+                .into_iter()
+                .map(|row| TextBox {
+                    x: row.x,
+                    y: row.y,
+                    w: row.w,
+                    h: row.h,
+                    text: row.text,
+                    redacted: row.redacted,
+                })
+                .collect(),
+        })
+        .into_response(),
         Err(_err) => unavailable(),
     }
 }

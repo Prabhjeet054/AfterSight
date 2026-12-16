@@ -395,6 +395,12 @@ async fn every_operation_matches_the_openapi_document() {
     assert_eq!(jpeg.body, IMAGE);
     c.expect(socket, "GET", image, "/v1/frames/43/image", Some(&read), None, 404).await;
     c.expect(socket, "GET", image, "/v1/frames/-1/image", Some(&read), None, 400).await;
+    let boxes = "/v1/frames/{id}/boxes";
+    let listed =
+        c.expect(socket, "GET", boxes, "/v1/frames/42/boxes", Some(&read), None, 200).await;
+    assert_eq!(listed.body_json()["frame_id"], 42);
+    c.expect(socket, "GET", boxes, "/v1/frames/999999/boxes", Some(&read), None, 404).await;
+    c.expect(socket, "GET", boxes, "/v1/frames/0/boxes", Some(&read), None, 400).await;
 
     // Apps.
     c.expect(socket, "GET", "/v1/apps", "/v1/apps", Some(&read), None, 200).await;

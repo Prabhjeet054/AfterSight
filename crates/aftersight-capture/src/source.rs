@@ -6,10 +6,12 @@ use std::time::Instant;
 
 use futures_core::Stream;
 
+use aftersight_config::ScrubLevel;
 use aftersight_core::{CoreError, FrameId};
 
 use crate::model::{AxSnapshot, Image, Monitor, TextBlock, Trigger};
 use crate::pool::RgbaBuffer;
+use crate::region::LocatedText;
 
 /// Captures one monitor into a pooled buffer.
 pub trait ScreenSource: Send + Sync {
@@ -55,6 +57,21 @@ pub trait TextSource: Send + Sync {
     /// [`AxSnapshot::contains_secure_field`] and does not put the secret in
     /// `text_nodes`.
     fn focused_text(&self, deadline: Instant) -> Result<AxSnapshot, CoreError>;
+
+    /// [`focused_text`](Self::focused_text) plus the screen frames of the
+    /// text entries that hold a scrubber hit at `level`, at most
+    /// [`crate::MAX_LOCATED_NODES`], read inside the same deadline (ADR 0028).
+    ///
+    /// The default reads no frames. A hit in accessibility text then has no
+    /// box, and the pipeline stores that frame without its image.
+    ///
+    /// # Errors
+    ///
+    /// As [`focused_text`](Self::focused_text).
+    fn located_text(&self, deadline: Instant, level: ScrubLevel) -> Result<LocatedText, CoreError> {
+        let _ = level;
+        Ok(LocatedText { snapshot: self.focused_text(deadline)?, frames: Vec::new() })
+    }
 }
 
 /// How carefully OCR reads one frame.

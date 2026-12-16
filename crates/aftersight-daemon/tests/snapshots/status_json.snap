@@ -7,12 +7,15 @@ expression: status
   "db_ok": true,
   "disk_free_bytes": 107374182400,
   "healthy": true,
+  "index": null,
   "last_frame_age_ms": "[age_ms]",
   "last_frame_at": 1765000120000,
   "metrics": {
     "db_write_errors": 0,
     "frames_captured": 0,
     "frames_dropped_backpressure": 0,
+    "frames_image_dropped_unmapped": 0,
+    "frames_image_redacted": 0,
     "frames_skipped_same": 0,
     "gate_skips": [
       0,

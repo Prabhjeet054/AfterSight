@@ -104,6 +104,67 @@ pub(crate) fn select_frame(
     Ok(row)
 }
 
+pub(crate) fn select_frame_boxes(
+    conn: &Connection,
+    id: FrameId,
+) -> Result<Vec<crate::OcrBoxRow>, StatementError> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT block_idx, x, y, w, h, text, redacted FROM ocr_boxes
+             WHERE frame_id = ?1 ORDER BY block_idx",
+        )
+        .map_err(|err| statement_error(&err))?;
+    let rows = stmt
+        .query_map(params![id.as_raw()], |row| {
+            Ok(crate::OcrBoxRow {
+                block_idx: row.get(0)?,
+                x: row.get(1)?,
+                y: row.get(2)?,
+                w: row.get(3)?,
+                h: row.get(4)?,
+                text: row.get(5)?,
+                redacted: row.get::<_, i64>(6)? != 0,
+            })
+        })
+        .map_err(|err| statement_error(&err))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|err| statement_error(&err))
+}
+
+pub(crate) fn select_image_backlog(
+    conn: &Connection,
+    after: i64,
+    limit: u32,
+) -> Result<Vec<crate::ImageBacklogFrame>, StatementError> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT id, ts, media_path, redaction_count, image_redaction = 2 FROM frames
+             WHERE media_path IS NOT NULL AND image_redaction <> 1 AND id > ?1
+             ORDER BY id LIMIT ?2",
+        )
+        .map_err(|err| statement_error(&err))?;
+    let rows = stmt
+        .query_map(params![after, limit], |row| {
+            Ok(crate::ImageBacklogFrame {
+                id: FrameId::from_raw(row.get(0)?),
+                ts: row.get(1)?,
+                media_path: row.get(2)?,
+                redaction_count: row.get(3)?,
+                staged: row.get(4)?,
+            })
+        })
+        .map_err(|err| statement_error(&err))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|err| statement_error(&err))
+}
+
+pub(crate) fn count_image_backlog(conn: &Connection) -> Result<i64, StatementError> {
+    conn.query_row(
+        "SELECT count(*) FROM frames WHERE media_path IS NOT NULL AND image_redaction <> 1",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(|err| statement_error(&err))
+}
+
 pub(crate) fn select_apps(conn: &Connection) -> Result<Vec<AppCount>, StatementError> {
     let mut stmt = conn
         .prepare(

@@ -11,13 +11,14 @@ pub struct RgbaBuffer {
     width: u32,
     height: u32,
     len: usize,
+    shown: Option<crate::region::ScreenRect>,
 }
 
 impl RgbaBuffer {
     /// An empty buffer. The first [`prepare`](Self::prepare) allocates.
     #[must_use]
     pub fn new() -> Self {
-        Self { bytes: Vec::new(), width: 0, height: 0, len: 0 }
+        Self { bytes: Vec::new(), width: 0, height: 0, len: 0, shown: None }
     }
 
     /// Sets the dimensions. Returns whether the `Vec` grew.
@@ -33,10 +34,25 @@ impl RgbaBuffer {
         self.width = width;
         self.height = height;
         self.len = needed;
+        self.shown = None;
         grew
     }
 
     /// Width in pixels.
+    /// Records the area of global screen space, in points, this image
+    /// shows. [`prepare`](Self::prepare) clears it, so a backend sets it after
+    /// every grab. Without it accessibility boxes cannot be placed and a
+    /// frame with an accessibility hit is stored without its image.
+    pub fn set_shown(&mut self, shown: Option<crate::region::ScreenRect>) {
+        self.shown = shown;
+    }
+
+    /// See [`set_shown`](Self::set_shown).
+    #[must_use]
+    pub const fn shown(&self) -> Option<crate::region::ScreenRect> {
+        self.shown
+    }
+
     #[must_use]
     pub const fn width(&self) -> u32 {
         self.width
@@ -134,7 +150,8 @@ impl Drop for PooledBuffer {
     }
 }
 
-static EMPTY: RgbaBuffer = RgbaBuffer { bytes: Vec::new(), width: 0, height: 0, len: 0 };
+static EMPTY: RgbaBuffer =
+    RgbaBuffer { bytes: Vec::new(), width: 0, height: 0, len: 0, shown: None };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)

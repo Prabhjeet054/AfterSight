@@ -6,7 +6,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use aftersight_core::{FrameId, Metrics};
-use aftersight_scrub::{scrub, scrub_title_at, scrub_url, Label, Scrubbed};
+use aftersight_db::OcrBoxWrite;
+use aftersight_scrub::{
+    scrub, scrub_title_at, scrub_url, Label, NormalizedBox, RegionRedactor, Scrubbed,
+};
 use tokio::sync::{broadcast, watch};
 
 use crate::diff::{hamming, hash_into, mean_abs_diff, same_picture, GRAY_LEN};
@@ -16,10 +19,11 @@ use crate::event::{
     DropReason, FaultReason, PipelineEvent, PipelineStats, SkipReason, StageId, Stats,
 };
 use crate::gate::{metadata_skip, system_skip, SystemFlags};
-use crate::model::{hash_text, join_text, AxSnapshot, PipelineConfig, Trigger, TriggerKind};
+use crate::model::{hash_text, AxSnapshot, PipelineConfig, Trigger, TriggerKind};
 use crate::ocr_pool::OcrPool;
 use crate::pool::{BufferPool, PooledBuffer};
 use crate::queue::{Push, StageQueue};
+use crate::region::{join_with_ranges, place_block, place_rect, plan, NodeFrame, Placement, Unit};
 use crate::seal::next_frame_id;
 use crate::sink::{FrameSink, PersistFrame, SinkError, TextOrigin};
 use crate::source::{
@@ -71,6 +75,7 @@ struct GrabJob {
     ts: i64,
     monitor_id: i64,
     snapshot: AxSnapshot,
+    frames: Vec<NodeFrame>,
     accurate: bool,
 }
 
@@ -80,6 +85,7 @@ struct DiffJob {
     ts: i64,
     monitor_id: i64,
     snapshot: AxSnapshot,
+    frames: Vec<NodeFrame>,
     buffer: PooledBuffer,
     accurate: bool,
 }
@@ -90,6 +96,7 @@ struct TextJob {
     ts: i64,
     monitor_id: i64,
     snapshot: AxSnapshot,
+    frames: Vec<NodeFrame>,
     buffer: PooledBuffer,
     hash: u64,
     pixels_changed: bool,
@@ -108,6 +115,8 @@ struct ScrubJob {
     window_title: Option<String>,
     url: Option<String>,
     text: String,
+    /// Where each part of `text` sits on the image.
+    units: Vec<Unit>,
     origin: TextOrigin,
     buffer: PooledBuffer,
     hash: u64,
@@ -130,6 +139,12 @@ struct EncodeJob {
     text: String,
     origin: TextOrigin,
     redaction_count: i64,
+    /// Boxes to paint over before encoding.
+    regions: Vec<NormalizedBox>,
+    /// A hit had no usable box: the image is not stored.
+    unmapped: bool,
+    /// Rows for `ocr_boxes`.
+    boxes: Vec<OcrBoxWrite>,
     buffer: PooledBuffer,
     hash: u64,
     text_hash: u64,
@@ -443,9 +458,10 @@ async fn gate(shared: Arc<Shared>) {
         }
         let deadline = Instant::now() + shared.config.ax_deadline;
         let text = Arc::clone(&shared.text);
-        let read = tokio::task::spawn_blocking(move || text.focused_text(deadline));
-        let snapshot = match wait_deadline(deadline, read).await {
-            Wait::Ready(Ok(Ok(snapshot))) => snapshot,
+        let level = shared.config.scrub_level;
+        let read = tokio::task::spawn_blocking(move || text.located_text(deadline, level));
+        let located = match wait_deadline(deadline, read).await {
+            Wait::Ready(Ok(Ok(located))) => located,
             Wait::Ready(Ok(Err(_)) | Err(())) => {
                 shared.drop_frame(DropReason::Rejected, Some(StageId::Gate));
                 continue;
@@ -455,6 +471,8 @@ async fn gate(shared: Arc<Shared>) {
                 continue;
             }
         };
+        let snapshot = located.snapshot;
+        let frames = located.frames;
         if let Some(reason) = metadata_skip(&shared.config, &snapshot) {
             shared.skip(reason);
             continue;
@@ -477,6 +495,7 @@ async fn gate(shared: Arc<Shared>) {
                     ts: burst.ts,
                     monitor_id: id,
                     snapshot: snapshot.clone(),
+                    frames: frames.clone(),
                     accurate: burst.accurate,
                 },
             );
@@ -505,6 +524,7 @@ async fn grab(shared: Arc<Shared>) {
                         ts: job.ts,
                         monitor_id: job.monitor_id,
                         snapshot: job.snapshot,
+                        frames: job.frames,
                         buffer,
                         accurate: job.accurate,
                     },
@@ -549,6 +569,7 @@ async fn diff(shared: Arc<Shared>) {
                 ts: job.ts,
                 monitor_id: job.monitor_id,
                 snapshot: job.snapshot,
+                frames: job.frames,
                 buffer: job.buffer,
                 hash,
                 pixels_changed,
@@ -570,8 +591,8 @@ async fn text_stage(shared: Arc<Shared>) {
         }
         let preferred = shared.config.ocr_preferred.iter().any(|id| id == &job.snapshot.bundle_id);
         if !preferred && !job.snapshot.text_is_empty() {
-            let text = join_text(&job.snapshot.text_nodes);
-            forward_text(&shared, job, text_hash, TextOrigin::Ax, text);
+            let (text, units) = ax_units(&job);
+            forward_text(&shared, job, text_hash, TextOrigin::Ax, text, units);
             continue;
         }
         shared.metrics.record_ocr_run();
@@ -593,8 +614,14 @@ async fn text_stage(shared: Arc<Shared>) {
             shared.drop_frame(DropReason::StageTimeout, Some(StageId::Ocr));
             continue;
         };
+        let placements: Vec<Placement> = blocks.iter().map(place_block).collect();
         let nodes: Vec<String> = blocks.into_iter().map(|block| block.text).collect();
-        let text = join_text(&nodes);
+        let (text, ranges) = join_with_ranges(&nodes);
+        let units = ranges
+            .into_iter()
+            .zip(placements)
+            .map(|(range, placement)| Unit { range, placement })
+            .collect();
         forward_text(
             &shared,
             TextJob {
@@ -602,6 +629,7 @@ async fn text_stage(shared: Arc<Shared>) {
                 ts: job.ts,
                 monitor_id: job.monitor_id,
                 snapshot: job.snapshot,
+                frames: job.frames,
                 buffer: done.buffer,
                 hash: job.hash,
                 pixels_changed: job.pixels_changed,
@@ -612,6 +640,7 @@ async fn text_stage(shared: Arc<Shared>) {
             text_hash,
             TextOrigin::Ocr,
             text,
+            units,
         );
     }
 }
@@ -620,7 +649,35 @@ fn text_matches(shared: &Shared, monitor_id: i64, text_hash: u64) -> bool {
     lock_guard(&shared.digest).get(&monitor_id).is_some_and(|prior| prior.text == text_hash)
 }
 
-fn forward_text(shared: &Shared, job: TextJob, text_hash: u64, origin: TextOrigin, text: String) {
+/// Accessibility text and its units. An entry with a hit is placed through
+/// its element frame and the image's screen area; any other entry is left
+/// unplaced, which only matters if it holds a hit.
+fn ax_units(job: &TextJob) -> (String, Vec<Unit>) {
+    let (text, ranges) = join_with_ranges(&job.snapshot.text_nodes);
+    let shown = job.buffer.get().shown();
+    let units = ranges
+        .into_iter()
+        .enumerate()
+        .map(|(index, range)| {
+            let placement = job
+                .frames
+                .iter()
+                .find(|frame| frame.node == index)
+                .map_or(Placement::Missing, |frame| place_rect(frame.rect, shown));
+            Unit { range, placement }
+        })
+        .collect();
+    (text, units)
+}
+
+fn forward_text(
+    shared: &Shared,
+    job: TextJob,
+    text_hash: u64,
+    origin: TextOrigin,
+    text: String,
+    units: Vec<Unit>,
+) {
     shared.enqueue(
         &shared.scrubs,
         ScrubJob {
@@ -632,6 +689,7 @@ fn forward_text(shared: &Shared, job: TextJob, text_hash: u64, origin: TextOrigi
             window_title: job.snapshot.window_title,
             url: job.snapshot.url,
             text,
+            units,
             origin,
             buffer: job.buffer,
             hash: job.hash,
@@ -674,6 +732,13 @@ async fn scrub_stage(shared: Arc<Shared>) {
         }
         let extra = title_scrub.as_ref().map_or(0, Scrubbed::redaction_count)
             + url_scrub.as_ref().map_or(0, Scrubbed::redaction_count);
+        let mut redaction = plan(&job.text, &job.units, &scrubbed, job.origin == TextOrigin::Ocr);
+        // A hit in the title or URL has no box on the image: the title bar
+        // and address bar may show it. Store the frame as text only.
+        if extra > 0 {
+            redaction.unmapped = true;
+            redaction.regions.clear();
+        }
         let window_title = title_scrub.as_ref().map(|title| scrub_title_at(&title.text, level));
         let url = job.url.as_deref().map(|raw| scrub(&scrub_url(raw), level).text);
         let redaction_count =
@@ -693,6 +758,9 @@ async fn scrub_stage(shared: Arc<Shared>) {
                 text: scrubbed.text,
                 origin: job.origin,
                 redaction_count,
+                regions: redaction.regions,
+                unmapped: redaction.unmapped,
+                boxes: redaction.boxes,
                 buffer: job.buffer,
                 hash: job.hash,
                 text_hash: job.text_hash,
@@ -704,13 +772,14 @@ async fn scrub_stage(shared: Arc<Shared>) {
 }
 
 async fn encode_stage(shared: Arc<Shared>) {
-    while let Some(job) = shared.encodes.pop().await {
+    while let Some(mut job) = shared.encodes.pop().await {
         let deadline = Instant::now() + shared.config.encode_deadline;
         if Instant::now() >= deadline {
             shared.drop_frame(DropReason::StageTimeout, Some(StageId::Encode));
             continue;
         }
-        let media_path = if job.keep_image {
+        let keep_image = job.keep_image && paint_regions(&shared, &mut job);
+        let media_path = if keep_image {
             match seal_jpeg(&shared, &job, deadline).await {
                 Seal::Ready(path) => Some(path),
                 Seal::Stop => continue,
@@ -743,6 +812,7 @@ async fn encode_stage(shared: Arc<Shared>) {
                     redaction_count: job.redaction_count,
                     media_path,
                     phash: job.hash.to_be_bytes().to_vec(),
+                    boxes: job.boxes,
                 },
                 monitor_id: job.monitor_id,
                 hash: job.hash,
@@ -751,6 +821,28 @@ async fn encode_stage(shared: Arc<Shared>) {
                 mean_abs_diff: job.mean_abs_diff,
             },
         );
+    }
+}
+
+/// Paints every region before the frame is encoded. False means the image
+/// must not be stored: a hit had no box, or a box could not be painted.
+fn paint_regions(shared: &Shared, job: &mut EncodeJob) -> bool {
+    if job.unmapped {
+        shared.metrics.record_frame_image_dropped_unmapped();
+        return false;
+    }
+    if job.regions.is_empty() {
+        return true;
+    }
+    let buffer = job.buffer.get_mut();
+    let (width, height) = (buffer.width(), buffer.height());
+    if RegionRedactor.paint(buffer.bytes_mut(), width, height, &job.regions).is_ok() {
+        shared.metrics.record_frame_image_redacted();
+        true
+    } else {
+        job.unmapped = true;
+        shared.metrics.record_frame_image_dropped_unmapped();
+        false
     }
 }
 

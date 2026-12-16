@@ -92,8 +92,9 @@ pub use reader::{DbReader, DEFAULT_READER_COUNT};
 pub use rows::{
     ApiTokenRow, AppRow, AudioChunkWrite, AuditLogRow, AuditWrite, CaptureSessionRow,
     ChunkTranscriptWrite, ForgetOutcome, ForgetRequestRow, FrameRow, FrameTextRow, FrameWrite,
-    ModelInstalledRow, NewAudit, NewFrame, OpenedAudioChunk, OpenedSegmentKey, RetentionReport,
-    SchemaMeta, SegmentRow, ShredOutcome, TextSource, TranscriptWrite,
+    ImageBacklogFrame, ImageRedactionFinish, ModelInstalledRow, NewAudit, NewFrame, OcrBoxRow,
+    OcrBoxWrite, OpenedAudioChunk, OpenedSegmentKey, RetentionReport, SchemaMeta, SegmentRow,
+    ShredOutcome, TextSource, TranscriptWrite,
 };
 pub use rows::{
     ChunkSpeakerWrite, RememberedSpeaker, SpeakerRef, SpeakerRow, SpeakerSource,

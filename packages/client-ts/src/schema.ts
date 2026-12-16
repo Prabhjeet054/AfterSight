@@ -432,6 +432,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/v1/frames/{id}/boxes": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The stored text boxes of one frame, scrubbed (ADR 0028). The desktop
+         *     app's debug view draws them over the image.
+         */
+        readonly get: operations["getFrameBoxes"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/v1/frames/{id}/image": {
         readonly parameters: {
             readonly query?: never;
@@ -1452,6 +1472,21 @@ export interface components {
             /** @description Scrubbed window title. */
             readonly window_title: string | null;
         };
+        /**
+         * @description `GET /v1/frames/{id}/boxes`: where text sits on the stored image
+         *     (ADR 0028).
+         */
+        readonly FrameBoxes: {
+            /** @description Boxes in reading order. Empty for a frame captured before Phase 1. */
+            readonly boxes: readonly components["schemas"]["TextBox"][];
+            /**
+             * Format: int64
+             * @description Frame id.
+             */
+            readonly frame_id: number;
+            /** @description Always `true`. */
+            readonly untrusted: components["schemas"]["Untrusted"];
+        };
         /** @description `GET /v1/frames/{id}`. */
         readonly FrameResponse: {
             /** @description The frame. */
@@ -1646,6 +1681,17 @@ export interface components {
              * @description Frames dropped because a queue was full.
              */
             readonly frames_dropped_backpressure: number;
+            /**
+             * Format: int64
+             * @description Frames stored as text only because a redaction could not be placed
+             *     on the image (ADR 0028).
+             */
+            readonly frames_image_dropped_unmapped?: number;
+            /**
+             * Format: int64
+             * @description Frames stored with regions of the image painted over (ADR 0028).
+             */
+            readonly frames_image_redacted?: number;
             /**
              * Format: int64
              * @description Frames dropped as identical to the previous one.
@@ -2509,6 +2555,13 @@ export interface components {
              */
             readonly pause_on_screen_lock: boolean;
             /**
+             * @description Re-process images stored before image-region redaction (ADR 0028) in
+             *     the background: decrypt, OCR, paint over redacted text, re-encrypt,
+             *     and replace each file. Off by default; runs under the governor.
+             * @default false
+             */
+            readonly redact_existing_images: boolean;
+            /**
              * @description How aggressively captured text is scrubbed before it is stored.
              * @default strict
              */
@@ -2785,6 +2838,7 @@ export interface components {
              *         "com.seriflabs.affinityphoto2"
              *       ],
              *       "pause_on_screen_lock": true,
+             *       "redact_existing_images": false,
              *       "scrub_level": "strict",
              *       "skip_private_browsing": true
              *     }
@@ -2972,6 +3026,33 @@ export interface components {
          * @enum {string}
          */
         readonly TestCaptureReason: "no_screen_recording" | "paused" | "locked" | "excluded" | "private_window" | "secure_field" | "protected" | "secret" | "disk" | "busy" | "timeout" | "error";
+        /** @description One text box, normalized to the image with a top-left origin. */
+        readonly TextBox: {
+            /**
+             * Format: double
+             * @description Height, 0 through 1.
+             */
+            readonly h: number;
+            /** @description Painted over in the stored image. */
+            readonly redacted: boolean;
+            /** @description Scrubbed text: a redacted span reads `[REDACTED:<LABEL>]`. */
+            readonly text: string;
+            /**
+             * Format: double
+             * @description Width, 0 through 1.
+             */
+            readonly w: number;
+            /**
+             * Format: double
+             * @description Left edge, 0 through 1.
+             */
+            readonly x: number;
+            /**
+             * Format: double
+             * @description Top edge, 0 through 1.
+             */
+            readonly y: number;
+        };
         /**
          * @description macOS thermal state.
          * @enum {string}
@@ -5511,6 +5592,119 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["FrameResponse"];
+                };
+            };
+            /** @description The id is not a positive integer. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The frame was not found. */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["NotFoundError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly getFrameBoxes: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description Frame id. */
+                readonly id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The frame's boxes. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["FrameBoxes"];
                 };
             };
             /** @description The id is not a positive integer. */

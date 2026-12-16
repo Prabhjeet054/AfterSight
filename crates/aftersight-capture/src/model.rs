@@ -265,22 +265,7 @@ pub fn hash_text(nodes: &[String]) -> u64 {
 /// Joins text nodes with newlines, stopping at `100_000` characters.
 #[must_use]
 pub fn join_text(nodes: &[String]) -> String {
-    let mut out = String::new();
-    let mut chars = 0_usize;
-    for (index, node) in nodes.iter().enumerate() {
-        if index > 0 && chars < 100_000 {
-            out.push('\n');
-            chars += 1;
-        }
-        for ch in node.chars() {
-            if chars >= 100_000 {
-                return out;
-            }
-            out.push(ch);
-            chars += 1;
-        }
-    }
-    out
+    crate::region::join_with_ranges(nodes).0
 }
 
 #[cfg(test)]

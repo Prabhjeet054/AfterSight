@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use aftersight_api::{
     AppList, CapturePatch, DeletedAll, ForgetLast, ForgetRange, ForgetRequest, Forgotten,
-    FrameResponse, Health, McpPatch, PauseState, PermissionGrants, PermissionKind, PrivacyPatch,
+    FrameBoxes, FrameResponse, Health, McpPatch, PauseState, PermissionGrants, PermissionKind, PrivacyPatch,
     RetentionPatch, Revoked, ScrubLevel, SearchPage, SearchQuery, SettingsPatch, Storage,
     TestCapture, TokenList, UiPatch, DEFAULT_EXCLUDED_BUNDLE_IDS, DEFAULT_MCP_EXCLUDED_BUNDLE_IDS,
 };
@@ -108,6 +108,17 @@ pub async fn timeline(
 pub async fn get_frame(daemon: Shared<'_>, id: i64) -> Result<FrameResponse, CommandError> {
     let id = validate::frame_id(id)?;
     daemon.call(|client| async move { client.frame(id).await }).await
+}
+
+/// Where text sits on one frame's stored image (ADR 0028), for the frame
+/// viewer's debug overlay. Development builds only: a release build refuses.
+#[tauri::command]
+pub async fn get_frame_boxes(daemon: Shared<'_>, id: i64) -> Result<FrameBoxes, CommandError> {
+    if !cfg!(debug_assertions) {
+        return Err(CommandError::invalid("the box overlay is only in development builds"));
+    }
+    let id = validate::frame_id(id)?;
+    daemon.call(|client| async move { client.frame_boxes(id).await }).await
 }
 
 /// Apps seen in the history, for the exclusion picker and the search filter.

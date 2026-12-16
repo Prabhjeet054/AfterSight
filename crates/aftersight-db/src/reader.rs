@@ -99,6 +99,34 @@ impl DbReader {
         self.read(move |conn| map_statement(crate::api_read::select_frame(conn, id))).await
     }
 
+    /// The stored text boxes of one frame, in reading order (ADR 0028).
+    /// Empty for a frame without boxes or an absent id.
+    pub async fn frame_boxes(
+        &self,
+        id: aftersight_core::FrameId,
+    ) -> Result<Vec<crate::OcrBoxRow>, DbError> {
+        self.read(move |conn| map_statement(crate::api_read::select_frame_boxes(conn, id))).await
+    }
+
+    /// Up to `limit` Phase 0 frames whose image still needs region redaction,
+    /// by id after `after` (ADR 0028).
+    pub async fn image_backlog(
+        &self,
+        after: aftersight_core::FrameId,
+        limit: u32,
+    ) -> Result<Vec<crate::ImageBacklogFrame>, DbError> {
+        let after = after.as_raw();
+        self.read(move |conn| {
+            map_statement(crate::api_read::select_image_backlog(conn, after, limit))
+        })
+        .await
+    }
+
+    /// How many Phase 0 images still need region redaction.
+    pub async fn image_backlog_count(&self) -> Result<i64, DbError> {
+        self.read(|conn| map_statement(crate::api_read::count_image_backlog(conn))).await
+    }
+
     /// Every speaker, oldest first. No voiceprints: a count only.
     pub async fn speakers(&self) -> Result<Vec<crate::SpeakerRow>, DbError> {
         self.read(crate::speaker_sql::speakers).await

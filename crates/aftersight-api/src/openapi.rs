@@ -45,6 +45,7 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         crate::read_routes::timeline,
         crate::read_routes::frame,
         crate::read_routes::frame_image,
+        crate::read_routes::frame_boxes,
         crate::read_routes::apps,
         crate::read_routes::events,
         crate::write_routes::pause,

@@ -72,5 +72,67 @@ class Scan(unittest.TestCase):
                 self.assertIsNone(scan.find(text, canary["core"]), (name, canary["kind"]))
 
 
+class ImageRedactionMode(unittest.TestCase):
+    """canary.sh --image-redaction: 10 canaries, TextEdit and Safari, images are leaks."""
+
+    def setUp(self):
+        self.run_dir = Path(tempfile.mkdtemp())
+        subprocess.run([sys.executable, str(HERE / "canary_gen.py"), str(self.run_dir), "--image-redaction"],
+                       check=True, capture_output=True)
+        self.spec = json.loads((self.run_dir / "canaries.json").read_text())
+        self.data = self.run_dir / "data"
+        self.logs = self.run_dir / "logs"
+        (self.data / "media").mkdir(parents=True)
+        self.logs.mkdir()
+        self.frames = self.run_dir / "export" / "frames"
+        self.frames.mkdir(parents=True)
+        (self.run_dir / "search").mkdir()
+        for surface, word in self.spec["controls"].items():
+            self.frame(f"control-{surface}", f"Control word: {word}", "com.apple.TextEdit")
+            (self.run_dir / "search" / f"control-{surface}.json").write_text(json.dumps({"hits": [{"frame_id": 1}]}))
+        self.ocr_text = {}
+        self.real_ocr = scan.ocr
+        scan.ocr = lambda images, work: {path.stem: self.ocr_text.get(path.stem, "") for path in images}
+
+    def tearDown(self):
+        scan.ocr = self.real_ocr
+
+    def frame(self, name, text, bundle):
+        (self.frames / f"{name}.json").write_text(json.dumps({"untrusted": True, "frame": {"text": text, "bundle_id": bundle}}))
+        (self.frames / f"{name}.jpg").write_bytes(b"\xff\xd8 not decoded: OCR is stubbed")
+
+    def test_ten_canaries_on_textedit_and_safari_only(self):
+        self.assertEqual(len(self.spec["canaries"]), 10)
+        self.assertEqual([c["id"] for c in self.spec["canaries"]], list(range(1, 11)))
+        self.assertEqual({c["surface"] for c in self.spec["canaries"]}, {"textedit", "safari"})
+        self.assertEqual(set(self.spec["controls"]), {"textedit", "safari"})
+        self.assertFalse((self.run_dir / "terminal.txt").exists())
+
+    def test_clean_images_are_clean(self):
+        self.frame("1001", "notes: [REDACTED:AWSKEY]", "com.apple.TextEdit")
+        self.ocr_text["1001"] = "Aftersight canary run"
+        report = scan.scan(self.run_dir, self.data, self.logs, False, images_are_leaks=True)
+        self.assertEqual(report["verdict"], "CLEAN")
+        self.assertTrue(report["ocr_images"])
+        self.assertEqual(report["image_leaks"], [])
+
+    def test_every_image_hit_is_a_leak_and_names_the_app_in_front(self):
+        textedit = next(c for c in self.spec["canaries"] if c["surface"] == "textedit")
+        safari = next(c for c in self.spec["canaries"] if c["surface"] == "safari")
+        self.frame("2001", "x", "com.apple.TextEdit")
+        self.frame("2002", "y", "com.apple.TextEdit")
+        self.ocr_text["2001"] = textedit["core"][:12]
+        self.ocr_text["2002"] = safari["core"]
+        report = scan.scan(self.run_dir, self.data, self.logs, False, images_are_leaks=True)
+        self.assertEqual(report["verdict"], "LEAK")
+        leaks = {(leak["id"], leak["frame"]): leak["canary_app_in_front"] for leak in report["image_leaks"]}
+        self.assertEqual(leaks, {(textedit["id"], "2001"): True, (safari["id"], "2002"): False})
+        text = scan.markdown(report)
+        self.assertIn("region redaction failed", text)
+        self.assertIn("background window (T12 residual)", text)
+        for canary in self.spec["canaries"]:
+            self.assertIsNone(scan.find(text, canary["core"]), canary["kind"])
+
+
 if __name__ == "__main__":
     unittest.main()

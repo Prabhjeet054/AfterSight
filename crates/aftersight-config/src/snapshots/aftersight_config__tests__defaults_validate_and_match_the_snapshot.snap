@@ -43,6 +43,7 @@ ocr_preferred_bundle_ids = [
     "com.adobe.Photoshop",
     "com.seriflabs.affinityphoto2",
 ]
+redact_existing_images = false
 
 [retention]
 keep_days = 30

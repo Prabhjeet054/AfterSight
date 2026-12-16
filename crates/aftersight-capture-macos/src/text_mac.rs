@@ -15,17 +15,22 @@ use std::sync::{Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use aftersight_capture::{AxSnapshot, CaptureError, TextSource};
+use aftersight_capture::{
+    hit_nodes, AxSnapshot, CaptureError, LocatedText, ScreenRect, TextSource,
+};
+use aftersight_config::ScrubLevel;
 use aftersight_core::CoreError;
 use objc2_app_kit::NSRunningApplication;
-use objc2_application_services::{AXError, AXUIElement};
+use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
 use objc2_core_foundation::{
-    CFBoolean, CFGetTypeID, CFHash, CFRetained, CFString, CFType, ConcreteType, CFURL,
+    CFBoolean, CFGetTypeID, CFHash, CFRetained, CFString, CFType, CGPoint, CGSize, ConcreteType,
+    CFURL,
 };
 use objc2_foundation::NSString;
 
 use crate::text::{
-    capture_tree, is_secure, AxNode, TreeCache, WalkLimits, WalkMeta, AX_MESSAGING_TIMEOUT_SECONDS,
+    capture_located, is_secure, AxNode, TreeCache, WalkLimits, WalkMeta,
+    AX_MESSAGING_TIMEOUT_SECONDS,
 };
 use crate::trigger_mac::front_pid;
 
@@ -41,7 +46,9 @@ pub struct MacTextSource {
 
 struct Request {
     deadline: Instant,
-    reply: std::sync::mpsc::Sender<Result<AxSnapshot, CoreError>>,
+    /// `Some` reads the frames of hit entries at this scrub level.
+    level: Option<ScrubLevel>,
+    reply: std::sync::mpsc::Sender<Result<LocatedText, CoreError>>,
 }
 
 impl MacTextSource {
@@ -71,6 +78,20 @@ impl Drop for MacTextSource {
 
 impl TextSource for MacTextSource {
     fn focused_text(&self, deadline: Instant) -> Result<AxSnapshot, CoreError> {
+        self.request(deadline, None).map(|located| located.snapshot)
+    }
+
+    fn located_text(&self, deadline: Instant, level: ScrubLevel) -> Result<LocatedText, CoreError> {
+        self.request(deadline, Some(level))
+    }
+}
+
+impl MacTextSource {
+    fn request(
+        &self,
+        deadline: Instant,
+        level: Option<ScrubLevel>,
+    ) -> Result<LocatedText, CoreError> {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err(CaptureError::deadline_error());
@@ -80,7 +101,7 @@ impl TextSource for MacTextSource {
             return Err(CaptureError::backend_error());
         };
         let (reply, rx) = std::sync::mpsc::channel();
-        match tx.try_send(Request { deadline, reply }) {
+        match tx.try_send(Request { deadline, level, reply }) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => return Err(CaptureError::deadline_error()),
             Err(TrySendError::Disconnected(_)) => return Err(CaptureError::backend_error()),
@@ -96,7 +117,7 @@ fn serve(rx: &Receiver<Request>) {
     let mut cache = TreeCache::new();
     let attrs = Rc::new(Attrs::new());
     while let Ok(request) = rx.recv() {
-        let result = read_focused(&mut cache, &attrs, request.deadline);
+        let result = read_focused(&mut cache, &attrs, request.deadline, request.level);
         let _ = request.reply.send(result);
     }
 }
@@ -105,15 +126,17 @@ fn read_focused(
     cache: &mut TreeCache,
     attrs: &Rc<Attrs>,
     deadline: Instant,
-) -> Result<AxSnapshot, CoreError> {
+    level: Option<ScrubLevel>,
+) -> Result<LocatedText, CoreError> {
+    let unlocated = |snapshot| LocatedText { snapshot, frames: Vec::new() };
     if Instant::now() >= deadline {
         return Err(CaptureError::deadline_error());
     }
     let Some((pid, bundle, name)) = front_application() else {
-        return Ok(blank("", ""));
+        return Ok(unlocated(blank("", "")));
     };
     let Some(app) = application(pid) else {
-        return Ok(blank(&bundle, &name));
+        return Ok(unlocated(blank(&bundle, &name)));
     };
     // SAFETY: `app` is the +1 application element just created. The timeout is
     // the documented per-element messaging budget.
@@ -127,11 +150,11 @@ fn read_focused(
             let private_window = title
                 .as_deref()
                 .is_some_and(|title| crate::text::private_signal(&bundle, title, "", 0));
-            return Ok(secure_snapshot(&bundle, &name, title, private_window));
+            return Ok(unlocated(secure_snapshot(&bundle, &name, title, private_window)));
         }
     }
     let Some(window) = window_element(&app, attrs) else {
-        return Ok(blank(&bundle, &name));
+        return Ok(unlocated(blank(&bundle, &name)));
     };
     let token = window_token(&window);
     let root = El::open(window, Rc::clone(attrs));
@@ -142,7 +165,13 @@ fn read_focused(
         window_token: token,
         limits: WalkLimits::production(),
     };
-    Ok(capture_tree(&root, &meta, || Instant::now() >= deadline, cache))
+    let expired = || Instant::now() >= deadline;
+    Ok(match level {
+        Some(level) => {
+            capture_located(&root, &meta, expired, cache, &|nodes| hit_nodes(nodes, level))
+        }
+        None => capture_located(&root, &meta, expired, cache, &|_| Vec::new()),
+    })
 }
 
 fn secure_snapshot(
@@ -244,6 +273,8 @@ struct Attrs {
     focused: CFRetained<CFString>,
     hidden: CFRetained<CFString>,
     url: CFRetained<CFString>,
+    position: CFRetained<CFString>,
+    size: CFRetained<CFString>,
     focused_window: CFRetained<CFString>,
     main_window: CFRetained<CFString>,
     windows: CFRetained<CFString>,
@@ -262,6 +293,8 @@ impl Attrs {
             focused: CFString::from_static_str("AXFocused"),
             hidden: CFString::from_static_str("AXHidden"),
             url: CFString::from_static_str("AXURL"),
+            position: CFString::from_static_str("AXPosition"),
+            size: CFString::from_static_str("AXSize"),
             focused_window: CFString::from_static_str("AXFocusedWindow"),
             main_window: CFString::from_static_str("AXMainWindow"),
             windows: CFString::from_static_str("AXWindows"),
@@ -382,6 +415,33 @@ impl AxNode for El {
         let element = self.kids.borrow().as_ref().and_then(|kids| kids.get(index).cloned())?;
         Some(Self::open(element, Rc::clone(&self.attrs)))
     }
+    fn frame(&self) -> Option<ScreenRect> {
+        let origin: CGPoint = ax_value(&self.element, &self.attrs.position, AXValueType::CGPoint)?;
+        let size: CGSize = ax_value(&self.element, &self.attrs.size, AXValueType::CGSize)?;
+        Some(ScreenRect { x: origin.x, y: origin.y, width: size.width, height: size.height })
+    }
+}
+
+/// An `AXValue` attribute decoded as `T`, which must be the C struct for
+/// `kind`: `CGPoint` for `CGPoint`, `CGSize` for `CGSize`.
+fn ax_value<T: Copy + Default>(
+    element: &AXUIElement,
+    name: &CFString,
+    kind: AXValueType,
+) -> Option<T> {
+    let Read::Value(value) = read_attr(element, name) else {
+        return None;
+    };
+    let value = value.downcast_ref::<AXValue>()?;
+    // SAFETY: `value` is a live AXValue. Its type is checked before decoding.
+    if unsafe { value.r#type() } != kind {
+        return None;
+    }
+    let mut out = T::default();
+    // SAFETY: `out` is a `T`, the struct `kind` names, and is writable for
+    // its size. `value` reports `kind`, so the copy writes exactly one `T`.
+    let ok = unsafe { value.value(kind, NonNull::from(&mut out).cast()) };
+    ok.then_some(out)
 }
 
 impl El {

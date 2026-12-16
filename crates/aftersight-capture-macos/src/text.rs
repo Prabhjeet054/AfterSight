@@ -36,7 +36,7 @@
 use std::collections::{hash_map::DefaultHasher, VecDeque};
 use std::hash::{Hash, Hasher};
 
-use aftersight_capture::AxSnapshot;
+use aftersight_capture::{AxSnapshot, LocatedText, NodeFrame, ScreenRect, MAX_LOCATED_NODES};
 
 /// Deepest node the walk will enter. The root window is depth 0.
 pub const MAX_DEPTH: u32 = 40;
@@ -125,6 +125,11 @@ pub trait AxNode: Clone {
     fn child_count(&self) -> usize;
     /// Child `index`, if it is still available.
     fn child(&self, index: usize) -> Option<Self>;
+    /// `AXPosition` and `AXSize`, in global points with a top-left origin.
+    /// Read only for nodes whose text holds a scrubber hit (ADR 0028).
+    fn frame(&self) -> Option<ScreenRect> {
+        None
+    }
 }
 
 /// Previous walks, keyed by process and window.
@@ -173,17 +178,51 @@ struct Walked {
     title: String,
 }
 
+/// Picks the text entries that hold a scrubber hit.
+pub type HitPicker<'a> = &'a dyn Fn(&[String]) -> Vec<usize>;
+
 /// Walk `window`. A matching cache entry skips the value walk.
+#[cfg(test)]
 pub fn capture_tree<N: AxNode>(
     window: &N,
     meta: &WalkMeta<'_>,
     expired: impl Fn() -> bool,
     cache: &mut TreeCache,
 ) -> AxSnapshot {
-    let probed = walk(window.clone(), meta, &expired, false);
+    capture_inner(window, meta, &expired, cache, None).snapshot
+}
+
+/// [`capture_tree`] plus the frames of text entries `hits` selects
+/// (ADR 0028). `hits` gets the text entries and returns the indexes that hold
+/// a scrubber hit.
+///
+/// At most [`MAX_LOCATED_NODES`] elements are asked for a frame, and none
+/// after `expired` turns true. A hit entry without a frame stays unplaced; the
+/// pipeline then stores that frame without its image. A walk with a hit is
+/// never served from or stored in the cache: a window can move without
+/// changing its tree.
+pub fn capture_located<N: AxNode>(
+    window: &N,
+    meta: &WalkMeta<'_>,
+    expired: impl Fn() -> bool,
+    cache: &mut TreeCache,
+    hits: HitPicker<'_>,
+) -> LocatedText {
+    capture_inner(window, meta, &expired, cache, Some(hits))
+}
+
+fn capture_inner<N: AxNode>(
+    window: &N,
+    meta: &WalkMeta<'_>,
+    expired: &impl Fn() -> bool,
+    cache: &mut TreeCache,
+    hits: Option<HitPicker<'_>>,
+) -> LocatedText {
+    let unlocated = |snapshot| LocatedText { snapshot, frames: Vec::new() };
+    let (probed, _) = walk(window.clone(), meta, expired, false);
     if !probed.truncated {
         if let Some(hit) = cache.find(meta.pid, meta.window_token, probed.stamp) {
-            return hit;
+            return unlocated(hit);
         }
     }
     if probed.secure_focused {
@@ -191,16 +230,56 @@ pub fn capture_tree<N: AxNode>(
         if !probed.truncated {
             cache.insert(meta.pid, meta.window_token, probed.stamp, snapshot.clone());
         }
-        return snapshot;
+        return unlocated(snapshot);
     }
-    let read = walk(window.clone(), meta, &expired, true);
+    let (read, owners) = walk(window.clone(), meta, expired, true);
     let text = if read.secure_focused { Vec::new() } else { read.text.clone() };
     let url = if read.secure_focused { None } else { read.url.clone() };
     let snapshot = snapshot_of(meta, &read.title, text, url, &read);
-    if !read.truncated && !probed.truncated {
-        cache.insert(meta.pid, meta.window_token, probed.stamp, snapshot.clone());
+    let hit_entries = match hits {
+        Some(hits) if !snapshot.text_nodes.is_empty() => hits(&snapshot.text_nodes),
+        _ => Vec::new(),
+    };
+    if hit_entries.is_empty() {
+        if !read.truncated && !probed.truncated {
+            cache.insert(meta.pid, meta.window_token, probed.stamp, snapshot.clone());
+        }
+        return unlocated(snapshot);
     }
-    snapshot
+    let frames = locate(&owners, &hit_entries, expired);
+    LocatedText { snapshot, frames }
+}
+
+/// Reads the frame of each element that produced a hit entry, at most
+/// [`MAX_LOCATED_NODES`] elements, stopping when `expired`.
+fn locate<N: AxNode>(
+    owners: &[Owner<N>],
+    hit_entries: &[usize],
+    expired: &impl Fn() -> bool,
+) -> Vec<NodeFrame> {
+    let mut frames = Vec::new();
+    let mut asked = 0_usize;
+    for owner in owners {
+        let entries = owner.first..owner.first + owner.count;
+        if !hit_entries.iter().any(|entry| entries.contains(entry)) {
+            continue;
+        }
+        if asked >= MAX_LOCATED_NODES || expired() {
+            break;
+        }
+        asked += 1;
+        if let Some(rect) = owner.node.frame() {
+            frames.extend(entries.map(|node| NodeFrame { node, rect }));
+        }
+    }
+    frames
+}
+
+/// The element that produced `count` text entries starting at `first`.
+struct Owner<N> {
+    node: N,
+    first: usize,
+    count: usize,
 }
 
 fn snapshot_of(
@@ -227,7 +306,8 @@ fn walk<N: AxNode>(
     meta: &WalkMeta<'_>,
     expired: &impl Fn() -> bool,
     read_values: bool,
-) -> Walked {
+) -> (Walked, Vec<Owner<N>>) {
+    let mut owners = Vec::new();
     let mut walked = Walked {
         text: Vec::new(),
         url: None,
@@ -274,7 +354,12 @@ fn walk<N: AxNode>(
         }
         if read_values {
             consider_url(&mut walked, &node);
+            let first = walked.text.len();
             collect_text(&mut walked, &node, meta.limits.chars);
+            let count = walked.text.len() - first;
+            if count > 0 {
+                owners.push(Owner { node: node.clone(), first, count });
+            }
         }
         if walked.text.iter().map(|item| item.chars().count()).sum::<usize>() >= meta.limits.chars
             && read_values
@@ -298,7 +383,7 @@ fn walk<N: AxNode>(
             }
         }
     }
-    walked
+    (walked, owners)
 }
 
 fn consider_url<N: AxNode>(walked: &mut Walked, node: &N) {
@@ -456,9 +541,9 @@ mod tests {
     use std::rc::Rc;
 
     use super::{
-        capture_tree, is_secure, private_signal, TreeCache, WalkLimits, WalkMeta, ARC, CHROME,
-        EDGE, FIREFOX, MAX_CHARS, MAX_DEPTH, MAX_NODES, ROLE_BUTTON, ROLE_CELL, ROLE_FIELD,
-        ROLE_SECURE, ROLE_STATIC, SAFARI,
+        capture_located, capture_tree, is_secure, private_signal, TreeCache, WalkLimits, WalkMeta,
+        ARC, CHROME, EDGE, FIREFOX, MAX_CHARS, MAX_DEPTH, MAX_NODES, ROLE_BUTTON, ROLE_CELL,
+        ROLE_FIELD, ROLE_SECURE, ROLE_STATIC, SAFARI,
     };
 
     #[derive(Clone)]
@@ -479,6 +564,8 @@ mod tests {
         hidden: bool,
         failed: bool,
         value_reads: Option<Rc<Cell<u32>>>,
+        frame: Option<aftersight_capture::ScreenRect>,
+        frame_reads: Option<Rc<Cell<u32>>>,
         children: Vec<usize>,
     }
 
@@ -531,6 +618,12 @@ mod tests {
                 .get(index)
                 .map(|child| Self { tree: Rc::clone(&self.tree), index: *child })
         }
+        fn frame(&self) -> Option<aftersight_capture::ScreenRect> {
+            if let Some(reads) = &self.raw().frame_reads {
+                reads.set(reads.get().saturating_add(1));
+            }
+            self.raw().frame
+        }
     }
 
     fn raw(role: &'static str) -> Raw {
@@ -546,6 +639,8 @@ mod tests {
             hidden: false,
             failed: false,
             value_reads: None,
+            frame: None,
+            frame_reads: None,
             children: Vec::new(),
         }
     }
@@ -569,6 +664,87 @@ mod tests {
         assert_eq!(MAX_DEPTH, 40);
         assert_eq!(MAX_NODES, 5_000);
         assert_eq!(MAX_CHARS, 100_000);
+    }
+
+    fn at(x: f64) -> aftersight_capture::ScreenRect {
+        aftersight_capture::ScreenRect { x, y: 10.0, width: 30.0, height: 12.0 }
+    }
+
+    const KEY: &str = concat!("sk", "_live_", "Q8wFakeAsRedactTest2026x");
+
+    /// A window of `texts.len()` static texts, each with a frame at x = index.
+    fn located_tree(texts: &[&'static str], reads: &Rc<Cell<u32>>) -> Vec<Raw> {
+        let mut window = raw("AXWindow");
+        window.children = (1..=texts.len()).collect();
+        let mut nodes = vec![window];
+        for (index, text) in texts.iter().enumerate() {
+            let mut label = raw(ROLE_STATIC);
+            label.value = text;
+            label.frame = Some(at(f64::from(u32::try_from(index).expect("index"))));
+            label.frame_reads = Some(Rc::clone(reads));
+            nodes.push(label);
+        }
+        nodes
+    }
+
+    fn hits(nodes: &[String]) -> Vec<usize> {
+        aftersight_capture::hit_nodes(nodes, aftersight_config::ScrubLevel::Standard)
+    }
+
+    #[test]
+    fn frames_are_read_only_for_hit_nodes() {
+        let reads = Rc::new(Cell::new(0));
+        let tree = Rc::new(located_tree(&["Invoices", KEY, "Total"], &reads));
+        let root = Node { tree, index: 0 };
+        let meta = meta("com.example.Notes", WalkLimits::production());
+        let mut cache = TreeCache::new();
+        let located = capture_located(&root, &meta, || false, &mut cache, &hits);
+        assert_eq!(located.snapshot.text_nodes.len(), 3);
+        assert_eq!(located.frames.len(), 1);
+        assert_eq!(located.frames[0].node, 1);
+        assert_eq!(located.frames[0].rect, at(1.0));
+        assert_eq!(reads.get(), 1, "only the hit element is asked for a frame");
+        // A walk with a hit is not cached: the window may move without
+        // changing its tree, so the next walk reads the frame again.
+        let again = capture_located(&root, &meta, || false, &mut cache, &hits);
+        assert_eq!(again.frames.len(), 1);
+        assert_eq!(reads.get(), 2);
+        // A clean walk reads no frame.
+        let clean = Rc::new(located_tree(&["Invoices", "Total"], &reads));
+        let located = capture_located(
+            &Node { tree: clean, index: 0 },
+            &meta,
+            || false,
+            &mut TreeCache::new(),
+            &hits,
+        );
+        assert_eq!(located.frames.len(), 0);
+        assert_eq!(reads.get(), 2);
+    }
+
+    #[test]
+    fn frame_reads_stop_at_the_cap_and_the_deadline() {
+        let reads = Rc::new(Cell::new(0));
+        let texts: Vec<&'static str> = vec![KEY; aftersight_capture::MAX_LOCATED_NODES + 5];
+        let tree = Rc::new(located_tree(&texts, &reads));
+        let root = Node { tree, index: 0 };
+        let meta = meta("com.example.Notes", WalkLimits::production());
+        let located = capture_located(&root, &meta, || false, &mut TreeCache::new(), &hits);
+        assert_eq!(located.frames.len(), aftersight_capture::MAX_LOCATED_NODES);
+        assert_eq!(reads.get(), u32::try_from(aftersight_capture::MAX_LOCATED_NODES).expect("cap"));
+        // The deadline passes ten frame reads after the two walks (one check
+        // per visited node each): the rest stay unplaced, and the pipeline
+        // then drops the image.
+        let calls = Cell::new(0_usize);
+        let walks = 2 * (texts.len() + 1);
+        let expired = || {
+            calls.set(calls.get() + 1);
+            calls.get() > walks + 10
+        };
+        let before = reads.get();
+        let late = capture_located(&root, &meta, expired, &mut TreeCache::new(), &hits);
+        assert_eq!(late.frames.len(), 10);
+        assert_eq!(reads.get() - before, 10);
     }
 
     #[test]

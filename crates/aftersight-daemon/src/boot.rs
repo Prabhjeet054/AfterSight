@@ -266,6 +266,30 @@ fn start_ml(
 }
 
 #[cfg(target_os = "macos")]
+/// The opt-in stored-image redaction backfill (ADR 0028), when it is on and
+/// the governor runs.
+fn start_backfill(
+    paths: &AppPaths,
+    settings: &Settings,
+    governor: Option<&crate::governor::GovernorRuntime>,
+    db: &aftersight_db::CaptureDb,
+    writer: &aftersight_db::DbWriter,
+) -> Option<crate::image_backfill::BackfillRuntime> {
+    crate::image_backfill::BackfillRuntime::start(
+        settings,
+        governor.map(|runtime| crate::image_backfill::BackfillDeps {
+            reader: db.reader().clone(),
+            writer: writer.clone(),
+            media_dir: paths.media_dir().to_path_buf(),
+            clock: Arc::new(SystemClock),
+            governor: Arc::clone(runtime.governor()),
+            ocr: Arc::new(aftersight_capture_macos::MacOcrEngine::new()),
+            decode: aftersight_capture_macos::decode_jpeg,
+        }),
+    )
+}
+
+#[cfg(target_os = "macos")]
 async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result<(), CoreError> {
     use std::sync::Arc;
 
@@ -293,6 +317,7 @@ async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result
     publish_health(supervisor.health(clock.now_ms()));
     let health = subscribe_health().ok_or(CoreError::api("health was not published"))?;
     let (governor, indexer) = start_ml(paths, settings, &metrics, &db, &writer);
+    let backfill = start_backfill(paths, settings, governor.as_ref(), &db, &writer);
     let gate = Arc::new(PauseGate::new());
     let (events, _hold) = broadcast::channel(64);
     let settings_handle =
@@ -344,6 +369,9 @@ async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result
     if !settings.capture.enabled {
         let _ = wait_for_stop().await;
         api.shutdown().await?;
+        if let Some(backfill) = backfill {
+            backfill.stop().await;
+        }
         indexer.stop().await;
         let _ = writer.end_session(session, clock.now_ms(), Some("disabled")).await;
         return Ok(());
@@ -351,6 +379,9 @@ async fn macos_run(paths: &AppPaths, settings: &Settings, quality: u8) -> Result
     let result = capture(paths, settings, quality, &writer, session, &metrics, gate, events).await;
     if api.shutdown().await.is_err() {
         tracing::error!("the api server could not stop");
+    }
+    if let Some(backfill) = backfill {
+        backfill.stop().await;
     }
     indexer.stop().await;
     drop(governor);

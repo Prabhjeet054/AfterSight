@@ -8,7 +8,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use aftersight_core::{AppId, FrameId, SegmentId};
 use aftersight_db::{
-    DbError, DbWriter, FrameWrite, TextSource as StoredText, WriteError, SEGMENT_MS,
+    DbError, DbWriter, FrameWrite, OcrBoxWrite, TextSource as StoredText, WriteError, SEGMENT_MS,
 };
 
 /// One scrubbed frame ready for the writer.
@@ -40,6 +40,8 @@ pub struct PersistFrame {
     pub media_path: Option<String>,
     /// Perceptual hash, 8 bytes.
     pub phash: Vec<u8>,
+    /// Text boxes for `ocr_boxes`, scrubbed (ADR 0028).
+    pub boxes: Vec<OcrBoxWrite>,
 }
 
 /// Where the stored text came from.
@@ -113,20 +115,23 @@ impl DbWriterSink {
         let segment = self.segment_id(frame.ts).await?;
         let queued = self
             .writer
-            .try_insert_frame(FrameWrite {
-                id: Some(frame.frame_id),
-                ts: frame.ts,
-                segment_id: segment,
-                monitor_id: frame.monitor_id,
-                app_id: app,
-                window_title: frame.window_title,
-                url: frame.url,
-                media_path: frame.media_path,
-                phash: Some(frame.phash),
-                text_source: stored_text_source(frame.origin),
-                redaction_count: frame.redaction_count,
-                text: frame.text,
-            })
+            .try_insert_frame_with_boxes(
+                FrameWrite {
+                    id: Some(frame.frame_id),
+                    ts: frame.ts,
+                    segment_id: segment,
+                    monitor_id: frame.monitor_id,
+                    app_id: app,
+                    window_title: frame.window_title,
+                    url: frame.url,
+                    media_path: frame.media_path,
+                    phash: Some(frame.phash),
+                    text_source: stored_text_source(frame.origin),
+                    redaction_count: frame.redaction_count,
+                    text: frame.text,
+                },
+                frame.boxes,
+            )
             .map_err(map_write)?;
         match tokio::time::timeout(std::time::Duration::from_secs(5), queued).await {
             Ok(Ok(Ok(_id))) => Ok(()),

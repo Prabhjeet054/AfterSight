@@ -8,13 +8,73 @@ import * as Tooltip from "@radix-ui/react-tooltip";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject } from "react";
 
 import { formatTime } from "../lib/format";
-import { frameImageUrl, ipc, type DayFrame, type Frame } from "../lib/ipc";
+import { frameImageUrl, ipc, type DayFrame, type Frame, type TextBox } from "../lib/ipc";
 import { describeRedaction, splitRedactions } from "../lib/redaction";
 import { dayBounds, minuteRange } from "../lib/timeline";
 import { describe, useApp } from "../store";
 import { Button, Kbd, Notice } from "./ui";
 
 const EMPTY: readonly DayFrame[] = [];
+
+/**
+ * Development builds only (ADR 0028): outlines the stored text boxes over the
+ * image, red where the box was painted over. Production builds drop it
+ * through `import.meta.env.DEV`, and the command refuses in a release build.
+ */
+export function BoxOverlay({ id }: { readonly id: number }) {
+  const [shown, setShown] = useState(false);
+  const [boxes, setBoxes] = useState<readonly TextBox[] | null>(null);
+  useEffect(() => {
+    if (!shown) {
+      return;
+    }
+    let live = true;
+    ipc
+      .frameBoxes(id)
+      .then((response) => {
+        if (live) {
+          setBoxes(response.boxes);
+        }
+      })
+      .catch(() => {
+        if (live) {
+          setBoxes([]);
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [id, shown]);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setShown((value) => !value);
+        }}
+        className="absolute right-1 top-1 rounded bg-surface/80 px-1.5 py-0.5 text-[10px] text-muted"
+      >
+        {shown ? "Hide boxes" : "Show boxes"}
+      </button>
+      {shown && boxes !== null && (
+        <div aria-hidden="true" data-testid="box-overlay" className="pointer-events-none absolute inset-0">
+          {boxes.map((box, index) => (
+            <div
+              key={index}
+              className={box.redacted ? "absolute border-2 border-red-500" : "absolute border border-sky-400/70"}
+              style={{
+                left: `${box.x * 100}%`,
+                top: `${box.y * 100}%`,
+                width: `${box.w * 100}%`,
+                height: `${box.h * 100}%`,
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
 
 export function FrameViewer() {
   const id = useApp((state) => state.frameId);
@@ -225,14 +285,17 @@ function FrameBody({
             {imageFailed ? (
               <p className="p-6 text-sm text-muted">The image is not available.</p>
             ) : (
-              <img
-                src={frameImageUrl(frame.id)}
-                alt={`Screen of ${frame.app} at ${formatTime(frame.ts)}`}
-                onError={() => {
-                  setImageFailed(true);
-                }}
-                className="max-h-full max-w-full object-contain"
-              />
+              <div className="relative max-h-full max-w-full">
+                <img
+                  src={frameImageUrl(frame.id)}
+                  alt={`Screen of ${frame.app} at ${formatTime(frame.ts)}`}
+                  onError={() => {
+                    setImageFailed(true);
+                  }}
+                  className="block max-h-full max-w-full object-contain"
+                />
+                {import.meta.env.DEV && <BoxOverlay id={frame.id} />}
+              </div>
             )}
           </div>
           <aside aria-label="Frame details" className="flex min-h-0 flex-col gap-3">

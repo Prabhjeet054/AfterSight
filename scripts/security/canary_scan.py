@@ -2,7 +2,7 @@
 """Leak scan for scripts/security/canary.sh. Reads what the run collected and
 writes leak-report.md and leak-report.json next to canaries.json.
 
-    python3 scripts/security/canary_scan.py <run dir> --data DIR --logs DIR [--ocr-images]
+    python3 scripts/security/canary_scan.py <run dir> --data DIR --logs DIR [--ocr-images] [--images-are-leaks]
 
 <run dir> holds canaries.json, export/ (`aftersight export`), and search/
 (`aftersight search --json` output per canary core and per control word).
@@ -16,6 +16,11 @@ A canary leaks when its core, or any 10-character run of it, appears in:
   images        (with --ocr-images) Vision OCR of exported JPEGs. A hit there is the
                 documented T12 residual, reported but not counted, except for the
                 private key, whose frame must keep no image at all.
+                With --images-are-leaks (Phase 1, ADR 0028; implies --ocr-images)
+                every image hit is a leak. Each is listed with the app that was
+                in front in that frame: the canary's own app means region
+                redaction failed; another app means the canary was in a
+                background window, the T12 residual the text pass cannot see.
 
 The run is inconclusive (exit 2) unless every surface's control word was
 captured and is searchable: without that, "no leak" could mean "no capture".
@@ -136,9 +141,27 @@ def ocr(images: list[Path], work: Path) -> dict[str, str] | None:
     return out
 
 
-def scan(run: Path, data: Path, logs: Path, with_ocr: bool) -> dict:
+SURFACE_BUNDLES = {"textedit": "com.apple.TextEdit", "safari": "com.apple.Safari", "terminal": "com.apple.Terminal"}
+
+
+def frame_apps(export: Path) -> dict[str, str]:
+    """Frame id -> bundle id of the app in front, from the exported frame JSON."""
+    out = {}
+    for path in sorted((export / "frames").glob("*.json")):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        frame = data.get("frame", data) if isinstance(data, dict) else {}
+        out[path.stem] = str(frame.get("bundle_id", "")) if isinstance(frame, dict) else ""
+    return out
+
+
+def scan(run: Path, data: Path, logs: Path, with_ocr: bool, images_are_leaks: bool = False) -> dict:
+    with_ocr = with_ocr or images_are_leaks
     spec = json.loads((run / "canaries.json").read_text())
     texts = export_texts(run / "export")
+    apps = frame_apps(run / "export")
     blobs = {}
     for path in raw_files(data, logs):
         try:
@@ -180,12 +203,16 @@ def scan(run: Path, data: Path, logs: Path, with_ocr: bool) -> dict:
         for frame, text in image_text.items():
             needle = find(text.replace(" ", ""), core)
             if needle:
-                residual.append({"where": "image", "frame": frame, "match": needle})
-        counted = found + (residual if canary["kind"] == "pem_private_key" else [])
+                app = apps.get(frame, "")
+                own = app == SURFACE_BUNDLES.get(canary["surface"])
+                residual.append({"where": "image", "frame": frame, "match": needle, "frame_app": app,
+                                 "canary_app_in_front": own})
+        counts_images = images_are_leaks or canary["kind"] == "pem_private_key"
+        counted = found + (residual if counts_images else [])
         shown_on = [frame for frame, text in texts.items() if f"[REDACTED:{canary['label']}]" in text]
         results.append({
             "id": canary["id"], "kind": canary["kind"], "surface": canary["surface"], "label": canary["label"],
-            "leaks": counted, "image_residual": [] if canary["kind"] == "pem_private_key" else residual,
+            "leaks": counted, "image_residual": [] if counts_images else residual,
             "redaction_seen": bool(shown_on),
         })
 
@@ -199,6 +226,12 @@ def scan(run: Path, data: Path, logs: Path, with_ocr: bool) -> dict:
         "images_exported": len(images),
         "raw_files_scanned": len(blobs),
         "ocr_images": with_ocr,
+        "images_are_leaks": images_are_leaks,
+        "image_leaks": [
+            {"id": r["id"], "kind": r["kind"], "surface": r["surface"], "frame": l["frame"],
+             "frame_app": l["frame_app"], "canary_app_in_front": l["canary_app_in_front"]}
+            for r in results for l in r["leaks"] if l["where"] == "image"
+        ],
         "ocr_failed": ocr_failed,
         "ocr_characters": ocr_chars,
         "canaries": results,
@@ -227,6 +260,18 @@ def markdown(report: dict) -> str:
         result = "LEAK: " + "; ".join(f"{l['where']} {l.get('frame') or l.get('file')}" for l in r["leaks"][:3]) if r["leaks"] else "clean"
         residual = f"{len(r['image_residual'])} frames" if r["image_residual"] else ("none" if report["ocr_images"] else "not checked")
         lines.append(f"| {r['id']} | {r['kind']} | {r['surface']} | {result} | {'yes' if r['redaction_seen'] else 'no'} | {residual} |")
+    if report.get("images_are_leaks"):
+        leaks = report["image_leaks"]
+        front = sum(1 for leak in leaks if leak["canary_app_in_front"])
+        lines += ["", "## Stored images (OCR of every exported image)", "",
+                  f"{len(leaks)} image leaks: {front} with the canary's own app in front (region redaction "
+                  f"failed), {len(leaks) - front} from a background window (T12 residual).", ""]
+        if leaks:
+            lines += ["| # | Kind | Surface | Frame | App in front | Cause |", "| --- | --- | --- | --- | --- | --- |"]
+            for leak in leaks:
+                cause = "region redaction failed" if leak["canary_app_in_front"] else "background window (T12 residual)"
+                lines.append(f"| {leak['id']} | {leak['kind']} | {leak['surface']} | {leak['frame']} | "
+                             f"{leak['frame_app'] or 'unknown'} | {cause} |")
     lines += [
         "",
         "Matches show only which file or frame held a canary, never the value. The canaries "
@@ -241,8 +286,9 @@ def main() -> int:
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--logs", type=Path, required=True)
     parser.add_argument("--ocr-images", action="store_true")
+    parser.add_argument("--images-are-leaks", action="store_true")
     args = parser.parse_args()
-    report = scan(args.run, args.data, args.logs, args.ocr_images)
+    report = scan(args.run, args.data, args.logs, args.ocr_images, args.images_are_leaks)
     # The JSON report names where a match was, not what matched.
     for r in report["canaries"]:
         for item in r["leaks"] + r["image_residual"]:

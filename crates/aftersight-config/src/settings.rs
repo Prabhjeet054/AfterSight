@@ -165,6 +165,10 @@ pub struct PrivacySettings {
     #[serde(default = "default_ocr_preferred_bundle_ids")]
     #[cfg_attr(feature = "openapi", schema(min_length = 1))]
     pub ocr_preferred_bundle_ids: Vec<String>,
+    /// Re-process images stored before image-region redaction (ADR 0028) in
+    /// the background: decrypt, OCR, paint over redacted text, re-encrypt,
+    /// and replace each file. Off by default; runs under the governor.
+    pub redact_existing_images: bool,
 }
 
 /// Scrubber strictness. `strict` is the default and the stronger choice.
@@ -357,6 +361,7 @@ impl Default for PrivacySettings {
             scrub_level: ScrubLevel::Strict,
             pause_on_screen_lock: true,
             ocr_preferred_bundle_ids: default_ocr_preferred_bundle_ids(),
+            redact_existing_images: false,
         }
     }
 }

@@ -14,7 +14,8 @@ use std::time::Duration;
 
 use aftersight_capture::{
     AxSnapshot, DbMediaSealer, DbWriterSink, FrameSink, MockOcr, MockScreen, MockSystem, MockText,
-    PersistFrame, Pipeline, PipelineConfig, PipelineParts, SinkError, Trigger, TriggerKind,
+    NodeFrame, PersistFrame, Pipeline, PipelineConfig, PipelineParts, ScreenRect, SinkError,
+    Trigger, TriggerKind,
 };
 use aftersight_config::ScrubLevel;
 use aftersight_core::{AppId, FrameId, Metrics, TestClock};
@@ -182,9 +183,17 @@ async fn settle(pipeline: &Pipeline) {
 
 fn run_text(store: &Store, text: &str, sink: Arc<dyn FrameSink>) -> Pipeline {
     let sealer = Arc::new(DbMediaSealer::new(store.db.writer().clone(), &store.media));
+    // The display is 8 × 8 pt at the origin; the text element covers its top half.
+    let screen = MockScreen::new(1, 8, 8, 20);
+    screen.set_shown(Some(ScreenRect { x: 0.0, y: 0.0, width: 8.0, height: 8.0 }));
+    let source = MockText::new(shot(text));
+    source.set_frames(vec![NodeFrame {
+        node: 0,
+        rect: ScreenRect { x: 0.0, y: 0.0, width: 8.0, height: 4.0 },
+    }]);
     Pipeline::start(PipelineParts {
-        screen: Arc::new(MockScreen::new(1, 8, 8, 20)) as Arc<dyn aftersight_capture::ScreenSource>,
-        text: Arc::new(MockText::new(shot(text))) as Arc<dyn aftersight_capture::TextSource>,
+        screen: Arc::new(screen) as Arc<dyn aftersight_capture::ScreenSource>,
+        text: Arc::new(source) as Arc<dyn aftersight_capture::TextSource>,
         ocr: Arc::new(MockOcr::new(vec![], Duration::ZERO))
             as Arc<dyn aftersight_capture::OcrEngine>,
         system: Arc::new(MockSystem::new()) as Arc<dyn aftersight_capture::SystemState>,
@@ -274,10 +283,15 @@ async fn a_stripe_key_is_absent_from_the_database_wal_and_media() {
     drop(pipeline);
     let rows = stored_rows(&store.db).await;
     assert_eq!(rows.len(), 1);
-    let (_id, media, text) = &rows[0];
+    let (id, media, text) = &rows[0];
     assert!(text.contains("[REDACTED:STRIPEKEY]"), "{text}");
     assert!(!text.contains(&key));
-    let relative = media.as_deref().expect("image kept");
+    let relative = media.as_deref().expect("the painted image is kept");
+    let boxes = store.db.reader().frame_boxes(FrameId::from_raw(*id)).await.expect("boxes");
+    assert_eq!(boxes.len(), 1, "the painted box is stored");
+    assert!(boxes[0].redacted);
+    assert_eq!(boxes[0].text, "[REDACTED:STRIPEKEY]");
+    assert!((boxes[0].h - 0.5).abs() < 1e-6 && boxes[0].x.abs() < 1e-6);
     let file = store.media.join(relative);
     assert!(file.is_file(), "{}", file.display());
     let mode = fs::metadata(&file).expect("meta").permissions().mode() & 0o777;

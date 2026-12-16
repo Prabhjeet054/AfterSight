@@ -63,6 +63,22 @@ export interface FrameResponse {
   readonly frame: Frame;
 }
 
+/** One stored text box, normalized to the image (ADR 0028). */
+export interface TextBox {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+  readonly text: string;
+  readonly redacted: boolean;
+}
+
+export interface FrameBoxes {
+  readonly untrusted: true;
+  readonly frame_id: number;
+  readonly boxes: readonly TextBox[];
+}
+
 export interface AppCount {
   readonly bundle_id: string;
   readonly name: string;
@@ -279,6 +295,8 @@ export const ipc = {
   search: (request: SearchRequest) => call<SearchPage>("search", { request }),
   timeline: (request: SearchRequest) => call<SearchPage>("timeline", { request }),
   frame: (id: number) => call<FrameResponse>("get_frame", { id }),
+  /** Development builds only: the command refuses in a release build. */
+  frameBoxes: (id: number) => call<FrameBoxes>("get_frame_boxes", { id }),
   apps: () => call<{ untrusted: true; apps: readonly AppCount[] }>("list_apps"),
   pause: (minutes: number | null) => call<PauseState>("pause", { minutes }),
   resume: () => call<PauseState>("resume"),
