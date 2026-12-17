@@ -70,6 +70,7 @@ excluded_bundle_ids = [
     "com.hnc.Discord",
     "com.facebook.archon",
 ]
+share_speaker_names = false
 
 [audio]
 enabled = false
