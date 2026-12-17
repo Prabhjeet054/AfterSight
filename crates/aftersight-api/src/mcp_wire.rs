@@ -30,6 +30,12 @@ pub const MCP_MAX_TITLES: usize = 5;
 pub const MCP_MAX_QUERY: usize = 512;
 /// Longest app filter, in bytes.
 pub const MCP_MAX_APP: usize = 256;
+/// Characters of one meeting transcript `POST /v1/mcp/meetings/transcript` returns.
+pub const MCP_MAX_TRANSCRIPT_CHARS: usize = 16_000;
+/// Characters returned when `max_chars` is absent.
+pub const MCP_DEFAULT_TRANSCRIPT_CHARS: usize = 4_000;
+/// Longest speaker filter, in bytes.
+pub const MCP_MAX_SPEAKER: usize = 64;
 
 /// `POST /v1/mcp/search`.
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
@@ -53,6 +59,17 @@ pub struct McpSearchRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(minimum = 1)]
     pub limit: Option<u32>,
+    /// `keyword`, `semantic`, or `hybrid`. Default hybrid. Without a query
+    /// vector, semantic and hybrid run as keyword and say so in `degraded`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 16)]
+    pub mode: Option<String>,
+    /// `screen`, `audio`, or `screen,audio`. Default `screen`. `audio` is
+    /// used only when the token holds `read_audio`; otherwise the search is
+    /// the screen search.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 32)]
+    pub sources: Option<String>,
 }
 
 /// The time window a response covers.
@@ -93,9 +110,39 @@ pub struct McpSearchResult {
     pub untrusted: Untrusted,
     /// The window searched.
     pub window: McpWindow,
-    /// Best matches first.
+    /// Best matches first. Screen frames only.
     #[schema(max_items = 20)]
     pub hits: Vec<McpHit>,
+    /// Transcript hits, only when `sources` included `audio` and the token
+    /// holds `read_audio`. Absent otherwise, including when audio was named
+    /// without that scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(max_items = 20)]
+    pub transcripts: Option<Vec<McpTranscriptHit>>,
+    /// The mode that was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// Set when the search ran with less than `mode` asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub degraded: Option<String>,
+}
+
+/// One transcript hit from an MCP search.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpTranscriptHit {
+    /// Transcript segment id.
+    #[schema(minimum = 1)]
+    pub id: i64,
+    /// The meeting it was said in.
+    #[schema(required = true)]
+    pub meeting: Option<i64>,
+    /// Segment start, Unix milliseconds.
+    pub ts: i64,
+    /// "Speaker N", "You", or a user-given name when that setting is on.
+    pub speaker: String,
+    /// Scrubbed text around the match.
+    pub snippet: String,
 }
 
 /// `POST /v1/mcp/frame-text`.
@@ -230,4 +277,145 @@ pub struct McpApps {
     /// Most recently used first.
     #[schema(max_items = 100)]
     pub apps: Vec<McpAppEntry>,
+}
+
+/// `POST /v1/mcp/transcripts`. Needs `read_audio`.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpTranscriptSearchRequest {
+    /// Full-text query.
+    #[schema(min_length = 1, max_length = 512)]
+    pub query: String,
+    /// Inclusive start, Unix milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+    /// Inclusive end, Unix milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+    /// "Speaker N", "You", or a user-given name when that setting is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(min_length = 1, max_length = 64)]
+    pub speaker: Option<String>,
+    /// Most hits. Default 10. Values above 20 are clamped to 20.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 1)]
+    pub limit: Option<u32>,
+}
+
+/// `POST /v1/mcp/transcripts`.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpTranscriptSearch {
+    /// Always true.
+    pub untrusted: Untrusted,
+    /// The window searched.
+    pub window: McpWindow,
+    /// Best matches first.
+    #[schema(max_items = 20)]
+    pub hits: Vec<McpTranscriptHit>,
+}
+
+/// `POST /v1/mcp/meetings`. Needs `read_audio`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpMeetingsRequest {
+    /// Inclusive start, Unix milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+    /// Inclusive end, Unix milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+    /// Most meetings. Default 10. Values above 20 are clamped to 20.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 1)]
+    pub limit: Option<u32>,
+}
+
+/// One meeting, without its transcript.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpMeeting {
+    /// Meeting id.
+    #[schema(minimum = 1)]
+    pub id: i64,
+    /// The meeting app. `null` when none was recorded.
+    #[schema(required = true)]
+    pub app_bundle_id: Option<String>,
+    /// Scrubbed window title.
+    #[schema(required = true)]
+    pub title: Option<String>,
+    /// Unix milliseconds.
+    pub started_at: i64,
+    /// Unix milliseconds. `null` while it is in progress.
+    #[schema(required = true)]
+    pub ended_at: Option<i64>,
+    /// Transcript segments stored for it.
+    pub transcripts: u64,
+}
+
+/// `POST /v1/mcp/meetings`.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpMeetings {
+    /// Always true.
+    pub untrusted: Untrusted,
+    /// The window listed.
+    pub window: McpWindow,
+    /// Newest first. Meetings in `mcp.excluded_bundle_ids` are absent.
+    #[schema(max_items = 20)]
+    pub meetings: Vec<McpMeeting>,
+}
+
+/// `POST /v1/mcp/meetings/transcript`. Needs `read_audio`.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpMeetingTranscriptRequest {
+    /// Meeting id.
+    #[schema(minimum = 1)]
+    pub meeting_id: i64,
+    /// Characters of transcript text. Default 4000. Above 16000 is clamped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 1, maximum = 16000)]
+    pub max_chars: Option<u32>,
+}
+
+/// One turn of a meeting transcript.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpTurn {
+    /// Transcript segment id.
+    #[schema(minimum = 1)]
+    pub id: i64,
+    /// Segment start, Unix milliseconds.
+    pub ts: i64,
+    /// "Speaker N", "You", or a user-given name when that setting is on.
+    pub speaker: String,
+    /// Scrubbed text.
+    pub text: String,
+}
+
+/// `POST /v1/mcp/meetings/transcript`.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpMeetingTranscript {
+    /// Always true.
+    pub untrusted: Untrusted,
+    /// Meeting id.
+    #[schema(minimum = 1)]
+    pub meeting_id: i64,
+    /// The meeting app.
+    #[schema(required = true)]
+    pub app_bundle_id: Option<String>,
+    /// Scrubbed window title.
+    #[schema(required = true)]
+    pub title: Option<String>,
+    /// Unix milliseconds.
+    pub started_at: i64,
+    /// Unix milliseconds. `null` while it is in progress.
+    #[schema(required = true)]
+    pub ended_at: Option<i64>,
+    /// True when later turns were left out to stay within `max_chars`.
+    pub truncated: bool,
+    /// Oldest first.
+    pub turns: Vec<McpTurn>,
 }

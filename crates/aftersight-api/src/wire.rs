@@ -1096,6 +1096,8 @@ pub struct McpPatch {
     /// Bundle ids removed from every MCP result. Replaces the list.
     #[schema(max_items = 512)]
     pub excluded_bundle_ids: Option<Vec<String>>,
+    /// Show names the user gave speakers to MCP clients. Default false.
+    pub share_speaker_names: Option<bool>,
 }
 
 /// `POST /v1/session`. The scope the CLI needs for one command, or the

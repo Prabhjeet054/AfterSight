@@ -299,13 +299,18 @@ pub fn valid_shortcut(shortcut: &str) -> bool {
 #[serde(deny_unknown_fields, default)]
 pub struct McpSettings {
     /// Bundle ids removed from every MCP result. They are still captured.
+    /// Meetings held in these apps are left out too.
     #[cfg_attr(feature = "openapi", schema(max_items = 512))]
     pub excluded_bundle_ids: Vec<String>,
+    /// When false (the default), MCP shows "Speaker N" instead of a name the
+    /// user gave a speaker. Turning it on tells the connected agent those names.
+    #[cfg_attr(feature = "openapi", schema(default = false))]
+    pub share_speaker_names: bool,
 }
 
 impl Default for McpSettings {
     fn default() -> Self {
-        Self { excluded_bundle_ids: default_mcp_excluded_bundle_ids() }
+        Self { excluded_bundle_ids: default_mcp_excluded_bundle_ids(), share_speaker_names: false }
     }
 }
 
@@ -448,6 +453,9 @@ impl Settings {
         }
         if dropped_any(&self.mcp.excluded_bundle_ids, &next.mcp.excluded_bundle_ids) {
             fields.push("mcp.excluded_bundle_ids");
+        }
+        if !self.mcp.share_speaker_names && next.mcp.share_speaker_names {
+            fields.push("mcp.share_speaker_names");
         }
         if dropped_any(
             &self.privacy.excluded_window_title_patterns,

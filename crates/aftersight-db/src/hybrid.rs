@@ -897,10 +897,18 @@ fn hydrate(
             .map_err(|err| db_err(&err)),
         HitSource::Transcript => conn
             .query_row(sql::TRANSCRIPT_ROW, params![item.key.id], |row| {
+                let ordinal =
+                    u32::try_from(row.get::<_, Option<i64>>(7)?.unwrap_or(1)).unwrap_or(1);
+                let named = row.get::<_, Option<i64>>(8)?.unwrap_or(0) != 0;
                 let speaker = row
                     .get::<_, Option<i64>>(5)?
                     .zip(row.get::<_, Option<String>>(6)?)
-                    .map(|(id, label)| SpeakerLabel { id: SpeakerId::from(id), label });
+                    .map(|(id, label)| SpeakerLabel {
+                        id: SpeakerId::from(id),
+                        label,
+                        ordinal,
+                        named,
+                    });
                 Ok(HybridHit {
                     end_ts: Some(row.get(2)?),
                     meeting: row.get::<_, Option<i64>>(3)?.map(MeetingId::from),

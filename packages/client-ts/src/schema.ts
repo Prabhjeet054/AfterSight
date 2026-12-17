@@ -662,6 +662,40 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/v1/mcp/meetings": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** Meeting list for `list_meetings`. */
+        readonly post: operations["mcpListMeetings"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/mcp/meetings/transcript": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** One meeting's transcript for `get_meeting_transcript`. */
+        readonly post: operations["mcpMeetingTranscript"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/v1/mcp/recent-activity": {
         readonly parameters: {
             readonly query?: never;
@@ -690,6 +724,26 @@ export interface paths {
         readonly put?: never;
         /** Full-text search for `search_history`. */
         readonly post: operations["mcpSearch"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/mcp/transcripts": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Transcript search for `search_transcripts`. A token without `read_audio`
+         *     is refused and learns nothing about whether transcripts exist.
+         */
+        readonly post: operations["mcpSearchTranscripts"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -2672,10 +2726,107 @@ export interface components {
             /** @description Window title, scrubbed. */
             readonly window_title: string | null;
         };
+        /** @description One meeting, without its transcript. */
+        readonly McpMeeting: {
+            /** @description The meeting app. `null` when none was recorded. */
+            readonly app_bundle_id: string | null;
+            /**
+             * Format: int64
+             * @description Unix milliseconds. `null` while it is in progress.
+             */
+            readonly ended_at: number | null;
+            /**
+             * Format: int64
+             * @description Meeting id.
+             */
+            readonly id: number;
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            readonly started_at: number;
+            /** @description Scrubbed window title. */
+            readonly title: string | null;
+            /**
+             * Format: int64
+             * @description Transcript segments stored for it.
+             */
+            readonly transcripts: number;
+        };
+        /** @description `POST /v1/mcp/meetings/transcript`. */
+        readonly McpMeetingTranscript: {
+            /** @description The meeting app. */
+            readonly app_bundle_id: string | null;
+            /**
+             * Format: int64
+             * @description Unix milliseconds. `null` while it is in progress.
+             */
+            readonly ended_at: number | null;
+            /**
+             * Format: int64
+             * @description Meeting id.
+             */
+            readonly meeting_id: number;
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            readonly started_at: number;
+            /** @description Scrubbed window title. */
+            readonly title: string | null;
+            /** @description True when later turns were left out to stay within `max_chars`. */
+            readonly truncated: boolean;
+            /** @description Oldest first. */
+            readonly turns: readonly components["schemas"]["McpTurn"][];
+            /** @description Always true. */
+            readonly untrusted: components["schemas"]["Untrusted"];
+        };
+        /** @description `POST /v1/mcp/meetings/transcript`. Needs `read_audio`. */
+        readonly McpMeetingTranscriptRequest: {
+            /**
+             * Format: int32
+             * @description Characters of transcript text. Default 4000. Above 16000 is clamped.
+             */
+            readonly max_chars?: number | null;
+            /**
+             * Format: int64
+             * @description Meeting id.
+             */
+            readonly meeting_id: number;
+        };
+        /** @description `POST /v1/mcp/meetings`. */
+        readonly McpMeetings: {
+            /** @description Newest first. Meetings in `mcp.excluded_bundle_ids` are absent. */
+            readonly meetings: readonly components["schemas"]["McpMeeting"][];
+            /** @description Always true. */
+            readonly untrusted: components["schemas"]["Untrusted"];
+            /** @description The window listed. */
+            readonly window: components["schemas"]["McpWindow"];
+        };
+        /** @description `POST /v1/mcp/meetings`. Needs `read_audio`. */
+        readonly McpMeetingsRequest: {
+            /**
+             * Format: int32
+             * @description Most meetings. Default 10. Values above 20 are clamped to 20.
+             */
+            readonly limit?: number | null;
+            /**
+             * Format: int64
+             * @description Inclusive start, Unix milliseconds.
+             */
+            readonly since?: number | null;
+            /**
+             * Format: int64
+             * @description Inclusive end, Unix milliseconds.
+             */
+            readonly until?: number | null;
+        };
         /** @description MCP result limits. */
         readonly McpPatch: {
             /** @description Bundle ids removed from every MCP result. Replaces the list. */
             readonly excluded_bundle_ids?: readonly string[] | null;
+            /** @description Show names the user gave speakers to MCP clients. Default false. */
+            readonly share_speaker_names?: boolean | null;
         };
         /** @description `POST /v1/mcp/search`. */
         readonly McpSearchRequest: {
@@ -2686,6 +2837,11 @@ export interface components {
              * @description Most hits. Default 10. Values above 20 are clamped to 20.
              */
             readonly limit?: number | null;
+            /**
+             * @description `keyword`, `semantic`, or `hybrid`. Default hybrid. Without a query
+             *     vector, semantic and hybrid run as keyword and say so in `degraded`.
+             */
+            readonly mode?: string | null;
             /** @description Full-text query. */
             readonly query: string;
             /**
@@ -2693,6 +2849,12 @@ export interface components {
              * @description Inclusive start, Unix milliseconds. Default: 24 hours before `until`.
              */
             readonly since?: number | null;
+            /**
+             * @description `screen`, `audio`, or `screen,audio`. Default `screen`. `audio` is
+             *     used only when the token holds `read_audio`; otherwise the search is
+             *     the screen search.
+             */
+            readonly sources?: string | null;
             /**
              * Format: int64
              * @description Inclusive end, Unix milliseconds. Default: now. A window over 30 days is
@@ -2702,8 +2864,18 @@ export interface components {
         };
         /** @description `POST /v1/mcp/search`. */
         readonly McpSearchResult: {
-            /** @description Best matches first. */
+            /** @description Set when the search ran with less than `mode` asked for. */
+            readonly degraded?: string | null;
+            /** @description Best matches first. Screen frames only. */
             readonly hits: readonly components["schemas"]["McpHit"][];
+            /** @description The mode that was asked for. */
+            readonly mode?: string | null;
+            /**
+             * @description Transcript hits, only when `sources` included `audio` and the token
+             *     holds `read_audio`. Absent otherwise, including when audio was named
+             *     without that scope.
+             */
+            readonly transcripts?: readonly components["schemas"]["McpTranscriptHit"][] | null;
             /** @description Always true. */
             readonly untrusted: components["schemas"]["Untrusted"];
             /** @description The window searched. */
@@ -2713,6 +2885,7 @@ export interface components {
         readonly McpSettings: {
             /**
              * @description Bundle ids removed from every MCP result. They are still captured.
+             *     Meetings held in these apps are left out too.
              * @default [
              *       "com.apple.MobileSMS",
              *       "net.whatsapp.WhatsApp",
@@ -2724,6 +2897,12 @@ export interface components {
              *     ]
              */
             readonly excluded_bundle_ids: readonly string[];
+            /**
+             * @description When false (the default), MCP shows "Speaker N" instead of a name the
+             *     user gave a speaker. Turning it on tells the connected agent those names.
+             * @default false
+             */
+            readonly share_speaker_names: boolean;
         };
         /** @description A window title and the latest frame that carried it. */
         readonly McpTitle: {
@@ -2737,6 +2916,76 @@ export interface components {
             /**
              * Format: int64
              * @description That frame's capture time.
+             */
+            readonly ts: number;
+        };
+        /** @description One transcript hit from an MCP search. */
+        readonly McpTranscriptHit: {
+            /**
+             * Format: int64
+             * @description Transcript segment id.
+             */
+            readonly id: number;
+            /**
+             * Format: int64
+             * @description The meeting it was said in.
+             */
+            readonly meeting: number | null;
+            /** @description Scrubbed text around the match. */
+            readonly snippet: string;
+            /** @description "Speaker N", "You", or a user-given name when that setting is on. */
+            readonly speaker: string;
+            /**
+             * Format: int64
+             * @description Segment start, Unix milliseconds.
+             */
+            readonly ts: number;
+        };
+        /** @description `POST /v1/mcp/transcripts`. */
+        readonly McpTranscriptSearch: {
+            /** @description Best matches first. */
+            readonly hits: readonly components["schemas"]["McpTranscriptHit"][];
+            /** @description Always true. */
+            readonly untrusted: components["schemas"]["Untrusted"];
+            /** @description The window searched. */
+            readonly window: components["schemas"]["McpWindow"];
+        };
+        /** @description `POST /v1/mcp/transcripts`. Needs `read_audio`. */
+        readonly McpTranscriptSearchRequest: {
+            /**
+             * Format: int32
+             * @description Most hits. Default 10. Values above 20 are clamped to 20.
+             */
+            readonly limit?: number | null;
+            /** @description Full-text query. */
+            readonly query: string;
+            /**
+             * Format: int64
+             * @description Inclusive start, Unix milliseconds.
+             */
+            readonly since?: number | null;
+            /** @description "Speaker N", "You", or a user-given name when that setting is on. */
+            readonly speaker?: string | null;
+            /**
+             * Format: int64
+             * @description Inclusive end, Unix milliseconds.
+             */
+            readonly until?: number | null;
+        };
+        /** @description One turn of a meeting transcript. */
+        readonly McpTurn: {
+            /**
+             * Format: int64
+             * @description Transcript segment id.
+             */
+            readonly id: number;
+            /** @description "Speaker N", "You", or a user-given name when that setting is on. */
+            readonly speaker: string;
+            /** @description Scrubbed text. */
+            readonly text: string;
+            /**
+             * Format: int64
+             * @description Segment start, Unix milliseconds.
              */
             readonly ts: number;
         };
@@ -3441,7 +3690,8 @@ export interface components {
              *         "com.tdesktop.Telegram",
              *         "com.hnc.Discord",
              *         "com.facebook.archon"
-             *       ]
+             *       ],
+             *       "share_speaker_names": false
              *     }
              */
             readonly mcp: components["schemas"]["McpSettings"];
@@ -7874,6 +8124,225 @@ export interface operations {
             };
         };
     };
+    readonly mcpListMeetings: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["McpMeetingsRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description Up to `limit` meetings. Excluded apps are not among them. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["McpMeetings"];
+                };
+            };
+            /** @description The body is invalid or the window is reversed. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token does not hold `read_audio`. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly mcpMeetingTranscript: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["McpMeetingTranscriptRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The meeting's turns, cut at `max_chars`. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["McpMeetingTranscript"];
+                };
+            };
+            /** @description The body is invalid. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token does not hold `read_audio`. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The meeting does not exist, or its app is excluded from MCP. */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["NotFoundError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
     readonly mcpRecentActivity: {
         readonly parameters: {
             readonly query?: never;
@@ -8020,6 +8489,111 @@ export interface operations {
                 };
             };
             /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly mcpSearchTranscripts: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["McpTranscriptSearchRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description Up to `limit` transcript hits. Meetings in excluded apps are not among them. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["McpTranscriptSearch"];
+                };
+            };
+            /** @description The body is invalid or the window is reversed. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token does not hold `read_audio`. */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;

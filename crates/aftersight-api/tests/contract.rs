@@ -260,6 +260,79 @@ async fn every_operation_matches_the_openapi_document() {
     )
     .await;
     c.expect(socket, "POST", mcp_search, mcp_search, None, Some(r#"{"query":"alpha"}"#), 401).await;
+    // Audio named without read_audio stays a screen search: no transcript field.
+    let named_audio = r#"{"query":"alpha","sources":"audio","mode":"hybrid"}"#;
+    let screen = c
+        .expect(socket, "POST", mcp_search, mcp_search, Some(&mcp_read), Some(named_audio), 200)
+        .await;
+    assert!(screen.body_json().get("transcripts").is_none(), "{}", screen.body_json());
+    let mcp_audio = make("contract-mcp-audio", "read,read_audio").await;
+    let with_audio = c
+        .expect(socket, "POST", mcp_search, mcp_search, Some(&mcp_audio), Some(named_audio), 200)
+        .await;
+    assert!(with_audio.body_json()["transcripts"].as_array().is_some());
+    let mcp_transcripts = "/v1/mcp/transcripts";
+    let mcp_meetings = "/v1/mcp/meetings";
+    let mcp_meeting = "/v1/mcp/meetings/transcript";
+    for (path, body) in [
+        (mcp_transcripts, r#"{"query":"alpha"}"#),
+        (mcp_meetings, "{}"),
+        (mcp_meeting, r#"{"meeting_id":1,"max_chars":100000}"#),
+    ] {
+        let denied = c.expect(socket, "POST", path, path, Some(&mcp_read), Some(body), 403).await;
+        let text = String::from_utf8_lossy(&denied.body);
+        assert!(!text.contains("alpha from"), "a refusal carried transcript text: {text}");
+    }
+    let found = c
+        .expect(
+            socket,
+            "POST",
+            mcp_transcripts,
+            mcp_transcripts,
+            Some(&mcp_audio),
+            Some(r#"{"query":"alpha","limit":20}"#),
+            200,
+        )
+        .await;
+    assert!(!found.body_json()["hits"].as_array().expect("hits").is_empty());
+    c.expect(socket, "POST", mcp_transcripts, mcp_transcripts, Some(&mcp_audio), Some("{}"), 400)
+        .await;
+    let listed = c
+        .expect(socket, "POST", mcp_meetings, mcp_meetings, Some(&mcp_audio), Some("{}"), 200)
+        .await;
+    assert_eq!(listed.body_json()["meetings"][0]["id"], 1);
+    let turns = c
+        .expect(
+            socket,
+            "POST",
+            mcp_meeting,
+            mcp_meeting,
+            Some(&mcp_audio),
+            Some(r#"{"meeting_id":1}"#),
+            200,
+        )
+        .await;
+    assert!(!turns.body_json()["turns"].as_array().expect("turns").is_empty());
+    c.expect(
+        socket,
+        "POST",
+        mcp_meeting,
+        mcp_meeting,
+        Some(&mcp_audio),
+        Some(r#"{"meeting_id":99}"#),
+        404,
+    )
+    .await;
+    c.expect(
+        socket,
+        "POST",
+        mcp_meeting,
+        mcp_meeting,
+        Some(&mcp_audio),
+        Some(r#"{"meeting_id":0}"#),
+        400,
+    )
+    .await;
     let text = c
         .expect(
             socket,

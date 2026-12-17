@@ -65,6 +65,9 @@ pub use aftersight_config::{
     DEFAULT_EXCLUDED_BUNDLE_IDS, DEFAULT_MCP_EXCLUDED_BUNDLE_IDS, DEFAULT_MUTE_AUDIO_SHORTCUT,
     DEFAULT_PAUSE_SHORTCUT,
 };
+/// NFKC plus hidden-character stripping, the same pass the chat engine uses
+/// before it wraps captured text.
+pub use aftersight_llm::ask::normalize as normalize_captured;
 pub use audio_routes::{
     recording_possible, AudioConsentRequest, AudioConsentWindow, AudioControls, AudioGrants,
     AudioModeRequest, AudioPermissionKind, AudioPermissionRequest, AudioPlatform, AudioRuntime,
@@ -94,9 +97,12 @@ pub use listen::{current_uid, peer_uid_allowed, serve, ApiConfig, RunningApi, SO
 pub use mcp_routes::audit_action as mcp_audit_action;
 pub use mcp_wire::{
     McpActivity, McpActivityRequest, McpAppActivity, McpAppEntry, McpApps, McpAppsRequest,
-    McpFrameText, McpFrameTextRequest, McpHit, McpSearchRequest, McpSearchResult, McpTitle,
-    McpWindow, MCP_DEFAULT_LIMIT, MCP_DEFAULT_WINDOW_MS, MCP_MAX_APP, MCP_MAX_APPS, MCP_MAX_LIMIT,
-    MCP_MAX_MINUTES, MCP_MAX_QUERY, MCP_MAX_TEXT_BYTES, MCP_MAX_TITLES, MCP_MAX_WINDOW_MS,
+    McpFrameText, McpFrameTextRequest, McpHit, McpMeeting, McpMeetingTranscript,
+    McpMeetingTranscriptRequest, McpMeetings, McpMeetingsRequest, McpSearchRequest,
+    McpSearchResult, McpTitle, McpTranscriptHit, McpTranscriptSearch, McpTranscriptSearchRequest,
+    McpTurn, McpWindow, MCP_DEFAULT_LIMIT, MCP_DEFAULT_TRANSCRIPT_CHARS, MCP_DEFAULT_WINDOW_MS,
+    MCP_MAX_APP, MCP_MAX_APPS, MCP_MAX_LIMIT, MCP_MAX_MINUTES, MCP_MAX_QUERY, MCP_MAX_SPEAKER,
+    MCP_MAX_TEXT_BYTES, MCP_MAX_TITLES, MCP_MAX_TRANSCRIPT_CHARS, MCP_MAX_WINDOW_MS,
 };
 pub use meeting_routes::{
     ForgetMeetingRequest, Meeting, MeetingDetailBody, MeetingList, MeetingOverride, SpeakerDeleted,

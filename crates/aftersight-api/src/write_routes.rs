@@ -375,6 +375,7 @@ fn apply_patch(settings: &mut Settings, patch: &SettingsPatch) {
     }
     if let Some(mcp) = &patch.mcp {
         set(&mut settings.mcp.excluded_bundle_ids, mcp.excluded_bundle_ids.clone());
+        set(&mut settings.mcp.share_speaker_names, mcp.share_speaker_names);
     }
     if let Some(audio) = &patch.audio {
         set(&mut settings.audio.excluded_bundle_ids_audio, audio.excluded_bundle_ids_audio.clone());

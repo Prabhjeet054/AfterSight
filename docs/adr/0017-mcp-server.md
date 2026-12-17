@@ -10,7 +10,7 @@ Accepted.
 
 ## Decision
 
-The server is the `mcp` subcommand of the `aftersight` binary, built on the official Rust SDK (`rmcp`) with the stdio transport. It has four tools: `search_history`, `get_frame_text`, `recent_activity`, and `list_apps`. None writes, deletes, pauses, exports, or fetches images.
+The server is the `mcp` subcommand of the `aftersight` binary, built on the official Rust SDK (`rmcp`) with the stdio transport. It has four screen tools: `search_history`, `get_frame_text`, `recent_activity`, and `list_apps`. Phase 1 adds `search_transcripts`, `list_meetings`, and `get_meeting_transcript`, listed only when the token holds `read_audio`. None writes, deletes, pauses, exports, chats with the local model, fetches images, or streams audio.
 
 The daemon owns everything that needs settings, the database, or the audit key. It exposes `POST /v1/mcp/{search,frame-text,recent-activity,apps}`. Those routes accept only a token whose scope is exactly `read`; the middleware answers 403 to control and admin. They:
 

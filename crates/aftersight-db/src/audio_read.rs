@@ -24,7 +24,8 @@ pub const AUDIO_PAGE_MAX: i64 = 200;
 macro_rules! speaker_columns {
     () => {
         "s.id, CASE WHEN s.id IS NULL THEN NULL WHEN s.label IS NOT NULL THEN s.label
-                    WHEN s.is_self = 1 THEN 'You' ELSE 'Speaker ' || s.ordinal END"
+                    WHEN s.is_self = 1 THEN 'You' ELSE 'Speaker ' || s.ordinal END,
+         s.ordinal, CASE WHEN s.label IS NOT NULL THEN 1 ELSE 0 END"
     };
 }
 
@@ -205,6 +206,38 @@ pub struct SpeakerLabel {
     pub id: SpeakerId,
     /// The user's name for them, "You", or "Speaker N".
     pub label: String,
+    /// "Speaker {ordinal}" when the user has not named them.
+    pub ordinal: u32,
+    /// True when `label` is a name the user gave, not "You" or "Speaker N".
+    pub named: bool,
+}
+
+impl SpeakerLabel {
+    /// A label built from text alone, for tests and fakes. "You" and
+    /// "Speaker N" are not user-given names.
+    #[must_use]
+    pub fn from_text(id: SpeakerId, label: String) -> Self {
+        let ordinal = label
+            .strip_prefix("Speaker ")
+            .and_then(|rest| rest.parse().ok())
+            .filter(|ordinal: &u32| *ordinal >= 1)
+            .unwrap_or(1);
+        let named = label != "You" && !label.starts_with("Speaker ");
+        Self { id, label, ordinal, named }
+    }
+
+    /// What MCP may show. A user-given name becomes `Speaker N` unless
+    /// `share_names` is on.
+    #[must_use]
+    pub fn mcp_label(&self, share_names: bool) -> String {
+        if share_names || !self.named {
+            self.label.clone()
+        } else {
+            let mut out = String::from("Speaker ");
+            out.push_str(&self.ordinal.to_string());
+            out
+        }
+    }
 }
 
 impl std::fmt::Debug for SpeakerLabel {
@@ -372,7 +405,17 @@ fn deadline(timeout: Option<Duration>) -> Result<Duration, DbError> {
 fn speaker_at(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<SpeakerLabel>> {
     let id: Option<i64> = row.get(index)?;
     let label: Option<String> = row.get(index + 1)?;
-    Ok(id.zip(label).map(|(id, label)| SpeakerLabel { id: SpeakerId::from(id), label }))
+    let ordinal: Option<i64> = row.get(index + 2)?;
+    let named: Option<i64> = row.get(index + 3)?;
+    Ok(match (id, label) {
+        (Some(id), Some(label)) => Some(SpeakerLabel {
+            id: SpeakerId::from(id),
+            label,
+            ordinal: u32::try_from(ordinal.unwrap_or(1)).unwrap_or(1),
+            named: named.unwrap_or(0) != 0,
+        }),
+        _ => None,
+    })
 }
 
 fn split_more<T>(mut rows: Vec<T>, fetch: i64) -> (Vec<T>, bool) {

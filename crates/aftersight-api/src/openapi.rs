@@ -64,6 +64,9 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         crate::mcp_routes::frame_text,
         crate::mcp_routes::recent_activity,
         crate::mcp_routes::apps,
+        crate::mcp_routes::transcripts,
+        crate::mcp_routes::meetings,
+        crate::mcp_routes::meeting_transcript,
         crate::onboarding::permissions,
         crate::onboarding::request_permission,
         crate::onboarding::test_capture,
@@ -303,6 +306,14 @@ fn finish_operation(operation: &mut Map<String, Value>, spec: &RouteSpec) {
             { BEARER_SCHEME: [scope.as_str()] },
             { WEBSOCKET_SCHEME: [scope.as_str()] },
         ]),
+        Some(_)
+            if matches!(
+                spec.id,
+                RouteId::McpTranscripts | RouteId::McpMeetings | RouteId::McpMeetingTranscript
+            ) =>
+        {
+            json!([{ BEARER_SCHEME: ["read_audio"] }])
+        }
         Some(scope) => json!([{ BEARER_SCHEME: [scope.as_str()] }]),
     };
     operation.insert("security".to_owned(), security);

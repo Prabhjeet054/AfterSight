@@ -315,9 +315,8 @@ impl HistorySource for MemoryHistory {
                             &segment.text,
                             |h| {
                                 h.meeting = segment.meeting.map(MeetingId::from_raw);
-                                h.speaker = segment.speaker.clone().map(|label| SpeakerLabel {
-                                    id: SpeakerId::from_raw(1),
-                                    label,
+                                h.speaker = segment.speaker.clone().map(|label| {
+                                    SpeakerLabel::from_text(SpeakerId::from_raw(1), label)
                                 });
                             },
                         ));

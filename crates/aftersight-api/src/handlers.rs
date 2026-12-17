@@ -56,6 +56,11 @@ pub async fn dispatch(
         RouteId::McpFrameText => crate::mcp_routes::frame_text(state, request).await,
         RouteId::McpRecentActivity => crate::mcp_routes::recent_activity(state, request).await,
         RouteId::McpApps => crate::mcp_routes::apps(state, request).await,
+        RouteId::McpTranscripts => crate::mcp_routes::transcripts(state, request).await,
+        RouteId::McpMeetings => crate::mcp_routes::meetings(state, request).await,
+        RouteId::McpMeetingTranscript => {
+            crate::mcp_routes::meeting_transcript(state, request).await
+        }
         RouteId::Permissions => crate::onboarding::permissions(state).await,
         RouteId::RequestPermission => crate::onboarding::request_permission(state, request).await,
         RouteId::TestCapture => crate::onboarding::test_capture(state, request).await,

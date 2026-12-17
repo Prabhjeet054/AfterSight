@@ -509,6 +509,31 @@ impl LocalClient {
         self.json(Method::POST, "/v1/mcp/apps".to_owned(), to_body(request)?, true).await
     }
 
+    /// `POST /v1/mcp/transcripts`. Needs `read_audio`. Audited by the daemon.
+    pub async fn mcp_transcripts(
+        &self,
+        request: &crate::McpTranscriptSearchRequest,
+    ) -> Result<crate::McpTranscriptSearch, ClientError> {
+        self.json(Method::POST, "/v1/mcp/transcripts".to_owned(), to_body(request)?, true).await
+    }
+
+    /// `POST /v1/mcp/meetings`. Needs `read_audio`. Audited by the daemon.
+    pub async fn mcp_meetings(
+        &self,
+        request: &crate::McpMeetingsRequest,
+    ) -> Result<crate::McpMeetings, ClientError> {
+        self.json(Method::POST, "/v1/mcp/meetings".to_owned(), to_body(request)?, true).await
+    }
+
+    /// `POST /v1/mcp/meetings/transcript`. Needs `read_audio`. Audited by the daemon.
+    pub async fn mcp_meeting_transcript(
+        &self,
+        request: &crate::McpMeetingTranscriptRequest,
+    ) -> Result<crate::McpMeetingTranscript, ClientError> {
+        self.json(Method::POST, "/v1/mcp/meetings/transcript".to_owned(), to_body(request)?, true)
+            .await
+    }
+
     async fn json<T: DeserializeOwned>(
         &self,
         method: Method,

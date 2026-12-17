@@ -82,6 +82,12 @@ pub enum RouteId {
     McpRecentActivity,
     /// `POST /v1/mcp/apps`.
     McpApps,
+    /// `POST /v1/mcp/transcripts`.
+    McpTranscripts,
+    /// `POST /v1/mcp/meetings`.
+    McpMeetings,
+    /// `POST /v1/mcp/meetings/transcript`.
+    McpMeetingTranscript,
     /// `GET /v1/permissions`.
     Permissions,
     /// `POST /v1/permissions/request`.
@@ -170,7 +176,13 @@ impl RouteId {
     pub const fn is_mcp(self) -> bool {
         matches!(
             self,
-            Self::McpSearch | Self::McpFrameText | Self::McpRecentActivity | Self::McpApps
+            Self::McpSearch
+                | Self::McpFrameText
+                | Self::McpRecentActivity
+                | Self::McpApps
+                | Self::McpTranscripts
+                | Self::McpMeetings
+                | Self::McpMeetingTranscript
         )
     }
 }
@@ -399,6 +411,33 @@ pub const ROUTES: &[RouteSpec] = &[
         id: RouteId::McpApps,
         method: &Method::POST,
         path: "/v1/mcp/apps",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    // Audio MCP routes stay `read` at the middleware so a read token reaches
+    // the handler, which refuses it (403, no transcript) and still writes the
+    // audit row. `read_audio` is what the document requires.
+    RouteSpec {
+        id: RouteId::McpTranscripts,
+        method: &Method::POST,
+        path: "/v1/mcp/transcripts",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::McpMeetings,
+        method: &Method::POST,
+        path: "/v1/mcp/meetings",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::McpMeetingTranscript,
+        method: &Method::POST,
+        path: "/v1/mcp/meetings/transcript",
         scope: Some(Scope::Read),
         timeout: REQUEST_TIMEOUT,
         audit: None,
@@ -738,6 +777,9 @@ impl RouteSpec {
             RouteId::Ping => vec!["none"],
             RouteId::Search => vec!["read", "read_audio"],
             RouteId::AskChat => vec!["chat", "read", "read_audio"],
+            RouteId::McpTranscripts | RouteId::McpMeetings | RouteId::McpMeetingTranscript => {
+                vec!["read_audio"]
+            }
             _ => vec![self.scope.map_or("none", Scope::as_str)],
         }
     }
