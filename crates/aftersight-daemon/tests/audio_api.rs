@@ -639,7 +639,11 @@ async fn item_2_a_phase_0_read_token_sees_no_audio(world: &World) {
     assert_eq!(hits[0]["frame_id"], 1);
     for q in [CANARY, "s4x1x9"] {
         let page = world.get(token, &format!("/v1/search?q={q}&sources=audio")).await.json();
-        assert_eq!(page.to_string(), r#"{"hits":[],"next":null,"untrusted":true}"#, "{q}");
+        assert_eq!(
+            page.to_string(),
+            r#"{"degraded":"semantic_unavailable","hits":[],"mode":"hybrid","next":null,"untrusted":true}"#,
+            "{q}"
+        );
     }
     // The control token is not a reader of audio either; admin is.
     assert_eq!(world.get(&world.control, "/v1/meetings").await.status, 403);
