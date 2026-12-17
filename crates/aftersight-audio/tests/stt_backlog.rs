@@ -39,13 +39,17 @@ fn ten_second_stt_never_delays_capture_and_the_backfill_catches_up() {
             stt_queue: QUEUE,
             poll: Duration::from_millis(5),
             backfill_retry: Duration::from_millis(50),
+            // The first call has to outlast playback. A busy runner has taken
+            // about 40 s to play this; the default factor would time the call
+            // out before then and start another.
+            stt_deadline_factor: 100,
             ..PipelineConfig::default()
         },
         &["canned words"],
     ));
-    // Long enough that playback on a busy runner still lands inside the first
-    // call. `set_delay(Duration::ZERO)` below ends that call.
-    const STT_DELAY: Duration = Duration::from_secs(180);
+    // Inside the deadline above, and longer than playback on a busy runner.
+    // `set_delay(Duration::ZERO)` below ends that call.
+    const STT_DELAY: Duration = Duration::from_secs(90);
     rig.stt.set_delay(STT_DELAY);
     // Timestamp every event as it arrives.
     let log: Arc<Mutex<Vec<(Instant, AudioEvent)>>> = Arc::new(Mutex::new(Vec::new()));

@@ -130,9 +130,11 @@ fn allowed(name: &str) -> bool {
 #[test]
 fn the_watcher_catches_a_plaintext_file_that_lives_for_a_moment() {
     let dir = tempfile::tempdir().expect("temp");
-    let watch = Watch::start(dir.path());
+    // The directory has to exist before the watch. On Linux a file created
+    // in a new subdirectory can be gone before inotify is attached to it.
     let nested = dir.path().join("media/audio/2023");
     std::fs::create_dir_all(&nested).expect("dirs");
+    let watch = Watch::start(dir.path());
     for name in ["leak.ogg", "leak.wav", "leak.opus", "fine.asm"] {
         let path = nested.join(name);
         std::fs::write(&path, b"OggS").expect("write");

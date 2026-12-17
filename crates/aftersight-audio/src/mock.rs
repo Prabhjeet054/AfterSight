@@ -285,17 +285,25 @@ impl SttEngine for CannedStt {
                     .0;
             }
         }
-        // Short slices so `set_delay(Duration::ZERO)` ends a call that is
-        // already waiting, instead of sleeping the delay captured at the start.
-        let mut waiting = *lock(&self.delay);
-        while !waiting.is_zero() {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(AudioError::Timeout);
+        // Sliced so `set_delay(Duration::ZERO)` ends a call that is already
+        // waiting. The planned wait still cannot run past `deadline`.
+        let planned = *lock(&self.delay);
+        let left = deadline.saturating_duration_since(Instant::now());
+        let timed_out = planned > left;
+        let limit = Instant::now() + if timed_out { left } else { planned };
+        while Instant::now() < limit {
+            if lock(&self.delay).is_zero() {
+                break;
             }
-            let slice = waiting.min(left).min(Duration::from_millis(50));
+            let slice =
+                limit.saturating_duration_since(Instant::now()).min(Duration::from_millis(50));
+            if slice.is_zero() {
+                break;
+            }
             std::thread::sleep(slice);
-            waiting = *lock(&self.delay);
+        }
+        if timed_out && !lock(&self.delay).is_zero() {
+            return Err(AudioError::Timeout);
         }
         let text = if self.texts.is_empty() {
             String::new()
