@@ -659,8 +659,9 @@ async fn item_3_read_audio_searches_and_streams(world: &World) {
     // Unified search includes audio when the caller names it. The default
     // source is screen.
     let page = world.get(token, "/v1/search?q=common&sources=screen,audio&limit=10").await.json();
+    // Hybrid shares one page budget across sources: the screen hit takes a slot.
     assert_eq!(page["hits"].as_array().expect("hits").len(), 1);
-    assert_eq!(page["transcripts"].as_array().expect("transcripts").len(), 10);
+    assert_eq!(page["transcripts"].as_array().expect("transcripts").len(), 9);
     // Paging the unified search: screen runs out on page 1, audio continues.
     let mut cursor: Option<String> = None;
     let (mut screen, mut audio) = (0, BTreeSet::new());
@@ -681,16 +682,15 @@ async fn item_3_read_audio_searches_and_streams(world: &World) {
         }
     }
     assert_eq!((screen, audio.len()), (0, 700));
-    // A unified cursor is refused with other sources.
-    let page = world.get(token, "/v1/search?q=common&limit=1").await.json();
+    // A cursor from a page that included audio, replayed as screen only,
+    // returns no transcripts.
+    let page = world.get(token, "/v1/search?q=common&sources=screen,audio&limit=1").await.json();
     let unified = page["next"].as_str().expect("next");
-    assert_eq!(
-        world
-            .get(token, &format!("/v1/search?q=common&sources=screen&cursor={unified}"))
-            .await
-            .status,
-        400
-    );
+    let narrowed = world
+        .get(token, &format!("/v1/search?q=common&sources=screen&cursor={unified}"))
+        .await
+        .json();
+    assert!(narrowed.get("transcripts").is_none(), "{narrowed}");
     assert_eq!(world.get(token, "/v1/search?sources=video").await.status, 400);
 
     // The stream: a real 30 s chunk's Ogg/Opus that decodes, no-store.

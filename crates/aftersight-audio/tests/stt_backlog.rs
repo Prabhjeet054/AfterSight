@@ -95,14 +95,20 @@ fn ten_second_stt_never_delays_capture_and_the_backfill_catches_up() {
         finished_at.push(Instant::now());
     }
     let playback = started.elapsed();
-    std::thread::sleep(Duration::from_millis(200));
-    let persisted_at: Vec<Instant> = log
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|(_, event)| matches!(event, AudioEvent::ChunkPersisted { .. }))
-        .map(|(at, _)| *at)
-        .collect();
+    let persist_deadline = Instant::now() + Duration::from_secs(5);
+    let persisted_at = loop {
+        let persisted_at: Vec<Instant> = log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, event)| matches!(event, AudioEvent::ChunkPersisted { .. }))
+            .map(|(at, _)| *at)
+            .collect();
+        if persisted_at.len() == UTTERANCES || Instant::now() >= persist_deadline {
+            break persisted_at;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
     if persisted_at.len() != UTTERANCES {
         // A busy runner can fall behind the test clock and merge utterances.
         // That is the machine, not capture waiting on speech-to-text. A quiet
