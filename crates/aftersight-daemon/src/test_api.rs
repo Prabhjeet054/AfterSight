@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use aftersight_api::{
     serve, ApiConfig, ApiDeps, Onboarding, PauseGate, PermissionGrants, PermissionKind,
@@ -38,15 +39,47 @@ use crate::shutdown::wait_for_stop;
 pub const SEED_BASE_TS: i64 = 1_765_000_000_000;
 const SEED_IMAGE: &[u8] = b"\xFF\xD8test-daemon-jpeg\xFF\xD9";
 
+/// What `--test-api` should attach. Only the test-keystore daemon reads this.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TestApiOptions {
+    /// A platform that already grants the microphone, and a meeting override.
+    pub audio: bool,
+    /// An echo model over keyword search, so `ask` can cite seeded transcripts.
+    pub chat: bool,
+    /// Pause between echo tokens, so a process listing can observe `ask`.
+    pub chat_delay_ms: u64,
+    /// A one-file model the CLI can list, install, remove, and verify.
+    pub models: bool,
+    /// `llm.ollama_url` is a non-loopback address in memory.
+    pub plant_ollama: bool,
+    /// Audio is on, with no consent acknowledgement row.
+    pub plant_consent: bool,
+    /// The health report says the semantic index is lagging.
+    pub plant_index_lag: bool,
+    /// The fixture model file does not match its expected bytes.
+    pub plant_corrupt_model: bool,
+}
+
 /// Serves the API until SIGTERM or SIGINT.
 ///
 /// # Errors
 ///
 /// [`CoreError`] when settings, the key file, the databases, or the socket fail.
 /// Each failure is recorded in `start-failure.json` first.
-pub async fn run_test_api(paths: &AppPaths) -> Result<(), CoreError> {
+pub async fn run_test_api(paths: &AppPaths, options: &TestApiOptions) -> Result<(), CoreError> {
     let clock = SystemClock;
-    let settings = load_settings(paths)?;
+    let mut settings = load_settings(paths)?;
+    if options.plant_ollama {
+        "http://192.168.1.5:11434".clone_into(&mut settings.llm.ollama_url);
+    }
+    if options.plant_consent {
+        // On in memory, with no `consent_acks` row. The notice version is current
+        // so the failure is the missing acknowledgement, which the CLI cannot write.
+        settings.audio.enabled = true;
+        "US-CA".clone_into(&mut settings.consent.jurisdiction);
+        settings.consent.notice_text_version = aftersight_config::AUDIO_NOTICE_VERSION;
+    }
     let master = master_key(&paths.data_dir().join(KEY_FILE))?;
     let OpenedDb { db, writer, session, metrics: _, token_key, secrets } =
         open_stack(paths, master, &clock).await?;
@@ -56,7 +89,7 @@ pub async fn run_test_api(paths: &AppPaths) -> Result<(), CoreError> {
         .await?
         .with_desktop(desktop);
     drop(secrets);
-    let (_health_tx, health) = watch::channel(health_report());
+    let (_health_tx, health) = watch::channel(health_report(options.plant_index_lag));
     let (events, _hold) = broadcast::channel(16);
     let gate = Arc::new(PauseGate::new());
     let settings_handle =
@@ -83,8 +116,7 @@ pub async fn run_test_api(paths: &AppPaths) -> Result<(), CoreError> {
             media_dir: paths.media_dir().to_path_buf(),
             sessions,
             onboarding: Some(onboarding as Arc<dyn Onboarding>),
-            // No OS prompts in the scripted daemon: the audio steps answer 503.
-            audio: aftersight_api::AudioControls::default(),
+            audio: test_audio(options.audio),
             eraser: Some(Arc::new(crate::erase::Eraser::new(
                 paths.clone(),
                 Arc::clone(&gate),
@@ -97,8 +129,11 @@ pub async fn run_test_api(paths: &AppPaths) -> Result<(), CoreError> {
                 }),
             ))),
             index_wake: None,
-            chat: None,
-            models: None,
+            chat: options.chat.then(|| {
+                echo_chat(db.reader().clone(), Duration::from_millis(options.chat_delay_ms))
+            }),
+            models: (options.models || options.plant_corrupt_model)
+                .then(|| fixture_models(paths.data_dir(), options.plant_corrupt_model)),
             llm: None,
         },
     )
@@ -209,8 +244,8 @@ impl Onboarding for ScriptedOnboarding {
     }
 }
 
-fn health_report() -> HealthReport {
-    HealthReport::from_observation(HealthObservation {
+fn health_report(index_lag: bool) -> HealthReport {
+    let mut report = HealthReport::from_observation(HealthObservation {
         state: HealthState::Running,
         reasons: Vec::new(),
         last_frame_persisted_at: Some(SEED_BASE_TS + 120_000),
@@ -221,7 +256,256 @@ fn health_report() -> HealthReport {
         db_ok: true,
         permissions: Permissions { screen_recording: true, accessibility: true },
         recovery: None,
-    })
+    });
+    if index_lag {
+        report.index = Some(aftersight_core::IndexHealth {
+            indexed: 1,
+            total: 10,
+            pending: 9,
+            lag_ms: Some(90_000),
+            lagging: true,
+            running: true,
+            ..aftersight_core::IndexHealth::default()
+        });
+    }
+    report
+}
+
+fn test_audio(enabled: bool) -> aftersight_api::AudioControls {
+    if !enabled {
+        return aftersight_api::AudioControls::default();
+    }
+    let audio = Arc::new(ReadyAudio { meeting: Mutex::new(None), next: AtomicI64::new(1) });
+    let controls = aftersight_api::AudioControls::new(Some(
+        Arc::clone(&audio) as Arc<dyn aftersight_api::AudioPlatform>
+    ));
+    controls.attach_runtime(Some(audio as Arc<dyn aftersight_api::AudioRuntime>));
+    controls
+}
+
+struct ReadyAudio {
+    meeting: Mutex<Option<i64>>,
+    next: AtomicI64,
+}
+
+impl aftersight_api::AudioPlatform for ReadyAudio {
+    fn grants(&self) -> aftersight_api::AudioGrants {
+        aftersight_api::AudioGrants {
+            microphone: aftersight_api::MicGrant::Authorized,
+            system_audio: aftersight_api::SystemAudioGrant::Requested,
+        }
+    }
+
+    fn request(
+        &self,
+        _kind: aftersight_api::AudioPermissionKind,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = aftersight_api::AudioGrants> + Send + '_>>
+    {
+        Box::pin(async move { self.grants() })
+    }
+
+    fn models_ready(&self, _stt_model: &str) -> bool {
+        true
+    }
+
+    fn install_models(
+        &self,
+        _stt_model: String,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + '_>> {
+        Box::pin(async { true })
+    }
+}
+
+impl aftersight_api::AudioRuntime for ReadyAudio {
+    fn set_muted(&self, _muted: bool, _actor: Option<aftersight_core::TokenId>) {}
+
+    fn meeting(&self) -> Option<aftersight_api::CurrentMeeting> {
+        self.meeting.lock().unwrap_or_else(PoisonError::into_inner).map(|id| {
+            aftersight_api::CurrentMeeting { id, notice_required: false, consented: true }
+        })
+    }
+
+    fn recording_ok(&self, _actor: Option<aftersight_core::TokenId>) -> Option<i64> {
+        *self.meeting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn dont_record(
+        &self,
+        _actor: Option<aftersight_core::TokenId>,
+    ) -> Option<aftersight_api::MeetingDecisionResult> {
+        None
+    }
+
+    fn start_meeting(&self, _actor: Option<aftersight_core::TokenId>) -> Option<i64> {
+        let mut meeting = self.meeting.lock().unwrap_or_else(PoisonError::into_inner);
+        if meeting.is_none() {
+            *meeting = Some(self.next.fetch_add(1, Ordering::Relaxed));
+        }
+        *meeting
+    }
+
+    fn stop_meeting(&self, _actor: Option<aftersight_core::TokenId>) -> Option<i64> {
+        self.meeting.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
+fn echo_chat(
+    reader: aftersight_db::DbReader,
+    delay: Duration,
+) -> Arc<dyn aftersight_api::ChatBackend> {
+    let searcher = Arc::new(aftersight_embed::HybridSearcher::new(
+        reader.clone(),
+        None,
+        // No embedder: hybrid search marks itself degraded, and the history
+        // source then uses the any-term keyword list. Keyword mode alone
+        // requires every word of the question.
+        aftersight_embed::SearchConfig { semantic_enabled: true, alpha: 0.5 },
+    ));
+    let history = Arc::new(aftersight_llm::DbHistory::new(searcher, reader));
+    // AskConfig::default is the documented engine config and validates.
+    let engine = aftersight_llm::AnswerEngine::new(
+        Arc::new(aftersight_llm::ask::testing::EchoProvider::new().with_token_delay(delay)),
+        history,
+        Arc::new(SystemClock),
+        aftersight_llm::AskConfig::default(),
+    )
+    .expect("AskConfig::default is valid");
+    Arc::new(EchoChat { engine: Arc::new(engine) })
+}
+
+struct EchoChat {
+    engine: Arc<aftersight_llm::AnswerEngine>,
+}
+
+impl aftersight_api::ChatBackend for EchoChat {
+    fn engine(
+        &self,
+        settings: &aftersight_config::Settings,
+    ) -> Option<Arc<aftersight_llm::AnswerEngine>> {
+        settings.llm.enabled.then(|| Arc::clone(&self.engine))
+    }
+}
+
+const FIXTURE_MODEL: &str = "embed-fixture";
+const FIXTURE_BYTES: &[u8] = b"aftersight-fixture-model";
+
+fn fixture_models(data_dir: &Path, corrupt: bool) -> Arc<dyn aftersight_api::ModelCatalog> {
+    let root = data_dir.join("model-fixture");
+    let dir = root.join(FIXTURE_MODEL);
+    let _ = std::fs::create_dir_all(&dir);
+    let bytes: &[u8] = if corrupt { b"corrupt" } else { FIXTURE_BYTES };
+    let _ = std::fs::write(dir.join("model.bin"), bytes);
+    Arc::new(FixtureModels { root })
+}
+
+struct FixtureModels {
+    root: PathBuf,
+}
+
+impl FixtureModels {
+    fn file(&self) -> PathBuf {
+        self.root.join(FIXTURE_MODEL).join("model.bin")
+    }
+
+    fn matches(&self) -> bool {
+        std::fs::read(self.file()).ok().as_deref() == Some(FIXTURE_BYTES)
+    }
+}
+
+impl aftersight_api::ModelCatalog for FixtureModels {
+    fn list(
+        &self,
+    ) -> aftersight_api::CatalogFuture<'_, Result<Vec<aftersight_api::ModelCard>, ()>> {
+        let installed = self.file().is_file();
+        Box::pin(async move {
+            Ok(vec![aftersight_api::ModelCard {
+                id: FIXTURE_MODEL.to_owned(),
+                kind: "embed".to_owned(),
+                version: "1".to_owned(),
+                licence: "Apache-2.0".to_owned(),
+                licence_allowed: true,
+                min_ram_mb: 1,
+                size_bytes: u64::try_from(FIXTURE_BYTES.len()).unwrap_or(0),
+                installed,
+            }])
+        })
+    }
+
+    fn install(
+        &self,
+        id: String,
+        progress: tokio::sync::mpsc::UnboundedSender<aftersight_api::InstallTick>,
+    ) -> aftersight_api::CatalogFuture<'_, Result<(), aftersight_api::CatalogError>> {
+        let path = self.file();
+        Box::pin(async move {
+            if id != FIXTURE_MODEL {
+                return Err(aftersight_api::CatalogError {
+                    code: aftersight_api::ModelErrorCode::NotInManifest,
+                    message: "the model is not in the signed manifest",
+                });
+            }
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|_| aftersight_api::CatalogError {
+                    code: aftersight_api::ModelErrorCode::Io,
+                    message: "a models folder operation failed",
+                })?;
+            }
+            std::fs::write(&path, FIXTURE_BYTES).map_err(|_| aftersight_api::CatalogError {
+                code: aftersight_api::ModelErrorCode::Io,
+                message: "a models folder operation failed",
+            })?;
+            let _ = progress.send(aftersight_api::InstallTick {
+                phase: "installed",
+                done_bytes: u64::try_from(FIXTURE_BYTES.len()).unwrap_or(0),
+                total_bytes: u64::try_from(FIXTURE_BYTES.len()).unwrap_or(0),
+            });
+            Ok(())
+        })
+    }
+
+    fn remove(
+        &self,
+        id: String,
+    ) -> aftersight_api::CatalogFuture<'_, Result<(), aftersight_api::CatalogError>> {
+        let path = self.file();
+        Box::pin(async move {
+            if id != FIXTURE_MODEL {
+                return Err(aftersight_api::CatalogError {
+                    code: aftersight_api::ModelErrorCode::NotInManifest,
+                    message: "the model is not in the signed manifest",
+                });
+            }
+            if !path.is_file() {
+                return Err(aftersight_api::CatalogError {
+                    code: aftersight_api::ModelErrorCode::NotInstalled,
+                    message: "the model is not installed",
+                });
+            }
+            std::fs::remove_file(path).map_err(|_| aftersight_api::CatalogError {
+                code: aftersight_api::ModelErrorCode::Io,
+                message: "a models folder operation failed",
+            })?;
+            Ok(())
+        })
+    }
+
+    fn verify(
+        &self,
+    ) -> aftersight_api::CatalogFuture<'_, Result<Vec<aftersight_api::VerifiedModel>, ()>> {
+        let ok = self.matches();
+        Box::pin(async move {
+            Ok(vec![aftersight_api::VerifiedModel {
+                id: FIXTURE_MODEL.to_owned(),
+                ok,
+                code: if ok { None } else { Some(aftersight_api::ModelErrorCode::Integrity) },
+                message: if ok {
+                    "the files match the signed manifest".to_owned()
+                } else {
+                    "model file hash does not match the manifest".to_owned()
+                },
+            }])
+        })
+    }
 }
 
 /// Three frames, once: two with text, one with an image, one with a hostile title.

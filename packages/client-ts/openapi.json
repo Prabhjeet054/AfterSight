@@ -1279,7 +1279,14 @@
           "disk",
           "screen_recording",
           "accessibility",
-          "capture"
+          "capture",
+          "microphone",
+          "system_audio",
+          "consent_ack",
+          "model_hashes",
+          "ollama",
+          "index_lag",
+          "governor"
         ],
         "type": "string"
       },
@@ -4319,6 +4326,23 @@
         ],
         "type": "object"
       },
+      "ModelVerifyReport": {
+        "additionalProperties": false,
+        "description": "`POST /v1/models/verify`.",
+        "properties": {
+          "models": {
+            "description": "Installed models, each hashed again.",
+            "items": {
+              "$ref": "#/components/schemas/VerifiedModel"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "models"
+        ],
+        "type": "object"
+      },
       "ModelsState": {
         "description": "Where the audio models are.",
         "enum": [
@@ -5433,6 +5457,49 @@
         },
         "type": "object"
       },
+      "SpeakerCard": {
+        "additionalProperties": false,
+        "description": "One speaker. The label is a name the user typed or `Speaker N`.",
+        "properties": {
+          "id": {
+            "description": "Speaker id.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "is_self": {
+            "description": "The user's own microphone speaker.",
+            "type": "boolean"
+          },
+          "label": {
+            "description": "Scrubbed display label.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "named": {
+            "description": "The user typed this name.",
+            "type": "boolean"
+          },
+          "remembered": {
+            "description": "Kept across meetings.",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "`mic` or `system`.",
+            "maxLength": 8,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "named",
+          "is_self",
+          "source",
+          "remembered"
+        ],
+        "type": "object"
+      },
       "SpeakerDeleted": {
         "additionalProperties": false,
         "description": "`DELETE /v1/speakers/{id}` answer.",
@@ -5450,6 +5517,28 @@
         "required": [
           "id",
           "deleted"
+        ],
+        "type": "object"
+      },
+      "SpeakerList": {
+        "additionalProperties": false,
+        "description": "`GET /v1/speakers`.",
+        "properties": {
+          "speakers": {
+            "description": "Every speaker, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/SpeakerCard"
+            },
+            "type": "array"
+          },
+          "untrusted": {
+            "$ref": "#/components/schemas/Untrusted",
+            "description": "The labels are captured or typed names."
+          }
+        },
+        "required": [
+          "untrusted",
+          "speakers"
         ],
         "type": "object"
       },
@@ -6116,6 +6205,43 @@
           true
         ],
         "type": "boolean"
+      },
+      "VerifiedModel": {
+        "additionalProperties": false,
+        "description": "One model `verify` checked.",
+        "properties": {
+          "code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelErrorCode",
+                "description": "`AS-MODEL-*` when `ok` is false."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "description": "Manifest id.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "message": {
+            "description": "Fixed sentence.",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "ok": {
+            "description": "The files match the signed manifest.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "ok",
+          "message"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -12882,6 +13008,129 @@
         "x-aftersight-timeout-ms": 10000
       }
     },
+    "/v1/models/verify": {
+      "post": {
+        "operationId": "verifyModels",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelVerifyReport"
+                }
+              }
+            },
+            "description": "Each installed model, hashed again."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The model store is not available."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/models/verify`. Hashes every installed model again.",
+        "tags": [
+          "models"
+        ],
+        "x-aftersight-audit": "models.verify",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
     "/v1/models/{id}": {
       "delete": {
         "operationId": "deleteModel",
@@ -14248,6 +14497,128 @@
           "admin"
         ],
         "x-aftersight-audit": "settings.update",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/speakers": {
+      "get": {
+        "operationId": "listSpeakers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeakerList"
+                }
+              }
+            },
+            "description": "Speakers, oldest first."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The database is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Every speaker. Labels are untrusted captured or typed names.",
+        "tags": [
+          "admin"
+        ],
         "x-aftersight-scope": [
           "admin"
         ],

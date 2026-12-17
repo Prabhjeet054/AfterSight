@@ -390,6 +390,13 @@ impl AudioControls {
         self.muted.load(Ordering::SeqCst)
     }
 
+    /// The microphone and system-audio grants, sampled without a prompt.
+    /// `None` when this process has no audio platform.
+    #[must_use]
+    pub fn grants(&self) -> Option<AudioGrants> {
+        self.platform.as_ref().map(|platform| platform.grants())
+    }
+
     fn runtime(&self) -> Option<Arc<dyn AudioRuntime>> {
         self.runtime.read().unwrap_or_else(PoisonError::into_inner).clone()
     }

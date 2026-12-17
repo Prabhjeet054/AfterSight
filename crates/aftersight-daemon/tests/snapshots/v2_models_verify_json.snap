@@ -1,0 +1,15 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: "ok_json(&daemon.run(&[\"models\", \"verify\", \"--json\"]))"
+---
+{
+  "models": [
+    {
+      "code": null,
+      "id": "embed-fixture",
+      "ok": true
+    }
+  ],
+  "ok": true,
+  "version": 1
+}

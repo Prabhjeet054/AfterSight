@@ -1,0 +1,9 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: "ok_json(&daemon.run(&[\"models\", \"remove\", \"embed-fixture\", \"--json\"]))"
+---
+{
+  "id": "embed-fixture",
+  "installed": false,
+  "version": 1
+}

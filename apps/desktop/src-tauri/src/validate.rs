@@ -85,6 +85,9 @@ pub fn search(request: SearchRequest) -> Result<SearchQuery, CommandError> {
         app: request.app,
         limit,
         cursor: request.cursor,
+        mode: None,
+        sources: None,
+        speaker: None,
     })
 }
 

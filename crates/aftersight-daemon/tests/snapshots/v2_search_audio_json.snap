@@ -1,0 +1,20 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: "ok_json(&daemon.run(&[\"search\", \"APPLESEED\", \"--mode\", \"keyword\", \"--sources\",\n\"screen,audio\", \"--json\",]))"
+---
+{
+  "hits": [],
+  "mode": "keyword",
+  "next": null,
+  "transcripts": [
+    {
+      "id": 77,
+      "meeting": 2,
+      "snippet": "APPLESEED launch decision",
+      "speaker": "Priya Shah",
+      "start_ts": "[ts]"
+    }
+  ],
+  "untrusted": true,
+  "version": 1
+}

@@ -1,0 +1,9 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: "ok_json(&daemon.run(&[\"index\", \"rebuild\", \"--yes\", \"--json\"]))"
+---
+{
+  "chunks_removed": 0,
+  "rebuilding": false,
+  "version": 1
+}

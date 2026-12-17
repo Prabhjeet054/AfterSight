@@ -14,7 +14,8 @@
 //!   a same-uid peer (ADR 0016). A token is never accepted on argv.
 //! - `token create` prints the bearer once, to stdout.
 //! - Captured text printed to a terminal has control characters replaced.
-//! - Exit codes: 0 ok, 1 error, 2 usage, 3 daemon unavailable, 4 permission.
+//! - Exit codes: 0 ok, 1 error, 2 usage, 3 daemon unavailable, 4 permission,
+//!   5 feature disabled or not configured.
 //!
 //! # Must never
 //!
@@ -35,6 +36,7 @@ mod output;
 mod service;
 mod term;
 mod time;
+mod v2;
 
 use std::process::ExitCode;
 
@@ -80,6 +82,15 @@ async fn run(cli: Cli) -> Result<(), Failure> {
         Command::Doctor(args) => doctor::run(args, json).await,
         Command::Mcp => commands::mcp().await,
         Command::Export(args) => export::run(args, json).await,
+        Command::Audio { action } => v2::audio(action, json).await,
+        Command::Meetings { action } => v2::meetings(action, json).await,
+        Command::Transcripts { action: crate::cli::TranscriptAction::Search(args) } => {
+            v2::transcripts(args, json).await
+        }
+        Command::Models { action } => v2::models(action, json).await,
+        Command::Index { action } => v2::index(action, json).await,
+        Command::Ask(args) => v2::ask(args, json).await,
+        Command::Speakers { action } => v2::speakers(action, json).await,
     }
 }
 

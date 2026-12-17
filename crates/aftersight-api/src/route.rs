@@ -144,6 +144,8 @@ pub enum RouteId {
     MergeSpeakers,
     /// `DELETE /v1/speakers/{id}`.
     DeleteSpeaker,
+    /// `GET /v1/speakers`.
+    ListSpeakers,
     /// `POST /v1/chat/sessions`.
     CreateChatSession,
     /// `GET /v1/chat/sessions`.
@@ -158,6 +160,8 @@ pub enum RouteId {
     AskChat,
     /// `GET /v1/models`.
     Models,
+    /// `POST /v1/models/verify`.
+    VerifyModels,
     /// `POST /v1/models/{id}/install`.
     InstallModel,
     /// `DELETE /v1/models/{id}`.
@@ -670,6 +674,14 @@ pub const ROUTES: &[RouteSpec] = &[
         timeout: REQUEST_TIMEOUT,
         audit: Some("speakers.delete"),
     },
+    RouteSpec {
+        id: RouteId::ListSpeakers,
+        method: &Method::GET,
+        path: "/v1/speakers",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
     // Chat (Prompt 21). Retrieval also needs `read` (screen) or
     // `read_audio` (transcripts); the ask handler audits each question.
     RouteSpec {
@@ -729,6 +741,14 @@ pub const ROUTES: &[RouteSpec] = &[
         scope: Some(Scope::Admin),
         timeout: REQUEST_TIMEOUT,
         audit: None,
+    },
+    RouteSpec {
+        id: RouteId::VerifyModels,
+        method: &Method::POST,
+        path: "/v1/models/verify",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("models.verify"),
     },
     RouteSpec {
         id: RouteId::InstallModel,

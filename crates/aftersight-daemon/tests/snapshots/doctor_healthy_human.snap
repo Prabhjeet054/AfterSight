@@ -13,3 +13,10 @@ expression: stdout(&human)
 [ok  ] screen_recording Screen Recording is granted.
 [ok  ] accessibility    Accessibility is granted.
 [ok  ] capture          Capture is running.
+[ok  ] microphone       The microphone was not sampled.
+[ok  ] system_audio     System audio was not sampled.
+[ok  ] consent_ack      Audio is off; no consent acknowledgement is required.
+[ok  ] model_hashes     No model store is configured.
+[ok  ] ollama           Chat is turned off.
+[ok  ] index_lag        The semantic index has not reported.
+[ok  ] governor         The governor has not reported.

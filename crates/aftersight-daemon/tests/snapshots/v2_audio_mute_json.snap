@@ -1,0 +1,9 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: "ok_json(&daemon.run(&[\"audio\", \"mute\", \"--minutes\", \"5\", \"--json\"]))"
+---
+{
+  "muted": true,
+  "until": "[until]",
+  "version": 1
+}

@@ -70,13 +70,15 @@ fn cli_bin() -> &'static Path {
 struct Daemon {
     root: tempfile::TempDir,
     child: Option<Child>,
+    /// Extra `--test-api` flags (`--test-audio`, `--test-plant`, …).
+    flags: Vec<String>,
 }
 
 impl Daemon {
     fn new() -> Self {
         let root = tempfile::Builder::new().prefix("as-e2e-").tempdir_in("/tmp").expect("temp");
         fs::create_dir_all(root.path().join("home")).expect("home");
-        Self { root, child: None }
+        Self { root, child: None, flags: Vec::new() }
     }
 
     fn started() -> Self {
@@ -111,6 +113,7 @@ impl Daemon {
             .env_clear()
             .env("HOME", self.home())
             .args([mode, "--data-root", self.root().to_str().expect("utf8")])
+            .args(&self.flags)
             .stdin(Stdio::null());
         command
     }
@@ -1978,4 +1981,430 @@ fn delete_all_data_destroys_the_key_removes_everything_and_exits() {
         let session = LocalClient::new(daemon.socket()).desktop_session().await.expect("session");
         LocalClient::new(daemon.socket()).with_token(session.token).health().await.expect("health");
     });
+}
+
+/// Phase 1 CLI commands against a test daemon that can serve audio, models, and chat.
+fn v2_daemon(flags: &[&str]) -> Daemon {
+    let mut daemon = Daemon::new();
+    daemon.flags = flags.iter().map(|flag| (*flag).to_owned()).collect();
+    daemon.start();
+    daemon
+}
+
+/// Chat on, pinned to the echo model the test daemon serves.
+fn echo_daemon(flags: &[&str]) -> Daemon {
+    let mut daemon = Daemon::new();
+    daemon.flags = flags.iter().map(|flag| (*flag).to_owned()).collect();
+    let dir = daemon.data_dir();
+    fs::create_dir_all(&dir).expect("data dir");
+    let digest = "0".repeat(64);
+    let file = dir.join("settings.toml");
+    fs::write(
+        &file,
+        format!(
+            "schema_version = 2\n[llm]\nenabled = true\nmodel = \"echo:latest\"\nmodel_digest = \"{digest}\"\n"
+        ),
+    )
+    .expect("settings");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).expect("mode");
+    daemon.start();
+    daemon
+}
+
+fn admin_token(daemon: &Daemon) -> String {
+    let (status, body) =
+        http(&daemon.socket(), "POST", "/v1/session", None, r#"{"scope":"admin"}"#);
+    assert_eq!(status, 200, "{body}");
+    serde_json::from_str::<Value>(&body).expect("session JSON")["token"]
+        .as_str()
+        .expect("token")
+        .to_owned()
+}
+
+/// The desktop consent step. The CLI is not allowed to do this.
+fn desktop_consent(daemon: &Daemon) {
+    let token = admin_token(daemon);
+    let (status, body) = http(
+        &daemon.socket(),
+        "POST",
+        "/v1/audio/consent",
+        Some(&token),
+        r#"{"jurisdiction":"US-CA","mode":"meetings_only","understood":true,"text_version":1}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+}
+
+fn meeting_named<'a>(list: &'a Value, title: &str) -> &'a Value {
+    list["meetings"]
+        .as_array()
+        .expect("meetings")
+        .iter()
+        .find(|meeting| meeting["title"] == title)
+        .unwrap_or_else(|| panic!("no meeting {title} in {list}"))
+}
+
+fn speaker_named<'a>(list: &'a Value, label: &str) -> Option<&'a Value> {
+    list["speakers"].as_array().expect("speakers").iter().find(|speaker| speaker["label"] == label)
+}
+
+fn require_i64(value: &Value, key: &str) -> i64 {
+    value[key].as_i64().unwrap_or_else(|| panic!("{key} in {value}"))
+}
+
+const ASK_QUESTION: &str = "where was APPLESEED decided";
+
+// CLI v2.
+
+#[test]
+fn cli_v2_happy_path_and_json_snapshots() {
+    let daemon = v2_daemon(&["--test-audio", "--test-models"]);
+    let settings = snapshots();
+    let _guard = settings.bind_to_scope();
+
+    insta::assert_json_snapshot!(
+        "v2_audio_status_json",
+        ok_json(&daemon.run(&["audio", "status", "--json"]))
+    );
+    let human = daemon.run(&["audio", "status"]);
+    assert_eq!(code(&human), 0, "{}", stderr(&human));
+    assert!(stdout(&human).contains("audio off"), "{}", stdout(&human));
+
+    desktop_consent(&daemon);
+    insta::assert_json_snapshot!(
+        "v2_audio_enable_json",
+        ok_json(&daemon.run(&["audio", "enable", "--json"]))
+    );
+    let enabled = daemon.run(&["audio", "status"]);
+    assert_eq!(code(&enabled), 0, "{}", stderr(&enabled));
+    assert!(stdout(&enabled).contains("audio on"), "{}", stdout(&enabled));
+
+    insta::assert_json_snapshot!(
+        "v2_audio_mute_json",
+        ok_json(&daemon.run(&["audio", "mute", "--minutes", "5", "--json"])),
+        { ".until" => "[until]" }
+    );
+    insta::assert_json_snapshot!(
+        "v2_audio_unmute_json",
+        ok_json(&daemon.run(&["audio", "unmute", "--json"]))
+    );
+
+    let meetings = ok_json(&daemon.run(&["meetings", "list", "--json"]));
+    insta::assert_json_snapshot!("v2_meetings_list_json", meetings.clone(), {
+        ".meetings[].started_at" => "[ts]",
+        ".meetings[].ended_at" => "[ts]"
+    });
+    let named = require_i64(meeting_named(&meetings, "Named sync"), "id");
+    let bounds = require_i64(meeting_named(&meetings, "Bounds"), "id");
+    insta::assert_json_snapshot!(
+        "v2_meetings_show_json",
+        ok_json(&daemon.run(&["meetings", "show", &named.to_string(), "--json"])),
+        { ".turns[].start_ts" => "[ts]" }
+    );
+    let listed = daemon.run(&["meetings", "list"]);
+    assert_eq!(code(&listed), 0, "{}", stderr(&listed));
+    assert!(stdout(&listed).contains("Named sync"), "{}", stdout(&listed));
+
+    insta::assert_json_snapshot!(
+        "v2_transcripts_json",
+        ok_json(&daemon.run(&["transcripts", "search", "APPLESEED", "--json"])),
+        { ".hits[].start_ts" => "[ts]" }
+    );
+    let spoken = daemon.run(&["transcripts", "search", "APPLESEED"]);
+    assert_eq!(code(&spoken), 0, "{}", stderr(&spoken));
+    assert!(stdout(&spoken).contains("APPLESEED"), "{}", stdout(&spoken));
+
+    let speakers = ok_json(&daemon.run(&["speakers", "list", "--json"]));
+    insta::assert_json_snapshot!("v2_speakers_list_json", speakers.clone());
+    let rename = speakers["speakers"]
+        .as_array()
+        .expect("speakers")
+        .iter()
+        .find(|speaker| speaker["label"] != "Priya Shah")
+        .expect("an unnamed speaker");
+    let rename_id = require_i64(rename, "id");
+    insta::assert_json_snapshot!(
+        "v2_speakers_rename_json",
+        ok_json(&daemon.run(&["speakers", "rename", &rename_id.to_string(), "Ada", "--json"]))
+    );
+    let priya = require_i64(speaker_named(&speakers, "Priya Shah").expect("Priya Shah"), "id");
+    let others: Vec<i64> = speakers["speakers"]
+        .as_array()
+        .expect("speakers")
+        .iter()
+        .map(|speaker| require_i64(speaker, "id"))
+        .filter(|id| *id != priya && *id != rename_id)
+        .take(2)
+        .collect();
+    assert!(others.len() == 2, "need two speakers to merge, got {speakers}");
+    insta::assert_json_snapshot!(
+        "v2_speakers_merge_json",
+        ok_json(&daemon.run(&[
+            "speakers",
+            "merge",
+            &others[0].to_string(),
+            &others[1].to_string(),
+            "--yes",
+            "--json",
+        ]))
+    );
+    insta::assert_json_snapshot!(
+        "v2_speakers_delete_json",
+        ok_json(&daemon.run(&["speakers", "delete", &rename_id.to_string(), "--yes", "--json"]))
+    );
+
+    insta::assert_json_snapshot!(
+        "v2_models_list_json",
+        ok_json(&daemon.run(&["models", "list", "--json"]))
+    );
+    let models = daemon.run(&["models", "list"]);
+    assert_eq!(code(&models), 0, "{}", stderr(&models));
+    assert!(
+        stdout(&models).contains("embed-fixture") && stdout(&models).contains("installed"),
+        "{}",
+        stdout(&models)
+    );
+    insta::assert_json_snapshot!(
+        "v2_models_verify_json",
+        ok_json(&daemon.run(&["models", "verify", "--json"]))
+    );
+    insta::assert_json_snapshot!(
+        "v2_models_install_json",
+        ok_json(&daemon.run(&["models", "install", "embed-fixture", "--json"]))
+    );
+    insta::assert_json_snapshot!(
+        "v2_models_remove_json",
+        ok_json(&daemon.run(&["models", "remove", "embed-fixture", "--json"]))
+    );
+
+    insta::assert_json_snapshot!(
+        "v2_index_status_json",
+        ok_json(&daemon.run(&["index", "status", "--json"]))
+    );
+    let index = daemon.run(&["index", "status"]);
+    assert_eq!(code(&index), 0, "{}", stderr(&index));
+    assert!(stdout(&index).contains("has not reported"), "{}", stdout(&index));
+    insta::assert_json_snapshot!(
+        "v2_index_rebuild_json",
+        ok_json(&daemon.run(&["index", "rebuild", "--yes", "--json"]))
+    );
+
+    insta::assert_json_snapshot!(
+        "v2_search_audio_json",
+        ok_json(&daemon.run(&[
+            "search",
+            "APPLESEED",
+            "--mode",
+            "keyword",
+            "--sources",
+            "screen,audio",
+            "--json",
+        ])),
+        { ".hits[].ts" => "[ts]", ".transcripts[].start_ts" => "[ts]" }
+    );
+
+    insta::assert_json_snapshot!(
+        "v2_meetings_start_json",
+        ok_json(&daemon.run(&["meetings", "start", "--json"]))
+    );
+    insta::assert_json_snapshot!(
+        "v2_meetings_stop_json",
+        ok_json(&daemon.run(&["meetings", "stop", "--json"]))
+    );
+    let started = daemon.run(&["meetings", "start"]);
+    assert_eq!(code(&started), 0, "{}", stderr(&started));
+    assert!(stdout(&started).contains("started"), "{}", stdout(&started));
+    let stopped = daemon.run(&["meetings", "stop"]);
+    assert_eq!(code(&stopped), 0, "{}", stderr(&stopped));
+
+    insta::assert_json_snapshot!(
+        "v2_meetings_forget_json",
+        ok_json(&daemon.run(&["meetings", "forget", &bounds.to_string(), "--yes", "--json"]))
+    );
+    insta::assert_json_snapshot!(
+        "v2_audio_disable_json",
+        ok_json(&daemon.run(&["audio", "disable", "--json"]))
+    );
+}
+
+#[test]
+fn audio_enable_without_consent_exits_5() {
+    let daemon = Daemon::started();
+    let output = daemon.run(&["audio", "enable"]);
+    assert_eq!(code(&output), 5, "stdout: {}\nstderr: {}", stdout(&output), stderr(&output));
+    assert!(stdout(&output).is_empty(), "{}", stdout(&output));
+    let err = stderr(&output);
+    assert!(err.contains("acknowledge the audio notice"), "{err}");
+    assert!(err.contains("The CLI cannot acknowledge audio consent"), "{err}");
+    assert!(err.contains("Open Aftersight"), "{err}");
+    let status = ok_json(&daemon.run(&["audio", "status", "--json"]));
+    assert_eq!(status["enabled"], false, "{status}");
+}
+
+#[test]
+fn ask_streams_citations_and_refuses_when_chat_is_off() {
+    let off = Daemon::started();
+    let refused = off.run(&["ask", ASK_QUESTION]);
+    assert_eq!(code(&refused), 5, "stdout: {}\nstderr: {}", stdout(&refused), stderr(&refused));
+    assert!(stdout(&refused).is_empty(), "{}", stdout(&refused));
+    let err = stderr(&refused);
+    assert!(err.contains("chat is turned off"), "{err}");
+    assert!(err.contains("Turn chat on in Settings and choose a local model"), "{err}");
+    drop(off);
+
+    let daemon = echo_daemon(&["--test-chat"]);
+    let settings = snapshots();
+    let _guard = settings.bind_to_scope();
+    let human = daemon.run(&["ask", ASK_QUESTION]);
+    assert_eq!(code(&human), 0, "stdout: {}\nstderr: {}", stdout(&human), stderr(&human));
+    let err = stderr(&human);
+    assert!(err.starts_with("local model: echo:latest@"), "{err}");
+    assert!(err.contains(&"0".repeat(64)), "{err}");
+    let text = stdout(&human);
+    assert!(text.contains("ECHO"), "{text}");
+    assert!(text.contains("citation "), "{text}");
+
+    let answer = ok_json(&daemon.run(&["ask", ASK_QUESTION, "--json"]));
+    assert_eq!(answer["not_found"], false, "{answer}");
+    assert_eq!(answer["grounded"], true, "{answer}");
+    assert!(!answer["citations"].as_array().expect("citations").is_empty(), "{answer}");
+    insta::assert_json_snapshot!("v2_ask_json", answer, { ".citations[].ts" => "[ts]" });
+}
+
+#[test]
+fn meetings_forget_without_yes_on_a_pipe_deletes_nothing() {
+    let daemon = Daemon::started();
+    let meetings = ok_json(&daemon.run(&["meetings", "list", "--json"]));
+    let id = require_i64(meeting_named(&meetings, "Named sync"), "id");
+    let output = daemon.run(&["meetings", "forget", &id.to_string()]);
+    assert_eq!(code(&output), 2, "stdout: {}\nstderr: {}", stdout(&output), stderr(&output));
+    let err = stderr(&output);
+    assert!(err.contains("refusing to continue without confirmation"), "{err}");
+    assert!(err.contains("Pass --yes"), "{err}");
+    let still = ok_json(&daemon.run(&["meetings", "show", &id.to_string(), "--json"]));
+    assert_eq!(still["title"], "Named sync", "{still}");
+    assert!(!still["turns"].as_array().expect("turns").is_empty(), "{still}");
+}
+
+#[test]
+fn models_verify_detects_a_corrupted_file() {
+    let daemon = v2_daemon(&["--test-plant", "corrupt"]);
+    let output = daemon.run(&["models", "verify"]);
+    assert_eq!(code(&output), 1, "stdout: {}\nstderr: {}", stdout(&output), stderr(&output));
+    let err = stderr(&output);
+    assert!(err.contains("AS-MODEL-003"), "{err}");
+    assert!(err.contains("embed-fixture"), "{err}");
+    assert!(err.contains("model file hash does not match the manifest"), "{err}");
+    assert!(err.contains("fix: aftersight models install embed-fixture"), "{err}");
+    assert!(err.contains("Run `aftersight models install`"), "{err}");
+
+    let json = daemon.run(&["models", "verify", "--json"]);
+    assert_eq!(code(&json), 1, "{}", stderr(&json));
+    let report: Value = serde_json::from_str(&stdout(&json)).expect("verify JSON");
+    assert_eq!(report["ok"], false, "{report}");
+    assert_eq!(report["models"][0]["id"], "embed-fixture");
+    assert_eq!(report["models"][0]["code"], "AS-MODEL-003");
+}
+
+#[test]
+fn doctor_detects_planted_phase1_faults() {
+    let daemon = v2_daemon(&[
+        "--test-plant",
+        "ollama",
+        "--test-plant",
+        "consent",
+        "--test-plant",
+        "index",
+        "--test-plant",
+        "corrupt",
+    ]);
+    let report = doctor(&daemon, 1);
+    let ollama = check(&report, "ollama");
+    assert_eq!(ollama["status"], "fail", "{ollama}");
+    assert_eq!(ollama["summary"], "Ollama is not on a loopback address.");
+    assert!(ollama["fix"].as_str().unwrap_or("").contains("127.0.0.1"), "{ollama}");
+
+    let hashes = check(&report, "model_hashes");
+    assert_eq!(hashes["status"], "fail", "{hashes}");
+    assert_eq!(hashes["summary"], "embed-fixture failed AS-MODEL-003.");
+    assert!(hashes["fix"].as_str().unwrap_or("").contains("aftersight models install"), "{hashes}");
+
+    let consent = check(&report, "consent_ack");
+    assert_eq!(consent["status"], "fail", "{consent}");
+    assert_eq!(consent["summary"], "Audio is on without a consent acknowledgement.");
+    assert!(consent["fix"].as_str().unwrap_or("").contains("CLI cannot"), "{consent}");
+
+    let index = check(&report, "index_lag");
+    assert_eq!(index["status"], "fail", "{index}");
+    assert_eq!(index["summary"], "The semantic index is 90000 ms behind.");
+    assert!(index["fix"].as_str().unwrap_or("").contains("aftersight index rebuild"), "{index}");
+
+    let human = daemon.run(&["doctor"]);
+    assert_eq!(code(&human), 1, "{}", stderr(&human));
+    let text = stdout(&human);
+    assert!(text.contains("Ollama is not on a loopback address"), "{text}");
+    assert!(text.contains("embed-fixture failed AS-MODEL-003"), "{text}");
+    assert!(text.contains("without a consent acknowledgement"), "{text}");
+    assert!(text.contains("90000 ms behind"), "{text}");
+}
+
+/// `ask` puts the question the user typed on argv. `--stdin` does not, and
+/// `--since` is expanded only in the question sent to the daemon.
+#[test]
+fn ps_during_ask_shows_only_the_question_the_user_typed() {
+    let daemon = echo_daemon(&["--test-chat-slow"]);
+    let stdin_secret = "stdin-only-question-9f3c";
+    let positional = sample_ps(&daemon, &["ask", ASK_QUESTION, "--since", "7d"], None);
+    assert!(!positional.is_empty(), "ps never saw the ask process");
+    assert!(
+        positional.iter().any(|line| line.contains(ASK_QUESTION)),
+        "the typed question is on argv, which `ps` shows; use --stdin to keep it off argv.\n{positional:?}"
+    );
+    for line in &positional {
+        assert!(!has_bearer(line), "a token was on argv: {line}");
+        assert!(!line.contains("in the last"), "--since must not be expanded on argv: {line}");
+        assert!(!line.contains(stdin_secret), "{line}");
+        assert!(!line.contains("AFTERSIGHT_TOKEN"), "{line}");
+    }
+
+    let hidden = sample_ps(&daemon, &["ask", "--stdin"], Some(stdin_secret));
+    assert!(!hidden.is_empty(), "ps never saw the stdin ask");
+    for line in &hidden {
+        assert!(!line.contains(stdin_secret), "stdin question leaked onto argv: {line}");
+        assert!(!has_bearer(line), "a token was on argv: {line}");
+    }
+}
+
+fn sample_ps(daemon: &Daemon, args: &[&str], stdin: Option<&str>) -> Vec<String> {
+    let done = Arc::new(AtomicBool::new(false));
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sampler = {
+        let done = Arc::clone(&done);
+        let seen = Arc::clone(&seen);
+        let cli = cli_bin().display().to_string();
+        thread::spawn(move || {
+            while !done.load(Ordering::Relaxed) {
+                let Ok(ps) = Command::new("/bin/ps").args(["-axww", "-o", "args="]).output() else {
+                    continue;
+                };
+                let text = String::from_utf8_lossy(&ps.stdout);
+                let mut lines = seen.lock().expect("lock");
+                for line in text.lines() {
+                    if line.contains(&cli) && line.contains(" ask") {
+                        lines.push(line.to_owned());
+                    }
+                }
+            }
+        })
+    };
+    let mut command = daemon.cli();
+    command.args(args);
+    if let Some(question) = stdin {
+        command.write_stdin(question);
+    }
+    let output = command.output().expect("ask");
+    done.store(true, Ordering::Relaxed);
+    sampler.join().expect("sampler");
+    assert_eq!(code(&output), 0, "stdout: {}\nstderr: {}", stdout(&output), stderr(&output));
+    let lines = seen.lock().expect("lock").clone();
+    lines
 }

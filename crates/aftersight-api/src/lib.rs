@@ -32,6 +32,7 @@
 mod audio_routes;
 mod chat_routes;
 mod client;
+mod client_calls;
 mod control;
 mod data;
 mod error;
@@ -86,6 +87,7 @@ pub use client::{
     create_token_local, default_socket_path, ClientError, FrameMeta, LocalClient, SearchHit,
     SearchQuery, TokenSummary, CLIENT_TIMEOUT, MAX_RESPONSE_BYTES,
 };
+pub use client_calls::AskEvent;
 pub use control::{CaptureControl, PauseGate, PauseStatus, MAX_PAUSE_MINUTES};
 pub use data::{
     measure as measure_storage, DataEraser, DeleteAllRequest, DeletedAll, EraseError, Storage,
@@ -105,14 +107,14 @@ pub use mcp_wire::{
     MCP_MAX_TEXT_BYTES, MCP_MAX_TITLES, MCP_MAX_TRANSCRIPT_CHARS, MCP_MAX_WINDOW_MS,
 };
 pub use meeting_routes::{
-    ForgetMeetingRequest, Meeting, MeetingDetailBody, MeetingList, MeetingOverride, SpeakerDeleted,
-    SpeakerMerge, SpeakerRef, SpeakerRename, SpeakerRenamed, SpeakersMerged, TranscriptHitBody,
-    TranscriptSearchPage, Turn, MAX_SPEAKER_LABEL,
+    ForgetMeetingRequest, Meeting, MeetingDetailBody, MeetingList, MeetingOverride, SpeakerCard,
+    SpeakerDeleted, SpeakerList, SpeakerMerge, SpeakerRef, SpeakerRename, SpeakerRenamed,
+    SpeakersMerged, TranscriptHitBody, TranscriptSearchPage, Turn, MAX_SPEAKER_LABEL,
 };
 pub use middleware::{require_loopback, Caller, Transport};
 pub use model_routes::{
     CatalogError, CatalogFuture, InstallTick, LlmCard, LlmCatalog, ModelCard, ModelCatalog,
-    ModelErrorCode,
+    ModelErrorCode, ModelInstallEvent, ModelList, ModelRemoved, ModelVerifyReport, VerifiedModel,
 };
 pub use onboarding::{
     Onboarding, PermissionGrants, PermissionKind, PermissionRequest, TestCapture,

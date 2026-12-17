@@ -1,0 +1,14 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: "ok_json(&daemon.run(&[\"index\", \"status\", \"--json\"]))"
+---
+{
+  "indexed": null,
+  "lag_ms": null,
+  "lagging": false,
+  "paused": false,
+  "pending": null,
+  "running": false,
+  "total": null,
+  "version": 1
+}

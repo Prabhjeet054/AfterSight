@@ -80,6 +80,55 @@ expression: report
       "source": "daemon",
       "status": "ok",
       "summary": "Capture is running."
+    },
+    {
+      "fix": null,
+      "id": "microphone",
+      "source": "daemon",
+      "status": "ok",
+      "summary": "The microphone was not sampled."
+    },
+    {
+      "fix": null,
+      "id": "system_audio",
+      "source": "daemon",
+      "status": "ok",
+      "summary": "System audio was not sampled."
+    },
+    {
+      "fix": null,
+      "id": "consent_ack",
+      "source": "daemon",
+      "status": "ok",
+      "summary": "Audio is off; no consent acknowledgement is required."
+    },
+    {
+      "fix": null,
+      "id": "model_hashes",
+      "source": "daemon",
+      "status": "ok",
+      "summary": "No model store is configured."
+    },
+    {
+      "fix": null,
+      "id": "ollama",
+      "source": "daemon",
+      "status": "ok",
+      "summary": "Chat is turned off."
+    },
+    {
+      "fix": null,
+      "id": "index_lag",
+      "source": "daemon",
+      "status": "ok",
+      "summary": "The semantic index has not reported."
+    },
+    {
+      "fix": null,
+      "id": "governor",
+      "source": "daemon",
+      "status": "ok",
+      "summary": "The governor has not reported."
     }
   ],
   "ok": true,

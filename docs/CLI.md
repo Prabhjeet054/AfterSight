@@ -12,9 +12,9 @@ The CLI never accepts a token as an argument.
 | Scope | Commands |
 | --- | --- |
 | none | `token create` without `AFTERSIGHT_TOKEN` (same-uid bootstrap), `start`, `stop`, `restart` |
-| read | `status`, `search`, `export` |
+| read | `status`, `search` (screen only), `export` |
 | control | `pause`, `resume`, `forget`, `reindex` |
-| admin | `token list`, `token revoke`, `doctor` |
+| admin | `token list`, `token revoke`, `doctor`, and the Phase 1 commands below |
 
 `AFTERSIGHT_SOCKET` overrides the socket path. The default is `<runtime dir>/aftersight.sock`.
 
@@ -27,6 +27,7 @@ The CLI never accepts a token as an argument.
 | 2 | Usage: bad arguments, a 400, 413, or 415 from the daemon, a malformed `AFTERSIGHT_TOKEN`, a missing `--yes` with no terminal, or an `--out` that is not empty. |
 | 3 | Daemon unavailable: no socket, connection refused, timeout, or a 503. |
 | 4 | Permission: a 401 or 403, or a socket owned by another user. |
+| 5 | Feature disabled or not configured: audio consent has not been acknowledged, chat is off or has no model, audio is not running, the microphone is not granted, or the audio models are not installed. |
 
 ## Commands
 
@@ -37,12 +38,32 @@ The CLI never accepts a token as an argument.
 | `pause [--minutes N]`, `resume` | N is 1 to 10080. Without `--minutes`, capture stays paused until `resume`. |
 | `reindex` | Drops every chunk and vector of the semantic index (`POST /v1/index/rebuild`, audited). The daemon rebuilds it in the background, newest content first. Captured text is kept, and search uses keywords alone until vectors exist again. `status` shows progress. |
 | `forget --last 15m` or `forget --from T --to T` | Deletes permanently. Asks you to type `forget`; `--yes` skips the prompt. With no terminal and no `--yes`, it exits 2 without deleting. `--last` is at most 24h, in whole minutes. |
-| `search "<query>" [--app ID] [--since 2h] [--limit 20] [--cursor C] [--json]` | `--limit` is 1 to 200. Text is captured screen content. |
+| `search "<query>" [--app ID] [--since 2h] [--limit 20] [--cursor C] [--mode keyword\|semantic\|hybrid] [--sources screen,audio] [--json]` | `--limit` is 1 to 200. The default source is screen, on the read session. `--sources` that includes `audio` uses the admin session so transcripts can be returned. Text is captured content. |
 | `token create --name X --scope read\|control\|admin` | Prints the bearer once, alone on stdout, with a note on stderr. |
 | `token list`, `token revoke <id>` | Secrets are never listed. |
 | `doctor [--repair [--yes]]` | Read-only unless `--repair`. Repairs are limited to chmod 0700 on the runtime directory, chmod 0600 on the socket, start, and restart. Each asks for confirmation. None deletes anything. |
 | `mcp` | MCP server on stdin and stdout, read-only. See [MCP server](#mcp-server). |
 | `export --from T --to T --out DIR` | Writes a decrypted, **unencrypted** copy. See below. |
+
+### Phase 1
+
+These commands use the admin CLI session. `read` does not include `read_audio` or `chat`, and there is no separate CLI session for those scopes. An `AFTERSIGHT_TOKEN` must itself hold the scope the route requires.
+
+`audio enable` calls `POST /v1/audio/enable`. It does not call the consent route. If no consent acknowledgement is open, the daemon answers 409 and the CLI exits 5, telling you to finish the consent flow in the desktop app.
+
+| Command | Notes |
+| --- | --- |
+| `audio status\|enable\|disable\|mute [--minutes N]\|unmute` | `N` is 1 to 1440. |
+| `meetings list [--since 7d] [--json]` | Newest first. Titles are captured text. |
+| `meetings show <id> [--json]` | Scrubbed transcript with speaker labels. |
+| `meetings forget <id> [--yes]` | Asks you to type `forget`. No terminal and no `--yes` exits 2 and deletes nothing. |
+| `meetings start\|stop` | Manual override. Exit 5 when audio is not running. |
+| `transcripts search "<q>" [--speaker S] [--since 2h] [--json]` | `S` is a speaker id from `speakers list`. |
+| `models list\|install <id>\|remove <id>\|verify` | `install` prints progress on stderr. `verify` exits 1 when a file does not match the signed manifest, and names `aftersight models install <id>`. |
+| `index status\|rebuild [--yes]` | `rebuild` asks you to type `rebuild`. `reindex` is the same request without a prompt. |
+| `ask "<question>" [--since 7d] [--json]` | Streams the answer and citations. Prints `local model: <name>@<digest>` on stderr. Exit 5 when chat is off or no model is chosen. The question is in argv; `--stdin` reads it from stdin so a process listing does not show it. `--since` is sent as "in the last …" on the question, not as a separate argument to the daemon. |
+| `speakers list\|rename <id> <label>\|merge <a> <b> [--yes]\|delete <id> [--yes]` | `merge` and `delete` ask for confirmation. Labels are typed names. |
+| `doctor` | Also reports microphone, system audio, the consent acknowledgement, model hashes, Ollama (loopback, digest, process), index lag, and the governor. |
 
 A time `T` is RFC 3339 (`2026-12-10T09:30:00Z` or `+05:30`), Unix milliseconds, `now`, or `<duration> ago` (`2h ago`). A duration is a number followed by `s`, `m`, `h`, `d`, or `w`. Output times are UTC.
 

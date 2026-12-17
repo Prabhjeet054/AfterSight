@@ -94,4 +94,4 @@ pub use supervisor::{
 #[cfg(feature = "test-keystore")]
 pub use load::{run_load_inspect, run_load_test};
 #[cfg(feature = "test-keystore")]
-pub use test_api::{print_audit, run_test_api, tamper_audit, SEED_BASE_TS};
+pub use test_api::{print_audit, run_test_api, tamper_audit, TestApiOptions, SEED_BASE_TS};

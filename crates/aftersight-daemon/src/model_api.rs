@@ -150,4 +150,32 @@ impl ModelCatalog for StoreCatalog {
             Ok(())
         })
     }
+
+    fn verify(&self) -> CatalogFuture<'_, Result<Vec<aftersight_api::VerifiedModel>, ()>> {
+        let store = Arc::clone(&self.store);
+        Box::pin(async move {
+            let checked =
+                tokio::task::spawn_blocking(move || store.verify_all()).await.map_err(|_| ())?;
+            Ok(checked
+                .into_iter()
+                .map(|(id, result)| match result {
+                    Ok(()) => aftersight_api::VerifiedModel {
+                        id: id.as_str().to_owned(),
+                        ok: true,
+                        code: None,
+                        message: "the files match the signed manifest".to_owned(),
+                    },
+                    Err(err) => {
+                        let mapped = from_model(err);
+                        aftersight_api::VerifiedModel {
+                            id: id.as_str().to_owned(),
+                            ok: false,
+                            code: Some(mapped.code),
+                            message: mapped.message.to_owned(),
+                        }
+                    }
+                })
+                .collect())
+        })
+    }
 }

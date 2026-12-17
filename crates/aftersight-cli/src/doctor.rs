@@ -69,7 +69,7 @@ impl Findings {
     fn escalate(&mut self, exit: Exit) {
         let rank = |exit: Exit| match exit {
             Exit::Ok => 0,
-            Exit::Error | Exit::Usage => 1,
+            Exit::Error | Exit::Usage | Exit::Disabled => 1,
             Exit::Permission => 2,
             Exit::Unavailable => 3,
         };

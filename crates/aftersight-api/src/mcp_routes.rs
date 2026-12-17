@@ -773,7 +773,10 @@ async fn run_meeting_transcript(
             turns.push(McpTurn {
                 id: turn.id.as_raw(),
                 ts: turn.start_ts,
-                speaker: turn.speaker.as_ref().map_or(String::new(), |speaker| speaker.mcp_label(share)),
+                speaker: turn
+                    .speaker
+                    .as_ref()
+                    .map_or(String::new(), |speaker| speaker.mcp_label(share)),
                 text: text.to_owned(),
             });
             if cut {

@@ -878,6 +878,23 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/v1/models/verify": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /v1/models/verify`. Hashes every installed model again. */
+        readonly post: operations["verifyModels"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/v1/models/{id}": {
         readonly parameters: {
             readonly query?: never;
@@ -1044,6 +1061,23 @@ export interface paths {
         readonly head?: never;
         /** Changes settings. A weaker privacy value requires `confirm_weaken`. Audited. */
         readonly patch: operations["updateSettings"];
+        readonly trace?: never;
+    };
+    readonly "/v1/speakers": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** Every speaker. Labels are untrusted captured or typed names. */
+        readonly get: operations["listSpeakers"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
         readonly trace?: never;
     };
     readonly "/v1/speakers/merge": {
@@ -1813,7 +1847,7 @@ export interface components {
          * @description One `aftersight doctor` check that needs the daemon's view.
          * @enum {string}
          */
-        readonly DoctorCheckId: "database" | "audit_chain" | "settings" | "keychain" | "disk" | "screen_recording" | "accessibility" | "capture";
+        readonly DoctorCheckId: "database" | "audit_chain" | "settings" | "keychain" | "disk" | "screen_recording" | "accessibility" | "capture" | "microphone" | "system_audio" | "consent_ack" | "model_hashes" | "ollama" | "index_lag" | "governor";
         /** @description `GET /v1/doctor`. */
         readonly DoctorReport: {
             /** @description Every check, in a fixed order. */
@@ -3177,6 +3211,11 @@ export interface components {
             /** @description Always true on 200. */
             readonly removed: boolean;
         };
+        /** @description `POST /v1/models/verify`. */
+        readonly ModelVerifyReport: {
+            /** @description Installed models, each hashed again. */
+            readonly models: readonly components["schemas"]["VerifiedModel"][];
+        };
         /**
          * @description Where the audio models are.
          * @enum {string}
@@ -3780,6 +3819,24 @@ export interface components {
             readonly retention?: components["schemas"]["RetentionPatch"] | null;
             readonly ui?: components["schemas"]["UiPatch"] | null;
         };
+        /** @description One speaker. The label is a name the user typed or `Speaker N`. */
+        readonly SpeakerCard: {
+            /**
+             * Format: int64
+             * @description Speaker id.
+             */
+            readonly id: number;
+            /** @description The user's own microphone speaker. */
+            readonly is_self: boolean;
+            /** @description Scrubbed display label. */
+            readonly label: string;
+            /** @description The user typed this name. */
+            readonly named: boolean;
+            /** @description Kept across meetings. */
+            readonly remembered: boolean;
+            /** @description `mic` or `system`. */
+            readonly source: string;
+        };
         /** @description `DELETE /v1/speakers/{id}` answer. */
         readonly SpeakerDeleted: {
             /** @description Always `true`. */
@@ -3789,6 +3846,13 @@ export interface components {
              * @description Speaker id.
              */
             readonly id: number;
+        };
+        /** @description `GET /v1/speakers`. */
+        readonly SpeakerList: {
+            /** @description Every speaker, oldest first. */
+            readonly speakers: readonly components["schemas"]["SpeakerCard"][];
+            /** @description The labels are captured or typed names. */
+            readonly untrusted: components["schemas"]["Untrusted"];
         };
         /** @description `POST /v1/speakers/merge`. */
         readonly SpeakerMerge: {
@@ -4099,6 +4163,16 @@ export interface components {
          * @enum {boolean}
          */
         readonly Untrusted: true;
+        /** @description One model `verify` checked. */
+        readonly VerifiedModel: {
+            readonly code?: components["schemas"]["ModelErrorCode"] | null;
+            /** @description Manifest id. */
+            readonly id: string;
+            /** @description Fixed sentence. */
+            readonly message: string;
+            /** @description The files match the signed manifest. */
+            readonly ok: boolean;
+        };
     };
     responses: never;
     parameters: never;
@@ -9447,6 +9521,107 @@ export interface operations {
             };
         };
     };
+    readonly verifyModels: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Each installed model, hashed again. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ModelVerifyReport"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The model store is not available. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
     readonly deleteModel: {
         readonly parameters: {
             readonly query?: never;
@@ -10501,6 +10676,107 @@ export interface operations {
             };
         };
     };
+    readonly listSpeakers: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Speakers, oldest first. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SpeakerList"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The database is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
     readonly mergeSpeakers: {
         readonly parameters: {
             readonly query?: never;
@@ -11517,7 +11793,7 @@ export const chatStreamEventOneOf3EventValues: ReadonlyArray<Extract<FlattenedDe
 }>["event"]> = ["error"];
 export const checkStatusValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["CheckStatus"]> = ["ok", "warn", "fail"];
 export const consentRuleValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ConsentRule"]> = ["one_party", "all_party"];
-export const doctorCheckIdValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["DoctorCheckId"]> = ["database", "audit_chain", "settings", "keychain", "disk", "screen_recording", "accessibility", "capture"];
+export const doctorCheckIdValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["DoctorCheckId"]> = ["database", "audit_chain", "settings", "keychain", "disk", "screen_recording", "accessibility", "capture", "microphone", "system_audio", "consent_ack", "model_hashes", "ollama", "index_lag", "governor"];
 export const errorCodeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ErrorCode"]> = ["AS-API-400", "AS-API-401", "AS-API-403", "AS-API-404", "AS-API-408", "AS-API-409", "AS-API-413", "AS-API-415", "AS-API-421", "AS-API-429", "AS-API-500", "AS-API-501", "AS-API-503"];
 export const errorHintValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ErrorHint"]> = ["enable_chat", "choose_model"];
 export const governorReasonNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["GovernorReasonName"]> = ["battery_low", "low_power_mode", "thermal", "capture_latency", "process_cpu"];

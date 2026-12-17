@@ -33,6 +33,15 @@ pub struct SearchQuery {
     pub limit: u32,
     /// Opaque cursor from the previous page.
     pub cursor: Option<String>,
+    /// `keyword`, `semantic`, or `hybrid`. Absent keeps the server default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// `screen`, `audio`, or `screen,audio`. Absent is screen only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sources: Option<String>,
+    /// Transcript speaker id. Used by transcript search.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<i64>,
 }
 
 /// One search hit. `window_title` and `snippet` are scrubbed captured text.
@@ -162,6 +171,8 @@ pub enum ClientError {
         code: String,
         /// The daemon's fixed sentence.
         message: String,
+        /// Optional machine hint such as `enable_chat`. Never captured text.
+        hint: Option<String>,
     },
     /// The answer did not match the API contract.
     Protocol(&'static str),
@@ -184,8 +195,8 @@ impl std::error::Error for ClientError {}
 /// The bearer is held in memory, wiped on drop, sent only in `Authorization`,
 /// and left out of `Debug`.
 pub struct LocalClient {
-    socket: PathBuf,
-    token: Option<Zeroizing<String>>,
+    pub(crate) socket: PathBuf,
+    pub(crate) token: Option<Zeroizing<String>>,
 }
 
 impl std::fmt::Debug for LocalClient {
@@ -198,7 +209,7 @@ impl std::fmt::Debug for LocalClient {
     }
 }
 
-enum Body {
+pub(crate) enum Body {
     None,
     Json(Vec<u8>),
 }
@@ -433,7 +444,18 @@ impl LocalClient {
 
     /// `POST /v1/audio/mute`. Audited.
     pub async fn audio_mute(&self, muted: bool) -> Result<crate::MuteState, ClientError> {
-        let body = to_body(&crate::MuteRequest { muted, minutes: None })?;
+        self.audio_mute_for(muted, None).await
+    }
+
+    /// `POST /v1/audio/mute` for a limited number of minutes. Audited.
+    ///
+    /// `minutes` is 1 to 1440. `None` mutes until unmute.
+    pub async fn audio_mute_for(
+        &self,
+        muted: bool,
+        minutes: Option<u32>,
+    ) -> Result<crate::MuteState, ClientError> {
+        let body = to_body(&crate::MuteRequest { muted, minutes })?;
         self.json(Method::POST, "/v1/audio/mute".to_owned(), body, true).await
     }
 
@@ -534,7 +556,7 @@ impl LocalClient {
             .await
     }
 
-    async fn json<T: DeserializeOwned>(
+    pub(crate) async fn json<T: DeserializeOwned>(
         &self,
         method: Method,
         path: String,
@@ -633,23 +655,114 @@ impl LocalClient {
         }
         Err(api_error(parts.status.as_u16(), &collected))
     }
+
+    /// Reads a successful body in chunks. An error status becomes [`ClientError::Api`].
+    pub(crate) async fn each_chunk<F>(
+        &self,
+        limit: Duration,
+        method: Method,
+        path: String,
+        body: Body,
+        mut on_chunk: F,
+    ) -> Result<(), ClientError>
+    where
+        F: FnMut(&[u8]) -> Result<(), ClientError>,
+    {
+        let stream = tokio::net::UnixStream::connect(&self.socket).await.map_err(|err| {
+            if err.kind() == std::io::ErrorKind::PermissionDenied {
+                ClientError::Denied
+            } else {
+                ClientError::Unavailable("the daemon socket is not available")
+            }
+        })?;
+        let (mut sender, connection) =
+            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
+                .await
+                .map_err(|_| ClientError::Unavailable("the daemon closed the connection"))?;
+        let driver = tokio::spawn(connection);
+        let mut builder = http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header(http::header::HOST, "localhost")
+            .header(http::header::ACCEPT, "text/event-stream, application/json");
+        if let Some(token) = &self.token {
+            let mut value = http::HeaderValue::from_str(&format!("Bearer {}", token.as_str()))
+                .map_err(|_| ClientError::Protocol("the token is not a valid header value"))?;
+            value.set_sensitive(true);
+            builder = builder.header(http::header::AUTHORIZATION, value);
+        }
+        let payload = match body {
+            Body::Json(bytes) => {
+                builder = builder.header(http::header::CONTENT_TYPE, "application/json");
+                bytes
+            }
+            Body::None => Vec::new(),
+        };
+        let request = builder
+            .body(http_body_util::Full::new(bytes::Bytes::from(payload)))
+            .map_err(|_| ClientError::Protocol("the request could not be built"))?;
+        let response = tokio::time::timeout(limit, sender.send_request(request))
+            .await
+            .map_err(|_| ClientError::Unavailable("the daemon did not answer in time"))?
+            .map_err(|_| ClientError::Unavailable("the daemon closed the connection"))?;
+        let (parts, mut incoming) = response.into_parts();
+        if !parts.status.is_success() {
+            let limited = http_body_util::Limited::new(incoming, MAX_RESPONSE_BYTES);
+            let collected = http_body_util::BodyExt::collect(limited)
+                .await
+                .map_err(|_| {
+                    ClientError::Protocol("the daemon response was too large or cut short")
+                })?
+                .to_bytes();
+            driver.abort();
+            return Err(api_error(parts.status.as_u16(), &collected));
+        }
+        let mut seen = 0_usize;
+        let outcome = async {
+            while let Some(frame) = http_body_util::BodyExt::frame(&mut incoming).await {
+                let frame = frame.map_err(|_| {
+                    ClientError::Protocol("the daemon response was too large or cut short")
+                })?;
+                if let Some(data) = frame.data_ref() {
+                    seen = seen.saturating_add(data.len());
+                    if seen > MAX_RESPONSE_BYTES {
+                        return Err(ClientError::Protocol(
+                            "the daemon response was too large or cut short",
+                        ));
+                    }
+                    on_chunk(data)?;
+                }
+            }
+            Ok(())
+        };
+        let result = tokio::time::timeout(limit, outcome)
+            .await
+            .map_err(|_| ClientError::Unavailable("the daemon did not answer in time"))?;
+        driver.abort();
+        result
+    }
 }
 
-fn api_error(status: u16, body: &[u8]) -> ClientError {
+pub(crate) fn api_error(status: u16, body: &[u8]) -> ClientError {
     #[derive(Deserialize)]
     struct Wire {
         code: String,
         message: String,
+        #[serde(default)]
+        hint: Option<String>,
     }
     match serde_json::from_slice::<Wire>(body) {
-        Ok(wire) if wire.code.starts_with("AS-API-") && wire.message.len() <= 256 => {
-            ClientError::Api { status, code: wire.code, message: wire.message }
+        Ok(wire)
+            if (wire.code.starts_with("AS-API-") || wire.code.starts_with("AS-MODEL-"))
+                && wire.message.len() <= 256 =>
+        {
+            ClientError::Api { status, code: wire.code, message: wire.message, hint: wire.hint }
         }
         _ => ClientError::Protocol("the daemon returned an error that did not match the API"),
     }
 }
 
-fn to_body<T: Serialize>(value: &T) -> Result<Body, ClientError> {
+pub(crate) fn to_body<T: Serialize>(value: &T) -> Result<Body, ClientError> {
     serde_json::to_vec(value)
         .map(Body::Json)
         .map_err(|_| ClientError::Protocol("the request could not be encoded"))
@@ -681,13 +794,22 @@ fn page_path(base: &str, query: &SearchQuery, with_q: bool) -> String {
     if let Some(cursor) = &query.cursor {
         pairs.push(("cursor", cursor.clone()));
     }
+    if let Some(mode) = &query.mode {
+        pairs.push(("mode", mode.clone()));
+    }
+    if let Some(sources) = &query.sources {
+        pairs.push(("sources", sources.clone()));
+    }
+    if let Some(speaker) = query.speaker {
+        pairs.push(("speaker", speaker.to_string()));
+    }
     let encoded: Vec<String> =
         pairs.into_iter().map(|(key, value)| format!("{key}={}", percent_encode(&value))).collect();
     format!("{base}?{}", encoded.join("&"))
 }
 
 /// RFC 3986 unreserved characters pass; every other byte is `%XX`.
-fn percent_encode(value: &str) -> String {
+pub(crate) fn percent_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
@@ -716,6 +838,9 @@ mod tests {
             app: Some("com.example".to_owned()),
             limit: 20,
             cursor: None,
+            mode: None,
+            sources: None,
+            speaker: None,
         };
         assert_eq!(
             page_path("/v1/search", &query, true),

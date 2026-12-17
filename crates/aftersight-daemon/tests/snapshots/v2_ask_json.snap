@@ -1,0 +1,27 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: answer
+---
+{
+  "citations": [
+    {
+      "id": "T77",
+      "kind": "transcript",
+      "source_id": 77,
+      "ts": "[ts]"
+    },
+    {
+      "id": "T72",
+      "kind": "transcript",
+      "source_id": 72,
+      "ts": "[ts]"
+    }
+  ],
+  "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "grounded": true,
+  "model": "echo:latest",
+  "not_found": false,
+  "text": "ECHO blocks=2 question_chars=27 range=no sources: [T77] [T72]",
+  "untrusted": true,
+  "version": 1
+}

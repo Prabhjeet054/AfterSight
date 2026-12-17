@@ -16,7 +16,7 @@ use std::task::{Context, Poll};
 use aftersight_core::{AudioChunkId, MeetingId, SpeakerId, TranscriptId};
 use aftersight_crypto::{decrypt_media_stream, MediaObject};
 use aftersight_db::{
-    DbError, MeetingCursor, MeetingRow, SpeakerLabel, TranscriptCursor, TranscriptHit,
+    DbError, MeetingCursor, MeetingRow, SpeakerLabel, SpeakerRow, TranscriptCursor, TranscriptHit,
     TranscriptQuery, TurnCursor, WriteError,
 };
 use aftersight_fs::secure_open_read;
@@ -570,7 +570,70 @@ async fn override_meeting(
     }
 }
 
+/// One speaker. The label is a name the user typed or `Speaker N`.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpeakerCard {
+    /// Speaker id.
+    #[schema(minimum = 1)]
+    pub id: i64,
+    /// Scrubbed display label.
+    #[schema(max_length = 64)]
+    pub label: String,
+    /// The user typed this name.
+    pub named: bool,
+    /// The user's own microphone speaker.
+    pub is_self: bool,
+    /// `mic` or `system`.
+    #[schema(max_length = 8)]
+    pub source: String,
+    /// Kept across meetings.
+    pub remembered: bool,
+}
+
+/// `GET /v1/speakers`.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpeakerList {
+    /// The labels are captured or typed names.
+    pub untrusted: Untrusted,
+    /// Every speaker, oldest first.
+    pub speakers: Vec<SpeakerCard>,
+}
+
+fn speaker_card(row: &SpeakerRow) -> SpeakerCard {
+    SpeakerCard {
+        id: row.id.as_raw(),
+        label: row.display_label(),
+        named: row.label.is_some(),
+        is_self: row.is_self,
+        source: row.source.as_str().to_owned(),
+        remembered: row.remembered,
+    }
+}
+
 // ---------------------------------------------------------------- admin
+
+/// Every speaker. Labels are untrusted captured or typed names.
+#[utoipa::path(
+    get,
+    path = "/v1/speakers",
+    tag = "admin",
+    operation_id = "listSpeakers",
+    responses(
+        (status = 200, description = "Speakers, oldest first.", body = SpeakerList),
+        (status = 503, description = "The database is unavailable."),
+    ),
+)]
+pub async fn list_speakers(state: AppState) -> Response {
+    match state.reader.speakers().await {
+        Ok(rows) => {
+            let speakers = rows.iter().map(speaker_card).collect();
+            Json(SpeakerList { untrusted: Untrusted, speakers }).into_response()
+        }
+        Err(_err) => unavailable(),
+    }
+}
 
 /// Names a speaker, or clears the name. The name is scrubbed before it is
 /// stored. Audited (the name is not in the audit row).

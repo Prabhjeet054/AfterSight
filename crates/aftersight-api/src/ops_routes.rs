@@ -89,6 +89,7 @@ pub async fn doctor(state: AppState) -> Response {
         "Text falls back to OCR, which is slower and less accurate.",
     ));
     checks.push(capture_check(report.state, &report.reasons));
+    checks.extend(phase1_checks(&state, &report).await);
     Json(DoctorReport { checks }).into_response()
 }
 
@@ -341,4 +342,280 @@ fn capture_check(state: HealthState, reasons: &[HealthReason]) -> DoctorCheck {
         }
     };
     check(DoctorCheckId::Capture, status, format!("Capture is {name}{listed}."), fix)
+}
+
+async fn phase1_checks(
+    state: &AppState,
+    report: &aftersight_core::HealthReport,
+) -> Vec<DoctorCheck> {
+    let settings = state.settings.get();
+    let audio = state.audio.clone();
+    let grants = tokio::task::spawn_blocking(move || audio.grants()).await.ok().flatten();
+    let mut checks = Vec::with_capacity(7);
+    checks.push(microphone_check(grants, settings.audio.enabled));
+    checks.push(system_audio_check(grants, settings.audio.enabled));
+    checks.push(consent_check(state, &settings).await);
+    checks.push(model_hash_check(state).await);
+    checks.push(ollama_check(state, report, &settings).await);
+    checks.push(index_check(report));
+    checks.push(governor_check(report));
+    checks
+}
+
+fn microphone_check(grants: Option<crate::AudioGrants>, audio_on: bool) -> DoctorCheck {
+    let id = DoctorCheckId::Microphone;
+    let Some(grants) = grants else {
+        return check(id, CheckStatus::Ok, "The microphone was not sampled.".to_owned(), None);
+    };
+    let name = match grants.microphone {
+        crate::MicGrant::Authorized => "authorized",
+        crate::MicGrant::NotDetermined => "not_determined",
+        crate::MicGrant::Denied => "denied",
+        crate::MicGrant::Restricted => "restricted",
+    };
+    if audio_on && grants.microphone != crate::MicGrant::Authorized {
+        return check(
+            id,
+            CheckStatus::Fail,
+            format!("Audio is on and the microphone is {name}."),
+            Some(
+                "Open System Settings > Privacy & Security > Microphone, turn on Aftersight, \
+                 then run `aftersight restart`.",
+            ),
+        );
+    }
+    check(id, CheckStatus::Ok, format!("The microphone is {name}."), None)
+}
+
+fn system_audio_check(grants: Option<crate::AudioGrants>, audio_on: bool) -> DoctorCheck {
+    use crate::SystemAudioGrant;
+    let id = DoctorCheckId::SystemAudio;
+    let Some(grants) = grants else {
+        return check(id, CheckStatus::Ok, "System audio was not sampled.".to_owned(), None);
+    };
+    let (status, summary, fix) = match grants.system_audio {
+        SystemAudioGrant::Requested => (CheckStatus::Ok, "System audio was requested.", None),
+        SystemAudioGrant::Unsupported => (
+            CheckStatus::Warn,
+            "This Mac cannot record system audio.",
+            Some("The microphone still works. System audio needs macOS 14.2 or later."),
+        ),
+        SystemAudioGrant::NotRequested if audio_on => (
+            CheckStatus::Warn,
+            "System audio has not been requested.",
+            Some(
+                "Open Aftersight and allow system audio if you want meeting audio from other apps.",
+            ),
+        ),
+        SystemAudioGrant::NotRequested => {
+            (CheckStatus::Ok, "System audio has not been requested.", None)
+        }
+    };
+    check(id, status, summary.to_owned(), fix)
+}
+
+async fn consent_check(state: &AppState, settings: &aftersight_config::Settings) -> DoctorCheck {
+    let id = DoctorCheckId::ConsentAck;
+    if !settings.audio.enabled {
+        return check(
+            id,
+            CheckStatus::Ok,
+            "Audio is off; no consent acknowledgement is required.".to_owned(),
+            None,
+        );
+    }
+    match state
+        .writer
+        .consent_ack(
+            aftersight_db::ConsentKind::AudioEnable,
+            &settings.consent.jurisdiction,
+            aftersight_config::AUDIO_NOTICE_VERSION,
+            0,
+        )
+        .await
+    {
+        Ok(Some(_)) => check(
+            id,
+            CheckStatus::Ok,
+            "The desktop audio consent acknowledgement is recorded.".to_owned(),
+            None,
+        ),
+        Ok(None) => check(
+            id,
+            CheckStatus::Fail,
+            "Audio is on without a consent acknowledgement.".to_owned(),
+            Some(
+                "Turn audio off, then enable it again from the desktop app. The CLI cannot \
+                 acknowledge consent.",
+            ),
+        ),
+        Err(_err) => check(
+            id,
+            CheckStatus::Fail,
+            "The consent acknowledgement could not be read.".to_owned(),
+            Some("Run `aftersight doctor` again. If this stays, restart the daemon."),
+        ),
+    }
+}
+
+async fn model_hash_check(state: &AppState) -> DoctorCheck {
+    let id = DoctorCheckId::ModelHashes;
+    let Some(catalog) = state.models.clone() else {
+        return check(id, CheckStatus::Ok, "No model store is configured.".to_owned(), None);
+    };
+    match catalog.verify().await {
+        Ok(rows) if rows.iter().all(|row| row.ok) => check(
+            id,
+            CheckStatus::Ok,
+            format!("{} installed model(s) match the signed manifest.", rows.len()),
+            None,
+        ),
+        Ok(rows) => {
+            let bad = rows.iter().find(|row| !row.ok);
+            let (name, code) = bad.map_or(("unknown", "AS-MODEL-003"), |row| {
+                (row.id.as_str(), row.code.map_or("AS-MODEL-003", |code| code.as_str()))
+            });
+            check(
+                id,
+                CheckStatus::Fail,
+                format!("{name} failed {code}."),
+                Some("Run `aftersight models install` for that model id."),
+            )
+        }
+        Err(()) => check(
+            id,
+            CheckStatus::Fail,
+            "The model store could not be verified.".to_owned(),
+            Some("Run `aftersight models verify` again after the daemon is healthy."),
+        ),
+    }
+}
+
+async fn ollama_check(
+    state: &AppState,
+    report: &aftersight_core::HealthReport,
+    settings: &aftersight_config::Settings,
+) -> DoctorCheck {
+    let id = DoctorCheckId::Ollama;
+    if !aftersight_config::is_loopback_http_url(&settings.llm.ollama_url) {
+        return check(
+            id,
+            CheckStatus::Fail,
+            "Ollama is not on a loopback address.".to_owned(),
+            Some("Set llm.ollama_url to http://127.0.0.1:11434 and restart the daemon."),
+        );
+    }
+    if !settings.llm.enabled {
+        return check(id, CheckStatus::Ok, "Chat is turned off.".to_owned(), None);
+    }
+    if let (Some(name), Some(digest), Some(catalog)) =
+        (settings.llm.model.as_deref(), settings.llm.model_digest.as_deref(), state.llm.clone())
+    {
+        if let Ok(models) = catalog.list(settings).await {
+            match models.iter().find(|model| model.name == name) {
+                Some(model) if model.digest != digest => {
+                    return check(
+                        id,
+                        CheckStatus::Fail,
+                        format!("{name} no longer matches the pinned digest."),
+                        Some("Choose the model again in Settings so the new digest is pinned."),
+                    );
+                }
+                None => {
+                    return check(
+                        id,
+                        CheckStatus::Fail,
+                        format!("{name} is not installed in Ollama."),
+                        Some("Install that model in Ollama, or choose another in Settings."),
+                    );
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    match report.llm.as_ref().and_then(|llm| llm.reason) {
+        Some(aftersight_core::LlmReason::NotOllama) => check(
+            id,
+            CheckStatus::Fail,
+            "The process on the Ollama port is not Ollama.".to_owned(),
+            Some("Stop the other process, or point llm.ollama_url at the local Ollama port."),
+        ),
+        Some(aftersight_core::LlmReason::ModelChanged) => check(
+            id,
+            CheckStatus::Fail,
+            "The pinned model digest no longer matches Ollama.".to_owned(),
+            Some("Choose the model again in Settings so the new digest is pinned."),
+        ),
+        Some(aftersight_core::LlmReason::ModelMissing) => check(
+            id,
+            CheckStatus::Fail,
+            "Ollama does not have the pinned model.".to_owned(),
+            Some("Install that model in Ollama, or choose another in Settings."),
+        ),
+        Some(aftersight_core::LlmReason::ProviderDown) => check(
+            id,
+            CheckStatus::Warn,
+            "Ollama is not answering on the loopback port.".to_owned(),
+            Some("Start Ollama, then run `aftersight doctor` again."),
+        ),
+        Some(_) => check(
+            id,
+            CheckStatus::Warn,
+            "The local model is not ready.".to_owned(),
+            Some("See `aftersight status` for the LLM reason."),
+        ),
+        None => check(id, CheckStatus::Ok, "Ollama is on loopback.".to_owned(), None),
+    }
+}
+
+fn index_check(report: &aftersight_core::HealthReport) -> DoctorCheck {
+    let id = DoctorCheckId::IndexLag;
+    let Some(index) = &report.index else {
+        return check(id, CheckStatus::Ok, "The semantic index has not reported.".to_owned(), None);
+    };
+    if index.lagging {
+        let lag = index.lag_ms.unwrap_or(0);
+        return check(
+            id,
+            CheckStatus::Fail,
+            format!("The semantic index is {lag} ms behind."),
+            Some("Wait for indexing, or run `aftersight index rebuild`."),
+        );
+    }
+    if index.paused {
+        return check(
+            id,
+            CheckStatus::Warn,
+            "The semantic index is paused.".to_owned(),
+            Some("Free disk space, then run `aftersight index status`."),
+        );
+    }
+    check(
+        id,
+        CheckStatus::Ok,
+        format!("The semantic index is current ({} of {}).", index.indexed, index.total),
+        None,
+    )
+}
+
+fn governor_check(report: &aftersight_core::HealthReport) -> DoctorCheck {
+    let id = DoctorCheckId::Governor;
+    let Some(governor) = &report.governor else {
+        return check(id, CheckStatus::Ok, "The governor has not reported.".to_owned(), None);
+    };
+    let reasons: Vec<&str> = governor.reasons.iter().map(|reason| reason.as_str()).collect();
+    let listed =
+        if reasons.is_empty() { String::new() } else { format!(" ({})", reasons.join(", ")) };
+    let summary =
+        format!("Governor shed {} on {}{listed}.", governor.shed_level, governor.power.as_str());
+    if reasons.is_empty() {
+        check(id, CheckStatus::Ok, summary, None)
+    } else {
+        check(
+            id,
+            CheckStatus::Warn,
+            summary,
+            Some("Background model work is held back until the machine is idle."),
+        )
+    }
 }

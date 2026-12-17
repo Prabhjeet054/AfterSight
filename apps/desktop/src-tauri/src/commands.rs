@@ -575,6 +575,9 @@ pub async fn timeline_day(
             app: None,
             limit: 200,
             cursor: cursor.clone(),
+            mode: None,
+            sources: None,
+            speaker: None,
         };
         let page = match daemon
             .call(|client| {

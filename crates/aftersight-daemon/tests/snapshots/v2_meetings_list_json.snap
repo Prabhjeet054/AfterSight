@@ -1,0 +1,46 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: meetings.clone()
+---
+{
+  "meetings": [
+    {
+      "ended_at": "[ts]",
+      "id": 5,
+      "started_at": "[ts]",
+      "title": "Secret chat",
+      "transcripts": 1
+    },
+    {
+      "ended_at": "[ts]",
+      "id": 4,
+      "started_at": "[ts]",
+      "title": "Long transcript",
+      "transcripts": 1
+    },
+    {
+      "ended_at": "[ts]",
+      "id": 3,
+      "started_at": "[ts]",
+      "title": "Bounds",
+      "transcripts": 25
+    },
+    {
+      "ended_at": "[ts]",
+      "id": 2,
+      "started_at": "[ts]",
+      "title": "Named sync",
+      "transcripts": 2
+    },
+    {
+      "ended_at": "[ts]",
+      "id": 1,
+      "started_at": "[ts]",
+      "title": "Injection corpus",
+      "transcripts": 76
+    }
+  ],
+  "next": null,
+  "untrusted": true,
+  "version": 1
+}

@@ -75,6 +75,25 @@ pub struct Search {
     pub untrusted: bool,
     pub hits: Vec<Hit>,
     pub next: Option<String>,
+    /// Added in 0.2.0. Omitted when the server did not report a mode.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// Added in 0.2.0. Why the page is narrower than `mode`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub degraded: Option<String>,
+    /// Added in 0.2.0. Present when `--sources` includes `audio`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcripts: Option<Vec<TranscriptHit>>,
+}
+
+/// One transcript hit in `search --json`. The snippet is untrusted captured speech.
+#[derive(Debug, Serialize)]
+pub struct TranscriptHit {
+    pub id: i64,
+    pub start_ts: i64,
+    pub meeting: Option<i64>,
+    pub speaker: Option<String>,
+    pub snippet: String,
 }
 
 #[derive(Debug, Serialize)]

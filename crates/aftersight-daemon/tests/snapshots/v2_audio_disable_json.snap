@@ -1,0 +1,9 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: "ok_json(&daemon.run(&[\"audio\", \"disable\", \"--json\"]))"
+---
+{
+  "enabled": false,
+  "muted": false,
+  "version": 1
+}

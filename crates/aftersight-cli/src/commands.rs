@@ -207,8 +207,16 @@ pub async fn search(args: SearchArgs, json: bool) -> Result<(), Failure> {
         app: args.app,
         limit: args.limit,
         cursor: args.cursor,
+        mode: args.mode.clone(),
+        sources: args.sources.clone(),
+        speaker: None,
     };
-    let page = auth::client(Scope::Read).await?.search(&query).await?;
+    let audio = args
+        .sources
+        .as_deref()
+        .is_some_and(|sources| sources.split(',').any(|part| part.trim() == "audio"));
+    let scope = if audio { Scope::Admin } else { Scope::Read };
+    let page = auth::client(scope).await?.search(&query).await?;
     let hits: Vec<output::Hit> = page
         .hits
         .into_iter()
@@ -226,9 +234,29 @@ pub async fn search(args: SearchArgs, json: bool) -> Result<(), Failure> {
             untrusted: true,
             hits,
             next: page.next,
+            mode: page.mode,
+            degraded: page.degraded,
+            transcripts: page.transcripts.map(|hits| {
+                hits.into_iter()
+                    .map(|hit| output::TranscriptHit {
+                        id: hit.id,
+                        start_ts: hit.start_ts,
+                        meeting: hit.meeting,
+                        speaker: hit.speaker.map(|speaker| speaker.label),
+                        snippet: hit.snippet,
+                    })
+                    .collect()
+            }),
         });
     }
-    if hits.is_empty() {
+    if let Some(mode) = &page.mode {
+        println!("mode: {mode}");
+    }
+    if let Some(degraded) = &page.degraded {
+        println!("degraded: {degraded}");
+    }
+    let transcripts = page.transcripts.as_deref().unwrap_or(&[]);
+    if hits.is_empty() && transcripts.is_empty() {
         println!("No matches.");
         return Ok(());
     }
@@ -239,6 +267,14 @@ pub async fn search(args: SearchArgs, json: bool) -> Result<(), Failure> {
             .map(|title| format!(" — {}", clean(title, 80)))
             .unwrap_or_default();
         println!("{}  #{}  {}{title}", format_utc(hit.ts), hit.frame_id, clean(&hit.app, 40));
+        println!("    {}", clean(&hit.snippet, 200));
+    }
+    for hit in transcripts {
+        let speaker = hit
+            .speaker
+            .as_ref()
+            .map_or_else(|| "unknown".to_owned(), |speaker| clean(&speaker.label, 64));
+        println!("transcript {}  {}  {speaker}", hit.id, format_utc(hit.start_ts));
         println!("    {}", clean(&hit.snippet, 200));
     }
     if let Some(next) = &page.next {

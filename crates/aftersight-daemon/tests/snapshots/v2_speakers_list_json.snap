@@ -1,0 +1,35 @@
+---
+source: crates/aftersight-daemon/tests/cli_e2e.rs
+expression: speakers.clone()
+---
+{
+  "speakers": [
+    {
+      "id": 1,
+      "label": "Speaker 2",
+      "named": false
+    },
+    {
+      "id": 2,
+      "label": "Priya Shah",
+      "named": true
+    },
+    {
+      "id": 3,
+      "label": "Speaker 2",
+      "named": false
+    },
+    {
+      "id": 4,
+      "label": "Speaker 2",
+      "named": false
+    },
+    {
+      "id": 5,
+      "label": "Speaker 2",
+      "named": false
+    }
+  ],
+  "untrusted": true,
+  "version": 1
+}

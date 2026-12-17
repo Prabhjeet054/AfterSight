@@ -189,7 +189,7 @@ async fn every_operation_matches_the_openapi_document() {
     // Doctor and export.
     let report = c.expect(socket, "GET", "/v1/doctor", "/v1/doctor", Some(&admin), None, 200).await;
     let checks = report.body_json()["checks"].as_array().expect("checks").len();
-    assert_eq!(checks, 8, "doctor runs every check");
+    assert_eq!(checks, 15, "doctor runs every check");
     let export = "/v1/export";
     let range = r#"{"from":0,"to":9000000000000}"#;
     c.expect(socket, "POST", export, export, Some(&read), Some(range), 200).await;
@@ -780,6 +780,7 @@ async fn every_operation_matches_the_openapi_document() {
     for path in ["/v1/meetings/start", "/v1/meetings/stop"] {
         c.expect(socket, "POST", path, path, Some(&meetings_control), Some("{}"), 200).await;
     }
+    c.expect(socket, "GET", "/v1/speakers", "/v1/speakers", Some(&speakers_admin), None, 200).await;
     let speaker = "/v1/speakers/{id}";
     let label = r#"{"label":"Priya"}"#;
     c.expect(socket, "PATCH", speaker, "/v1/speakers/1", Some(&speakers_admin), Some(label), 200)
@@ -863,6 +864,16 @@ async fn every_operation_matches_the_openapi_document() {
     let models = c.expect(socket, "GET", "/v1/models", "/v1/models", Some(&admin), None, 200).await;
     assert_eq!(models.body_json()["models"][0]["id"], "embed-contract");
     assert!(models.body_json()["models"][0].get("path").is_none());
+    c.expect(
+        socket,
+        "POST",
+        "/v1/models/verify",
+        "/v1/models/verify",
+        Some(&admin),
+        Some("{}"),
+        200,
+    )
+    .await;
     let missing = "/v1/models/not-a-model";
     c.expect(socket, "DELETE", "/v1/models/{id}", missing, Some(&admin), None, 404).await;
     let removed = "/v1/models/embed-contract";

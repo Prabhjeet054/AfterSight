@@ -3,6 +3,7 @@ source: crates/aftersight-daemon/tests/cli_e2e.rs
 expression: search
 ---
 {
+  "degraded": "semantic_unavailable",
   "hits": [
     {
       "app": "Notes",
@@ -19,6 +20,7 @@ expression: search
       "window_title": "Release notes"
     }
   ],
+  "mode": "hybrid",
   "next": null,
   "untrusted": true,
   "version": 1

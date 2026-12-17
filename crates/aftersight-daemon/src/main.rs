@@ -79,6 +79,8 @@ fn run_process() -> Result<(), CoreError> {
     let load_inspect = args.load_inspect;
     let load_sweep = args.load_sweep;
     let test_mode = args.test_mode;
+    #[cfg(feature = "test-keystore")]
+    let test_api = args.test_api;
     let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -93,6 +95,9 @@ fn run_process() -> Result<(), CoreError> {
                 return Ok(());
             }
             if let Some(mode) = test_mode {
+                #[cfg(feature = "test-keystore")]
+                return run_test_mode(&paths, mode, &test_api).await;
+                #[cfg(not(feature = "test-keystore"))]
                 return run_test_mode(&paths, mode).await;
             }
             if load_test || load_inspect {
@@ -137,26 +142,31 @@ enum TestMode {
     TamperAudit,
 }
 
+#[cfg(feature = "test-keystore")]
+async fn run_test_mode(
+    paths: &AppPaths,
+    mode: TestMode,
+    options: &aftersight_daemon::TestApiOptions,
+) -> Result<(), CoreError> {
+    let result = match mode {
+        TestMode::Api => return run_test_api(paths, options).await,
+        TestMode::Audit => print_audit(paths),
+        TestMode::TamperAudit => tamper_audit(paths),
+    };
+    note_clean_shutdown(paths.runtime_dir())?;
+    result
+}
+
+#[cfg(not(feature = "test-keystore"))]
 async fn run_test_mode(paths: &AppPaths, mode: TestMode) -> Result<(), CoreError> {
-    #[cfg(feature = "test-keystore")]
-    {
-        let result = match mode {
-            TestMode::Api => return run_test_api(paths).await,
-            TestMode::Audit => print_audit(paths),
-            TestMode::TamperAudit => tamper_audit(paths),
-        };
-        note_clean_shutdown(paths.runtime_dir())?;
-        result
-    }
-    #[cfg(not(feature = "test-keystore"))]
-    {
-        let _ = (paths, mode);
-        Err(CoreError::config("the test daemon is not in this build"))
-    }
+    let _ = (paths, mode);
+    Err(CoreError::config("the test daemon is not in this build"))
 }
 
 struct Args {
     test_mode: Option<TestMode>,
+    #[cfg(feature = "test-keystore")]
+    test_api: aftersight_daemon::TestApiOptions,
     panic_on_start: bool,
     runtime_dir: Option<PathBuf>,
     data_root: Option<PathBuf>,
@@ -168,6 +178,8 @@ struct Args {
 fn parse_args() -> Result<Args, CoreError> {
     let mut parsed = Args {
         test_mode: None,
+        #[cfg(feature = "test-keystore")]
+        test_api: aftersight_daemon::TestApiOptions::default(),
         panic_on_start: false,
         runtime_dir: None,
         data_root: None,
@@ -198,6 +210,30 @@ fn parse_args() -> Result<Args, CoreError> {
             "--load-inspect" => parsed.load_inspect = true,
             "--load-sweep" => parsed.load_sweep = true,
             "--test-api" => parsed.test_mode = Some(TestMode::Api),
+            #[cfg(feature = "test-keystore")]
+            "--test-audio" => parsed.test_api.audio = true,
+            #[cfg(feature = "test-keystore")]
+            "--test-chat" => parsed.test_api.chat = true,
+            #[cfg(feature = "test-keystore")]
+            "--test-chat-slow" => {
+                parsed.test_api.chat = true;
+                parsed.test_api.chat_delay_ms = 80;
+            }
+            #[cfg(feature = "test-keystore")]
+            "--test-models" => parsed.test_api.models = true,
+            #[cfg(feature = "test-keystore")]
+            "--test-plant" => {
+                let Some(kind) = args.next() else {
+                    return Err(CoreError::config("test plant is missing"));
+                };
+                match kind.as_str() {
+                    "ollama" => parsed.test_api.plant_ollama = true,
+                    "consent" => parsed.test_api.plant_consent = true,
+                    "index" => parsed.test_api.plant_index_lag = true,
+                    "corrupt" => parsed.test_api.plant_corrupt_model = true,
+                    _ => return Err(CoreError::config("unknown test plant")),
+                }
+            }
             "--test-audit" => parsed.test_mode = Some(TestMode::Audit),
             "--test-tamper-audit" => parsed.test_mode = Some(TestMode::TamperAudit),
             _ => return Err(CoreError::config("unknown argument")),

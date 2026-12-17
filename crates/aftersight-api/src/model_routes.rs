@@ -57,6 +57,35 @@ pub trait ModelCatalog: Send + Sync {
     ) -> CatalogFuture<'_, Result<(), CatalogError>>;
     /// Deletes the installed files and the install record.
     fn remove(&self, id: String) -> CatalogFuture<'_, Result<(), CatalogError>>;
+    /// Hashes every installed model again. The default reports nothing.
+    fn verify(&self) -> CatalogFuture<'_, Result<Vec<VerifiedModel>, ()>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+/// One model `verify` checked.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedModel {
+    /// Manifest id.
+    #[schema(max_length = 64)]
+    pub id: String,
+    /// The files match the signed manifest.
+    pub ok: bool,
+    /// `AS-MODEL-*` when `ok` is false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<ModelErrorCode>,
+    /// Fixed sentence.
+    #[schema(max_length = 128)]
+    pub message: String,
+}
+
+/// `POST /v1/models/verify`.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModelVerifyReport {
+    /// Installed models, each hashed again.
+    pub models: Vec<VerifiedModel>,
 }
 
 /// One model Ollama has installed. Read-only.
@@ -170,7 +199,7 @@ pub struct ModelErrorBody {
 }
 
 /// One manifest entry, and whether it is installed.
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelCard {
     /// Manifest id.
@@ -196,7 +225,7 @@ pub struct ModelCard {
 }
 
 /// `GET /v1/models`.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelList {
     /// The signed manifest.
@@ -204,7 +233,7 @@ pub struct ModelList {
 }
 
 /// One websocket text frame during `POST /v1/models/{id}/install`.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelInstallEvent {
     /// `started`, `downloading`, `verifying`, `installed`, or `failed`.
@@ -224,7 +253,7 @@ pub struct ModelInstallEvent {
 }
 
 /// `DELETE /v1/models/{id}`.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelRemoved {
     /// Always true on 200.
@@ -232,7 +261,7 @@ pub struct ModelRemoved {
 }
 
 /// One model Ollama has installed.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LlmModel {
     /// Name to pass to `PUT /v1/llm/model`.
@@ -258,7 +287,7 @@ pub struct LlmModel {
 }
 
 /// `GET /v1/llm/models`.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LlmModelList {
     /// What Ollama has installed. Nothing is downloaded.
@@ -321,6 +350,27 @@ pub async fn list_models(state: AppState) -> Response {
     };
     match catalog.list().await {
         Ok(models) => Json(ModelList { models }).into_response(),
+        Err(()) => unavailable(),
+    }
+}
+
+/// `POST /v1/models/verify`. Hashes every installed model again.
+#[utoipa::path(
+    post,
+    path = "/v1/models/verify",
+    tag = "models",
+    operation_id = "verifyModels",
+    responses(
+        (status = 200, description = "Each installed model, hashed again.", body = ModelVerifyReport),
+        (status = 503, description = "The model store is not available."),
+    ),
+)]
+pub async fn verify_models(state: AppState) -> Response {
+    let Some(catalog) = state.models.clone() else {
+        return unavailable();
+    };
+    match catalog.verify().await {
+        Ok(models) => Json(ModelVerifyReport { models }).into_response(),
         Err(()) => unavailable(),
     }
 }

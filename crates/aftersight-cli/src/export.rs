@@ -112,6 +112,9 @@ async fn copy_frames(
             app: None,
             limit: PAGE,
             cursor: cursor.take(),
+            mode: None,
+            sources: None,
+            speaker: None,
         };
         let page = retry(|| client.timeline(&query)).await?;
         for hit in &page.hits {

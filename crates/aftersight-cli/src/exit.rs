@@ -17,6 +17,8 @@ pub enum Exit {
     Unavailable,
     /// 401 or 403 from the daemon, or the socket is not ours to open.
     Permission,
+    /// The feature is turned off or still needs setup (a 409 the user must finish).
+    Disabled,
 }
 
 impl Exit {
@@ -29,6 +31,7 @@ impl Exit {
             Self::Usage => 2,
             Self::Unavailable => 3,
             Self::Permission => 4,
+            Self::Disabled => 5,
         }
     }
 }
@@ -70,6 +73,29 @@ const START_FIX: &str =
     "Run `aftersight start`, or set AFTERSIGHT_SOCKET if the daemon uses another socket.";
 const TOKEN_FIX: &str = "Unset AFTERSIGHT_TOKEN to use the daemon's CLI session, or use a token \
                          with a higher scope (`aftersight token create`).";
+const CONSENT_FIX: &str = "The CLI cannot acknowledge audio consent. Open Aftersight and finish \
+                           the audio consent flow, then run `aftersight audio enable` again.";
+const CHAT_FIX: &str =
+    "Turn chat on in Settings and choose a local model, then run `aftersight ask` again.";
+const AUDIO_FIX: &str = "Run `aftersight audio enable` after the desktop consent flow, then retry.";
+const MIC_FIX: &str = "Allow Microphone for Aftersight in System Settings, then retry.";
+const MODEL_FIX: &str = "Run `aftersight models install` for the audio models, then retry.";
+
+fn disabled(message: &str) -> Option<(&'static str, Exit)> {
+    if message.contains("acknowledge the audio notice") {
+        Some((CONSENT_FIX, Exit::Disabled))
+    } else if message.contains("chat is turned off") || message.contains("no chat model") {
+        Some((CHAT_FIX, Exit::Disabled))
+    } else if message.contains("audio is not running") {
+        Some((AUDIO_FIX, Exit::Disabled))
+    } else if message.contains("microphone permission") {
+        Some((MIC_FIX, Exit::Disabled))
+    } else if message.contains("audio models are not installed") {
+        Some((MODEL_FIX, Exit::Disabled))
+    } else {
+        None
+    }
+}
 
 impl From<ClientError> for Failure {
     fn from(err: ClientError) -> Self {
@@ -83,12 +109,18 @@ impl From<ClientError> for Failure {
                 "The socket belongs to another user. Run the CLI as the user who runs Aftersight.",
             ),
             ClientError::Protocol(why) => Self::error(why),
-            ClientError::Api { status, code, message } => {
-                let (exit, fix) = match status {
-                    401 | 403 => (Exit::Permission, Some(TOKEN_FIX)),
-                    503 => (Exit::Unavailable, Some("Run `aftersight doctor` to see why.")),
-                    400 | 413 | 415 => (Exit::Usage, None),
-                    _ => (Exit::Error, None),
+            ClientError::Api { status, code, message, .. } => {
+                let (exit, fix) = if let Some((fix, exit)) =
+                    (status == 409).then(|| disabled(&message)).flatten()
+                {
+                    (exit, Some(fix))
+                } else {
+                    match status {
+                        401 | 403 => (Exit::Permission, Some(TOKEN_FIX)),
+                        503 => (Exit::Unavailable, Some("Run `aftersight doctor` to see why.")),
+                        400 | 413 | 415 => (Exit::Usage, None),
+                        _ => (Exit::Error, None),
+                    }
                 };
                 Self { exit, message, fix, code: Some(code) }
             }
@@ -112,17 +144,34 @@ mod tests {
             status,
             code: format!("AS-API-{status}"),
             message: "m".to_owned(),
+            hint: None,
         })
     }
 
     #[test]
     fn exit_codes_match_the_documented_table() {
-        let codes: Vec<u8> =
-            [Exit::Ok, Exit::Error, Exit::Usage, Exit::Unavailable, Exit::Permission]
-                .iter()
-                .map(|exit| exit.code())
-                .collect();
-        assert_eq!(codes, [0, 1, 2, 3, 4]);
+        let codes: Vec<u8> = [
+            Exit::Ok,
+            Exit::Error,
+            Exit::Usage,
+            Exit::Unavailable,
+            Exit::Permission,
+            Exit::Disabled,
+        ]
+        .iter()
+        .map(|exit| exit.code())
+        .collect();
+        assert_eq!(codes, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(
+            Failure::from(ClientError::Api {
+                status: 409,
+                code: "AS-API-409".to_owned(),
+                message: "acknowledge the audio notice first".to_owned(),
+                hint: None,
+            })
+            .exit,
+            Exit::Disabled
+        );
         assert_eq!(api(401).exit, Exit::Permission);
         assert_eq!(api(403).exit, Exit::Permission);
         assert_eq!(api(503).exit, Exit::Unavailable);

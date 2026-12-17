@@ -17,7 +17,7 @@ Environment:
   AFTERSIGHT_SOCKET  daemon socket path
 
 Exit codes:
-  0 ok, 1 error, 2 usage, 3 daemon unavailable, 4 permission";
+  0 ok, 1 error, 2 usage, 3 daemon unavailable, 4 permission, 5 feature disabled";
 
 #[derive(Debug, Parser)]
 #[command(name = "aftersight", version, about = "Control and query the Aftersight daemon.", after_help = AFTER_HELP)]
@@ -65,6 +65,180 @@ pub enum Command {
     Mcp,
     /// Write a decrypted, unencrypted copy of a time range to a directory.
     Export(ExportArgs),
+    /// Audio capture: status, enable, disable, mute, unmute.
+    Audio {
+        #[command(subcommand)]
+        action: AudioAction,
+    },
+    /// Meetings and their transcripts.
+    Meetings {
+        #[command(subcommand)]
+        action: MeetingsAction,
+    },
+    /// Search transcripts.
+    Transcripts {
+        #[command(subcommand)]
+        action: TranscriptAction,
+    },
+    /// Signed on-device models.
+    Models {
+        #[command(subcommand)]
+        action: ModelsAction,
+    },
+    /// The semantic index.
+    Index {
+        #[command(subcommand)]
+        action: IndexAction,
+    },
+    /// Ask the local model. The question is an argument unless `--stdin` is set.
+    Ask(AskArgs),
+    /// Speaker names.
+    Speakers {
+        #[command(subcommand)]
+        action: SpeakersAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AudioAction {
+    /// Whether audio is on, muted, and in a meeting.
+    Status,
+    /// Turn audio on. Refuses until the desktop consent flow has been completed.
+    Enable,
+    /// Turn audio off.
+    Disable,
+    /// Mute audio, optionally for N minutes (1 to 1440).
+    Mute {
+        /// Unmute after this many minutes.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1440))]
+        minutes: Option<u32>,
+    },
+    /// Unmute audio.
+    Unmute,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MeetingsAction {
+    /// Meetings newest first.
+    List {
+        /// Only meetings that overlap this recent window, such as 7d.
+        #[arg(long, value_parser = parse_duration)]
+        since: Option<i64>,
+    },
+    /// One meeting and its scrubbed transcript.
+    Show {
+        /// Meeting id.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+    },
+    /// Permanently delete one meeting and its transcript.
+    Forget {
+        /// Meeting id.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        /// Do not ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Start a meeting by hand.
+    Start,
+    /// Stop the meeting in progress.
+    Stop,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TranscriptAction {
+    /// Search scrubbed transcripts.
+    Search(TranscriptArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct TranscriptArgs {
+    /// Words to find.
+    pub query: String,
+    /// Speaker id from `aftersight speakers list`.
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+    pub speaker: Option<i64>,
+    /// Only speech newer than this, such as 2h.
+    #[arg(long, value_parser = parse_duration)]
+    pub since: Option<i64>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ModelsAction {
+    /// The signed manifest and what is installed.
+    List,
+    /// Download and verify one model. Progress is on stderr.
+    Install {
+        /// Model id from `aftersight models list`.
+        id: String,
+    },
+    /// Delete one installed model.
+    Remove {
+        /// Model id.
+        id: String,
+    },
+    /// Hash every installed model again.
+    Verify,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum IndexAction {
+    /// How far the semantic index is.
+    Status,
+    /// Drop every vector and rebuild. Captured text is kept.
+    Rebuild {
+        /// Do not ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct AskArgs {
+    /// The question. It is visible in the process list. Use `--stdin` to avoid that.
+    pub question: Option<String>,
+    /// Read the question from stdin instead of an argument.
+    #[arg(long)]
+    pub stdin: bool,
+    /// Limit retrieval to this recent window, such as 7d.
+    #[arg(long, value_parser = parse_duration)]
+    pub since: Option<i64>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SpeakersAction {
+    /// Every speaker.
+    List,
+    /// Give a speaker a name.
+    Rename {
+        /// Speaker id.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        /// The name to store.
+        label: String,
+    },
+    /// Move one speaker's turns into another, then delete the first.
+    Merge {
+        /// The speaker that stays.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        keep: i64,
+        /// The speaker that is deleted.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        merge: i64,
+        /// Do not ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Delete a speaker.
+    Delete {
+        /// Speaker id.
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        /// Do not ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -100,6 +274,30 @@ pub struct SearchArgs {
     /// Cursor from a previous page (`next` in --json output).
     #[arg(long)]
     pub cursor: Option<String>,
+    /// `keyword`, `semantic`, or `hybrid`.
+    #[arg(long, value_parser = search_mode)]
+    pub mode: Option<String>,
+    /// `screen`, `audio`, or `screen,audio`. The default is screen.
+    #[arg(long, value_parser = search_sources)]
+    pub sources: Option<String>,
+}
+
+fn search_mode(text: &str) -> Result<String, String> {
+    match text {
+        "keyword" | "semantic" | "hybrid" => Ok(text.to_owned()),
+        _ => Err("mode is keyword, semantic, or hybrid".to_owned()),
+    }
+}
+
+fn search_sources(text: &str) -> Result<String, String> {
+    let mut parts: Vec<&str> =
+        text.split(',').map(str::trim).filter(|part| !part.is_empty()).collect();
+    parts.sort_unstable();
+    parts.dedup();
+    if parts.is_empty() || parts.iter().any(|part| *part != "audio" && *part != "screen") {
+        return Err("sources is screen, audio, or screen,audio".to_owned());
+    }
+    Ok(parts.join(","))
 }
 
 #[derive(Debug, Subcommand)]
@@ -204,7 +402,24 @@ mod tests {
         assert!(parse(&["forget", "--from", "2h ago", "--to", "now"]).is_ok());
         assert!(parse(&["forget", "--last", "25h"]).is_err());
         assert!(parse(&["search", "x", "--since", "2h", "--limit", "20", "--app", "com.a"]).is_ok());
+        assert!(parse(&["search", "x", "--mode", "hybrid", "--sources", "screen,audio"]).is_ok());
+        assert!(parse(&["search", "x", "--mode", "fuzzy"]).is_err());
         assert!(parse(&["search", "x", "--limit", "201"]).is_err());
+        assert!(parse(&["audio", "enable"]).is_ok());
+        assert!(parse(&["audio", "mute", "--minutes", "15"]).is_ok());
+        assert!(parse(&["audio", "mute", "--minutes", "0"]).is_err());
+        assert!(parse(&["meetings", "list", "--since", "7d"]).is_ok());
+        assert!(parse(&["meetings", "forget", "4"]).is_ok());
+        assert!(parse(&["meetings", "show", "0"]).is_err());
+        assert!(
+            parse(&["transcripts", "search", "hello", "--speaker", "3", "--since", "2h"]).is_ok()
+        );
+        assert!(parse(&["models", "verify"]).is_ok());
+        assert!(parse(&["index", "rebuild"]).is_ok());
+        assert!(parse(&["ask", "--stdin", "--since", "7d"]).is_ok());
+        assert!(parse(&["ask"]).is_ok());
+        assert!(parse(&["speakers", "rename", "2", "Ada"]).is_ok());
+        assert!(parse(&["speakers", "merge", "1", "2", "--yes"]).is_ok());
         assert!(parse(&["doctor", "--yes"]).is_err());
         assert!(parse(&["doctor", "--repair", "--yes"]).is_ok());
         assert!(parse(&["export", "--from", "1h ago", "--to", "now", "--out", "x"]).is_ok());

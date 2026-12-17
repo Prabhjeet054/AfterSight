@@ -1170,6 +1170,20 @@ pub enum DoctorCheckId {
     Accessibility,
     /// The capture pipeline state.
     Capture,
+    /// Microphone permission.
+    Microphone,
+    /// System audio permission.
+    SystemAudio,
+    /// The desktop audio consent acknowledgement.
+    ConsentAck,
+    /// Installed model file hashes.
+    ModelHashes,
+    /// Ollama's address, digest, and process.
+    Ollama,
+    /// Semantic index lag.
+    IndexLag,
+    /// The ML governor.
+    Governor,
 }
 
 /// Outcome of one check.
