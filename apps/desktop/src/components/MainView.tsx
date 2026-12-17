@@ -9,6 +9,7 @@ import { describe, useApp, VIEWS, type View } from "../store";
 import { CommandPalette, HelpDialog } from "./CommandPalette";
 import { ForgetDialog } from "./ForgetDialog";
 import { DontRecordDialog, MeetingBanner } from "./Audio";
+import { AskScreen } from "./AskScreen";
 import { MeetingsScreen } from "./Meetings";
 import { FrameViewer } from "./FrameViewer";
 import { PrivacyScreen } from "./PrivacyScreen";
@@ -25,6 +26,7 @@ const SCREENS: Readonly<Record<View, () => ReactNode>> = {
   status: () => <StatusScreen />,
   settings: () => <SettingsPanel />,
   meetings: () => <MeetingsScreen />,
+  ask: () => <AskScreen />,
 };
 
 /** True when a key press belongs to a text field, not to the app. */
@@ -35,7 +37,7 @@ export function typingIn(target: EventTarget | null): boolean {
   return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
 }
 
-/** App-wide shortcuts: ⌘K, ⌘1–5, "/", "?". */
+/** App-wide shortcuts: ⌘K, ⌘1–7, "/", "?". */
 export function useGlobalKeys(): void {
   const setView = useApp((state) => state.setView);
   const setPalette = useApp((state) => state.setPalette);

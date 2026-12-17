@@ -141,7 +141,7 @@ mod tests {
         assert_eq!(ok.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
         assert_eq!(ok.headers().get("Cross-Origin-Resource-Policy").unwrap(), "same-origin");
         let missing = empty(StatusCode::NOT_FOUND);
-        assert!(missing.body().is_empty());
+        assert_eq!(missing.body().as_slice(), b"" as &[u8]);
         assert_eq!(missing.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
     }
 }

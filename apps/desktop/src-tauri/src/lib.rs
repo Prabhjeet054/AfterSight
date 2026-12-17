@@ -99,6 +99,21 @@ pub const COMMANDS: &[&str] = &[
     "audio_preview",
     "list_consent_acks",
     "update_audio_settings",
+    "list_chat_sessions",
+    "open_chat_session",
+    "delete_chat_session",
+    "delete_chat_history",
+    "ask_chat",
+    "cancel_ask",
+    "list_models",
+    "install_model",
+    "remove_model",
+    "list_llm_models",
+    "select_llm_model",
+    "check_llm",
+    "get_search_settings",
+    "update_search_settings",
+    "rebuild_index",
 ];
 
 /// The app without its OS integrations: the frame protocol, the daemon
@@ -111,6 +126,7 @@ pub fn builder<R: Runtime>(base: tauri::Builder<R>, daemon: Arc<Daemon>) -> taur
         .manage(daemon)
         .manage(update::PendingUpdate::default())
         .manage(shortcut::Registered::default())
+        .manage(commands::AskStop::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
             commands::search,
@@ -168,6 +184,21 @@ pub fn builder<R: Runtime>(base: tauri::Builder<R>, daemon: Arc<Daemon>) -> taur
             commands::audio_preview,
             commands::list_consent_acks,
             commands::update_audio_settings,
+            commands::list_chat_sessions,
+            commands::open_chat_session,
+            commands::delete_chat_session,
+            commands::delete_chat_history,
+            commands::ask_chat,
+            commands::cancel_ask,
+            commands::list_models,
+            commands::install_model,
+            commands::remove_model,
+            commands::list_llm_models,
+            commands::select_llm_model,
+            commands::check_llm,
+            commands::get_search_settings,
+            commands::update_search_settings,
+            commands::rebuild_index,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

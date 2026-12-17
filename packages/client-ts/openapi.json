@@ -5230,6 +5230,39 @@
         ],
         "type": "object"
       },
+      "SearchPatch": {
+        "additionalProperties": false,
+        "description": "Semantic-search changes `PATCH /v1/settings` may make.",
+        "properties": {
+          "embed_model": {
+            "description": "Embedding model id from the manifest, or `\"default\"`.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max_vectors": {
+            "description": "Most vectors kept. Past it the oldest chunks lose their vectors first.",
+            "format": "int64",
+            "maximum": 50000000,
+            "minimum": 1000,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "semantic_enabled": {
+            "description": "Build and query the local vector index.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "SearchSettings": {
         "additionalProperties": false,
         "description": "Local semantic and hybrid search.",
@@ -5549,6 +5582,17 @@
               {
                 "$ref": "#/components/schemas/RetentionPatch",
                 "description": "Retention changes."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "search": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SearchPatch",
+                "description": "Semantic index changes. Turning search by meaning on, or raising the\nvector cap, weakens privacy and needs `confirm_weaken`."
               },
               {
                 "type": "null"

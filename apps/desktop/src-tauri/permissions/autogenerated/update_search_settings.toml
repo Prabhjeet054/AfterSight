@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-update-search-settings"
+description = "Enables the update_search_settings command without any pre-configured scope."
+commands.allow = ["update_search_settings"]
+
+[[permission]]
+identifier = "deny-update-search-settings"
+description = "Denies the update_search_settings command without any pre-configured scope."
+commands.deny = ["update_search_settings"]

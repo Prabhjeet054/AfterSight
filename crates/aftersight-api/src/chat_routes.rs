@@ -128,14 +128,14 @@ pub struct ChatSessionList {
 }
 
 /// What a message cites. Ids only: fetch the frame or transcript to see it.
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct ChatCitationRef {
     /// `F<frame id>` or `T<transcript id>`, as written in the answer.
     #[schema(max_length = 20, pattern = "^[FT][1-9][0-9]*$")]
     pub id: String,
     /// `frame` or `transcript`.
-    #[schema(value_type = String, pattern = "^(frame|transcript)$")]
-    pub kind: &'static str,
+    #[schema(pattern = "^(frame|transcript)$")]
+    pub kind: String,
     /// The frame or transcript segment id.
     #[schema(minimum = 1)]
     pub source_id: i64,
@@ -145,13 +145,13 @@ pub struct ChatCitationRef {
 }
 
 /// One saved message.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ChatMessage {
     /// Message id.
     pub id: i64,
     /// `user` (the question) or `assistant` (the validated answer).
-    #[schema(value_type = String, pattern = "^(user|assistant)$")]
-    pub role: &'static str,
+    #[schema(pattern = "^(user|assistant)$")]
+    pub role: String,
     /// The text. `null` when withheld (see `withheld`).
     pub text: Option<String>,
     /// The answer used data this token cannot read (screen text without
@@ -170,7 +170,7 @@ pub struct ChatMessage {
 }
 
 /// `GET /v1/chat/sessions/{id}`.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ChatSessionDetail {
     /// Answers are built from captured text.
     #[schema(value_type = bool)]
@@ -340,7 +340,7 @@ fn citation_ref(citation: ChatCitation, ts: Option<i64>) -> ChatCitationRef {
     let mut text = String::with_capacity(20);
     text.push(tag);
     text.push_str(&id.to_string());
-    ChatCitationRef { id: text, kind, source_id: id, ts }
+    ChatCitationRef { id: text, kind: kind.to_owned(), source_id: id, ts }
 }
 
 fn citation_of(source: SourceRef) -> ChatCitation {
@@ -369,8 +369,8 @@ fn message(row: ChatMessageRow, caller: Caller) -> ChatMessage {
     ChatMessage {
         id: row.id,
         role: match row.role {
-            ChatRole::User => "user",
-            ChatRole::Assistant => "assistant",
+            ChatRole::User => "user".to_owned(),
+            ChatRole::Assistant => "assistant".to_owned(),
         },
         text: (!withheld).then_some(row.content),
         withheld,

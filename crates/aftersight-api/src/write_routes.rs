@@ -396,6 +396,11 @@ fn apply_patch(settings: &mut Settings, patch: &SettingsPatch) {
             settings.consent.biometric_notice_version = aftersight_config::BIOMETRIC_NOTICE_VERSION;
         }
     }
+    if let Some(search) = &patch.search {
+        set(&mut settings.search.semantic_enabled, search.semantic_enabled);
+        set(&mut settings.search.embed_model, search.embed_model.clone());
+        set(&mut settings.search.max_vectors, search.max_vectors);
+    }
 }
 
 fn apply_capture(current: &mut CaptureSettings, patch: &CapturePatch) {

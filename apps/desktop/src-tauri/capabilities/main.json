@@ -64,6 +64,21 @@
     "allow-merge-speakers",
     "allow-audio-preview",
     "allow-list-consent-acks",
-    "allow-update-audio-settings"
+    "allow-update-audio-settings",
+    "allow-list-chat-sessions",
+    "allow-open-chat-session",
+    "allow-delete-chat-session",
+    "allow-delete-chat-history",
+    "allow-ask-chat",
+    "allow-cancel-ask",
+    "allow-list-models",
+    "allow-install-model",
+    "allow-remove-model",
+    "allow-list-llm-models",
+    "allow-select-llm-model",
+    "allow-check-llm",
+    "allow-get-search-settings",
+    "allow-update-search-settings",
+    "allow-rebuild-index"
   ]
 }

@@ -3,6 +3,7 @@
 //! Install progress is a websocket on the Unix socket. Ask is server-sent events.
 //! Neither path puts the bearer anywhere but the `Authorization` header.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use http::Method;
@@ -235,6 +236,56 @@ impl LocalClient {
         }
     }
 
+    /// `POST /v1/chat/sessions`.
+    pub async fn create_chat_session(&self) -> Result<crate::ChatSessionCreated, ClientError> {
+        self.json(Method::POST, "/v1/chat/sessions".to_owned(), Body::Json(b"{}".to_vec()), true)
+            .await
+    }
+
+    /// `GET /v1/chat/sessions`.
+    pub async fn chat_sessions(&self) -> Result<crate::ChatSessionList, ClientError> {
+        self.json(Method::GET, "/v1/chat/sessions".to_owned(), Body::None, true).await
+    }
+
+    /// `GET /v1/chat/sessions/{id}`.
+    pub async fn chat_session(&self, id: i64) -> Result<crate::ChatSessionDetail, ClientError> {
+        if id <= 0 {
+            return Err(ClientError::Protocol("the session id must be positive"));
+        }
+        self.json(Method::GET, format!("/v1/chat/sessions/{id}"), Body::None, true).await
+    }
+
+    /// `DELETE /v1/chat/sessions/{id}`.
+    pub async fn delete_chat_session(
+        &self,
+        id: i64,
+    ) -> Result<crate::ChatSessionDeleted, ClientError> {
+        if id <= 0 {
+            return Err(ClientError::Protocol("the session id must be positive"));
+        }
+        self.json(Method::DELETE, format!("/v1/chat/sessions/{id}"), Body::None, true).await
+    }
+
+    /// `DELETE /v1/chat/sessions`.
+    pub async fn delete_chat_history(&self) -> Result<crate::ChatHistoryDeleted, ClientError> {
+        self.json(Method::DELETE, "/v1/chat/sessions".to_owned(), Body::None, true).await
+    }
+
+    /// `GET /v1/llm/models`. Lists what Ollama already has; nothing is pulled.
+    pub async fn llm_models(&self) -> Result<crate::LlmModelList, ClientError> {
+        self.json(Method::GET, "/v1/llm/models".to_owned(), Body::None, true).await
+    }
+
+    /// `PUT /v1/llm/model`. Pins the chat model to a name and digest.
+    pub async fn select_llm(
+        &self,
+        choice: &crate::LlmChoice,
+    ) -> Result<crate::LlmChoice, ClientError> {
+        let bytes = serde_json::to_vec(choice)
+            .map_err(|_| ClientError::Protocol("the request could not be encoded"))?;
+        self.json(Method::PUT, "/v1/llm/model".to_owned(), Body::Json(bytes), true).await
+    }
+
     /// Opens a chat session and streams `POST /v1/chat/sessions/{id}/messages`.
     ///
     /// `on_event` runs for each token and citation. The returned value is the `done` event.
@@ -247,23 +298,53 @@ impl LocalClient {
     where
         F: FnMut(AskEvent),
     {
-        let created: crate::ChatSessionCreated = self
-            .json(Method::POST, "/v1/chat/sessions".to_owned(), Body::Json(b"{}".to_vec()), true)
-            .await?;
+        let created = self.create_chat_session().await?;
+        self.ask_existing(created.id, question, utc_offset_minutes, |event| {
+            on_event(event);
+            Ok(())
+        })
+        .await
+    }
+
+    /// Streams `POST /v1/chat/sessions/{id}/messages` on a session that already exists.
+    ///
+    /// `on_event` returns `Err` to stop the stream. The returned value is the `done` event.
+    pub async fn ask_existing<F>(
+        &self,
+        id: i64,
+        question: &str,
+        utc_offset_minutes: i32,
+        mut on_event: F,
+    ) -> Result<crate::ChatDoneEvent, ClientError>
+    where
+        F: FnMut(AskEvent) -> Result<(), ()>,
+    {
+        if id <= 0 {
+            return Err(ClientError::Protocol("the session id must be positive"));
+        }
         let bytes = serde_json::to_vec(&serde_json::json!({
             "question": question,
             "utc_offset_minutes": utc_offset_minutes,
         }))
         .map_err(|_| ClientError::Protocol("the request could not be encoded"))?;
         let mut parser = SseParser::default();
+        let stop = AtomicBool::new(false);
         self.each_chunk(
             ASK_LIMIT,
             Method::POST,
-            format!("/v1/chat/sessions/{}/messages", created.id),
+            format!("/v1/chat/sessions/{id}/messages"),
             Body::Json(bytes),
             |chunk| {
-                parser.push(chunk, &mut on_event);
-                Ok(())
+                parser.push(chunk, &mut |event| {
+                    if on_event(event).is_err() {
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                });
+                if stop.load(Ordering::Relaxed) {
+                    Err(ClientError::Protocol("stopped"))
+                } else {
+                    Ok(())
+                }
             },
         )
         .await?;

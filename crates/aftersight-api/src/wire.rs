@@ -993,6 +993,23 @@ pub struct SettingsPatch {
     /// on or off, the mode, and the jurisdiction change only through the
     /// `/v1/audio/*` routes, which ask for consent and audit.
     pub audio: Option<AudioPatch>,
+    /// Semantic index changes. Turning search by meaning on, or raising the
+    /// vector cap, weakens privacy and needs `confirm_weaken`.
+    pub search: Option<SearchPatch>,
+}
+
+/// Semantic-search changes `PATCH /v1/settings` may make.
+#[derive(Debug, Default, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SearchPatch {
+    /// Build and query the local vector index.
+    pub semantic_enabled: Option<bool>,
+    /// Embedding model id from the manifest, or `"default"`.
+    #[schema(min_length = 1, max_length = 128)]
+    pub embed_model: Option<String>,
+    /// Most vectors kept. Past it the oldest chunks lose their vectors first.
+    #[schema(minimum = 1_000, maximum = 50_000_000)]
+    pub max_vectors: Option<u64>,
 }
 
 /// Audio changes `PATCH /v1/settings` may make.

@@ -33,6 +33,10 @@ export interface MockOptions {
   readonly now?: number;
 }
 
+function textArg(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
 class Refusal extends Error {
   constructor(
     readonly code: string,
@@ -103,6 +107,21 @@ export const MOCK_COMMANDS = [
   "audio_preview",
   "list_consent_acks",
   "update_audio_settings",
+  "list_chat_sessions",
+  "open_chat_session",
+  "delete_chat_session",
+  "delete_chat_history",
+  "ask_chat",
+  "cancel_ask",
+  "list_models",
+  "install_model",
+  "remove_model",
+  "list_llm_models",
+  "select_llm_model",
+  "check_llm",
+  "get_search_settings",
+  "update_search_settings",
+  "rebuild_index",
 ] as const;
 
 /** A sample of docs/LEGAL_AUDIO.md; the daemon serves every row. */
@@ -207,6 +226,52 @@ export class MockDaemon {
   private devices: "default" | "selected" = "default";
   private acks: { id: number; kind: string; jurisdiction: string; text_version: number; acked_at: number }[] = [];
   private meetings = seedMeetings();
+  private chats: {
+    id: number;
+    created_at: number;
+    title: string | null;
+    model: string;
+    messages: {
+      id: number;
+      role: string;
+      text: string | null;
+      withheld: boolean;
+      citations: { id: string; kind: string; source_id: number; ts: number }[];
+      sources_forgotten: boolean;
+      grounded: boolean | null;
+      created_at: number;
+    }[];
+  }[] = [];
+  private nextChat = 1;
+  private nextMessage = 1;
+  private askCancelled = false;
+  private semanticEnabled = true;
+  private embedModel = "default";
+  private maxVectors = 2_000_000;
+  private manifest: {
+    id: string;
+    kind: string;
+    version: string;
+    licence: string;
+    licence_allowed: boolean;
+    min_ram_mb: number;
+    size_bytes: number;
+    installed: boolean;
+  }[] = [
+    { id: "embed-e5", kind: "embed", version: "1", licence: "MIT", licence_allowed: true, min_ram_mb: 512, size_bytes: 120_000_000, installed: true },
+    { id: "whisper-small", kind: "stt", version: "1", licence: "MIT", licence_allowed: true, min_ram_mb: 2048, size_bytes: 480_000_000, installed: false },
+    { id: "bad-model", kind: "chat", version: "1", licence: "MIT", licence_allowed: true, min_ram_mb: 1024, size_bytes: 8_000_000, installed: false },
+  ];
+  private llmModels = [
+    {
+      name: "llama3.2",
+      digest: "ab".repeat(32),
+      size: 2_000_000_000,
+      family: "llama",
+      parameter_size: "3B",
+      quantization: "Q4_K_M",
+    },
+  ];
   private speakers = [
     { id: 1, label: "You", named: true, is_self: true, source: "mic", remembered: false },
     {
@@ -273,7 +338,7 @@ export class MockDaemon {
           await new Promise((resolve) => setTimeout(resolve, this.latency));
         }
         try {
-          return this.handle(command, args ?? {});
+          return await this.handle(command, args ?? {});
         } catch (error: unknown) {
           if (error instanceof Refusal) {
             // Shaped like the Rust CommandError the real IPC rejects with.
@@ -649,6 +714,30 @@ export class MockDaemon {
         gate_skips: skips,
       },
       index: this.index,
+      audio: {
+        state: "running",
+        reasons: [],
+        mode: "meetings_only",
+        devices: [
+          { kind: "mic", state: "running", reason: null, last_chunk_age_ms: 4_000, last_buffer_age_ms: 200 },
+          { kind: "system", state: "running", reason: null, last_chunk_age_ms: 4_000, last_buffer_age_ms: 200 },
+        ],
+        transcribe_backlog: 3,
+        transcribe_lag_ms: 12_000,
+      },
+      governor: {
+        power: "ac",
+        battery_percent: 80,
+        low_power_mode: false,
+        thermal: "nominal",
+        shed_level: 0,
+        stt: "when_plugged_in",
+        embed: true,
+        max_ml_cores: 4,
+        cores_in_use: 1,
+        reasons: [],
+      },
+      llm: { state: "ready", model: "llama3.2", reason: null },
     };
   }
 
@@ -705,13 +794,47 @@ export class MockDaemon {
       const haystack = `${frame.text}\n${frame.window_title ?? ""}`.toLowerCase();
       return words.every((word) => haystack.includes(word.replace(/\*$/, "")));
     });
-    return this.page(rows, request, (frame) => {
+    const page = this.page(rows, request, (frame) => {
       const lower = frame.text.toLowerCase();
       const at = Math.max(0, lower.indexOf(words[0] ?? ""));
       const start = Math.max(0, at - 40);
       const body = frame.text.slice(start, start + 160).replace(/\n/g, " ");
       return `${start > 0 ? "…" : ""}${body}${start + 160 < frame.text.length ? "…" : ""}`;
     });
+    const mode = request.mode ?? "keyword";
+    const sources = request.sources ?? "screen";
+    const semantic = mode === "semantic" || mode === "hybrid";
+    const degraded = semantic && this.index?.running === false ? "semantic_unavailable" : undefined;
+    const matched =
+      degraded !== undefined || mode === "keyword" ? ["keyword"] : mode === "semantic" ? ["semantic"] : ["keyword", "semantic"];
+    const hits = sources === "audio" ? [] : page.hits.map((hit) => ({ ...hit, source: "frame", matched_by: matched }));
+    const spoken = "the standup plan for Thursday";
+    const audioOn = sources === "audio" || sources === "screen,audio";
+    const appOk = request.app === undefined || request.app === "" || request.app === "com.apple.Safari";
+    const wordsHit = words.every((word) => spoken.includes(word.replace(/\*$/, "")));
+    const transcripts =
+      audioOn && appOk && wordsHit
+        ? [
+            {
+              id: 11,
+              start_ts: this.meetings[0]?.started_at ?? this.now,
+              end_ts: (this.meetings[0]?.started_at ?? this.now) + 4_000,
+              meeting: 1,
+              chunk: 7,
+              snippet: spoken,
+              rank: 1,
+              speaker: { id: 1, label: "Safari" },
+            },
+          ]
+        : [];
+    return {
+      untrusted: true as const,
+      hits,
+      transcripts,
+      next: page.next,
+      mode,
+      ...(degraded === undefined ? {} : { degraded }),
+    };
   }
 
   private remove(from: number, to: number): { frames_removed: number } {
@@ -925,6 +1048,81 @@ export class MockDaemon {
         this.details.clear();
         this.captureEnabled = false;
         return { key_destroyed: true, files_removed: true, restarting: true };
+      case "list_chat_sessions":
+        return {
+          sessions: this.chats.map((session) => ({
+            id: session.id,
+            created_at: session.created_at,
+            title: session.title,
+            model: session.model,
+            messages: session.messages.length,
+            last_message_at: session.messages.at(-1)?.created_at ?? null,
+          })),
+        };
+      case "open_chat_session": {
+        const session = this.chats.find((entry) => entry.id === number("id"));
+        if (session === undefined) {
+          throw new Refusal("not_found", "that chat was deleted");
+        }
+        return { untrusted: true, session: { id: session.id, created_at: session.created_at, title: session.title, model: session.model, messages: session.messages.length, last_message_at: session.messages.at(-1)?.created_at ?? null }, messages: session.messages };
+      }
+      case "delete_chat_session": {
+        const id = number("id");
+        if (!this.chats.some((entry) => entry.id === id)) {
+          throw new Refusal("not_found", "that chat was deleted");
+        }
+        this.chats = this.chats.filter((entry) => entry.id !== id);
+        return { id, deleted: true };
+      }
+      case "delete_chat_history": {
+        const sessions_deleted = this.chats.length;
+        this.chats = [];
+        return { sessions_deleted };
+      }
+      case "ask_chat":
+        return this.ask(args);
+      case "cancel_ask":
+        this.askCancelled = true;
+        return null;
+      case "list_models":
+        return { models: this.manifest };
+      case "install_model":
+        return this.installCatalog(textArg(args["id"]));
+      case "remove_model": {
+        const id = textArg(args["id"]);
+        const model = this.manifest.find((entry) => entry.id === id);
+        if (model === undefined) {
+          throw new Refusal("not_found", "that model is not in the manifest");
+        }
+        model.installed = false;
+        return { removed: true };
+      }
+      case "list_llm_models":
+        return { models: this.llmModels };
+      case "select_llm_model": {
+        const choice = args["choice"] as { name?: string; digest?: string };
+        const model = this.llmModels.find((entry) => entry.name === choice.name && entry.digest === choice.digest);
+        if (model === undefined) {
+          throw new Refusal("not_found", "that model is not installed");
+        }
+        return { name: model.name, digest: model.digest };
+      }
+      case "check_llm":
+        return { ok: true, detail: "Ollama is on this Mac and only accepts connections from this Mac." };
+      case "get_search_settings":
+        return this.searchView();
+      case "update_search_settings":
+        return this.updateSearch(args["update"] as {
+          semantic_enabled: boolean;
+          embed_model: string;
+          max_vectors: number;
+          confirm_weaken: boolean;
+        });
+      case "rebuild_index":
+        if (this.index !== null) {
+          this.index = { ...this.index, indexed: 0, pending: this.index.total, running: this.semanticEnabled };
+        }
+        return { chunks_removed: 12, rebuilding: this.semanticEnabled };
       case "check_for_update":
         this.updateChecked = true;
         return {
@@ -943,6 +1141,167 @@ export class MockDaemon {
       default:
         return this.audioCommand(command, args);
     }
+  }
+
+  private searchView() {
+    return {
+      semantic_enabled: this.semanticEnabled,
+      embed_model: this.embedModel,
+      max_vectors: this.maxVectors,
+      index: this.index,
+    };
+  }
+
+  private updateSearch(update: {
+    semantic_enabled: boolean;
+    embed_model: string;
+    max_vectors: number;
+    confirm_weaken: boolean;
+  }) {
+    if (!/^[\w.:/-]{1,128}$/.test(update.embed_model)) {
+      throw new Refusal("invalid_input", "the embed model id must be 1 to 128 letters, digits, or . _ - : /");
+    }
+    if (!Number.isSafeInteger(update.max_vectors) || update.max_vectors < 1_000 || update.max_vectors > 50_000_000) {
+      throw new Refusal("invalid_input", "the vector cap must be from 1000 to 50000000");
+    }
+    const weaken = (!this.semanticEnabled && update.semantic_enabled) || update.max_vectors > this.maxVectors;
+    if (weaken && !update.confirm_weaken) {
+      throw new Refusal("needs_confirmation", "This change keeps more derived data.");
+    }
+    this.semanticEnabled = update.semantic_enabled;
+    this.embedModel = update.embed_model;
+    this.maxVectors = update.max_vectors;
+    if (this.index !== null) {
+      this.index = { ...this.index, running: update.semantic_enabled, max_vectors: update.max_vectors };
+    }
+    return this.searchView();
+  }
+
+  private async installCatalog(id: string): Promise<null> {
+    if (id === "bad-model") {
+      this.emit("model-install", {
+        phase: "failed",
+        done_bytes: 0,
+        total_bytes: 0,
+        code: "AS-MODEL-003",
+        message: "The model file does not match its signature.",
+      });
+      throw new Refusal("rejected", "The model file does not match its signature (AS-MODEL-003).");
+    }
+    const model = this.manifest.find((entry) => entry.id === id);
+    if (model === undefined) {
+      throw new Refusal("not_found", "that model is not in the manifest");
+    }
+    this.emit("model-install", { phase: "downloading", done_bytes: 0, total_bytes: model.size_bytes });
+    // Long enough for the install bar to be visible before the model is verified.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    model.installed = true;
+    this.emit("model-install", { phase: "installed", done_bytes: model.size_bytes, total_bytes: model.size_bytes });
+    return null;
+  }
+
+  private async ask(args: Record<string, unknown>) {
+    this.askCancelled = false;
+    const request = args["request"] as { session_id?: number; question?: string };
+    const question = request.question ?? "";
+    if (question.trim() === "" || Array.from(question).length > 2_000) {
+      throw new Refusal("invalid_input", "a question is 1 to 2000 characters");
+    }
+    let session = this.chats.find((entry) => entry.id === request.session_id);
+    if (request.session_id !== undefined && session === undefined) {
+      throw new Refusal("not_found", "that chat was deleted");
+    }
+    if (session === undefined) {
+      session = {
+        id: this.nextChat,
+        created_at: Date.now(),
+        title: question.slice(0, 60),
+        model: "llama3.2",
+        messages: [],
+      };
+      this.nextChat += 1;
+      this.chats.unshift(session);
+    }
+    const at = this.meetings[0]?.started_at ?? Date.now();
+    const frameId = this.frames[0]?.id ?? 1;
+    const user = this.chatMessage("user", question, null, []);
+    session.messages.push(user);
+    const parts = ["The notes ", "mention the plan. "];
+    for (const [index, part] of parts.entries()) {
+      // The gap after the first token stays open long enough to press Stop.
+      await this.pauseForStop(index === 0 ? 200 : 2_000);
+      this.emit("chat-stream", { event: "token", text: part });
+    }
+    this.emit("chat-stream", { event: "citation", id: "F1", kind: "frame", source_id: frameId, ts: at });
+    this.emit("chat-stream", { event: "citation", id: "T11", kind: "transcript", source_id: 11, ts: at });
+    const grounded = !question.toLowerCase().includes("missing");
+    const text = grounded
+      ? "**Notes** mention the plan.\n\n[the doc](note) and ![shot](note).\n\n<script>alert(1)</script>"
+      : "I couldn't find that in your history.";
+    const answer = this.chatMessage(
+      "assistant",
+      text,
+      grounded,
+      grounded
+        ? [
+            { id: "F1", kind: "frame", source_id: frameId, ts: at },
+            { id: "T11", kind: "transcript", source_id: 11, ts: at },
+          ]
+        : [],
+    );
+    session.messages.push(answer);
+    return {
+      session_id: session.id,
+      model: session.model,
+      done: {
+        untrusted: true,
+        question_id: user.id,
+        message_id: answer.id,
+        text,
+        grounded,
+        not_found: !grounded,
+        truncated: false,
+        sources_forgotten: false,
+        invalid_citations: 0,
+        links_neutralized: 2,
+        redactions: 0,
+      },
+    };
+  }
+
+  private askStopped(): boolean {
+    return this.askCancelled;
+  }
+
+  /** Waits, and stops the answer if Stop was pressed during the wait. */
+  private async pauseForStop(ms: number): Promise<void> {
+    const steps = Math.ceil(ms / 25);
+    for (let step = 0; step < steps; step += 1) {
+      if (this.askStopped()) {
+        throw new Refusal("rejected", "the answer was stopped");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+
+  private chatMessage(
+    role: string,
+    text: string,
+    grounded: boolean | null,
+    citations: { id: string; kind: string; source_id: number; ts: number }[],
+  ) {
+    const message = {
+      id: this.nextMessage,
+      role,
+      text,
+      withheld: false,
+      citations,
+      sources_forgotten: false,
+      grounded,
+      created_at: Date.now(),
+    };
+    this.nextMessage += 1;
+    return message;
   }
 }
 

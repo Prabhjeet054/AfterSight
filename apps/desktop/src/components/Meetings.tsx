@@ -231,6 +231,7 @@ function MeetingDetail({ id, onBack }: { readonly id: number; readonly onBack: (
   const [confirmForget, setConfirmForget] = useState(false);
   const [playing, setPlaying] = useState<number | null>(null);
   const [active, setActive] = useState<number | null>(null);
+  const meetingAt = useApp((state) => state.meetingAt);
   const [rename, setRename] = useState<{ readonly id: number; readonly label: string } | null>(null);
   const [merge, setMerge] = useState<number | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -265,6 +266,20 @@ function MeetingDetail({ id, onBack }: { readonly id: number; readonly onBack: (
   useEffect(() => {
     load();
   }, [load]);
+
+  const jumped =
+    view === null || meetingAt === null
+      ? null
+      : (view.turns.find((item) => meetingAt >= item.start_ts && meetingAt < item.end_ts) ?? view.turns[0])?.id ??
+        null;
+  const shown = playing === null && jumped !== null ? jumped : active;
+
+  useEffect(() => {
+    if (jumped === null) {
+      return;
+    }
+    listRef.current?.querySelector(`[data-turn-id="${jumped}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [jumped]);
 
   const play = (chunk: number) => {
     setPlaying(chunk);
@@ -407,9 +422,14 @@ function MeetingDetail({ id, onBack }: { readonly id: number; readonly onBack: (
         onKeyDown={onListKey}
       >
         {view.turns.map((turn) => {
-          const current = turn.id === active;
+          const current = turn.id === shown;
           return (
-            <div key={turn.id} role="listitem" className={current ? "rounded-md bg-accent/10" : undefined}>
+            <div
+              key={turn.id}
+              role="listitem"
+              data-turn-id={turn.id}
+              className={current ? "rounded-md bg-accent/10" : undefined}
+            >
               <button
                 type="button"
                 data-turn=""

@@ -9,6 +9,8 @@ import { shortcutFromKey, shortcutLabel } from "../lib/format";
 import { ipc, type DaemonStatus, type UpdateInfo } from "../lib/ipc";
 import { describe, useApp } from "../store";
 import { AudioSettings } from "./Audio";
+import { ModelSettings } from "./ModelSettings";
+import { SearchSettings } from "./SearchSettings";
 import { Button, Notice } from "./ui";
 
 const SERVICE_TEXT: Readonly<Record<DaemonStatus["service"], string>> = {
@@ -29,6 +31,20 @@ export function SettingsPanel() {
           Audio
         </h2>
         <AudioSettings />
+      </section>
+      <Separator.Root className="h-px bg-line" />
+      <section className="flex flex-col gap-3" aria-labelledby="models">
+        <h2 id="models" className="font-medium text-fg">
+          Models
+        </h2>
+        <ModelSettings />
+      </section>
+      <Separator.Root className="h-px bg-line" />
+      <section className="flex flex-col gap-3" aria-labelledby="search-settings">
+        <h2 id="search-settings" className="font-medium text-fg">
+          Search
+        </h2>
+        <SearchSettings />
       </section>
       <Separator.Root className="h-px bg-line" />
       <ServiceSetting />

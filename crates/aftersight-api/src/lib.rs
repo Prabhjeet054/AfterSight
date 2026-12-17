@@ -113,8 +113,9 @@ pub use meeting_routes::{
 };
 pub use middleware::{require_loopback, Caller, Transport};
 pub use model_routes::{
-    CatalogError, CatalogFuture, InstallTick, LlmCard, LlmCatalog, ModelCard, ModelCatalog,
-    ModelErrorCode, ModelInstallEvent, ModelList, ModelRemoved, ModelVerifyReport, VerifiedModel,
+    CatalogError, CatalogFuture, InstallTick, LlmCard, LlmCatalog, LlmChoice, LlmModel,
+    LlmModelList, ModelCard, ModelCatalog, ModelErrorCode, ModelInstallEvent, ModelList,
+    ModelRemoved, ModelVerifyReport, VerifiedModel,
 };
 pub use onboarding::{
     Onboarding, PermissionGrants, PermissionKind, PermissionRequest, TestCapture,
@@ -143,7 +144,7 @@ pub use wire::{
     Health, HealthAudio, HealthAudioDevice, HealthGovernor, HealthIndex, HealthLlm, HealthMetrics,
     HealthPermissions, HealthPipeline, HealthReasonName, HealthStateName, McpPatch, PauseRequest,
     PauseState, Ping, PipelineDrops, PipelineSkips, PowerName, PrivacyPatch, Reindexed,
-    ResumeRequest, RetentionPatch, Revoked, SearchPage, SessionClient, SessionRequest,
+    ResumeRequest, RetentionPatch, Revoked, SearchPage, SearchPatch, SessionClient, SessionRequest,
     SessionToken, SettingsPatch, SttModeName, SttModelName, TextBox, ThermalName, TokenList,
     UiPatch, Untrusted, MAX_APP, MAX_CURSOR, MAX_FORGET_MINUTES, MAX_LIMIT, MAX_QUERY,
     MAX_TOKEN_NAME,

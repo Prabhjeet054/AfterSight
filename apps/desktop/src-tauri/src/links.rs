@@ -22,17 +22,20 @@ pub enum Link {
     PrivacyPolicy,
     /// The project home page.
     Project,
+    /// Ollama's site, for installing a local chat model.
+    Ollama,
 }
 
 impl Link {
     /// Every link, for tests.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::ScreenRecordingSettings,
         Self::AccessibilitySettings,
         Self::MicrophoneSettings,
         Self::AudioLaw,
         Self::PrivacyPolicy,
         Self::Project,
+        Self::Ollama,
     ];
 
     /// The fixed URL for this link.
@@ -55,6 +58,7 @@ impl Link {
                 "https://github.com/Prabhjeet054/AfterSight/blob/main/docs/PRIVACY.md"
             }
             Self::Project => "https://github.com/Prabhjeet054/AfterSight",
+            Self::Ollama => "https://ollama.com",
         }
     }
 }
@@ -88,7 +92,8 @@ mod tests {
             let url = link.url();
             assert!(
                 url.starts_with("https://github.com/Prabhjeet054/AfterSight")
-                    || url.starts_with("x-apple.systempreferences:com.apple.preference.security?"),
+                    || url.starts_with("x-apple.systempreferences:com.apple.preference.security?")
+                    || url == "https://ollama.com",
                 "{url}"
             );
             assert!(!url.contains(char::is_whitespace));

@@ -30,12 +30,31 @@ export interface SearchHit {
   readonly window_title: string | null;
   readonly snippet: string;
   readonly rank: number;
+  /** `frame` on a hybrid page. Absent on the timeline. */
+  readonly source?: string;
+  /** `keyword`, `semantic`, or both. Empty on the timeline. */
+  readonly matched_by?: readonly string[];
+}
+
+export interface TranscriptHit {
+  readonly id: number;
+  readonly start_ts: number;
+  readonly end_ts: number;
+  readonly meeting: number | null;
+  readonly chunk: number | null;
+  readonly snippet: string;
+  readonly rank: number;
+  readonly speaker: { readonly id: number; readonly label: string } | null;
 }
 
 export interface SearchPage {
   readonly untrusted: true;
   readonly hits: readonly SearchHit[];
+  readonly transcripts?: readonly TranscriptHit[];
   readonly next: string | null;
+  readonly mode?: string;
+  /** `semantic_unavailable` means the page is keyword-only. */
+  readonly degraded?: string;
 }
 
 export interface SearchRequest {
@@ -45,6 +64,10 @@ export interface SearchRequest {
   readonly to?: number;
   readonly limit?: number;
   readonly cursor?: string;
+  /** `keyword`, `semantic`, or `hybrid`. */
+  readonly mode?: "keyword" | "semantic" | "hybrid";
+  /** `screen`, `audio`, or `screen,audio`. */
+  readonly sources?: "screen" | "audio" | "screen,audio";
 }
 
 export interface Frame {
@@ -148,7 +171,8 @@ export type Link =
   | "microphone_settings"
   | "audio_law"
   | "privacy_policy"
-  | "project";
+  | "project"
+  | "ollama";
 
 export type ErrorCode =
   | "invalid_input"
@@ -210,7 +234,7 @@ export function setBackend(next: Backend): Backend {
 
 /** Subscribes to an app event; resolves to the unsubscribe function. */
 export function onEvent(
-  event: "health" | "confirm-forget" | "confirm-dont-record",
+  event: "health" | "confirm-forget" | "confirm-dont-record" | "chat-stream" | "model-install",
   handler: (payload: unknown) => void,
 ) {
   return backend.listen(event, handler);
@@ -369,6 +393,120 @@ export interface AudioSettingsUpdate {
   readonly confirm_weaken?: boolean;
 }
 
+export interface ChatSessionSummary {
+  readonly id: number;
+  readonly created_at: number;
+  readonly title: string | null;
+  readonly model: string;
+  readonly messages: number;
+  readonly last_message_at: number | null;
+}
+
+export interface ChatSessionList {
+  readonly sessions: readonly ChatSessionSummary[];
+}
+
+export interface ChatCitation {
+  readonly id: string;
+  readonly kind: string;
+  readonly source_id: number;
+  readonly ts?: number;
+}
+
+export interface ChatMessage {
+  readonly id: number;
+  readonly role: string;
+  readonly text: string | null;
+  readonly withheld: boolean;
+  readonly citations: readonly ChatCitation[];
+  readonly sources_forgotten: boolean;
+  readonly grounded: boolean | null;
+  readonly created_at: number;
+}
+
+export interface ChatSessionDetail {
+  readonly untrusted: true;
+  readonly session: ChatSessionSummary;
+  readonly messages: readonly ChatMessage[];
+}
+
+export interface ChatDone {
+  readonly untrusted: true;
+  readonly question_id: number;
+  readonly message_id: number;
+  readonly text: string;
+  readonly grounded: boolean;
+  readonly not_found: boolean;
+  readonly truncated: boolean;
+  readonly sources_forgotten: boolean;
+  readonly invalid_citations: number;
+  readonly links_neutralized: number;
+  readonly redactions: number;
+}
+
+export interface AskAnswer {
+  readonly session_id: number;
+  readonly model: string;
+  readonly done: ChatDone;
+}
+
+export interface AskRequest {
+  readonly session_id?: number;
+  readonly question: string;
+  readonly utc_offset_minutes: number;
+}
+
+export type ChatStreamUpdate =
+  | { readonly event: "token"; readonly text: string }
+  | { readonly event: "citation"; readonly id: string; readonly kind: string; readonly source_id: number; readonly ts?: number | null };
+
+export interface ModelCard {
+  readonly id: string;
+  readonly kind: string;
+  readonly version: string;
+  readonly licence: string;
+  readonly licence_allowed: boolean;
+  readonly min_ram_mb: number;
+  readonly size_bytes: number;
+  readonly installed: boolean;
+}
+
+export interface LlmModel {
+  readonly name: string;
+  readonly digest: string;
+  readonly size: number;
+  readonly family?: string;
+  readonly parameter_size?: string;
+  readonly quantization?: string;
+}
+
+export interface ModelInstallEvent {
+  readonly phase: string;
+  readonly done_bytes: number;
+  readonly total_bytes: number;
+  readonly code?: string;
+  readonly message?: string;
+}
+
+export interface SearchSettingsView {
+  readonly semantic_enabled: boolean;
+  readonly embed_model: string;
+  readonly max_vectors: number;
+  readonly index: IndexProgress | null;
+}
+
+export interface SearchSettingsUpdate {
+  readonly semantic_enabled: boolean;
+  readonly embed_model: string;
+  readonly max_vectors: number;
+  readonly confirm_weaken: boolean;
+}
+
+export interface LlmCheck {
+  readonly ok: boolean;
+  readonly detail: string;
+}
+
 export const ipc = {
   status: () => call<Status>("get_status"),
   search: (request: SearchRequest) => call<SearchPage>("search", { request }),
@@ -450,6 +588,23 @@ export const ipc = {
   listConsentAcks: () => call<ConsentAckList>("list_consent_acks"),
   updateAudioSettings: (update: AudioSettingsUpdate) =>
     call<DesktopSettings>("update_audio_settings", { update }),
+  listChatSessions: () => call<ChatSessionList>("list_chat_sessions"),
+  openChatSession: (id: number) => call<ChatSessionDetail>("open_chat_session", { id }),
+  deleteChatSession: (id: number) => call<{ id: number; deleted: boolean }>("delete_chat_session", { id }),
+  deleteChatHistory: () => call<{ sessions_deleted: number }>("delete_chat_history"),
+  askChat: (request: AskRequest) => call<AskAnswer>("ask_chat", { request }),
+  cancelAsk: () => call<null>("cancel_ask"),
+  listModels: () => call<{ models: readonly ModelCard[] }>("list_models"),
+  installModel: (id: string) => call<null>("install_model", { id }),
+  removeModel: (id: string) => call<{ removed: boolean }>("remove_model", { id }),
+  listLlmModels: () => call<{ models: readonly LlmModel[] }>("list_llm_models"),
+  selectLlmModel: (name: string, digest: string) =>
+    call<{ name: string; digest: string }>("select_llm_model", { choice: { name, digest } }),
+  checkLlm: () => call<LlmCheck>("check_llm"),
+  searchSettings: () => call<SearchSettingsView>("get_search_settings"),
+  updateSearchSettings: (update: SearchSettingsUpdate) =>
+    call<SearchSettingsView>("update_search_settings", { update }),
+  rebuildIndex: () => call<{ chunks_removed: number; rebuilding: boolean }>("rebuild_index"),
 } as const;
 
 /** URL of one decrypted audio chunk, served by `aftersight-audio`. For `<audio src>` only. */
@@ -505,6 +660,45 @@ export interface Health {
   };
   /** The semantic index; null until the daemon reports it. Counts only. */
   readonly index: IndexProgress | null;
+  readonly audio?: HealthAudio;
+  readonly governor?: HealthGovernor;
+  readonly llm?: HealthLlm;
+}
+
+export interface HealthAudioDevice {
+  readonly kind: string;
+  readonly state: string;
+  readonly reason: string | null;
+  readonly last_chunk_age_ms: number | null;
+  readonly last_buffer_age_ms: number | null;
+}
+
+export interface HealthAudio {
+  readonly state: string;
+  readonly reasons: readonly string[];
+  readonly mode: string;
+  readonly devices: readonly HealthAudioDevice[];
+  readonly transcribe_backlog: number;
+  readonly transcribe_lag_ms: number | null;
+}
+
+export interface HealthGovernor {
+  readonly power: string;
+  readonly battery_percent: number | null;
+  readonly low_power_mode: boolean;
+  readonly thermal: string;
+  readonly shed_level: number;
+  readonly stt: string;
+  readonly embed: boolean;
+  readonly max_ml_cores: number;
+  readonly cores_in_use: number;
+  readonly reasons: readonly string[];
+}
+
+export interface HealthLlm {
+  readonly state: string;
+  readonly model: string | null;
+  readonly reason: string | null;
 }
 
 export interface IndexProgress {
@@ -520,6 +714,11 @@ export interface IndexProgress {
   readonly next_model: string | null;
   readonly next_indexed: number;
   readonly running: boolean;
+  /** Age of the oldest chunk waiting for a vector, milliseconds. */
+  readonly lag_ms?: number | null;
+  readonly paused?: boolean;
+  readonly lagging?: boolean;
+  readonly reason?: string | null;
 }
 
 /** One frame of a day index: enough for the scrubber and the filmstrip. */

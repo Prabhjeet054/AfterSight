@@ -59,6 +59,21 @@ const COMMANDS: &[&str] = &[
     "audio_preview",
     "list_consent_acks",
     "update_audio_settings",
+    "list_chat_sessions",
+    "open_chat_session",
+    "delete_chat_session",
+    "delete_chat_history",
+    "ask_chat",
+    "cancel_ask",
+    "list_models",
+    "install_model",
+    "remove_model",
+    "list_llm_models",
+    "select_llm_model",
+    "check_llm",
+    "get_search_settings",
+    "update_search_settings",
+    "rebuild_index",
 ];
 
 fn main() {

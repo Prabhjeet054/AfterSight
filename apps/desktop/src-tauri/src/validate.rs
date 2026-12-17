@@ -38,6 +38,12 @@ pub struct SearchRequest {
     pub limit: Option<u32>,
     /// Opaque cursor from the previous page.
     pub cursor: Option<String>,
+    /// `keyword`, `semantic`, or `hybrid`. Absent keeps the server default.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// `screen`, `audio`, or `screen,audio`. Absent is screen only.
+    #[serde(default)]
+    pub sources: Option<String>,
 }
 
 /// Checks a search request and turns it into the client's query.
@@ -78,6 +84,22 @@ pub fn search(request: SearchRequest) -> Result<SearchQuery, CommandError> {
             return Err(CommandError::invalid("the page cursor is malformed"));
         }
     }
+    let mode = match request.mode.as_deref() {
+        None => None,
+        Some("keyword" | "semantic" | "hybrid") => request.mode,
+        Some(_) => {
+            return Err(CommandError::invalid(
+                "the search mode is not keyword, semantic, or hybrid",
+            ));
+        }
+    };
+    let sources = match request.sources.as_deref() {
+        None => None,
+        Some("screen" | "audio" | "screen,audio") => request.sources,
+        Some(_) => {
+            return Err(CommandError::invalid("the search sources are not screen or audio"));
+        }
+    };
     Ok(SearchQuery {
         q: request.q,
         from: request.from,
@@ -85,8 +107,8 @@ pub fn search(request: SearchRequest) -> Result<SearchQuery, CommandError> {
         app: request.app,
         limit,
         cursor: request.cursor,
-        mode: None,
-        sources: None,
+        mode,
+        sources,
         speaker: None,
     })
 }
@@ -356,6 +378,8 @@ mod tests {
             to: None,
             limit: None,
             cursor: None,
+            mode: None,
+            sources: None,
         }
     }
 

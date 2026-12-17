@@ -6,6 +6,7 @@
 //! token.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,13 +18,17 @@ use aftersight_api::{
     DEFAULT_MCP_EXCLUDED_BUNDLE_IDS,
 };
 use aftersight_api::{
+    AskEvent, ChatDoneEvent, ChatHistoryDeleted, ChatSessionDeleted, ChatSessionDetail,
+    ChatSessionList, HealthIndex, LlmChoice, LlmModelList, ModelList, Reindexed, SearchPatch,
+};
+use aftersight_api::{
     AudioConsentRequest, AudioConsentWindow, AudioGrants, AudioMode, AudioModeRequest, AudioPatch,
     AudioPermissionKind, AudioPreviewBody, AudioStatus, ConsentAckList, JurisdictionList,
     JurisdictionRequest, Meeting, MeetingDecision, MeetingDecisionResult, MeetingNoticeLevel,
     MeetingNoticeRequest, MuteState, SpeakerCard, SpeakerRenamed, SpeakersMerged,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Emitter, Runtime, State};
 
 use crate::daemon::Daemon;
 use crate::error::CommandError;
@@ -598,8 +603,7 @@ pub async fn get_meeting(daemon: Shared<'_>, id: i64) -> Result<MeetingView, Com
             speaker_id: turn.speaker.as_ref().map(|speaker| speaker.id),
             speaker_label: turn
                 .speaker
-                .map(|speaker| speaker.label)
-                .unwrap_or_else(|| "Speaker".to_owned()),
+                .map_or_else(|| "Speaker".to_owned(), |speaker| speaker.label),
             chunk: chunks.get(&turn.id).copied().flatten(),
             text: turn.text,
         })
@@ -1155,4 +1159,388 @@ pub async fn delete_all_data<R: Runtime>(
     daemon.forget_bearer().await;
     crate::tray::refresh(&app, &daemon).await;
     Ok(done)
+}
+
+/// Cancels the in-flight answer. One question at a time; the next question clears it.
+#[derive(Debug)]
+pub struct AskStop {
+    /// Set by [`cancel_ask`].
+    cancel: Arc<AtomicBool>,
+}
+
+impl Default for AskStop {
+    fn default() -> Self {
+        Self { cancel: Arc::new(AtomicBool::new(false)) }
+    }
+}
+
+/// A question for the local model, on a new session when `session_id` is absent.
+#[derive(Debug, Deserialize)]
+pub struct AskRequest {
+    /// An existing session. Absent starts one.
+    pub session_id: Option<i64>,
+    /// 1 to 2,000 characters.
+    pub question: String,
+    /// Minutes from UTC, for "yesterday". Pacific Standard Time is `-480`.
+    pub utc_offset_minutes: i32,
+}
+
+/// The saved answer, plus the model that wrote it.
+#[derive(Debug, Serialize)]
+pub struct AskAnswer {
+    /// The session the answer was saved in.
+    pub session_id: i64,
+    /// The model pinned when the session was created.
+    pub model: String,
+    /// The validated answer.
+    pub done: ChatDoneEvent,
+}
+
+/// One piece of an answer, emitted on `chat-stream` before [`ask_chat`] returns.
+#[derive(Debug, Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum ChatStreamUpdate {
+    /// Validated text.
+    Token {
+        /// The piece.
+        text: String,
+    },
+    /// A source the answer cites.
+    Citation {
+        /// `F…` or `T…`.
+        id: String,
+        /// `frame` or `transcript`.
+        kind: String,
+        /// Frame or transcript id.
+        source_id: i64,
+        /// Unix milliseconds, when the event has one.
+        ts: Option<i64>,
+    },
+}
+
+/// What `GET /v1/models` and the Ollama list are not: the search index settings.
+#[derive(Debug, Serialize)]
+pub struct SearchSettingsView {
+    /// Vectors are built and queried.
+    pub semantic_enabled: bool,
+    /// Embedding model id.
+    pub embed_model: String,
+    /// Most vectors kept.
+    pub max_vectors: u64,
+    /// Index progress from health. Counts only.
+    pub index: Option<HealthIndex>,
+}
+
+/// A search-settings change. Raising the cap or turning meaning search on needs confirmation.
+#[derive(Debug, Deserialize)]
+pub struct SearchSettingsUpdate {
+    /// Build and query the local vector index.
+    pub semantic_enabled: bool,
+    /// Embedding model id, or `"default"`.
+    pub embed_model: String,
+    /// Most vectors kept, from 1,000 to 50,000,000.
+    pub max_vectors: u64,
+    /// The user confirmed a change that keeps more derived data.
+    pub confirm_weaken: bool,
+}
+
+/// The loopback and process check for Ollama, as a sentence.
+#[derive(Debug, Serialize)]
+pub struct LlmCheck {
+    /// The daemon reached an Ollama process on a loopback address.
+    pub ok: bool,
+    /// What the check found.
+    pub detail: String,
+}
+
+/// Sessions, newest first.
+#[tauri::command]
+pub async fn list_chat_sessions(daemon: Shared<'_>) -> Result<ChatSessionList, CommandError> {
+    daemon.call(|client| async move { client.chat_sessions().await }).await
+}
+
+/// One session and its saved messages.
+#[tauri::command]
+pub async fn open_chat_session(
+    daemon: Shared<'_>,
+    id: i64,
+) -> Result<ChatSessionDetail, CommandError> {
+    if id <= 0 {
+        return Err(CommandError::invalid("the session id must be positive"));
+    }
+    daemon.call(move |client| async move { client.chat_session(id).await }).await
+}
+
+/// Deletes one session and its messages.
+#[tauri::command]
+pub async fn delete_chat_session(
+    daemon: Shared<'_>,
+    id: i64,
+) -> Result<ChatSessionDeleted, CommandError> {
+    if id <= 0 {
+        return Err(CommandError::invalid("the session id must be positive"));
+    }
+    daemon.call(move |client| async move { client.delete_chat_session(id).await }).await
+}
+
+/// Deletes every chat session.
+#[tauri::command]
+pub async fn delete_chat_history(daemon: Shared<'_>) -> Result<ChatHistoryDeleted, CommandError> {
+    daemon.call(|client| async move { client.delete_chat_history().await }).await
+}
+
+/// Stops the answer that is streaming. Safe when nothing is streaming.
+#[tauri::command]
+pub fn cancel_ask(stop: State<'_, AskStop>) {
+    stop.cancel.store(true, Ordering::Relaxed);
+}
+
+/// Asks the model chosen in settings. Tokens and citations are `chat-stream` events.
+///
+/// The returned value is the saved answer. `cancel_ask` stops the stream.
+#[tauri::command]
+pub async fn ask_chat<R: Runtime>(
+    app: AppHandle<R>,
+    daemon: Shared<'_>,
+    stop: State<'_, AskStop>,
+    request: AskRequest,
+) -> Result<AskAnswer, CommandError> {
+    let chars = request.question.chars().count();
+    if chars == 0 || chars > 2_000 {
+        return Err(CommandError::invalid("a question is 1 to 2000 characters"));
+    }
+    if request.question.chars().any(char::is_control) {
+        return Err(CommandError::invalid("the question has control characters"));
+    }
+    if !(-840..=840).contains(&request.utc_offset_minutes) {
+        return Err(CommandError::invalid("the time offset is out of range"));
+    }
+    if request.session_id.is_some_and(|id| id <= 0) {
+        return Err(CommandError::invalid("the session id must be positive"));
+    }
+    stop.cancel.store(false, Ordering::Relaxed);
+    let flag = Arc::clone(&stop.cancel);
+    let question = request.question;
+    let offset = request.utc_offset_minutes;
+    let session = request.session_id;
+    let answered = daemon
+        .call(move |client| {
+            let app = app.clone();
+            let flag = Arc::clone(&flag);
+            let question = question.clone();
+            async move {
+                let (id, model) = if let Some(id) = session {
+                    let detail = client.chat_session(id).await?;
+                    (detail.session.id, detail.session.model)
+                } else {
+                    let created = client.create_chat_session().await?;
+                    (created.id, created.model)
+                };
+                let done = client
+                    .ask_existing(id, &question, offset, |event| {
+                        if flag.load(Ordering::Relaxed) {
+                            return Err(());
+                        }
+                        let update = match event {
+                            AskEvent::Token(text) => ChatStreamUpdate::Token { text },
+                            AskEvent::Citation { id, kind, source_id, ts } => {
+                                ChatStreamUpdate::Citation { id, kind, source_id, ts }
+                            }
+                        };
+                        let _ = app.emit("chat-stream", &update);
+                        if flag.load(Ordering::Relaxed) {
+                            Err(())
+                        } else {
+                            Ok(())
+                        }
+                    })
+                    .await?;
+                Ok(AskAnswer { session_id: id, model, done })
+            }
+        })
+        .await;
+    match answered {
+        Err(error) if error.message == "stopped" => {
+            Err(CommandError { code: "rejected", message: "the answer was stopped".to_owned() })
+        }
+        other => other,
+    }
+}
+
+/// The signed model manifest: size, licence, RAM, and whether a verified copy is installed.
+#[tauri::command]
+pub async fn list_models(daemon: Shared<'_>) -> Result<ModelList, CommandError> {
+    daemon.call(|client| async move { client.models().await }).await
+}
+
+/// Installs one manifest model. Progress is a `model-install` event.
+#[tauri::command]
+pub async fn install_model<R: Runtime>(
+    app: AppHandle<R>,
+    daemon: Shared<'_>,
+    id: String,
+) -> Result<(), CommandError> {
+    if !catalog_id_ok(&id) {
+        return Err(CommandError::invalid("the model id is invalid"));
+    }
+    daemon
+        .call(move |client| {
+            let app = app.clone();
+            let id = id.clone();
+            async move {
+                client
+                    .install_model(&id, move |event| {
+                        let _ = app.emit("model-install", event);
+                    })
+                    .await
+            }
+        })
+        .await
+}
+
+/// Removes one installed manifest model.
+#[tauri::command]
+pub async fn remove_model(
+    daemon: Shared<'_>,
+    id: String,
+) -> Result<aftersight_api::ModelRemoved, CommandError> {
+    if !catalog_id_ok(&id) {
+        return Err(CommandError::invalid("the model id is invalid"));
+    }
+    daemon
+        .call(move |client| {
+            let id = id.clone();
+            async move { client.remove_model(&id).await }
+        })
+        .await
+}
+
+/// Models Ollama already has. Nothing is downloaded.
+#[tauri::command]
+pub async fn list_llm_models(daemon: Shared<'_>) -> Result<LlmModelList, CommandError> {
+    daemon.call(|client| async move { client.llm_models().await }).await
+}
+
+/// Pins the chat model to an installed name and the digest Ollama reported.
+#[tauri::command]
+pub async fn select_llm_model(
+    daemon: Shared<'_>,
+    choice: LlmChoice,
+) -> Result<LlmChoice, CommandError> {
+    if !embed_model_ok(&choice.name) || !digest_ok(&choice.digest) {
+        return Err(CommandError::invalid("the model name or digest is not valid"));
+    }
+    let name = choice.name;
+    let digest = choice.digest;
+    daemon
+        .call(move |client| {
+            let name = name.clone();
+            let digest = digest.clone();
+            async move { client.select_llm(&LlmChoice { name, digest }).await }
+        })
+        .await
+}
+
+/// Asks the daemon whether Ollama is a local process on a loopback address.
+#[tauri::command]
+pub async fn check_llm(daemon: Shared<'_>) -> Result<LlmCheck, CommandError> {
+    match daemon.call(|client| async move { client.llm_models().await }).await {
+        Ok(_) => Ok(LlmCheck {
+            ok: true,
+            detail: "Ollama is on this Mac and only accepts connections from this Mac.".to_owned(),
+        }),
+        Err(error) => Ok(LlmCheck { ok: false, detail: error.message }),
+    }
+}
+
+/// Semantic search: on or off, the embed model, the vector cap, and index progress.
+#[tauri::command]
+pub async fn get_search_settings(daemon: Shared<'_>) -> Result<SearchSettingsView, CommandError> {
+    let settings = daemon.call(|client| async move { client.settings().await }).await?;
+    let health = daemon.call(|client| async move { client.health().await }).await?;
+    Ok(SearchSettingsView {
+        semantic_enabled: settings.search.semantic_enabled,
+        embed_model: settings.search.embed_model,
+        max_vectors: settings.search.max_vectors,
+        index: health.index,
+    })
+}
+
+/// Saves semantic search settings. A weaker change needs `confirm_weaken`.
+#[tauri::command]
+pub async fn update_search_settings(
+    daemon: Shared<'_>,
+    update: SearchSettingsUpdate,
+) -> Result<SearchSettingsView, CommandError> {
+    if !embed_model_ok(&update.embed_model) {
+        return Err(CommandError::invalid(
+            "the embed model id must be 1 to 128 letters, digits, or . _ - : /",
+        ));
+    }
+    if !aftersight_config_range(update.max_vectors) {
+        return Err(CommandError::invalid("the vector cap must be from 1000 to 50000000"));
+    }
+    daemon
+        .call(move |client| {
+            let embed_model = update.embed_model.clone();
+            let semantic_enabled = update.semantic_enabled;
+            let max_vectors = update.max_vectors;
+            let confirm_weaken = update.confirm_weaken;
+            async move {
+                let patch = SettingsPatch {
+                    confirm_weaken,
+                    search: Some(SearchPatch {
+                        semantic_enabled: Some(semantic_enabled),
+                        embed_model: Some(embed_model),
+                        max_vectors: Some(max_vectors),
+                    }),
+                    ..SettingsPatch::default()
+                };
+                let settings = client.update_settings(&patch).await?;
+                let health = client.health().await?;
+                Ok(SearchSettingsView {
+                    semantic_enabled: settings.search.semantic_enabled,
+                    embed_model: settings.search.embed_model,
+                    max_vectors: settings.search.max_vectors,
+                    index: health.index,
+                })
+            }
+        })
+        .await
+}
+
+/// Drops the semantic index so it can be built again. The user confirms first.
+#[tauri::command]
+pub async fn rebuild_index(daemon: Shared<'_>) -> Result<Reindexed, CommandError> {
+    daemon.call(|client| async move { client.reindex().await }).await
+}
+
+fn aftersight_config_range(max_vectors: u64) -> bool {
+    (1_000..=50_000_000).contains(&max_vectors)
+}
+
+fn embed_model_ok(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b':' | b'/')
+        })
+}
+
+fn digest_ok(digest: &str) -> bool {
+    digest.len() == 64
+        && digest.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn catalog_id_ok(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    let Some(first) = bytes.first() else {
+        return false;
+    };
+    bytes.len() <= 64
+        && !id.contains("..")
+        && first.is_ascii_alphanumeric()
+        && bytes.iter().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'-')
+        })
 }

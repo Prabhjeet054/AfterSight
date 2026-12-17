@@ -6,7 +6,7 @@ import { CommandError, ipc, type DayIndex, type DesktopSettings, type Status } f
 
 export type Screen = "loading" | "onboarding" | "main";
 
-export type View = "timeline" | "search" | "privacy" | "status" | "settings" | "meetings";
+export type View = "timeline" | "search" | "privacy" | "status" | "settings" | "meetings" | "ask";
 
 export const VIEWS: readonly { readonly id: View; readonly label: string; readonly key: string }[] = [
   { id: "timeline", label: "Timeline", key: "1" },
@@ -15,6 +15,7 @@ export const VIEWS: readonly { readonly id: View; readonly label: string; readon
   { id: "status", label: "Status", key: "4" },
   { id: "settings", label: "Settings", key: "5" },
   { id: "meetings", label: "Meetings", key: "6" },
+  { id: "ask", label: "Ask", key: "7" },
 ];
 
 export type DayEntry =
@@ -37,6 +38,10 @@ interface AppState {
   readonly view: View;
   /** The meeting open on the Meetings screen. */
   readonly meetingId: number | null;
+  /** A transcript moment to highlight in that meeting, Unix milliseconds. */
+  readonly meetingAt: number | null;
+  /** A question the command palette handed to Ask. Empty opens the screen only. */
+  readonly askQuestion: string | null;
   /** The frame open in the viewer. */
   readonly frameId: number | null;
   readonly paletteOpen: boolean;
@@ -56,6 +61,9 @@ interface AppState {
   askDontRecord: (open: boolean) => void;
   setView: (view: View) => void;
   openMeeting: (id: number | null) => void;
+  openMeetingAt: (id: number, at: number) => void;
+  /** Opens Ask. A non-empty question is sent once the screen is showing. */
+  setAsk: (question: string) => void;
   openFrame: (id: number | null) => void;
   setPalette: (open: boolean) => void;
   setHelp: (open: boolean) => void;
@@ -84,6 +92,8 @@ export const useApp = create<AppState>()((set, get) => ({
   dontRecordConfirm: false,
   view: "timeline",
   meetingId: null,
+  meetingAt: null,
+  askQuestion: null,
   frameId: null,
   paletteOpen: false,
   helpOpen: false,
@@ -131,7 +141,13 @@ export const useApp = create<AppState>()((set, get) => ({
     set({ view, paletteOpen: false });
   },
   openMeeting: (meetingId) => {
-    set({ meetingId, view: "meetings", paletteOpen: false });
+    set({ meetingId, meetingAt: null, view: "meetings", paletteOpen: false });
+  },
+  openMeetingAt: (meetingId, meetingAt) => {
+    set({ meetingId, meetingAt, view: "meetings", paletteOpen: false });
+  },
+  setAsk: (askQuestion) => {
+    set({ askQuestion, view: "ask", paletteOpen: false });
   },
   openFrame: (frameId) => {
     set({ frameId, paletteOpen: false });

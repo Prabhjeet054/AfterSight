@@ -169,6 +169,7 @@ export function StatusScreen() {
         </>
       )}
       {health !== null && <IndexSection index={health.index} />}
+      {health !== null && <MachineSection health={health} />}
       <Section id="disk" title="Disk usage">
         {storage === null ? <p className="text-sm text-muted">Measuring…</p> : <StorageUsage storage={storage} />}
       </Section>
@@ -225,6 +226,76 @@ export function IndexSection({ index }: { readonly index: IndexProgress | null }
       {index.refused > 0 && (
         <p className="text-xs text-muted">
           {`${formatCount(index.refused)} chunks were not indexed because they still looked like a secret.`}
+        </p>
+      )}
+    </Section>
+  );
+}
+
+const SHED = [
+  "Holding nothing back",
+  "Holding back background models",
+  "Holding back speech-to-text outside meetings",
+  "Holding back speech-to-text and diarization",
+];
+
+function formatLag(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) {
+    return "Nothing waiting";
+  }
+  if (ms < 1_000) {
+    return `${ms} ms`;
+  }
+  const seconds = Math.round(ms / 1_000);
+  if (seconds < 60) {
+    return `${seconds} s`;
+  }
+  return `${Math.round(seconds / 60)} min`;
+}
+
+function MachineSection({ health }: { readonly health: Health }) {
+  const audio = health.audio;
+  const governor = health.governor;
+  const llm = health.llm;
+  const index = health.index;
+  return (
+    <Section
+      id="machine"
+      title="Audio, index, and models"
+      description="What is waiting, and how much of this Mac the models are using."
+    >
+      {audio !== undefined && (
+        <>
+          <ul aria-label="Audio devices" className="flex flex-col gap-1 text-sm">
+            {audio.devices.map((device) => (
+              <li key={device.kind} className="text-fg">
+                {`${device.kind === "mic" ? "Microphone" : "System audio"} · ${device.state}${device.reason === null ? "" : ` · ${device.reason}`}`}
+              </li>
+            ))}
+          </ul>
+          <p className="text-sm text-fg-soft">
+            {`Transcript backlog ${formatCount(audio.transcribe_backlog)} · oldest ${formatLag(audio.transcribe_lag_ms)}`}
+          </p>
+        </>
+      )}
+      {index !== null && (
+        <p className="text-sm text-fg-soft">
+          {`Index lag ${formatLag(index.lag_ms)}${index.lagging === true ? " · behind" : ""}${index.paused === true ? " · paused" : ""}`}
+        </p>
+      )}
+      {governor !== undefined && (
+        <p className="text-sm text-fg">
+          {`${SHED[governor.shed_level] ?? "Governor"} · ${governor.power} power · ${governor.thermal} · embeddings ${governor.embed ? "allowed" : "held"}`}
+        </p>
+      )}
+      {governor !== undefined && (
+        <p className="text-sm text-fg-soft">
+          {`Model memory: ${governor.cores_in_use} of ${governor.max_ml_cores} ML cores in use`}
+        </p>
+      )}
+      {llm !== undefined && (
+        <p className="text-sm text-fg-soft">
+          {`Chat model ${llm.model ?? "none"} · ${llm.state}${llm.reason === null ? "" : ` · ${llm.reason}`}`}
         </p>
       )}
     </Section>

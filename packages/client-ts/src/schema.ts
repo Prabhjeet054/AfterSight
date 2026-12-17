@@ -3679,6 +3679,18 @@ export interface components {
             /** @description Always `true`. */
             readonly untrusted: components["schemas"]["Untrusted"];
         };
+        /** @description Semantic-search changes `PATCH /v1/settings` may make. */
+        readonly SearchPatch: {
+            /** @description Embedding model id from the manifest, or `"default"`. */
+            readonly embed_model?: string | null;
+            /**
+             * Format: int64
+             * @description Most vectors kept. Past it the oldest chunks lose their vectors first.
+             */
+            readonly max_vectors?: number | null;
+            /** @description Build and query the local vector index. */
+            readonly semantic_enabled?: boolean | null;
+        };
         /** @description Local semantic and hybrid search. */
         readonly SearchSettings: {
             /**
@@ -3901,6 +3913,7 @@ export interface components {
             readonly mcp?: components["schemas"]["McpPatch"] | null;
             readonly privacy?: components["schemas"]["PrivacyPatch"] | null;
             readonly retention?: components["schemas"]["RetentionPatch"] | null;
+            readonly search?: components["schemas"]["SearchPatch"] | null;
             readonly ui?: components["schemas"]["UiPatch"] | null;
         };
         /** @description One speaker. The label is a name the user typed or `Speaker N`. */

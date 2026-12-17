@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-check-llm"
+description = "Enables the check_llm command without any pre-configured scope."
+commands.allow = ["check_llm"]
+
+[[permission]]
+identifier = "deny-check-llm"
+description = "Denies the check_llm command without any pre-configured scope."
+commands.deny = ["check_llm"]

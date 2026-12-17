@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { formatTime } from "../lib/format";
 import { highlight, queryTerms } from "../lib/highlight";
 import { describeRedaction, splitRedactions } from "../lib/redaction";
-import { ipc, type AppCount, type SearchHit, type SearchRequest } from "../lib/ipc";
+import { ipc, type AppCount, type SearchHit, type SearchRequest, type TranscriptHit } from "../lib/ipc";
 import { dayBounds } from "../lib/timeline";
 import { useDebounced } from "../lib/useDebounced";
 import { describe, useApp } from "../store";
@@ -16,7 +16,20 @@ import { Kbd, Notice, inputClass } from "./ui";
 
 export const SEARCH_DEBOUNCE_MS = 250;
 const MAX_QUERY_BYTES = 512;
-const ROW_HEIGHT = 84;
+const ROW_HEIGHT = 112;
+
+type SearchMode = "keyword" | "semantic" | "hybrid";
+
+const MODES: readonly { readonly id: SearchMode; readonly label: string }[] = [
+  { id: "keyword", label: "Keyword" },
+  { id: "hybrid", label: "Smart (hybrid)" },
+  { id: "semantic", label: "Meaning (semantic)" },
+];
+
+const MATCH_LABEL: Readonly<Record<string, string>> = {
+  keyword: "Keyword",
+  semantic: "Meaning",
+};
 
 /** Text with the query's terms marked and redaction markers as small chips. */
 export function Highlighted({ text, terms }: { readonly text: string; readonly terms: readonly string[] }) {
@@ -57,11 +70,17 @@ export function Highlighted({ text, terms }: { readonly text: string; readonly t
 interface Results {
   readonly key: string;
   readonly hits: readonly SearchHit[];
+  readonly transcripts: readonly TranscriptHit[];
+  readonly degraded: string | null;
   readonly next: string | null;
   readonly error: string | null;
 }
 
-const NO_RESULTS: Results = { key: "", hits: [], next: null, error: null };
+const NO_RESULTS: Results = { key: "", hits: [], transcripts: [], degraded: null, next: null, error: null };
+
+type ResultRow =
+  | { readonly kind: "frame"; readonly hit: SearchHit }
+  | { readonly kind: "transcript"; readonly hit: TranscriptHit };
 
 interface Filters {
   readonly q: string;
@@ -101,13 +120,18 @@ export function SearchScreen() {
   const [app, setApp] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [mode, setMode] = useState<SearchMode>("keyword");
+  const [screenOn, setScreenOn] = useState(true);
+  const [audioOn, setAudioOn] = useState(true);
+  const openMeetingAt = useApp((state) => state.openMeetingAt);
+  const sources = screenOn && audioOn ? "screen,audio" : screenOn ? "screen" : audioOn ? "audio" : "";
   const [apps, setApps] = useState<readonly AppCount[]>([]);
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const paging = useRef<string | null>(null);
 
-  const key = JSON.stringify([query.trim(), app, from, to]);
+  const key = JSON.stringify([query.trim(), app, from, to, mode, sources]);
   const settled = useDebounced(key, SEARCH_DEBOUNCE_MS);
   const filters = useMemo<Filters>(() => {
     const [q = "", a = "", f = "", t = ""] = JSON.parse(settled) as string[];
@@ -121,7 +145,14 @@ export function SearchScreen() {
   const resultKey = `${settled}#${dataVersion}`;
   const [results, setResults] = useState<Results>(NO_RESULTS);
   const loading = typeof request !== "string" && results.key !== resultKey;
-  const { hits, next, error } = results;
+  const { hits, transcripts, degraded, next, error } = results;
+  const rows: readonly ResultRow[] = useMemo(
+    () => [
+      ...hits.map((hit) => ({ kind: "frame" as const, hit })),
+      ...transcripts.map((hit) => ({ kind: "transcript" as const, hit })),
+    ],
+    [hits, transcripts],
+  );
 
   useEffect(() => {
     ipc
@@ -138,31 +169,51 @@ export function SearchScreen() {
     if (typeof request === "string") {
       return;
     }
+    if (request.q !== "" && sources === "") {
+      setResults({ key: resultKey, hits: [], transcripts: [], degraded: null, next: null, error: null });
+      return;
+    }
     let live = true;
     // An empty query lists recent frames, still filtered by app and date.
-    const run = request.q === "" ? ipc.timeline(request) : ipc.search(request);
+    const sent: SearchRequest =
+      request.q === "" || sources === "" ? request : { ...request, mode, sources };
+    const run = request.q === "" ? ipc.timeline(sent) : ipc.search(sent);
     run
       .then((page) => {
         if (live) {
-          setResults({ key: resultKey, hits: page.hits, next: page.next, error: null });
+          setResults({
+            key: resultKey,
+            hits: page.hits,
+            transcripts: page.transcripts ?? [],
+            degraded: page.degraded ?? null,
+            next: page.next,
+            error: null,
+          });
           setActive(0);
           listRef.current?.scrollTo({ top: 0 });
         }
       })
       .catch((failure: unknown) => {
         if (live) {
-          setResults({ key: resultKey, hits: [], next: null, error: describe(failure) });
+          setResults({
+            key: resultKey,
+            hits: [],
+            transcripts: [],
+            degraded: null,
+            next: null,
+            error: describe(failure),
+          });
         }
       });
     return () => {
       live = false;
     };
-  }, [request, resultKey]);
+  }, [request, resultKey, mode, sources]);
 
   // TanStack Virtual is not React-Compiler safe; see TimelineScreen.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
-    count: hits.length,
+    count: rows.length,
     getScrollElement: () => listRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 6,
@@ -184,7 +235,8 @@ export function SearchScreen() {
     }
     paging.current = cursor;
     const owner = results.key;
-    const page = { ...request, cursor };
+    const page: SearchRequest =
+      request.q === "" || sources === "" ? { ...request, cursor } : { ...request, cursor, mode, sources };
     const run = request.q === "" ? ipc.timeline(page) : ipc.search(page);
     run
       .then((more) => {
@@ -199,16 +251,16 @@ export function SearchScreen() {
           current.key === owner ? { ...current, next: null, error: describe(failure) } : current,
         );
       });
-  }, [lastVisible, results, loading, request]);
+  }, [lastVisible, results, loading, request, mode, sources]);
 
   const move = (to: number) => {
-    const clamped = Math.max(0, Math.min(hits.length - 1, to));
+    const clamped = Math.max(0, Math.min(rows.length - 1, to));
     setActive(clamped);
     virtualizer.scrollToIndex(clamped);
   };
 
   const onKey = (event: KeyboardEvent) => {
-    if (hits.length === 0) {
+    if (rows.length === 0) {
       return;
     }
     const pageRows = Math.max(1, Math.floor((listRef.current?.clientHeight ?? 400) / ROW_HEIGHT));
@@ -226,9 +278,11 @@ export function SearchScreen() {
         move(active - pageRows);
       },
       Enter: () => {
-        const hit = hits[active];
-        if (hit !== undefined) {
-          openFrame(hit.frame_id);
+        const row = rows[active];
+        if (row?.kind === "frame") {
+          openFrame(row.hit.frame_id);
+        } else if (row?.kind === "transcript" && row.hit.meeting !== null) {
+          openMeetingAt(row.hit.meeting, row.hit.start_ts);
         }
       },
     };
@@ -239,7 +293,13 @@ export function SearchScreen() {
     }
   };
 
-  const activeHit = hits[active];
+  const activeRow = rows[active];
+  const activeId =
+    activeRow === undefined
+      ? undefined
+      : activeRow.kind === "frame"
+        ? `hit-${activeRow.hit.frame_id}`
+        : `hit-t-${activeRow.hit.id}`;
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 p-5">
@@ -254,9 +314,9 @@ export function SearchScreen() {
             ref={inputRef}
             type="search"
             role="combobox"
-            aria-expanded={hits.length > 0}
+            aria-expanded={rows.length > 0}
             aria-controls="search-results"
-            aria-activedescendant={activeHit === undefined ? undefined : `hit-${activeHit.frame_id}`}
+            aria-activedescendant={activeId}
             aria-autocomplete="list"
             autoFocus
             value={query}
@@ -319,6 +379,50 @@ export function SearchScreen() {
           />
         </div>
       </div>
+      <div className="flex flex-wrap items-center gap-4">
+        <div role="radiogroup" aria-label="Search mode" className="flex flex-wrap gap-2">
+          {MODES.map((entry) => (
+            <label key={entry.id} className="flex items-center gap-1 text-sm text-fg">
+              <input
+                type="radio"
+                name="search-mode"
+                value={entry.id}
+                checked={mode === entry.id}
+                onChange={() => {
+                  setMode(entry.id);
+                }}
+              />
+              {entry.label}
+            </label>
+          ))}
+        </div>
+        <div role="group" aria-label="Sources" className="flex gap-3">
+          <label className="flex items-center gap-1 text-sm text-fg">
+            <input
+              type="checkbox"
+              checked={screenOn}
+              onChange={(event) => {
+                setScreenOn(event.target.checked);
+              }}
+            />
+            Screen
+          </label>
+          <label className="flex items-center gap-1 text-sm text-fg">
+            <input
+              type="checkbox"
+              checked={audioOn}
+              onChange={(event) => {
+                setAudioOn(event.target.checked);
+              }}
+            />
+            Audio
+          </label>
+        </div>
+      </div>
+      {sources === "" && <Notice tone="warn">Choose Screen, Audio, or both.</Notice>}
+      {degraded === "semantic_unavailable" && (
+        <Notice tone="warn">Semantic search is unavailable. These results are keyword matches.</Notice>
+      )}
       {typeof request === "string" && <Notice tone="warn">{request}</Notice>}
       {error !== null && <Notice tone="error">{error}</Notice>}
       <p role="status" aria-live="polite" className="text-xs text-muted">
@@ -326,7 +430,7 @@ export function SearchScreen() {
           ? "Searching…"
           : filters.q === ""
             ? `${hits.length.toLocaleString()} recent frames${next === null ? "" : "+"}`
-            : `${hits.length.toLocaleString()}${next === null ? "" : "+"} results`}
+            : `${rows.length.toLocaleString()}${next === null ? "" : "+"} results`}
         <span className="ml-3 text-faint">
           <Kbd>↑</Kbd> <Kbd>↓</Kbd> move · <Kbd>Enter</Kbd> open
         </span>
@@ -342,21 +446,27 @@ export function SearchScreen() {
       >
         <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
           {items.map((item) => {
-            const hit = hits[item.index];
-            if (hit === undefined) {
+            const row = rows[item.index];
+            if (row === undefined) {
               return null;
             }
             const selected = item.index === active;
+            const id = row.kind === "frame" ? `hit-${row.hit.frame_id}` : `hit-t-${row.hit.id}`;
+            const open = () => {
+              setActive(item.index);
+              if (row.kind === "frame") {
+                openFrame(row.hit.frame_id);
+              } else if (row.hit.meeting !== null) {
+                openMeetingAt(row.hit.meeting, row.hit.start_ts);
+              }
+            };
             return (
               <div
-                key={hit.frame_id}
-                id={`hit-${hit.frame_id}`}
+                key={id}
+                id={id}
                 role="option"
                 aria-selected={selected}
-                onClick={() => {
-                  setActive(item.index);
-                  openFrame(hit.frame_id);
-                }}
+                onClick={open}
                 onMouseMove={() => {
                   if (!selected) {
                     setActive(item.index);
@@ -365,28 +475,62 @@ export function SearchScreen() {
                 className={`absolute left-0 top-0 flex w-full cursor-pointer flex-col gap-1 border-b border-line px-3 py-2 ${selected ? "bg-raised" : ""}`}
                 style={{ height: item.size, transform: `translateY(${item.start}px)` }}
               >
-                <p className="truncate text-xs text-muted">
-                  <span className="font-medium text-fg-soft">{hit.app}</span> · {formatTime(hit.ts)}
-                  {hit.window_title !== null && (
-                    <>
+                {row.kind === "frame" ? (
+                  <>
+                    <p className="truncate text-xs text-muted">
+                      <span className="font-medium text-fg-soft">{row.hit.app}</span> · {formatTime(row.hit.ts)}
+                      {row.hit.window_title !== null && (
+                        <>
+                          {" · "}
+                          <Highlighted text={row.hit.window_title} terms={terms} />
+                        </>
+                      )}
+                    </p>
+                    <p className="line-clamp-2 text-sm text-fg">
+                      <Highlighted text={row.hit.snippet} terms={terms} />
+                    </p>
+                    <MatchedBy matched={row.hit.matched_by ?? []} />
+                  </>
+                ) : (
+                  <>
+                    <p className="truncate text-xs text-muted">
+                      <span className="font-medium text-fg-soft">
+                        {row.hit.speaker?.label ?? "Transcript"}
+                      </span>
                       {" · "}
-                      <Highlighted text={hit.window_title} terms={terms} />
-                    </>
-                  )}
-                </p>
-                <p className="line-clamp-2 text-sm text-fg">
-                  <Highlighted text={hit.snippet} terms={terms} />
-                </p>
+                      {formatTime(row.hit.start_ts)}
+                    </p>
+                    <p className="line-clamp-2 text-sm text-fg">
+                      <Highlighted text={row.hit.snippet} terms={terms} />
+                    </p>
+                  </>
+                )}
               </div>
             );
           })}
         </div>
-        {!loading && hits.length === 0 && error === null && typeof request !== "string" && (
+        {!loading && rows.length === 0 && error === null && typeof request !== "string" && (
           <p className="p-4 text-sm text-muted">
             {filters.q === "" ? "Nothing captured yet for these filters." : "Nothing found."}
           </p>
         )}
       </div>
     </div>
+  );
+}
+
+function MatchedBy({ matched }: { readonly matched: readonly string[] }) {
+  if (matched.length === 0) {
+    return null;
+  }
+  return (
+    <p className="flex flex-wrap items-center gap-1 text-[11px] text-muted">
+      Matched by
+      {matched.map((kind) => (
+        <span key={kind} className="rounded-full border border-line px-1.5 text-fg-soft">
+          {MATCH_LABEL[kind] ?? kind}
+        </span>
+      ))}
+    </p>
   );
 }

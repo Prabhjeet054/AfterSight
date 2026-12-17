@@ -35,6 +35,7 @@ export function CommandPalette() {
 function PaletteBody() {
   const setView = useApp((state) => state.setView);
   const setQuery = useApp((state) => state.setQuery);
+  const setAsk = useApp((state) => state.setAsk);
   const openFrame = useApp((state) => state.openFrame);
   const askForget = useApp((state) => state.askForget);
   const setPalette = useApp((state) => state.setPalette);
@@ -113,6 +114,14 @@ function PaletteBody() {
           setHelp(true);
         },
       },
+      {
+        id: "ask",
+        label: "Ask…",
+        hint: "Chat",
+        run: () => {
+          setAsk("");
+        },
+      },
     ];
     const words = queryTerms(text);
     const matching = actions.filter((item) =>
@@ -132,6 +141,14 @@ function PaletteBody() {
                 setView("search");
               },
             },
+            {
+              id: "ask-typed",
+              label: `Ask “${trimmed}”`,
+              hint: "Chat",
+              run: () => {
+                setAsk(trimmed);
+              },
+            },
           ];
     const hits: Item[] =
       found.q === q && q.length >= 2
@@ -147,7 +164,7 @@ function PaletteBody() {
     return [...matching, ...searchAll, ...hits];
     // control() closes over stable store actions only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, found, q, paused, setView, setQuery, openFrame, askForget, setPalette, setHelp]);
+  }, [text, found, q, paused, setView, setQuery, setAsk, openFrame, askForget, setPalette, setHelp]);
 
   const current = Math.min(active, Math.max(0, items.length - 1));
   const terms = useMemo(() => queryTerms(q), [q]);
@@ -234,7 +251,7 @@ function PaletteBody() {
 
 export const SHORTCUTS: readonly (readonly [string, string])[] = [
   ["⌘K", "Command palette: search and actions"],
-  ["⌘1 … ⌘5", "Timeline, Search, Privacy, Status, Settings"],
+  ["⌘1 … ⌘7", "Timeline, Search, Privacy, Status, Settings, Meetings, Ask"],
   ["/", "Search"],
   ["?", "This list"],
   ["← →", "Previous / next frame (timeline and frame viewer)"],

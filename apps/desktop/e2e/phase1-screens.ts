@@ -64,6 +64,50 @@ export const PHASE1_SCREENS: readonly Screen[] = [
     },
   },
   {
+    name: "search",
+    height: 900,
+    show: async (page) => {
+      await open(page, "?view=search&q=quarterly");
+      await expect(page.getByText("Matched by").first()).toBeVisible();
+    },
+  },
+  {
+    name: "search-meaning",
+    height: 900,
+    show: async (page) => {
+      await open(page, "?view=search&q=quarterly");
+      await page.evaluate(() => {
+        const mock = (window as unknown as { __aftersightMock: { index: { running: boolean } | null } }).__aftersightMock;
+        if (mock.index !== null) {
+          mock.index = { ...mock.index, running: false };
+        }
+      });
+      await page.getByRole("radio", { name: "Meaning (semantic)" }).check();
+      await expect(page.getByText("Semantic search is unavailable. These results are keyword matches.")).toBeVisible();
+    },
+  },
+  {
+    name: "ask",
+    height: 900,
+    show: async (page) => {
+      await open(page, "?view=ask");
+      await page.getByLabel("Question").fill("where is the plan");
+      await page.getByRole("button", { name: "Ask", exact: true }).click();
+      await expect(page.getByText("Answered by llama3.2 on this Mac, nothing left your device")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Frame F1" })).toBeVisible();
+    },
+  },
+  {
+    name: "models",
+    height: 1100,
+    show: async (page) => {
+      await open(page, "?view=settings");
+      await page.getByRole("heading", { name: "Models" }).scrollIntoViewIfNeeded();
+      await expect(page.getByText("embed-e5")).toBeVisible();
+      await expect(page.getByText("llama3.2")).toBeVisible();
+    },
+  },
+  {
     name: "settings-audio",
     height: 1600,
     show: async (page) => {
