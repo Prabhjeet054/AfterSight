@@ -29,7 +29,7 @@ use aftersight_audio_macos::{
     SystemHealth, SystemParts, SystemPlatform, SystemReason, SystemScope, SystemSupervisor,
     SystemWorker,
 };
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 pub(crate) use aftersight_audio_macos::{MicPermission, MicSnapshot};
 /// The microphone platform seam (the daemon's tests give a fake device
 /// list through it). None of these can ask the user for anything.

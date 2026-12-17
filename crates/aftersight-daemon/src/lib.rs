@@ -58,6 +58,7 @@ mod model_api;
 #[cfg(all(test, target_os = "macos"))]
 mod model_install_api;
 mod models;
+#[cfg(target_os = "macos")]
 mod onboarding;
 mod panic;
 #[cfg(target_os = "macos")]

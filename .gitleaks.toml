@@ -15,5 +15,9 @@ regexes = [
   # Scrubber and redactor inputs: fake keys that the tests assert are removed.
   '''sk_live_abcdefghij''',
   '''sk-live-1234567890abcdef''',
+  '''sk-live-4f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c''',
   '''AKIAW3K7M2N4P5R6S7TV''',
+  # Embedder refusal fixtures: PEM blocks filled with the word FAKE.
+  '''FAKEFAKEFAKEFAKE''',
+  '''FakeFakeFakeFake''',
 ]

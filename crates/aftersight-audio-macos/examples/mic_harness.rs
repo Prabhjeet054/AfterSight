@@ -20,17 +20,23 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+#[cfg(target_os = "macos")]
+use std::time::Duration;
+use std::time::Instant;
 
 use aftersight_audio::mock::{CannedStt, EnergyVad, MockAudioSource};
+#[cfg(target_os = "macos")]
+use aftersight_audio::AudioDeviceId;
 use aftersight_audio::{
-    AudioChunk16k, AudioDeviceId, AudioError, AudioEvent, AudioParts, AudioPipeline, AudioStore,
-    AudioSystemState, ChunkTranscript, DeviceKind, PipelineConfig, VadFactory,
+    AudioChunk16k, AudioError, AudioEvent, AudioParts, AudioPipeline, AudioStore, AudioSystemState,
+    ChunkTranscript, DeviceKind, PipelineConfig, VadFactory,
 };
 use aftersight_audio_macos::{
     MicConfig, MicParts, MicPermission, MicPlatform, MicSnapshot, MicSupervisor, Wake,
 };
-use aftersight_core::{AudioChunkId, Clock, HealthState, TestClock};
+use aftersight_core::{AudioChunkId, TestClock};
+#[cfg(target_os = "macos")]
+use aftersight_core::{Clock, HealthState};
 
 /// Keeps chunk start/end times only; never audio or text.
 #[derive(Default)]
