@@ -54,6 +54,10 @@ pub struct DeleteAllRequest {
     /// Must be exactly `delete all data`.
     #[schema(pattern = "^delete all data$")]
     pub confirm: String,
+    /// Also delete downloaded models. They are not personal data, so they
+    /// stay unless this is true.
+    #[serde(default)]
+    pub remove_models: bool,
 }
 
 /// What `POST /v1/data/delete-all` did before the daemon exits.
@@ -80,7 +84,16 @@ pub enum EraseError {
 /// and arrange to exit after the answer is sent.
 pub trait DataEraser: Send + Sync {
     /// Destroys the master key, removes the files, and schedules the exit.
+    /// Downloaded models are kept.
     fn erase(&self) -> Pin<Box<dyn Future<Output = Result<DeletedAll, EraseError>> + Send + '_>>;
+
+    /// [`DataEraser::erase`]. `remove_models` also deletes `<data_dir>/models`.
+    fn erase_options(
+        &self,
+        _remove_models: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<DeletedAll, EraseError>> + Send + '_>> {
+        self.erase()
+    }
 }
 
 /// Data folder usage against the storage cap.
@@ -144,7 +157,7 @@ pub async fn delete_all(state: AppState, request: Request<Body>) -> Response {
     if recorded.is_err() {
         return unavailable();
     }
-    match eraser.erase().await {
+    match eraser.erase_options(body.remove_models).await {
         Ok(done) => Json(done).into_response(),
         Err(EraseError::Key) => unavailable(),
     }

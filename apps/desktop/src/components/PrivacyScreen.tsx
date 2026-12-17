@@ -155,6 +155,7 @@ export function PrivacyScreen() {
       )}
       <TokensSection />
       <ForgetSection />
+      <ExportSection />
       <DeleteAllSection />
       <WeakenDialog
         pending={weaker}
@@ -626,11 +627,85 @@ function ForgetSection() {
   );
 }
 
+function ExportSection() {
+  const [out, setOut] = useState("");
+  const [includeAudio, setIncludeAudio] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    const to = Date.now();
+    const from = to - 24 * 60 * 60 * 1000;
+    try {
+      const result = await ipc.exportHistory(from, to, out, includeAudio);
+      setMessage(
+        `Exported ${result.frames} frame(s) and ${result.transcripts} transcript(s). Audit row ${result.audit_id}. The files are not encrypted.`,
+      );
+    } catch (failure: unknown) {
+      setError(describe(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section
+      id="export"
+      title="Export history"
+      description="Writes frames and scrubbed transcripts into a folder on this Mac. The copy is not encrypted. Vectors and speaker embeddings are never included."
+    >
+      <label className="flex flex-col gap-1 text-sm">
+        Folder
+        <input
+          value={out}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => {
+            setOut(event.target.value);
+          }}
+          className={`${inputClass} w-full font-mono`}
+          aria-label="Export folder"
+        />
+      </label>
+      <label className="flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={includeAudio}
+          onChange={(event) => {
+            setIncludeAudio(event.target.checked);
+          }}
+        />
+        <span>
+          Also export decrypted audio (Ogg/Opus). Anyone who can read the folder can hear what was
+          said, including words the transcript scrubbed.
+        </span>
+      </label>
+      {message !== null && <Notice>{message}</Notice>}
+      {error !== null && <Notice tone="error">{error}</Notice>}
+      <div>
+        <Button
+          disabled={busy || out.trim() === ""}
+          onClick={() => {
+            void run();
+          }}
+        >
+          {busy ? "Exporting…" : "Export the last 24 hours"}
+        </Button>
+      </div>
+    </Section>
+  );
+}
+
 /** Two confirmations: a warning, then the phrase typed out. */
 export function DeleteAllSection() {
   const restartAfterErase = useApp((state) => state.restartAfterErase);
   const [step, setStep] = useState<"closed" | "warn" | "type">("closed");
   const [phrase, setPhrase] = useState("");
+  const [removeModels, setRemoveModels] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -644,7 +719,7 @@ export function DeleteAllSection() {
     setBusy(true);
     setError(null);
     try {
-      await ipc.deleteAllData(phrase);
+      await ipc.deleteAllData(phrase, removeModels);
       close();
       restartAfterErase();
     } catch (failure: unknown) {
@@ -658,7 +733,7 @@ export function DeleteAllSection() {
     <Section
       id="delete-all"
       title="Delete all data"
-      description="Destroys the encryption key, then every frame, screenshot, piece of text, setting, token, and log. Nothing can be recovered, not even by Aftersight."
+      description="Destroys the encryption key, then audio, transcripts, vectors, chat, speakers, consent records, screenshots, settings, tokens, and logs. Downloaded models stay unless you ask to remove them. Nothing captured can be recovered."
     >
       <div>
         <Button
@@ -691,12 +766,22 @@ export function DeleteAllSection() {
                       everything it ever captured is unreadable, then the files are removed.
                     </p>
                     <ul className="list-disc space-y-1 pl-5">
-                      <li>All history, screenshots, and text</li>
-                      <li>All settings, including exclusions</li>
+                      <li>All history: screenshots, audio, transcripts, vectors, chat, and speaker names</li>
+                      <li>Consent acknowledgements, settings, and exclusions</li>
                       <li>All API tokens; MCP clients and scripts lose access</li>
                       <li>The audit log and other logs</li>
                     </ul>
-                    <p>Recording stops, and the app starts over at setup.</p>
+                    <p>Recording stops, and the app starts over at setup. Downloaded models stay on this Mac.</p>
+                    <label className="flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        checked={removeModels}
+                        onChange={(event) => {
+                          setRemoveModels(event.target.checked);
+                        }}
+                      />
+                      <span>Also remove downloaded models</span>
+                    </label>
                   </div>
                 </AlertDialog.Description>
                 <div className="flex justify-end gap-2">

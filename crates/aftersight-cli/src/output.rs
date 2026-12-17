@@ -183,6 +183,9 @@ pub struct Export {
     pub frames: u64,
     pub images: u64,
     pub images_missing: u64,
+    pub transcripts: u64,
+    pub audio: u64,
+    pub audio_missing: u64,
 }
 
 /// Errors on stderr under `--json`.

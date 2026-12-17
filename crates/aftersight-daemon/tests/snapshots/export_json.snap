@@ -3,11 +3,14 @@ source: crates/aftersight-daemon/tests/cli_e2e.rs
 expression: value
 ---
 {
+  "audio": 0,
+  "audio_missing": 0,
   "audit_id": "[audit_id]",
   "encrypted": false,
   "frames": 3,
   "images": 1,
   "images_missing": 2,
   "out": "[out]",
+  "transcripts": 0,
   "version": 1
 }

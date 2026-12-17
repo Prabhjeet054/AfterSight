@@ -424,6 +424,7 @@ fn apply_privacy(current: &mut PrivacySettings, patch: &PrivacyPatch) {
 fn apply_retention(current: &mut RetentionSettings, patch: &RetentionPatch) {
     set(&mut current.keep_days, patch.keep_days);
     set(&mut current.max_storage_gb, patch.max_storage_gb);
+    set(&mut current.shred_text_over_cap, patch.shred_text_over_cap);
 }
 
 fn apply_api(current: &mut ApiSettings, patch: &ApiPatch) {

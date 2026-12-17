@@ -1091,6 +1091,7 @@ pub fn privacy_patch(
     let retention = RetentionPatch {
         keep_days: keep_days.map(validate::keep_days).transpose()?,
         max_storage_gb: max_storage_gb.map(validate::storage_cap).transpose()?,
+        shred_text_over_cap: None,
     };
     let mcp = McpPatch {
         excluded_bundle_ids: mcp_excluded_bundle_ids.map(validate::excluded_apps).transpose()?,
@@ -1146,12 +1147,13 @@ pub async fn delete_all_data<R: Runtime>(
     app: AppHandle<R>,
     daemon: Shared<'_>,
     confirm: String,
+    remove_models: bool,
 ) -> Result<DeletedAll, CommandError> {
     validate::delete_phrase(&confirm)?;
     let done = daemon
         .call(|client| {
             let confirm = confirm.clone();
-            async move { client.delete_all_data(&confirm).await }
+            async move { client.delete_all_data_with(&confirm, remove_models).await }
         })
         .await?;
     // The secrets store went with everything else; the next call asks the
@@ -1159,6 +1161,155 @@ pub async fn delete_all_data<R: Runtime>(
     daemon.forget_bearer().await;
     crate::tray::refresh(&app, &daemon).await;
     Ok(done)
+}
+
+/// What an export wrote. Vectors and speaker embeddings are never included.
+#[derive(Debug, Serialize)]
+pub struct ExportResult {
+    /// Audit row that recorded the export.
+    pub audit_id: i64,
+    /// Scrubbed transcript files.
+    pub transcripts: u64,
+    /// Decrypted Ogg/Opus files. Zero unless `include_audio` was set.
+    pub audio: u64,
+    /// Frame JSON files.
+    pub frames: u64,
+}
+
+/// Writes a decrypted export. The directory must not already exist.
+///
+/// Transcripts are scrubbed plain text and JSON. Audio is optional and is
+/// warned about by the caller. Embeddings are not requested and not written.
+#[tauri::command]
+pub async fn export_history(
+    daemon: Shared<'_>,
+    from: i64,
+    to: i64,
+    out: String,
+    include_audio: bool,
+) -> Result<ExportResult, CommandError> {
+    if from > to {
+        return Err(CommandError::invalid("from is after to"));
+    }
+    let out = std::path::PathBuf::from(&out);
+    if !out.is_absolute()
+        || out.components().any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err(CommandError::invalid("the export directory must be an absolute path"));
+    }
+    std::fs::create_dir(&out)
+        .map_err(|_| CommandError::invalid("the export directory could not be created"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o700))
+            .map_err(|_| CommandError::invalid("the export directory mode could not be set"))?;
+    }
+    daemon
+        .call(|client| {
+            let out = out.clone();
+            async move { write_export(&client, from, to, &out, include_audio).await }
+        })
+        .await
+}
+
+async fn write_export(
+    client: &aftersight_api::LocalClient,
+    from: i64,
+    to: i64,
+    out: &std::path::Path,
+    include_audio: bool,
+) -> Result<ExportResult, aftersight_api::ClientError> {
+    use aftersight_api::SearchQuery;
+    let started = client.start_export(from, to, include_audio).await?;
+    let mut result =
+        ExportResult { audit_id: started.audit_id, transcripts: 0, audio: 0, frames: 0 };
+    let mut cursor = None;
+    loop {
+        let page = client
+            .timeline(&SearchQuery {
+                q: String::new(),
+                from: Some(from),
+                to: Some(to),
+                app: None,
+                limit: 100,
+                cursor: cursor.take(),
+                mode: None,
+                sources: None,
+                speaker: None,
+            })
+            .await?;
+        for hit in &page.hits {
+            let frame = client.frame(hit.frame_id).await?;
+            let bytes = serde_json::to_vec(&frame).map_err(|_| {
+                aftersight_api::ClientError::Protocol("a frame could not be encoded")
+            })?;
+            write_export_file(&out.join(format!("frame-{}.json", hit.frame_id)), &bytes)?;
+            result.frames += 1;
+        }
+        match page.next {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    cursor = None;
+    loop {
+        let page =
+            client.transcripts("", Some(from), Some(to), None, 100, cursor.as_deref()).await?;
+        for hit in &page.hits {
+            write_export_file(
+                &out.join(format!("transcript-{}.txt", hit.id)),
+                hit.snippet.as_bytes(),
+            )?;
+            let body = serde_json::json!({
+                "untrusted": true,
+                "id": hit.id,
+                "start_ts": hit.start_ts,
+                "end_ts": hit.end_ts,
+                "text": hit.snippet,
+            });
+            let bytes = serde_json::to_vec(&body).map_err(|_| {
+                aftersight_api::ClientError::Protocol("a transcript could not be encoded")
+            })?;
+            write_export_file(&out.join(format!("transcript-{}.json", hit.id)), &bytes)?;
+            result.transcripts += 1;
+            if include_audio {
+                if let Some(chunk) = hit.chunk {
+                    if let Ok(ogg) = client.audio_chunk(chunk).await {
+                        write_export_file(&out.join(format!("audio-{chunk}.ogg")), &ogg)?;
+                        result.audio += 1;
+                    }
+                }
+            }
+        }
+        match page.next {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    Ok(result)
+}
+
+fn write_export_file(
+    path: &std::path::Path,
+    bytes: &[u8],
+) -> Result<(), aftersight_api::ClientError> {
+    use std::io::Write;
+    let mut file =
+        std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|_| {
+            aftersight_api::ClientError::Protocol("an export file could not be created")
+        })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|_| {
+            aftersight_api::ClientError::Protocol("an export file mode could not be set")
+        })?;
+    }
+    file.write_all(bytes).map_err(|_| {
+        aftersight_api::ClientError::Protocol("an export file could not be written")
+    })?;
+    Ok(())
 }
 
 /// Cancels the in-flight answer. One question at a time; the next question clears it.

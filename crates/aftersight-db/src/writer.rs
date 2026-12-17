@@ -293,8 +293,7 @@ enum Command {
     },
     Retain {
         now: i64,
-        keep_days: u32,
-        max_storage_gb: u32,
+        policy: crate::RetainPolicy,
         reply: Reply<RetentionReport>,
     },
     /// Commit the open frame batch, then `PRAGMA wal_checkpoint(TRUNCATE)`.
@@ -1034,12 +1033,42 @@ impl DbWriter {
         keep_days: u32,
         max_storage_gb: u32,
     ) -> Result<RetentionReport, WriteError> {
-        if !KEEP_DAYS_RANGE.contains(&keep_days) || !MAX_STORAGE_GB_RANGE.contains(&max_storage_gb)
+        self.retain_with(
+            now_ms,
+            crate::RetainPolicy {
+                keep_days,
+                keep_audio_days: keep_days,
+                keep_transcripts_days: keep_days,
+                max_storage_gb,
+                remember_speakers: true,
+                shred_text_over_cap: false,
+            },
+        )
+        .await
+    }
+
+    /// [`DbWriter::retain`] with a separate audio and transcript lifetime.
+    ///
+    /// Audio older than `keep_audio_days` is crypto-shredded (wrapped key
+    /// first). Transcripts last until `keep_transcripts_days`. Work is one
+    /// small transaction at a time on this queue, so a waiting frame or audio
+    /// insert runs between batches.
+    pub async fn retain_with(
+        &self,
+        now_ms: i64,
+        policy: crate::RetainPolicy,
+    ) -> Result<RetentionReport, WriteError> {
+        if !KEEP_DAYS_RANGE.contains(&policy.keep_days)
+            || !KEEP_DAYS_RANGE.contains(&policy.keep_audio_days)
+            || !KEEP_DAYS_RANGE.contains(&policy.keep_transcripts_days)
+            || !MAX_STORAGE_GB_RANGE.contains(&policy.max_storage_gb)
+            || policy.keep_audio_days > policy.keep_days
+            || policy.keep_transcripts_days > policy.keep_days
         {
             return Err(WriteError::Db(DbError::Invalid));
         }
         let (reply, rx) = oneshot::channel();
-        let command = Command::Retain { now: now_ms, keep_days, max_storage_gb, reply };
+        let command = Command::Retain { now: now_ms, policy, reply };
         self.send_wait(command, rx).await
     }
 
@@ -1785,8 +1814,8 @@ impl Actor {
                 self.with_media(reply, move |conn, media| lifecycle::segment_for(conn, media, ts))
                     .await;
             }
-            Command::Retain { now, keep_days, max_storage_gb, reply } => {
-                let job = Job::Retain(lifecycle::RetainJob::start(now, keep_days, max_storage_gb));
+            Command::Retain { now, policy, reply } => {
+                let job = Job::Retain(lifecycle::RetainJob::start_with(now, policy));
                 self.enqueue(Active { job, waiter: Waiter::Retain(reply) });
             }
             Command::FlushCheckpoint { reply } => {

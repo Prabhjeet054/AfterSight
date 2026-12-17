@@ -1316,6 +1316,10 @@
             "description": "Must be exactly `delete all data`.",
             "pattern": "^delete all data$",
             "type": "string"
+          },
+          "remove_models": {
+            "description": "Also delete downloaded models. They are not personal data, so they\nstay unless this is true.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1486,6 +1490,10 @@
             "description": "Inclusive start, Unix milliseconds.",
             "format": "int64",
             "type": "integer"
+          },
+          "include_audio": {
+            "description": "Also export decrypted Ogg/Opus audio. Vectors and speaker embeddings\nare never included.",
+            "type": "boolean"
           },
           "to": {
             "description": "Inclusive end, Unix milliseconds. Must not be before `from`.",
@@ -5047,6 +5055,13 @@
               "integer",
               "null"
             ]
+          },
+          "shred_text_over_cap": {
+            "description": "Also delete oldest transcripts and frame text when still over the cap.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -5070,11 +5085,17 @@
             "maximum": 100000,
             "minimum": 1,
             "type": "integer"
+          },
+          "shred_text_over_cap": {
+            "default": false,
+            "description": "When the store is still over `max_storage_gb` after audio, screen media,\nand vectors, also delete the oldest transcripts and frame text.",
+            "type": "boolean"
           }
         },
         "required": [
           "keep_days",
-          "max_storage_gb"
+          "max_storage_gb",
+          "shred_text_over_cap"
         ],
         "type": "object"
       },
@@ -5466,7 +5487,8 @@
             "$ref": "#/components/schemas/RetentionSettings",
             "default": {
               "keep_days": 30,
-              "max_storage_gb": 20
+              "max_storage_gb": 20,
+              "shred_text_over_cap": false
             },
             "description": "How long frames are kept."
           },

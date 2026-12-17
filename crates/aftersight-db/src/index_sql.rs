@@ -760,6 +760,34 @@ fn delete_vectors(conn: &Connection, chunk: i64) -> Result<(), StatementError> {
     Ok(())
 }
 
+/// Deletes the oldest `limit` vectors. The chunk text stays: vectors follow
+/// the storage cap, and text is a later class.
+pub(crate) fn drop_oldest_vectors(conn: &Connection, limit: i64) -> Result<u64, StatementError> {
+    let ids: Vec<i64> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT v.chunk_id FROM chunk_vec v
+                 JOIN chunks c ON c.id = v.chunk_id
+                 ORDER BY c.ts, v.chunk_id
+                 LIMIT ?1",
+            )
+            .map_err(|err| statement_error(&err))?;
+        let rows = stmt
+            .query_map(params![limit], |row| row.get(0))
+            .map_err(|err| statement_error(&err))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|err| statement_error(&err))?
+    };
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    for id in &ids {
+        delete_vectors(&tx, *id)?;
+    }
+    tx.commit().map_err(|err| statement_error(&err))?;
+    u64::try_from(ids.len()).map_err(|_| StatementError::Db(crate::DbError::Operation))
+}
+
 fn clear_next(conn: &Connection) -> Result<(), StatementError> {
     conn.execute_batch(
         "DELETE FROM chunk_vec_next;

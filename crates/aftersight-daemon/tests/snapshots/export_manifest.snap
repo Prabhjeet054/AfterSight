@@ -3,6 +3,8 @@ source: crates/aftersight-daemon/tests/cli_e2e.rs
 expression: manifest
 ---
 {
+  "audio": 0,
+  "audio_missing": 0,
   "audit_id": "[audit_id]",
   "encrypted": false,
   "exported_at": "[ms]",
@@ -11,6 +13,7 @@ expression: manifest
   "images": 1,
   "images_missing": 2,
   "to": 1765000200000,
+  "transcripts": 0,
   "untrusted": true,
   "version": 1
 }

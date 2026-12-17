@@ -1900,6 +1900,11 @@ export interface components {
         readonly DeleteAllRequest: {
             /** @description Must be exactly `delete all data`. */
             readonly confirm: string;
+            /**
+             * @description Also delete downloaded models. They are not personal data, so they
+             *     stay unless this is true.
+             */
+            readonly remove_models?: boolean;
         };
         /** @description What `POST /v1/data/delete-all` did before the daemon exits. */
         readonly DeletedAll: {
@@ -1963,6 +1968,11 @@ export interface components {
              * @description Inclusive start, Unix milliseconds.
              */
             readonly from: number;
+            /**
+             * @description Also export decrypted Ogg/Opus audio. Vectors and speaker embeddings
+             *     are never included.
+             */
+            readonly include_audio?: boolean;
             /**
              * Format: int64
              * @description Inclusive end, Unix milliseconds. Must not be before `from`.
@@ -3595,6 +3605,8 @@ export interface components {
              * @description Storage cap in gigabytes.
              */
             readonly max_storage_gb?: number | null;
+            /** @description Also delete oldest transcripts and frame text when still over the cap. */
+            readonly shred_text_over_cap?: boolean | null;
         };
         /** @description How long captured data may occupy disk. */
         readonly RetentionSettings: {
@@ -3610,6 +3622,12 @@ export interface components {
              * @default 20
              */
             readonly max_storage_gb: number;
+            /**
+             * @description When the store is still over `max_storage_gb` after audio, screen media,
+             *     and vectors, also delete the oldest transcripts and frame text.
+             * @default false
+             */
+            readonly shred_text_over_cap: boolean;
         };
         /** @description `DELETE /v1/tokens/{id}`. */
         readonly Revoked: {
@@ -3867,7 +3885,8 @@ export interface components {
              * @description How long frames are kept.
              * @default {
              *       "keep_days": 30,
-             *       "max_storage_gb": 20
+             *       "max_storage_gb": 20,
+             *       "shred_text_over_cap": false
              *     }
              */
             readonly retention: components["schemas"]["RetentionSettings"];

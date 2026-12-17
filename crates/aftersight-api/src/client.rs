@@ -505,7 +505,17 @@ impl LocalClient {
     /// byte; the daemon then restarts with capture off. `confirm` must be
     /// [`crate::DELETE_ALL_PHRASE`].
     pub async fn delete_all_data(&self, confirm: &str) -> Result<crate::DeletedAll, ClientError> {
-        let body = to_body(&crate::DeleteAllRequest { confirm: confirm.to_owned() })?;
+        self.delete_all_data_with(confirm, false).await
+    }
+
+    /// [`LocalClient::delete_all_data`]. Models stay unless `remove_models`.
+    pub async fn delete_all_data_with(
+        &self,
+        confirm: &str,
+        remove_models: bool,
+    ) -> Result<crate::DeletedAll, ClientError> {
+        let body =
+            to_body(&crate::DeleteAllRequest { confirm: confirm.to_owned(), remove_models })?;
         self.json(Method::POST, "/v1/data/delete-all".to_owned(), body, true).await
     }
 
@@ -522,8 +532,13 @@ impl LocalClient {
     }
 
     /// `POST /v1/export`. Records the export in the audit log.
-    pub async fn start_export(&self, from: i64, to: i64) -> Result<ExportStarted, ClientError> {
-        let body = to_body(&ExportRequest { from, to })?;
+    pub async fn start_export(
+        &self,
+        from: i64,
+        to: i64,
+        include_audio: bool,
+    ) -> Result<ExportStarted, ClientError> {
+        let body = to_body(&ExportRequest { from, to, include_audio })?;
         self.json(Method::POST, "/v1/export".to_owned(), body, true).await
     }
 

@@ -735,6 +735,10 @@ pub struct ForgetOutcome {
     pub request_id: i64,
     /// Frames removed.
     pub frames_removed: u64,
+    /// Audio chunk rows removed. Their hour key was cleared first.
+    pub audio_chunks_removed: u64,
+    /// Transcript rows removed, with their search index and turns.
+    pub transcripts_removed: u64,
     /// Chats that cited what was deleted: deleted, or kept with the citations removed.
     pub chats: crate::ChatForgotten,
     media_paths: Vec<String>,
@@ -744,10 +748,19 @@ impl ForgetOutcome {
     pub(crate) fn new(
         request_id: i64,
         frames_removed: u64,
+        audio_chunks_removed: u64,
+        transcripts_removed: u64,
         chats: crate::ChatForgotten,
         media_paths: Vec<String>,
     ) -> Self {
-        Self { request_id, frames_removed, chats, media_paths }
+        Self {
+            request_id,
+            frames_removed,
+            audio_chunks_removed,
+            transcripts_removed,
+            chats,
+            media_paths,
+        }
     }
 
     /// Encrypted-image paths that belonged to the deleted frames.
@@ -768,10 +781,33 @@ impl std::fmt::Debug for ForgetOutcome {
     }
 }
 
+/// How long each data class is kept, and what the storage cap may delete.
+///
+/// `keep_audio_days` and `keep_transcripts_days` are at most `keep_days`.
+/// A storage cap shreds oldest audio, then oldest screen media, then oldest
+/// vectors. Transcripts and frame text are shredded only when
+/// `shred_text_over_cap` is set and the store is still over the cap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetainPolicy {
+    /// Days to keep screen frames.
+    pub keep_days: u32,
+    /// Days to keep audio files. Text can outlive this.
+    pub keep_audio_days: u32,
+    /// Days to keep transcripts.
+    pub keep_transcripts_days: u32,
+    /// Storage cap, in gigabytes of 10^9 bytes.
+    pub max_storage_gb: u32,
+    /// When false, retention deletes every speaker embedding.
+    pub remember_speakers: bool,
+    /// When true, a store that is still over the cap after media and vectors
+    /// may delete transcripts and frame text, oldest first.
+    pub shred_text_over_cap: bool,
+}
+
 /// Result of a retention pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetentionReport {
-    /// Segments whose wrapped key was cleared.
+    /// Screen segments whose wrapped key was cleared.
     pub segments_shredded: u64,
     /// Frames removed.
     pub frames_removed: u64,
@@ -783,6 +819,15 @@ pub struct RetentionReport {
     pub chat_messages_removed: u64,
     /// Answers whose cited source this pass deleted, kept with the ids removed.
     pub chat_messages_marked: u64,
+    /// Audio hours whose wrapped key was cleared.
+    pub audio_segments_shredded: u64,
+    /// Transcript rows removed.
+    pub transcripts_removed: u64,
+    /// Vector rows removed because the store was over its cap.
+    pub vectors_removed: u64,
+    /// Cap classes touched, in order: 1 audio, 2 screen media, 3 vectors, 4 text.
+    /// Unused slots are 0.
+    pub cap_order: [u8; 4],
 }
 
 /// Result of a shred command.

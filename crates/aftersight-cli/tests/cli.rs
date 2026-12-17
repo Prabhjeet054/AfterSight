@@ -35,6 +35,10 @@ struct Fake {
 
 impl Fake {
     async fn start(overrides: Vec<(&str, u16, Value)>) -> Self {
+        Self::boot(overrides, &[]).await
+    }
+
+    async fn boot(overrides: Vec<(&str, u16, Value)>, media: &[(&str, &'static [u8])]) -> Self {
         let dir = tempfile::tempdir().expect("temp");
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))
             .expect("chmod");
@@ -47,6 +51,9 @@ impl Fake {
                 key.to_owned(),
                 (status, "application/json", body.to_string().into_bytes()),
             );
+        }
+        for (key, bytes) in media {
+            replies.insert((*key).to_owned(), (200, "audio/ogg", bytes.to_vec()));
         }
         let replies = Arc::new(replies);
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -141,6 +148,10 @@ fn defaults() -> Replies {
         (404, "application/json", br#"{"code":"AS-API-404","message":"not found"}"#.to_vec()),
     );
     replies.insert("POST /v1/export".into(), ok(json!({ "audit_id": 77 })));
+    replies.insert(
+        "GET /v1/transcripts/search".into(),
+        ok(json!({ "untrusted": true, "hits": [], "next": null })),
+    );
     replies.insert("POST /v1/forget".into(), ok(json!({ "frames_removed": 3 })));
     replies.insert("POST /v1/capture/pause".into(), ok(json!({ "paused": true, "until": null })));
     replies.insert(
@@ -493,4 +504,91 @@ async fn export_audits_first_and_writes_private_files() {
     let again =
         fake.run(&["export", "--from", "0", "--to", "now", "--out", &target_text], None).await;
     assert_eq!(code(&again), 2, "a non-empty directory must be refused");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn export_writes_transcripts_and_audio_without_vectors_or_embeddings() {
+    let transcript = json!({
+        "untrusted": true,
+        "hits": [{
+            "id": 9,
+            "start_ts": 1,
+            "end_ts": 2,
+            "meeting": 1,
+            "chunk": 9,
+            "snippet": "hello from the meeting",
+            "rank": 0.0,
+            "speaker": { "id": 1, "label": "Speaker 1" }
+        }],
+        "next": null
+    });
+    let ogg = b"OggS-spoken-audio";
+    let fake = Fake::boot(
+        vec![("GET /v1/transcripts/search", 200, transcript)],
+        &[("GET /v1/audio/chunks/9/stream", ogg.as_slice())],
+    )
+    .await;
+    let out = tempfile::tempdir().expect("temp");
+    let target = out.path().join("export");
+    let target_text = target.to_str().expect("utf8").to_owned();
+    let output = fake
+        .run(
+            &[
+                "export",
+                "--from",
+                "0",
+                "--to",
+                "now",
+                "--out",
+                &target_text,
+                "--include-audio",
+                "--json",
+            ],
+            None,
+        )
+        .await;
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    assert!(stderr(&output).contains("decrypted audio"));
+    let value = json_line(&output);
+    assert_eq!(value["audit_id"], 77);
+    assert_eq!(value["transcripts"], 1);
+    assert_eq!(value["audio"], 1);
+    let paths: Vec<String> = fake.seen().iter().map(|request| request.path.clone()).collect();
+    let audit = paths.iter().position(|path| path == "/v1/export").expect("audit");
+    let read = paths.iter().position(|path| path.starts_with("/v1/transcripts")).expect("read");
+    assert!(audit < read, "export was not audited first: {paths:?}");
+    let audit_body = &fake.seen()[audit].body;
+    assert!(audit_body.contains("\"include_audio\":true"), "{audit_body}");
+    let mode = |path: &Path| std::fs::metadata(path).expect("meta").permissions().mode() & 0o777;
+    assert_eq!(mode(&target), 0o700);
+    for name in ["transcripts/9.json", "transcripts/9.txt", "audio/9.ogg", "manifest.json"] {
+        assert_eq!(mode(&target.join(name)), 0o600, "{name}");
+    }
+    let written = std::fs::read(target.join("transcripts/9.json")).expect("json");
+    let parsed: Value = serde_json::from_slice(&written).expect("parse");
+    assert_eq!(parsed["speaker"], "Speaker 1");
+    assert!(parsed.get("embedding").is_none());
+    assert!(parsed.get("vector").is_none());
+    let mut blob = Vec::new();
+    for file in files_under(&target) {
+        blob.extend(std::fs::read(&file).expect("read"));
+    }
+    let text = String::from_utf8_lossy(&blob);
+    assert!(!text.to_ascii_lowercase().contains("embedding"));
+    assert!(!text.contains("float["));
+    // A 384-d vector written as text is a long run of decimals. Timestamps are not.
+    assert!(!text.contains("0.0,") && !text.contains("0.1,"), "{text}");
+}
+
+fn files_under(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(files_under(&path));
+        } else if path.is_file() {
+            files.push(path);
+        }
+    }
+    files
 }

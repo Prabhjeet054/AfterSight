@@ -1087,6 +1087,8 @@ pub struct RetentionPatch {
     /// Storage cap in gigabytes.
     #[schema(minimum = 1, maximum = 100_000)]
     pub max_storage_gb: Option<u32>,
+    /// Also delete oldest transcripts and frame text when still over the cap.
+    pub shred_text_over_cap: Option<bool>,
 }
 
 /// API listener changes. They apply at the next daemon start.
@@ -1260,6 +1262,10 @@ pub struct ExportRequest {
     pub from: i64,
     /// Inclusive end, Unix milliseconds. Must not be before `from`.
     pub to: i64,
+    /// Also export decrypted Ogg/Opus audio. Vectors and speaker embeddings
+    /// are never included.
+    #[serde(default)]
+    pub include_audio: bool,
 }
 
 /// `POST /v1/export`.

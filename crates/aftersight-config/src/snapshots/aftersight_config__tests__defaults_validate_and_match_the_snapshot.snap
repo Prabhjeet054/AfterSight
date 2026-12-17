@@ -48,6 +48,7 @@ redact_existing_images = false
 [retention]
 keep_days = 30
 max_storage_gb = 20
+shred_text_over_cap = false
 
 [api]
 uds_enabled = true

@@ -345,6 +345,10 @@ pub struct ExportArgs {
     /// Directory to create. It must not exist, or must be empty.
     #[arg(long)]
     pub out: PathBuf,
+    /// Also write decrypted audio (Ogg/Opus). The files are not encrypted.
+    /// Vectors and speaker embeddings are never exported.
+    #[arg(long)]
+    pub include_audio: bool,
 }
 
 #[cfg(test)]

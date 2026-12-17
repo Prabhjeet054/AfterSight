@@ -82,6 +82,7 @@ export const MOCK_COMMANDS = [
   "update_privacy",
   "app_catalog",
   "delete_all_data",
+  "export_history",
   "check_for_update",
   "install_update",
   "set_mute_shortcut",
@@ -1047,7 +1048,12 @@ export class MockDaemon {
         this.frames = [];
         this.details.clear();
         this.captureEnabled = false;
+        if (args["removeModels"] === true) {
+          this.manifest = [];
+        }
         return { key_destroyed: true, files_removed: true, restarting: true };
+      case "export_history":
+        return { audit_id: 1, transcripts: 1, audio: args["includeAudio"] === true ? 1 : 0, frames: 1 };
       case "list_chat_sessions":
         return {
           sessions: this.chats.map((session) => ({

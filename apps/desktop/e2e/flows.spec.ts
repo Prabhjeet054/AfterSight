@@ -148,7 +148,7 @@ test("delete all data needs two confirmations and the typed phrase, then returns
   await expect(go).toBeEnabled();
   await go.click();
   expect((await calls(page)).filter((call) => call.command === "delete_all_data").map((call) => call.args)).toEqual([
-    { confirm: "delete all data" },
+    { confirm: "delete all data", removeModels: false },
   ]);
   // The restarted daemon has capture off, so the app is back at setup.
   await expect(page.getByRole("heading", { level: 1 })).not.toHaveText("Privacy", { timeout: 15_000 });

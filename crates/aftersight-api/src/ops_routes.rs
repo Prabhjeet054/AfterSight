@@ -117,7 +117,10 @@ pub async fn export(state: AppState, request: Request<Body>) -> Response {
     if body.from > body.to {
         return invalid("from is after to");
     }
-    let target = format!("{}..{}", body.from, body.to);
+    let mut target = format!("{}..{}", body.from, body.to);
+    if body.include_audio {
+        target.push_str(" audio");
+    }
     match state
         .writer
         .append_chained_audit(

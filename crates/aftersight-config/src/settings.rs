@@ -194,6 +194,9 @@ pub struct RetentionSettings {
     /// Stop capture when the data directory exceeds this many gigabytes.
     #[cfg_attr(feature = "openapi", schema(minimum = 1, maximum = 100_000))]
     pub max_storage_gb: u32,
+    /// When the store is still over `max_storage_gb` after audio, screen media,
+    /// and vectors, also delete the oldest transcripts and frame text.
+    pub shred_text_over_cap: bool,
 }
 
 /// How the local API listens.
@@ -373,7 +376,7 @@ impl Default for PrivacySettings {
 
 impl Default for RetentionSettings {
     fn default() -> Self {
-        Self { keep_days: 30, max_storage_gb: 20 }
+        Self { keep_days: 30, max_storage_gb: 20, shred_text_over_cap: false }
     }
 }
 
@@ -483,6 +486,9 @@ impl Settings {
         }
         if next.retention.max_storage_gb > self.retention.max_storage_gb {
             fields.push("retention.max_storage_gb");
+        }
+        if self.retention.shred_text_over_cap && !next.retention.shred_text_over_cap {
+            fields.push("retention.shred_text_over_cap");
         }
         self.phase1_weakening_fields(next, &mut fields);
         fields

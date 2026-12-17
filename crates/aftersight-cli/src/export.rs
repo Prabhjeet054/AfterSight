@@ -24,6 +24,9 @@ use crate::time::{format_utc, now_ms};
 
 const WARNING: &str = "warning: the export is NOT encrypted. Anyone who can read the output \
                        directory can read this part of your screen history. Delete it when done.";
+const AUDIO_WARNING: &str = "warning: decrypted audio is in this export. Anyone who can read \
+                             these files can hear what was said, including secrets that were \
+                             scrubbed from the transcript. Delete the folder when done.";
 const RETRIES: u32 = 8;
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 const PAGE: u32 = MAX_LIMIT as u32;
@@ -39,6 +42,9 @@ struct Manifest {
     frames: u64,
     images: u64,
     images_missing: u64,
+    transcripts: u64,
+    audio: u64,
+    audio_missing: u64,
     untrusted: bool,
 }
 
@@ -46,7 +52,7 @@ pub async fn run(args: ExportArgs, json: bool) -> Result<(), Failure> {
     if args.from > args.to {
         return Err(Failure::usage("--from is after --to"));
     }
-    let client = auth::client(Scope::Read).await?;
+    let client = auth::client(Scope::Admin).await?;
     prepare_dir(&args.out)?;
     let frames_dir = args.out.join("frames");
     DirBuilder::new()
@@ -54,7 +60,10 @@ pub async fn run(args: ExportArgs, json: bool) -> Result<(), Failure> {
         .create(&frames_dir)
         .map_err(|_| Failure::error("the frames directory could not be created"))?;
     eprintln!("{WARNING}");
-    let started = retry(|| client.start_export(args.from, args.to)).await?;
+    if args.include_audio {
+        eprintln!("{AUDIO_WARNING}");
+    }
+    let started = retry(|| client.start_export(args.from, args.to, args.include_audio)).await?;
     let mut manifest = Manifest {
         version: JSON_VERSION,
         encrypted: false,
@@ -65,9 +74,13 @@ pub async fn run(args: ExportArgs, json: bool) -> Result<(), Failure> {
         frames: 0,
         images: 0,
         images_missing: 0,
+        transcripts: 0,
+        audio: 0,
+        audio_missing: 0,
         untrusted: true,
     };
     copy_frames(&client, &args, &frames_dir, &mut manifest).await?;
+    copy_transcripts(&client, &args, &mut manifest).await?;
     let bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|_| Failure::error("the manifest could not be encoded"))?;
     write_private(&args.out.join("manifest.json"), &bytes)?;
@@ -80,12 +93,16 @@ pub async fn run(args: ExportArgs, json: bool) -> Result<(), Failure> {
             frames: manifest.frames,
             images: manifest.images,
             images_missing: manifest.images_missing,
+            transcripts: manifest.transcripts,
+            audio: manifest.audio,
+            audio_missing: manifest.audio_missing,
         });
     }
     println!(
-        "Exported {} frame(s) and {} image(s) from {} to {} into {}.",
+        "Exported {} frame(s), {} image(s), and {} transcript(s) from {} to {} into {}.",
         manifest.frames,
         manifest.images,
+        manifest.transcripts,
         format_utc(args.from),
         format_utc(args.to),
         args.out.display()
@@ -133,6 +150,77 @@ async fn copy_frames(
                     manifest.images_missing += 1
                 }
                 Err(failure) => return Err(failure),
+            }
+        }
+        match page.next {
+            Some(next) => cursor = Some(next),
+            None => return Ok(()),
+        }
+    }
+}
+
+/// Scrubbed transcript text as JSON and plain text. Audio is optional Ogg/Opus.
+/// Embeddings are not a field on these responses and are not written.
+async fn copy_transcripts(
+    client: &LocalClient,
+    args: &ExportArgs,
+    manifest: &mut Manifest,
+) -> Result<(), Failure> {
+    let mut cursor = None;
+    let mut dir: Option<std::path::PathBuf> = None;
+    loop {
+        let page = retry(|| {
+            client.transcripts("", Some(args.from), Some(args.to), None, PAGE, cursor.as_deref())
+        })
+        .await?;
+        for hit in page.hits {
+            let transcripts = match &dir {
+                Some(path) => path.clone(),
+                None => {
+                    let path = args.out.join("transcripts");
+                    DirBuilder::new().mode(0o700).create(&path).map_err(|_| {
+                        Failure::error("the transcripts directory could not be created")
+                    })?;
+                    dir = Some(path.clone());
+                    path
+                }
+            };
+            let body = serde_json::json!({
+                "untrusted": true,
+                "id": hit.id,
+                "start_ts": hit.start_ts,
+                "end_ts": hit.end_ts,
+                "meeting": hit.meeting,
+                "text": hit.snippet,
+                "speaker": hit.speaker.as_ref().map(|speaker| speaker.label.clone()),
+            });
+            let bytes = serde_json::to_vec_pretty(&body)
+                .map_err(|_| Failure::error("a transcript could not be encoded"))?;
+            write_private(&transcripts.join(format!("{}.json", hit.id)), &bytes)?;
+            write_private(
+                transcripts.join(format!("{}.txt", hit.id)).as_path(),
+                hit.snippet.as_bytes(),
+            )?;
+            manifest.transcripts += 1;
+            if args.include_audio {
+                if let Some(chunk) = hit.chunk {
+                    match retry(|| client.audio_chunk(chunk)).await {
+                        Ok(ogg) => {
+                            let audio = args.out.join("audio");
+                            if !audio.exists() {
+                                DirBuilder::new().mode(0o700).create(&audio).map_err(|_| {
+                                    Failure::error("the audio directory could not be created")
+                                })?;
+                            }
+                            write_private(&audio.join(format!("{chunk}.ogg")), &ogg)?;
+                            manifest.audio += 1;
+                        }
+                        Err(failure) if failure.code.as_deref() == Some("AS-API-404") => {
+                            manifest.audio_missing += 1;
+                        }
+                        Err(failure) => return Err(failure),
+                    }
+                }
             }
         }
         match page.next {

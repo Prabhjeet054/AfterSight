@@ -13,7 +13,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::{statement_error, StatementError};
 use crate::media::MediaCleanup;
 use crate::open::sibling;
-use crate::rows::{ForgetOutcome, OpenedSegmentKey, RetentionReport, ShredOutcome};
+use crate::rows::{ForgetOutcome, OpenedSegmentKey, RetainPolicy, RetentionReport, ShredOutcome};
 use crate::write_sql::{
     self, clear_segment_key, delete_range_batch, delete_segment_batch, insert_sealed_segment,
     DELETE_BATCH,
@@ -117,6 +117,8 @@ pub(crate) struct ForgetJob {
     pub delete_cited_chats: bool,
     phase: ForgetPhase,
     frames_removed: u64,
+    audio_chunks_removed: u64,
+    transcripts_removed: u64,
     chats: crate::ChatForgotten,
     paths: Vec<String>,
 }
@@ -125,6 +127,14 @@ enum ForgetPhase {
     Persist,
     ShredKeys,
     DeleteRows,
+    /// Wrapped audio keys for hours the range covers, before their files.
+    AudioKeys,
+    /// Chunk rows and files of those hours. Transcripts stay until the next phase.
+    AudioRows,
+    /// Transcripts, their FTS rows, turns, and the chunks and vectors that cite them.
+    Transcripts,
+    /// Meetings fully inside the range are deleted. A meeting the range cuts is trimmed.
+    Meetings,
     Media,
     Chats,
     Finish,
@@ -148,22 +158,44 @@ enum ShredPhase {
 pub(crate) struct RetainJob {
     pub now: i64,
     cutoff: i64,
+    audio_cutoff: i64,
+    transcript_cutoff: i64,
     live: i64,
     limit_bytes: u64,
     target_bytes: u64,
+    remember_speakers: bool,
+    shred_text_over_cap: bool,
     phase: RetainPhase,
     current: Option<SegmentId>,
+    /// Audio segment being shredded, once its wrapped key is already gone.
+    audio_id: Option<i64>,
     reducing: bool,
     frames_removed: u64,
     segments: u64,
+    audio_segments: u64,
+    transcripts_removed: u64,
+    vectors_removed: u64,
     media_removed: u64,
     chat_removed: u64,
     chat_marked: u64,
+    /// 1 audio, 2 screen media, 3 vectors, 4 text. Zeros are unused.
+    cap_order: [u8; 4],
 }
 
 enum RetainPhase {
+    /// Screen segments older than `keep_days`, key first, rows included.
     Age,
+    /// Audio hours older than `keep_audio_days`. Transcripts stay.
+    AgeAudio,
+    /// Transcripts older than `keep_transcripts_days`, with their chunks and vectors.
+    AgeText,
+    /// Voiceprints go when `remember_speakers` is off.
+    Speakers,
+    /// Over the cap: oldest audio, then screen media, then vectors, then text.
+    CapAudio,
     Cap,
+    CapVectors,
+    CapText,
     Chats,
     Media,
 }
@@ -175,6 +207,7 @@ pub(crate) struct SweepJob {
 
 enum SweepPhase {
     Rows,
+    Audio,
     Media,
 }
 
@@ -193,6 +226,8 @@ impl ForgetJob {
             delete_cited_chats,
             phase: ForgetPhase::Persist,
             frames_removed: 0,
+            audio_chunks_removed: 0,
+            transcripts_removed: 0,
             chats: crate::ChatForgotten::default(),
             paths: Vec::new(),
         }
@@ -206,23 +241,37 @@ impl ShredJob {
 }
 
 impl RetainJob {
-    pub(crate) fn start(now: i64, keep_days: u32, max_storage_gb: u32) -> Self {
-        let days = i64::from(keep_days);
+    /// Retention for every data class. Audio is shorter than screen when asked.
+    pub(crate) fn start_with(now: i64, policy: RetainPolicy) -> Self {
+        let days = i64::from(policy.keep_days);
+        let audio_days = i64::from(policy.keep_audio_days);
+        let text_days = i64::from(policy.keep_transcripts_days);
         Self {
             now,
             cutoff: now.saturating_sub(days.saturating_mul(DAY_MS)),
+            audio_cutoff: now.saturating_sub(audio_days.saturating_mul(DAY_MS)),
+            transcript_cutoff: now.saturating_sub(text_days.saturating_mul(DAY_MS)),
             live: hour_start(now),
-            limit_bytes: u64::from(max_storage_gb).saturating_mul(GIGABYTE),
-            target_bytes: u64::from(max_storage_gb).saturating_mul(GIGABYTE).saturating_mul(90)
+            limit_bytes: u64::from(policy.max_storage_gb).saturating_mul(GIGABYTE),
+            target_bytes: u64::from(policy.max_storage_gb)
+                .saturating_mul(GIGABYTE)
+                .saturating_mul(90)
                 / 100,
+            remember_speakers: policy.remember_speakers,
+            shred_text_over_cap: policy.shred_text_over_cap,
             phase: RetainPhase::Age,
             current: None,
+            audio_id: None,
             reducing: false,
             frames_removed: 0,
             segments: 0,
+            audio_segments: 0,
+            transcripts_removed: 0,
+            vectors_removed: 0,
             media_removed: 0,
             chat_removed: 0,
             chat_marked: 0,
+            cap_order: [0; 4],
         }
     }
 }
@@ -302,8 +351,30 @@ fn step_forget(
             job.frames_removed = job.frames_removed.saturating_add(u64_of(count)?);
             job.paths.extend(paths);
             if count < DELETE_BATCH {
-                job.phase = ForgetPhase::Media;
+                job.phase = ForgetPhase::AudioKeys;
             }
+            Ok(Progress::More)
+        }
+        ForgetPhase::AudioKeys => shred_next_audio(conn, job, ctx),
+        ForgetPhase::AudioRows => {
+            let count = delete_audio_batch(conn, job.from_ts, job.to_ts, false)?;
+            job.audio_chunks_removed = job.audio_chunks_removed.saturating_add(count);
+            if count < u64::try_from(DELETE_BATCH).unwrap_or(u64::MAX) {
+                job.phase = ForgetPhase::Transcripts;
+            }
+            Ok(Progress::More)
+        }
+        ForgetPhase::Transcripts => {
+            let count = delete_transcript_batch(conn, job.from_ts, job.to_ts)?;
+            job.transcripts_removed = job.transcripts_removed.saturating_add(count);
+            if count < u64::try_from(DELETE_BATCH).unwrap_or(u64::MAX) {
+                job.phase = ForgetPhase::Meetings;
+            }
+            Ok(Progress::More)
+        }
+        ForgetPhase::Meetings => {
+            trim_meetings(conn, job.from_ts, job.to_ts)?;
+            job.phase = ForgetPhase::Media;
             Ok(Progress::More)
         }
         ForgetPhase::Media => {
@@ -385,7 +456,20 @@ fn step_retain(
 ) -> Result<Progress, StatementError> {
     match job.phase {
         RetainPhase::Age => age_step(conn, job, ctx),
+        RetainPhase::AgeAudio => age_audio_step(conn, job, ctx),
+        RetainPhase::AgeText => age_text_step(conn, job),
+        RetainPhase::Speakers => {
+            if !job.remember_speakers {
+                let _ = crate::speaker_sql::forget_speaker_embeddings(conn, true)?;
+            }
+            job.phase = RetainPhase::CapAudio;
+            job.reducing = false;
+            Ok(Progress::More)
+        }
+        RetainPhase::CapAudio => cap_audio_step(conn, job, ctx),
         RetainPhase::Cap => cap_step(conn, job, ctx),
+        RetainPhase::CapVectors => cap_vectors_step(conn, job, ctx),
+        RetainPhase::CapText => cap_text_step(conn, job, ctx),
         RetainPhase::Chats => {
             // Chat history follows `keep_days` (not the storage cap); an
             // answer that cited what age or the cap deleted loses the ids.
@@ -405,6 +489,10 @@ fn step_retain(
                     media_remaining: media_left(conn)?,
                     chat_messages_removed: job.chat_removed,
                     chat_messages_marked: job.chat_marked,
+                    audio_segments_shredded: job.audio_segments,
+                    transcripts_removed: job.transcripts_removed,
+                    vectors_removed: job.vectors_removed,
+                    cap_order: job.cap_order,
                 })))
             } else {
                 Ok(Progress::More)
@@ -421,7 +509,7 @@ fn age_step(
     if job.current.is_none() {
         job.current = next_segment(conn, Some(job.cutoff), job.live)?;
         if job.current.is_none() {
-            job.phase = RetainPhase::Cap;
+            job.phase = RetainPhase::AgeAudio;
             return Ok(Progress::More);
         }
     }
@@ -437,29 +525,22 @@ fn cap_step(
     ctx: &StepCtx<'_>,
 ) -> Result<Progress, StatementError> {
     if job.current.is_none() {
-        let usage = usage_bytes(ctx);
-        if !job.reducing {
-            if usage <= job.limit_bytes {
-                job.phase = RetainPhase::Chats;
-                return Ok(Progress::More);
-            }
-            job.reducing = true;
-        }
-        if usage <= job.target_bytes {
-            job.reducing = false;
-            job.phase = RetainPhase::Chats;
+        if !still_over(job, ctx) {
             return Ok(Progress::More);
         }
-        job.current = next_segment(conn, None, job.live)?;
+        // Screen media: the key and the image go. Frame text stays unless the
+        // store is still over the cap after vectors, and text shredding is on.
+        job.current = next_keyed_segment(conn, job.live)?;
         if job.current.is_none() {
-            job.phase = RetainPhase::Chats;
+            job.phase = RetainPhase::CapVectors;
             return Ok(Progress::More);
         }
+        note_cap(job, 2);
     }
     let Some(id) = job.current else {
         return Err(StatementError::Db(DbError::Operation));
     };
-    drive_segment(conn, job, ctx, id, RetainPhase::Cap)
+    release_screen_media(conn, job, ctx, id)
 }
 
 fn drive_segment(
@@ -496,7 +577,7 @@ fn step_sweep(
             if job.current.is_none() {
                 job.current = next_partial(conn)?;
                 if job.current.is_none() {
-                    job.phase = SweepPhase::Media;
+                    job.phase = SweepPhase::Audio;
                     return Ok(Progress::More);
                 }
             }
@@ -508,6 +589,13 @@ fn step_sweep(
                 let at = shredded_stamp(conn, id)?;
                 audit_segment(conn, ctx.audit, id, at)?;
                 job.current = None;
+            }
+            Ok(Progress::More)
+        }
+        SweepPhase::Audio => {
+            let count = delete_shredded_audio_batch(conn)?;
+            if count < u64::try_from(DELETE_BATCH).unwrap_or(u64::MAX) {
+                job.phase = SweepPhase::Media;
             }
             Ok(Progress::More)
         }
@@ -529,6 +617,7 @@ fn finish_forget(
     // An FTS5 delete leaves the words in older index segments until they
     // merge; a user's forget merges them now, before the checkpoint.
     crate::write_sql::purge_frame_index(conn)?;
+    purge_transcript_index(conn)?;
     checkpoint(conn)?;
     let id = job.request_id.ok_or(StatementError::Db(DbError::Operation))?;
     let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
@@ -549,7 +638,14 @@ fn finish_forget(
     tx.commit().map_err(|err| statement_error(&err))?;
     let frames = job.frames_removed;
     let paths = std::mem::take(&mut job.paths);
-    Ok(Progress::Finished(Outcome::Forget(ForgetOutcome::new(id, frames, job.chats, paths))))
+    Ok(Progress::Finished(Outcome::Forget(ForgetOutcome::new(
+        id,
+        frames,
+        job.audio_chunks_removed,
+        job.transcripts_removed,
+        job.chats,
+        paths,
+    ))))
 }
 
 enum Clear {
@@ -700,6 +796,20 @@ fn sweep_needed(conn: &Connection) -> Result<bool, StatementError> {
     if partial > 0 {
         return Ok(true);
     }
+    let audio: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM audio_segments
+             WHERE shredded_at IS NOT NULL
+               AND EXISTS (
+                   SELECT 1 FROM audio_chunks WHERE audio_chunks.segment_id = audio_segments.id
+               )",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|err| statement_error(&err))?;
+    if audio > 0 {
+        return Ok(true);
+    }
     Ok(media_left(conn)? > 0)
 }
 
@@ -812,6 +922,528 @@ pub(crate) fn checkpoint(conn: &Connection) -> Result<(), StatementError> {
     Ok(())
 }
 
+fn shred_next_audio(
+    conn: &Connection,
+    job: &mut ForgetJob,
+    ctx: &StepCtx<'_>,
+) -> Result<Progress, StatementError> {
+    let Some(id) = next_audio_covered(conn, job.from_ts, job.to_ts)? else {
+        job.phase = ForgetPhase::AudioRows;
+        return Ok(Progress::More);
+    };
+    match clear_audio_key(conn, id, job.requested_at, ctx)? {
+        Clear::Stop => Ok(Progress::StoppedAfterKey),
+        Clear::Continue => Ok(Progress::More),
+    }
+}
+
+fn age_audio_step(
+    conn: &Connection,
+    job: &mut RetainJob,
+    ctx: &StepCtx<'_>,
+) -> Result<Progress, StatementError> {
+    if job.audio_id.is_none() {
+        job.audio_id = next_audio_segment(conn, Some(job.audio_cutoff), job.live)?;
+        if job.audio_id.is_none() {
+            job.phase = RetainPhase::AgeText;
+            return Ok(Progress::More);
+        }
+    }
+    let Some(id) = job.audio_id else {
+        return Err(StatementError::Db(DbError::Operation));
+    };
+    drive_audio(conn, job, ctx, id, RetainPhase::AgeAudio, false)
+}
+
+fn age_text_step(conn: &Connection, job: &mut RetainJob) -> Result<Progress, StatementError> {
+    let count = delete_transcript_batch(conn, i64::MIN, job.transcript_cutoff.saturating_sub(1))?;
+    job.transcripts_removed = job.transcripts_removed.saturating_add(count);
+    if count < u64::try_from(DELETE_BATCH).unwrap_or(u64::MAX) {
+        job.phase = RetainPhase::Speakers;
+    }
+    Ok(Progress::More)
+}
+
+fn cap_audio_step(
+    conn: &Connection,
+    job: &mut RetainJob,
+    ctx: &StepCtx<'_>,
+) -> Result<Progress, StatementError> {
+    if job.audio_id.is_none() {
+        if !still_over(job, ctx) {
+            return Ok(Progress::More);
+        }
+        job.audio_id = next_audio_segment(conn, None, job.live)?;
+        if job.audio_id.is_none() {
+            job.phase = RetainPhase::Cap;
+            return Ok(Progress::More);
+        }
+        note_cap(job, 1);
+    }
+    let Some(id) = job.audio_id else {
+        return Err(StatementError::Db(DbError::Operation));
+    };
+    drive_audio(conn, job, ctx, id, RetainPhase::CapAudio, false)
+}
+
+fn cap_vectors_step(
+    conn: &Connection,
+    job: &mut RetainJob,
+    ctx: &StepCtx<'_>,
+) -> Result<Progress, StatementError> {
+    if !still_over(job, ctx) {
+        return Ok(Progress::More);
+    }
+    let removed = crate::index_sql::drop_oldest_vectors(conn, DELETE_BATCH)?;
+    if removed == 0 {
+        job.phase = if job.shred_text_over_cap { RetainPhase::CapText } else { RetainPhase::Chats };
+        return Ok(Progress::More);
+    }
+    note_cap(job, 3);
+    job.vectors_removed = job.vectors_removed.saturating_add(removed);
+    Ok(Progress::More)
+}
+
+fn cap_text_step(
+    conn: &Connection,
+    job: &mut RetainJob,
+    ctx: &StepCtx<'_>,
+) -> Result<Progress, StatementError> {
+    if !job.shred_text_over_cap || !still_over(job, ctx) {
+        job.phase = RetainPhase::Chats;
+        return Ok(Progress::More);
+    }
+    let transcripts = delete_transcript_batch(conn, i64::MIN, i64::MAX)?;
+    let frames = if transcripts < u64::try_from(DELETE_BATCH).unwrap_or(u64::MAX) {
+        let (count, _paths) = delete_oldest_frames(conn)?;
+        u64_of(count)?
+    } else {
+        0
+    };
+    if transcripts == 0 && frames == 0 {
+        job.phase = RetainPhase::Chats;
+        return Ok(Progress::More);
+    }
+    note_cap(job, 4);
+    job.transcripts_removed = job.transcripts_removed.saturating_add(transcripts);
+    job.frames_removed = job.frames_removed.saturating_add(frames);
+    Ok(Progress::More)
+}
+
+fn still_over(job: &mut RetainJob, ctx: &StepCtx<'_>) -> bool {
+    let usage = usage_bytes(ctx);
+    if !job.reducing {
+        if usage <= job.limit_bytes {
+            job.phase = RetainPhase::Chats;
+            return false;
+        }
+        job.reducing = true;
+    }
+    if usage <= job.target_bytes {
+        job.reducing = false;
+        job.phase = RetainPhase::Chats;
+        return false;
+    }
+    true
+}
+
+fn note_cap(job: &mut RetainJob, step: u8) {
+    if job.cap_order.contains(&step) {
+        return;
+    }
+    if let Some(slot) = job.cap_order.iter_mut().find(|slot| **slot == 0) {
+        *slot = step;
+    }
+}
+
+fn drive_audio(
+    conn: &Connection,
+    job: &mut RetainJob,
+    ctx: &StepCtx<'_>,
+    id: i64,
+    phase: RetainPhase,
+    detach_speakers: bool,
+) -> Result<Progress, StatementError> {
+    if audio_key_present(conn, id)? {
+        return match clear_audio_key(conn, id, job.now, ctx)? {
+            Clear::Stop => Ok(Progress::StoppedAfterKey),
+            Clear::Continue => Ok(Progress::More),
+        };
+    }
+    let count = delete_audio_of_segment(conn, id, detach_speakers || job.remember_speakers)?;
+    if count < u64::try_from(DELETE_BATCH).unwrap_or(u64::MAX) {
+        audit_audio(conn, ctx.audit, id, job.now)?;
+        job.audio_segments = job.audio_segments.saturating_add(1);
+        job.audio_id = None;
+        job.phase = phase;
+    }
+    Ok(Progress::More)
+}
+
+fn release_screen_media(
+    conn: &Connection,
+    job: &mut RetainJob,
+    ctx: &StepCtx<'_>,
+    id: SegmentId,
+) -> Result<Progress, StatementError> {
+    if marker_missing(conn, id)? {
+        return match clear_and_maybe_stop(conn, id, job.now, ctx)? {
+            Clear::Stop => Ok(Progress::StoppedAfterKey),
+            Clear::Continue => Ok(Progress::More),
+        };
+    }
+    queue_segment_media(conn, id)?;
+    audit_segment(conn, ctx.audit, id, job.now)?;
+    job.segments = job.segments.saturating_add(1);
+    job.current = None;
+    job.phase = RetainPhase::Cap;
+    Ok(Progress::More)
+}
+
+fn clear_audio_key(
+    conn: &Connection,
+    id: i64,
+    at: i64,
+    ctx: &StepCtx<'_>,
+) -> Result<Clear, StatementError> {
+    let cleared = conn
+        .execute(
+            "UPDATE audio_segments SET wrapped_key = NULL, shredded_at = MAX(?2, started_at)
+             WHERE id = ?1 AND wrapped_key IS NOT NULL",
+            params![id, at],
+        )
+        .map_err(|err| statement_error(&err))?;
+    if cleared > 0 {
+        checkpoint(conn)?;
+        if ctx.stop_after_key {
+            return Ok(Clear::Stop);
+        }
+    }
+    Ok(Clear::Continue)
+}
+
+fn audio_key_present(conn: &Connection, id: i64) -> Result<bool, StatementError> {
+    conn.query_row(
+        "SELECT wrapped_key IS NOT NULL FROM audio_segments WHERE id = ?1",
+        params![id],
+        |row| row.get(0),
+    )
+    .map_err(|err| statement_error(&err))
+}
+
+fn next_audio_covered(
+    conn: &Connection,
+    from_ts: i64,
+    to_ts: i64,
+) -> Result<Option<i64>, StatementError> {
+    optional_id(
+        conn,
+        "SELECT id FROM audio_segments
+         WHERE shredded_at IS NULL AND wrapped_key IS NOT NULL
+           AND started_at <= ?2
+           AND COALESCE(ended_at, started_at) >= ?1
+         ORDER BY started_at, id
+         LIMIT 1",
+        params![from_ts, to_ts],
+    )
+}
+
+fn next_audio_segment(
+    conn: &Connection,
+    cutoff: Option<i64>,
+    live: i64,
+) -> Result<Option<i64>, StatementError> {
+    match cutoff {
+        Some(cutoff) => optional_id(
+            conn,
+            "SELECT id FROM audio_segments
+             WHERE started_at < ?1 AND started_at != ?2
+               AND (wrapped_key IS NOT NULL
+                    OR EXISTS (
+                        SELECT 1 FROM audio_chunks
+                        WHERE audio_chunks.segment_id = audio_segments.id
+                    ))
+             ORDER BY started_at, id
+             LIMIT 1",
+            params![cutoff, live],
+        ),
+        None => optional_id(
+            conn,
+            "SELECT id FROM audio_segments
+             WHERE started_at != ?1 AND wrapped_key IS NOT NULL
+             ORDER BY started_at, id
+             LIMIT 1",
+            params![live],
+        ),
+    }
+}
+
+fn next_keyed_segment(conn: &Connection, live: i64) -> Result<Option<SegmentId>, StatementError> {
+    let id = optional_id(
+        conn,
+        "SELECT id FROM segments
+         WHERE started_at != ?1 AND wrapped_key IS NOT NULL
+         ORDER BY started_at, id
+         LIMIT 1",
+        params![live],
+    )?;
+    Ok(id.map(SegmentId::from_raw))
+}
+
+/// Deletes a batch of chunks whose hour was shredded and overlaps `[from, to]`.
+///
+/// `detach_speakers` keeps a voiceprint by clearing its chunk link first.
+/// Otherwise the chunk delete cascades the embedding.
+fn delete_audio_batch(
+    conn: &Connection,
+    from_ts: i64,
+    to_ts: i64,
+    detach_speakers: bool,
+) -> Result<u64, StatementError> {
+    let ids: Vec<i64> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT c.id FROM audio_chunks c
+                 JOIN audio_segments s ON s.id = c.segment_id
+                 WHERE s.shredded_at IS NOT NULL
+                   AND s.started_at <= ?2
+                   AND COALESCE(s.ended_at, s.started_at) >= ?1
+                 ORDER BY c.id
+                 LIMIT ?3",
+            )
+            .map_err(|err| statement_error(&err))?;
+        let rows = stmt
+            .query_map(params![from_ts, to_ts, DELETE_BATCH], |row| row.get(0))
+            .map_err(|err| statement_error(&err))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|err| statement_error(&err))?
+    };
+    delete_chunk_ids(conn, &ids, detach_speakers)
+}
+
+fn delete_audio_of_segment(
+    conn: &Connection,
+    segment: i64,
+    detach_speakers: bool,
+) -> Result<u64, StatementError> {
+    let ids: Vec<i64> = {
+        let mut stmt = conn
+            .prepare("SELECT id FROM audio_chunks WHERE segment_id = ?1 ORDER BY id LIMIT ?2")
+            .map_err(|err| statement_error(&err))?;
+        let rows = stmt
+            .query_map(params![segment, DELETE_BATCH], |row| row.get(0))
+            .map_err(|err| statement_error(&err))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|err| statement_error(&err))?
+    };
+    delete_chunk_ids(conn, &ids, detach_speakers)
+}
+
+fn delete_shredded_audio_batch(conn: &Connection) -> Result<u64, StatementError> {
+    let ids: Vec<i64> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT c.id FROM audio_chunks c
+                 JOIN audio_segments s ON s.id = c.segment_id
+                 WHERE s.shredded_at IS NOT NULL
+                 ORDER BY c.id
+                 LIMIT ?1",
+            )
+            .map_err(|err| statement_error(&err))?;
+        let rows = stmt
+            .query_map(params![DELETE_BATCH], |row| row.get(0))
+            .map_err(|err| statement_error(&err))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|err| statement_error(&err))?
+    };
+    delete_chunk_ids(conn, &ids, false)
+}
+
+fn delete_chunk_ids(
+    conn: &Connection,
+    ids: &[i64],
+    detach_speakers: bool,
+) -> Result<u64, StatementError> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    {
+        let mut path_of = tx
+            .prepare("SELECT media_path FROM audio_chunks WHERE id = ?1")
+            .map_err(|err| statement_error(&err))?;
+        let mut queue = tx
+            .prepare(
+                "INSERT INTO media_deletions (path, attempts) VALUES (?1, 0)
+                 ON CONFLICT(path) DO NOTHING",
+            )
+            .map_err(|err| statement_error(&err))?;
+        let mut detach = tx
+            .prepare(
+                "UPDATE speaker_embeddings SET source_chunk_id = NULL WHERE source_chunk_id = ?1",
+            )
+            .map_err(|err| statement_error(&err))?;
+        let mut drop_chunk = tx
+            .prepare("DELETE FROM audio_chunks WHERE id = ?1")
+            .map_err(|err| statement_error(&err))?;
+        for id in ids {
+            let path: Option<String> = path_of
+                .query_row(params![id], |row| row.get(0))
+                .map_err(|err| statement_error(&err))?;
+            if detach_speakers {
+                detach.execute(params![id]).map_err(|err| statement_error(&err))?;
+            }
+            drop_chunk.execute(params![id]).map_err(|err| statement_error(&err))?;
+            if let Some(path) = path {
+                queue.execute(params![path]).map_err(|err| statement_error(&err))?;
+            }
+        }
+    }
+    tx.commit().map_err(|err| statement_error(&err))?;
+    u64_of(i64::try_from(ids.len()).unwrap_or(i64::MAX))
+}
+
+/// Deletes transcripts with `start_ts` in `[from, to]`, their search rows,
+/// and the chunks and vectors built from them. Turns cascade.
+fn delete_transcript_batch(
+    conn: &Connection,
+    from_ts: i64,
+    to_ts: i64,
+) -> Result<u64, StatementError> {
+    let rows: Vec<(i64, String)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, text FROM transcripts
+                 WHERE start_ts >= ?1 AND start_ts <= ?2
+                 ORDER BY id
+                 LIMIT ?3",
+            )
+            .map_err(|err| statement_error(&err))?;
+        let queried = stmt
+            .query_map(params![from_ts, to_ts, DELETE_BATCH], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|err| statement_error(&err))?;
+        queried.collect::<Result<Vec<_>, _>>().map_err(|err| statement_error(&err))?
+    };
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    {
+        let mut forget_fts = tx
+            .prepare(
+                "INSERT INTO transcript_fts (transcript_fts, rowid, text) VALUES ('delete', ?1, ?2)",
+            )
+            .map_err(|err| statement_error(&err))?;
+        let mut drop_row = tx
+            .prepare("DELETE FROM transcripts WHERE id = ?1")
+            .map_err(|err| statement_error(&err))?;
+        for (id, text) in &rows {
+            forget_fts.execute(params![id, text]).map_err(|err| statement_error(&err))?;
+            crate::index_sql::drop_chunks_for(&tx, crate::index_sql::IndexSource::Transcript, *id)?;
+            drop_row.execute(params![id]).map_err(|err| statement_error(&err))?;
+        }
+    }
+    crate::index_sql::clamp_positions(&tx, crate::index_sql::IndexSource::Transcript)?;
+    tx.commit().map_err(|err| statement_error(&err))?;
+    u64_of(i64::try_from(rows.len()).unwrap_or(i64::MAX))
+}
+
+fn trim_meetings(conn: &Connection, from_ts: i64, to_ts: i64) -> Result<(), StatementError> {
+    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    tx.execute(
+        "DELETE FROM meetings
+         WHERE started_at >= ?1 AND COALESCE(ended_at, started_at) <= ?2",
+        params![from_ts, to_ts],
+    )
+    .map_err(|err| statement_error(&err))?;
+    // The forgotten window cuts the end: keep what happened before it.
+    tx.execute(
+        "UPDATE meetings SET ended_at = ?1
+         WHERE started_at < ?2 AND COALESCE(ended_at, ?3) >= ?2
+           AND started_at < ?1",
+        params![from_ts.saturating_sub(1), from_ts, to_ts],
+    )
+    .map_err(|err| statement_error(&err))?;
+    // The forgotten window cuts the start: keep what happened after it.
+    tx.execute(
+        "UPDATE meetings SET started_at = ?1
+         WHERE started_at >= ?2 AND started_at <= ?3
+           AND COALESCE(ended_at, started_at) > ?3",
+        params![to_ts.saturating_add(1), from_ts, to_ts],
+    )
+    .map_err(|err| statement_error(&err))?;
+    tx.commit().map_err(|err| statement_error(&err))?;
+    Ok(())
+}
+
+fn queue_segment_media(conn: &Connection, id: SegmentId) -> Result<(), StatementError> {
+    let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
+    let paths: Vec<String> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT media_path FROM frames
+                 WHERE segment_id = ?1 AND media_path IS NOT NULL",
+            )
+            .map_err(|err| statement_error(&err))?;
+        let rows = stmt
+            .query_map(params![id.as_raw()], |row| row.get(0))
+            .map_err(|err| statement_error(&err))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|err| statement_error(&err))?
+    };
+    {
+        let mut queue = tx
+            .prepare(
+                "INSERT INTO media_deletions (path, attempts) VALUES (?1, 0)
+                 ON CONFLICT(path) DO NOTHING",
+            )
+            .map_err(|err| statement_error(&err))?;
+        let mut clear = tx
+            .prepare("UPDATE frames SET media_path = NULL WHERE segment_id = ?1")
+            .map_err(|err| statement_error(&err))?;
+        for path in &paths {
+            queue.execute(params![path]).map_err(|err| statement_error(&err))?;
+        }
+        clear.execute(params![id.as_raw()]).map_err(|err| statement_error(&err))?;
+    }
+    tx.commit().map_err(|err| statement_error(&err))?;
+    Ok(())
+}
+
+fn delete_oldest_frames(conn: &Connection) -> Result<(i64, Vec<String>), StatementError> {
+    let id: Option<i64> =
+        optional_id(conn, "SELECT segment_id FROM frames ORDER BY ts, id LIMIT 1", [])?;
+    let Some(id) = id else {
+        return Ok((0, Vec::new()));
+    };
+    delete_segment_batch(conn, SegmentId::from_raw(id))
+}
+
+fn purge_transcript_index(conn: &Connection) -> Result<(), StatementError> {
+    conn.execute("INSERT INTO transcript_fts(transcript_fts) VALUES ('optimize')", [])
+        .map_err(|err| statement_error(&err))?;
+    Ok(())
+}
+
+fn audit_audio(
+    conn: &Connection,
+    audit: &DerivedKey,
+    id: i64,
+    ts: i64,
+) -> Result<(), StatementError> {
+    let target = id.to_string();
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM audit_log WHERE action = 'audio.shred' AND target = ?1 LIMIT 1",
+            params![target],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|err| statement_error(&err))?;
+    if existing.is_some() {
+        return Ok(());
+    }
+    write_audit(conn, audit, ts, "audio.shred", &target, None)
+}
+
+/// Database pages (the vector index lives in the database file), the WAL, and
+/// media bytes. Screen images and audio files are both under the media root.
 fn usage_bytes(ctx: &StepCtx<'_>) -> u64 {
     file_len(ctx.db_path)
         .saturating_add(file_len(&sibling(ctx.db_path, "-wal")))

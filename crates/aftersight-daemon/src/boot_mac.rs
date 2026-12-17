@@ -495,6 +495,7 @@ impl World<'_> {
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut tick: u32 = 0;
         let mut llm: Option<tokio::task::JoinHandle<()>> = None;
+        let mut retention: Option<tokio::task::JoinHandle<()>> = None;
         loop {
             tokio::select! {
                 _ = terminate.recv() => break,
@@ -531,8 +532,30 @@ impl World<'_> {
                     let idle = llm.as_ref().is_none_or(tokio::task::JoinHandle::is_finished);
                     if tick.is_multiple_of(LLM_EVERY) && idle {
                         let chat = Arc::clone(self.chat);
+                        let for_llm = settings.clone();
                         llm = Some(tokio::spawn(async move {
-                            let _ = publish_llm(&chat, &settings, health_sender().as_ref()).await;
+                            let _ = publish_llm(&chat, &for_llm, health_sender().as_ref()).await;
+                        }));
+                    }
+                    // Retention yields between batches on the writer queue, so
+                    // this await is a spawned task and capture inserts are not
+                    // held behind a whole pass.
+                    let retain_idle =
+                        retention.as_ref().is_none_or(tokio::task::JoinHandle::is_finished);
+                    if tick.is_multiple_of(LLM_EVERY) && retain_idle {
+                        let writer = self.writer.clone();
+                        let policy = aftersight_db::RetainPolicy {
+                            keep_days: settings.retention.keep_days,
+                            keep_audio_days: settings.audio.keep_audio_days,
+                            keep_transcripts_days: settings
+                                .audio
+                                .effective_keep_transcripts_days(settings.retention.keep_days),
+                            max_storage_gb: settings.retention.max_storage_gb,
+                            remember_speakers: settings.audio.remember_speakers,
+                            shred_text_over_cap: settings.retention.shred_text_over_cap,
+                        };
+                        retention = Some(tokio::spawn(async move {
+                            let _ = writer.retain_with(now, policy).await;
                         }));
                     }
                 }

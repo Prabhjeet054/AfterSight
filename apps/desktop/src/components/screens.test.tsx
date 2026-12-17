@@ -160,7 +160,34 @@ test("delete all data needs two confirmations and the exact phrase", async () =>
   await waitFor(() => {
     expect(useApp.getState().screen).toBe("loading");
   });
-  expect(calls("delete_all_data")[0]?.args).toEqual({ confirm: "delete all data" });
+  expect(calls("delete_all_data")[0]?.args).toEqual({ confirm: "delete all data", removeModels: false });
+  await waitFor(
+    () => {
+      expect(useApp.getState().screen).toBe("onboarding");
+    },
+    { timeout: 4_000 },
+  );
+});
+
+test("ticking the models box asks to remove them, then setup starts again", async () => {
+  render(<PrivacyScreen />);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete all data…" }));
+  const warn = await screen.findByRole("alertdialog");
+  fireEvent.click(within(warn).getByRole("checkbox", { name: "Also remove downloaded models" }));
+  fireEvent.click(within(warn).getByRole("button", { name: "Continue…" }));
+  const phrase = await screen.findByLabelText("Confirmation phrase");
+  const go = screen.getByRole("button", { name: "Delete everything" });
+  fireEvent.change(phrase, { target: { value: "delete all data" } });
+  fireEvent.click(go);
+  await waitFor(() => {
+    expect(calls("delete_all_data")[0]?.args).toEqual({ confirm: "delete all data", removeModels: true });
+  });
+  await waitFor(
+    () => {
+      expect(useApp.getState().screen).toBe("onboarding");
+    },
+    { timeout: 4_000 },
+  );
 });
 
 test("a weaker privacy setting asks first; protected tokens cannot be revoked", async () => {

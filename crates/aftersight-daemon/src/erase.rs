@@ -57,11 +57,18 @@ impl Eraser {
         self
     }
 
-    fn run(&self) -> Result<DeletedAll, EraseError> {
+    fn run(&self, remove_models: bool) -> Result<DeletedAll, EraseError> {
         self.gate.pause(None, SystemClock.now_ms());
         (self.destroy_key)().map_err(|_| EraseError::Key)?;
+        let models = self.paths.data_dir().join("models");
+        let stash = self.paths.data_dir().with_file_name(".aftersight-models-keep");
+        let stashed = !remove_models && stash_dir(&models, &stash);
         let data = remove_tree(self.paths.data_dir());
         let logs = remove_tree(self.paths.logs_dir());
+        if stashed {
+            let _ = std::fs::create_dir_all(self.paths.data_dir());
+            let _ = std::fs::rename(&stash, &models);
+        }
         tracing::warn!(files_removed = data && logs, "all data deleted; exiting");
         (self.exit)();
         Ok(DeletedAll { key_destroyed: true, files_removed: data && logs, restarting: true })
@@ -70,8 +77,24 @@ impl Eraser {
 
 impl DataEraser for Eraser {
     fn erase(&self) -> Pin<Box<dyn Future<Output = Result<DeletedAll, EraseError>> + Send + '_>> {
-        Box::pin(async move { self.run() })
+        Box::pin(async move { self.run(false) })
     }
+
+    fn erase_options(
+        &self,
+        remove_models: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<DeletedAll, EraseError>> + Send + '_>> {
+        Box::pin(async move { self.run(remove_models) })
+    }
+}
+
+/// Moves `models` aside so a data-directory wipe can put it back. Missing is fine.
+fn stash_dir(models: &std::path::Path, stash: &std::path::Path) -> bool {
+    if !models.is_dir() {
+        return false;
+    }
+    let _ = std::fs::remove_dir_all(stash);
+    std::fs::rename(models, stash).is_ok()
 }
 
 /// Removes `dir` and everything in it. A missing folder counts as removed.
@@ -142,5 +165,27 @@ mod tests {
         assert_eq!(eraser.erase().await, Err(EraseError::Key));
         assert!(paths.data_dir().join("aftersight.db").exists());
         assert!(paths.media_dir().join("1.asm").exists());
+    }
+
+    #[tokio::test]
+    async fn models_stay_unless_the_box_is_ticked() {
+        let (_kept, kept) = paths();
+        let models = kept.data_dir().join("models").join("whisper");
+        std::fs::create_dir_all(&models).expect("models");
+        std::fs::write(models.join("model.bin"), b"weights").expect("model");
+        let eraser = Eraser::new(kept.clone(), Arc::new(PauseGate::new()), Box::new(|| Ok(())))
+            .without_exit();
+        eraser.erase_options(false).await.expect("keep models");
+        assert!(kept.data_dir().join("models/whisper/model.bin").is_file());
+        assert!(!kept.data_dir().join("aftersight.db").exists());
+
+        let (_again, again) = paths();
+        let models = again.data_dir().join("models");
+        std::fs::create_dir_all(&models).expect("models");
+        std::fs::write(models.join("model.bin"), b"weights").expect("model");
+        let eraser = Eraser::new(again.clone(), Arc::new(PauseGate::new()), Box::new(|| Ok(())))
+            .without_exit();
+        eraser.erase_options(true).await.expect("remove models");
+        assert!(!again.data_dir().exists());
     }
 }

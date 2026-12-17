@@ -34,6 +34,7 @@ const COMMANDS: &[&str] = &[
     "update_privacy",
     "app_catalog",
     "delete_all_data",
+    "export_history",
     "check_for_update",
     "install_update",
     "set_mute_shortcut",

@@ -544,7 +544,15 @@ export const ipc = {
   updatePrivacy: (update: PrivacyUpdate, confirmWeaken: boolean) =>
     call<PrivacySettings>("update_privacy", { update, confirmWeaken }),
   appCatalog: () => call<readonly CatalogApp[]>("app_catalog"),
-  deleteAllData: (confirm: string) => call<DeletedAll>("delete_all_data", { confirm }),
+  deleteAllData: (confirm: string, removeModels: boolean) =>
+    call<DeletedAll>("delete_all_data", { confirm, removeModels }),
+  exportHistory: (from: number, to: number, out: string, includeAudio: boolean) =>
+    call<{ audit_id: number; transcripts: number; audio: number; frames: number }>("export_history", {
+      from,
+      to,
+      out,
+      includeAudio,
+    }),
   checkForUpdate: () => call<UpdateInfo>("check_for_update"),
   installUpdate: (version: string) => call<null>("install_update", { version }),
   setMuteShortcut: (shortcut: string) =>
