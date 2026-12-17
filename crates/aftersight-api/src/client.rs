@@ -53,6 +53,14 @@ pub struct SearchHit {
     pub snippet: String,
     /// Rank from the search index.
     pub rank: f64,
+    /// `frame` when the hit came from hybrid search. Absent on a timeline page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub source: Option<String>,
+    /// `keyword`, `semantic`, or both. Empty on a timeline page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(required = false, max_items = 2)]
+    pub matched_by: Vec<String>,
 }
 
 /// Frame metadata. Text fields are scrubbed captured data.

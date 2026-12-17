@@ -14,7 +14,7 @@ export type Endpoint =
   | { readonly port: number; readonly host?: "127.0.0.1" | "localhost" };
 
 export interface RawRequest {
-  readonly method: "GET" | "POST" | "PATCH" | "DELETE";
+  readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   readonly path: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly body?: string;

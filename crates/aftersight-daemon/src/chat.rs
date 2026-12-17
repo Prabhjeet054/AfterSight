@@ -191,6 +191,54 @@ const fn llm_reason(err: &LlmError) -> LlmReason {
     }
 }
 
+impl DaemonChat {
+    /// A provider that can list models. Tests use the mock. The pinned model
+    /// is not required: listing does not generate.
+    #[cfg_attr(not(test), allow(clippy::unused_self))]
+    fn listing_provider(&self, settings: &Settings) -> Option<Arc<dyn LlmProvider>> {
+        #[cfg(test)]
+        if let Some(mock) = &self.mock {
+            return Some(Arc::clone(mock));
+        }
+        let check = Arc::new(OllamaProcessCheck::new(Arc::new(MacPortOwnerProbe)));
+        OllamaProvider::new(
+            OllamaConfig {
+                url: settings.llm.ollama_url.clone(),
+                pinned: None,
+                timeouts: Timeouts::default(),
+                digest_ttl: DIGEST_CHECK_TTL,
+            },
+            check,
+        )
+        .ok()
+        .map(|provider| Arc::new(provider) as Arc<dyn LlmProvider>)
+    }
+}
+
+impl aftersight_api::LlmCatalog for DaemonChat {
+    fn list(
+        &self,
+        settings: &Settings,
+    ) -> aftersight_api::CatalogFuture<'_, Result<Vec<aftersight_api::LlmCard>, ()>> {
+        let provider = self.listing_provider(settings);
+        Box::pin(async move {
+            let provider = provider.ok_or(())?;
+            let models = provider.list_models().await.map_err(|_| ())?;
+            Ok(models
+                .into_iter()
+                .map(|model| aftersight_api::LlmCard {
+                    name: model.name,
+                    digest: model.digest,
+                    size: model.size,
+                    family: model.family,
+                    parameter_size: model.parameter_size,
+                    quantization: model.quantization,
+                })
+                .collect())
+        })
+    }
+}
+
 impl ChatBackend for DaemonChat {
     fn engine(&self, settings: &Settings) -> Option<Arc<AnswerEngine>> {
         let llm = &settings.llm;

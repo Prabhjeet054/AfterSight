@@ -594,6 +594,40 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/v1/llm/model": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /** `PUT /v1/llm/model`: pin the chat model to an installed name and digest. */
+        readonly put: operations["selectLlmModel"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/llm/models": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /v1/llm/models`: what Ollama has installed. Nothing is pulled. */
+        readonly get: operations["listLlmModels"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/v1/mcp/apps": {
         readonly parameters: {
             readonly query?: never;
@@ -767,6 +801,61 @@ export interface paths {
          *     Audited.
          */
         readonly post: operations["forgetMeeting"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/models": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /v1/models`: the signed manifest, what is installed, and the licence. */
+        readonly get: operations["listModels"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/models/{id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /** `DELETE /v1/models/{id}`. */
+        readonly delete: operations["deleteModel"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/models/{id}/install": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * `POST /v1/models/{id}/install`. Progress is a websocket of [`ModelInstallEvent`].
+         * @description A failure frame carries the `AS-MODEL-*` code. The bearer is an
+         *     `Authorization` header; it is not a query parameter and it is not echoed.
+         */
+        readonly post: operations["installModel"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -2370,6 +2459,36 @@ export interface components {
             /** @enum {string} */
             readonly kind: "governor";
         };
+        /** @description `PUT /v1/llm/model`. */
+        readonly LlmChoice: {
+            /** @description The digest Ollama reported for `name`. */
+            readonly digest: string;
+            /** @description An installed model's name. */
+            readonly name: string;
+        };
+        /** @description One model Ollama has installed. */
+        readonly LlmModel: {
+            /** @description SHA-256 digest, 64 lowercase hex characters. */
+            readonly digest: string;
+            /** @description Family, when Ollama reports one. */
+            readonly family?: string | null;
+            /** @description Name to pass to `PUT /v1/llm/model`. */
+            readonly name: string;
+            /** @description Parameter size, when Ollama reports one. */
+            readonly parameter_size?: string | null;
+            /** @description Quantization, when Ollama reports one. */
+            readonly quantization?: string | null;
+            /**
+             * Format: int64
+             * @description Size on disk, bytes.
+             */
+            readonly size: number;
+        };
+        /** @description `GET /v1/llm/models`. */
+        readonly LlmModelList: {
+            /** @description What Ollama has installed. Nothing is downloaded. */
+            readonly models: readonly components["schemas"]["LlmModel"][];
+        };
         /**
          * @description Chat model runtime. Phase 1 has exactly one, on the device.
          * @enum {string}
@@ -2744,6 +2863,71 @@ export interface components {
             /** @constant */
             readonly code?: "AS-API-421";
         };
+        /** @description One manifest entry, and whether it is installed. */
+        readonly ModelCard: {
+            /** @description Manifest id. */
+            readonly id: string;
+            /** @description A verified copy is installed. */
+            readonly installed: boolean;
+            /** @description `vad`, `stt`, `diarization`, or `embed`. */
+            readonly kind: string;
+            /** @description SPDX-style licence name. */
+            readonly licence: string;
+            /** @description The licence is on the allowlist. */
+            readonly licence_allowed: boolean;
+            /**
+             * Format: int32
+             * @description RAM the model needs, megabytes.
+             */
+            readonly min_ram_mb: number;
+            /**
+             * Format: int64
+             * @description Primary file size, bytes.
+             */
+            readonly size_bytes: number;
+            /** @description Manifest version. */
+            readonly version: string;
+        };
+        /** @description Body of an `AS-MODEL-*` error. */
+        readonly ModelErrorBody: {
+            /** @description Stable code such as `AS-MODEL-003`. */
+            readonly code: components["schemas"]["ModelErrorCode"];
+            /** @description Fixed sentence. It does not include a path, a URL, or file bytes. */
+            readonly message: string;
+        };
+        /**
+         * @description `AS-MODEL-001` through `AS-MODEL-011`.
+         * @enum {string}
+         */
+        readonly ModelErrorCode: "AS-MODEL-001" | "AS-MODEL-002" | "AS-MODEL-003" | "AS-MODEL-004" | "AS-MODEL-005" | "AS-MODEL-006" | "AS-MODEL-007" | "AS-MODEL-008" | "AS-MODEL-009" | "AS-MODEL-010" | "AS-MODEL-011";
+        /** @description One websocket text frame during `POST /v1/models/{id}/install`. */
+        readonly ModelInstallEvent: {
+            readonly code?: components["schemas"]["ModelErrorCode"] | null;
+            /**
+             * Format: int64
+             * @description Bytes on disk so far.
+             */
+            readonly done_bytes: number;
+            /** @description Fixed sentence. Set only when `phase` is `failed`. */
+            readonly message?: string | null;
+            /** @description `started`, `downloading`, `verifying`, `installed`, or `failed`. */
+            readonly phase: string;
+            /**
+             * Format: int64
+             * @description Bytes the model needs.
+             */
+            readonly total_bytes: number;
+        };
+        /** @description `GET /v1/models`. */
+        readonly ModelList: {
+            /** @description The signed manifest. */
+            readonly models: readonly components["schemas"]["ModelCard"][];
+        };
+        /** @description `DELETE /v1/models/{id}`. */
+        readonly ModelRemoved: {
+            /** @description Always true on 200. */
+            readonly removed: boolean;
+        };
         /**
          * @description Where the audio models are.
          * @enum {string}
@@ -3079,6 +3263,8 @@ export interface components {
              * @description Frame id.
              */
             readonly frame_id: number;
+            /** @description `keyword`, `semantic`, or both. Empty on a timeline page. */
+            readonly matched_by?: readonly string[];
             /**
              * Format: double
              * @description Rank from the search index.
@@ -3086,6 +3272,8 @@ export interface components {
             readonly rank: number;
             /** @description Scrubbed snippet. */
             readonly snippet: string;
+            /** @description `frame` when the hit came from hybrid search. Absent on a timeline page. */
+            readonly source?: string | null;
             /**
              * Format: int64
              * @description Capture time, Unix milliseconds.
@@ -3096,8 +3284,19 @@ export interface components {
         };
         /** @description `GET /v1/search` and `GET /v1/timeline`. */
         readonly SearchPage: {
+            /**
+             * @description Why the page is narrower than `mode` asked for. `semantic_unavailable`
+             *     means there was no query vector, so the page is keyword-only.
+             */
+            readonly degraded?: string | null;
             /** @description Screen hits, best first for search and newest first for the timeline. */
             readonly hits: readonly components["schemas"]["SearchHit"][];
+            /**
+             * @description `keyword`, `semantic`, or `hybrid`. Present on a hybrid search. The
+             *     default mode is hybrid; an empty query stays the Phase 0 frame list
+             *     and omits this field.
+             */
+            readonly mode?: string | null;
             /** @description Cursor for the next page. `null` on the last page. */
             readonly next: string | null;
             /**
@@ -7232,6 +7431,230 @@ export interface operations {
             };
         };
     };
+    readonly selectLlmModel: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["LlmChoice"];
+            };
+        };
+        readonly responses: {
+            /** @description The chat model is pinned. Audited as `llm.model`. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["LlmChoice"];
+                };
+            };
+            /** @description The name or digest is not valid. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description Ollama has no model with that name. */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["NotFoundError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The digest does not match the installed model. */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConflictError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description Ollama could not be asked. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly listLlmModels: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Installed Ollama models. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["LlmModelList"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description Ollama could not be asked. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
     readonly mcpApps: {
         readonly parameters: {
             readonly query?: never;
@@ -8349,6 +8772,340 @@ export interface operations {
             };
         };
     };
+    readonly listModels: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Manifest entries. Paths are not included. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ModelList"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The model store is not available. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly deleteModel: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description Manifest model id. */
+                readonly id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The install was removed. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ModelRemoved"];
+                };
+            };
+            /** @description The id is not a model id. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description AS-MODEL-008: the model is not installed. */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ModelErrorBody"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The model store is not available. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly installModel: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description Manifest model id. */
+                readonly id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Switched to a websocket. Each text frame is a ModelInstallEvent. */
+            readonly 101: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The id is not a model id, or the request is not a websocket upgrade. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description AS-MODEL-007: the id is not in the signed manifest. */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ModelErrorBody"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description AS-MODEL: the install was refused before it started. */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ModelErrorBody"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
     readonly openApi: {
         readonly parameters: {
             readonly query?: never;
@@ -8745,8 +9502,12 @@ export interface operations {
                 readonly limit?: number;
                 /** @description `next` from the previous page of this query, with the same `sources`. */
                 readonly cursor?: string;
-                /** @description `screen`, `audio`, or `screen,audio`. Default `screen,audio` for a token with `read_audio`. A token without `read_audio` always searches `screen` only, whatever it names. */
+                /** @description `screen`, `audio`, or `screen,audio`. Default `screen`. A token without `read_audio` always searches `screen` only, whatever it names. */
                 readonly sources?: string;
+                /** @description `keyword`, `semantic`, or `hybrid`. Default `hybrid` when `q` is not empty. An empty `q` with no mode lists frames, as in Phase 0. */
+                readonly mode?: string;
+                /** @description Transcripts by this speaker. Requires `sources` to include `audio` and a `read_audio` token. Without `read_audio` the filter is ignored. */
+                readonly speaker?: number;
             };
             readonly header?: never;
             readonly path?: never;
@@ -8754,7 +9515,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description One page of hits. `transcripts` is present only when `audio` is a source. */
+            /** @description One page of hits. `mode` and `degraded` are present on a hybrid search. `transcripts` is present only when `audio` was searched. */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -10234,6 +10995,7 @@ export const llmProviderValues: ReadonlyArray<FlattenedDeepRequired<components>[
 export const meetingDecisionValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["MeetingDecision"]> = ["recording_ok", "dont_record"];
 export const meetingNoticeLevelValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["MeetingNoticeLevel"]> = ["by_jurisdiction", "always_ask"];
 export const micGrantValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["MicGrant"]> = ["authorized", "not_determined", "denied", "restricted"];
+export const modelErrorCodeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ModelErrorCode"]> = ["AS-MODEL-001", "AS-MODEL-002", "AS-MODEL-003", "AS-MODEL-004", "AS-MODEL-005", "AS-MODEL-006", "AS-MODEL-007", "AS-MODEL-008", "AS-MODEL-009", "AS-MODEL-010", "AS-MODEL-011"];
 export const modelsStateValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ModelsState"]> = ["missing", "installing", "ready", "failed"];
 export const monitorsOneOf0Values: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Monitors"]> = ["all"];
 export const permissionKindValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["PermissionKind"]> = ["screen_recording", "accessibility"];

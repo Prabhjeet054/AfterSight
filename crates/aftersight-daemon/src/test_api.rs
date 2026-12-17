@@ -95,6 +95,8 @@ pub async fn run_test_api(paths: &AppPaths) -> Result<(), CoreError> {
             ))),
             index_wake: None,
             chat: None,
+            models: None,
+            llm: None,
         },
     )
     .await

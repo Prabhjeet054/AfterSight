@@ -96,6 +96,11 @@ pub async fn dispatch(
         RouteId::ChatSession => crate::chat_routes::get_session(state, request).await,
         RouteId::DeleteChatSession => crate::chat_routes::delete_session(state, request).await,
         RouteId::AskChat => crate::chat_routes::ask(state, request).await,
+        RouteId::Models => crate::model_routes::list_models(state).await,
+        RouteId::InstallModel => crate::model_routes::install_model(state, request).await,
+        RouteId::DeleteModel => crate::model_routes::delete_model(state, request).await,
+        RouteId::LlmModels => crate::model_routes::list_llm_models(state).await,
+        RouteId::SelectLlmModel => crate::model_routes::select_llm_model(state, request).await,
     }
 }
 

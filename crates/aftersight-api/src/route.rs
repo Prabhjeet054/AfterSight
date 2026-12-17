@@ -150,6 +150,16 @@ pub enum RouteId {
     DeleteChatSession,
     /// `POST /v1/chat/sessions/{id}/messages`.
     AskChat,
+    /// `GET /v1/models`.
+    Models,
+    /// `POST /v1/models/{id}/install`.
+    InstallModel,
+    /// `DELETE /v1/models/{id}`.
+    DeleteModel,
+    /// `GET /v1/llm/models`.
+    LlmModels,
+    /// `PUT /v1/llm/model`.
+    SelectLlmModel,
 }
 
 impl RouteId {
@@ -173,7 +183,8 @@ pub struct RouteSpec {
     pub method: &'static Method,
     /// Axum path, including `{id}` where the route has one.
     pub path: &'static str,
-    /// `None` only for [`RouteId::Ping`].
+    /// `None` only for [`RouteId::Ping`]. The middleware enforces this one
+    /// scope. [`Self::required_scopes`] is the list the contract publishes.
     pub scope: Option<Scope>,
     /// Request deadline.
     pub timeout: Duration,
@@ -672,7 +683,65 @@ pub const ROUTES: &[RouteSpec] = &[
         timeout: REQUEST_TIMEOUT,
         audit: None,
     },
+    RouteSpec {
+        id: RouteId::Models,
+        method: &Method::GET,
+        path: "/v1/models",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::InstallModel,
+        method: &Method::POST,
+        path: "/v1/models/{id}/install",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("models.install"),
+    },
+    RouteSpec {
+        id: RouteId::DeleteModel,
+        method: &Method::DELETE,
+        path: "/v1/models/{id}",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("models.remove"),
+    },
+    RouteSpec {
+        id: RouteId::LlmModels,
+        method: &Method::GET,
+        path: "/v1/llm/models",
+        scope: Some(Scope::Read),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::SelectLlmModel,
+        method: &Method::PUT,
+        path: "/v1/llm/model",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("llm.model"),
+    },
 ];
+
+impl RouteSpec {
+    /// Scopes listed in `x-aftersight-scope`. An array, because search and chat
+    /// answers depend on more than the scope the middleware requires.
+    ///
+    /// Search stays callable with `read`. `read_audio` is listed because naming
+    /// `sources=audio` changes the answer only for a token that holds it. A
+    /// token without it still gets the screen search (ADR 0026).
+    #[must_use]
+    pub fn required_scopes(&self) -> Vec<&'static str> {
+        match self.id {
+            RouteId::Ping => vec!["none"],
+            RouteId::Search => vec!["read", "read_audio"],
+            RouteId::AskChat => vec!["chat", "read", "read_audio"],
+            _ => vec![self.scope.map_or("none", Scope::as_str)],
+        }
+    }
+}
 
 /// The route Axum matched, if it is one of [`ROUTES`].
 #[must_use]

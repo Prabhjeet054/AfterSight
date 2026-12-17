@@ -98,6 +98,97 @@ export class ProtocolError extends AftersightError {
   }
 }
 
+/** A stable model error code such as `AS-MODEL-003`. */
+export type ModelErrorCode = components["schemas"]["ModelErrorCode"];
+
+/** The daemon refused a model install, delete, or manifest check. */
+export class ModelError extends AftersightError {
+  override name = "ModelError";
+  readonly code: ModelErrorCode;
+  readonly status: number;
+
+  constructor(code: ModelErrorCode, status: number, message: string) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/** `AS-MODEL-001`: the manifest signature did not verify. */
+export class ModelSignatureError extends ModelError {
+  override name = "ModelSignatureError";
+}
+/** `AS-MODEL-002`: the signed manifest breaks a rule. */
+export class ModelManifestError extends ModelError {
+  override name = "ModelManifestError";
+}
+/** `AS-MODEL-003`: a file's size or hash does not match the manifest. */
+export class ModelIntegrityError extends ModelError {
+  override name = "ModelIntegrityError";
+}
+/** `AS-MODEL-004`: the licence is not on the allowlist. */
+export class ModelLicenceError extends ModelError {
+  override name = "ModelLicenceError";
+}
+/** `AS-MODEL-005`: the download could not finish. */
+export class ModelNetworkError extends ModelError {
+  override name = "ModelNetworkError";
+}
+/** `AS-MODEL-006`: not enough free disk space. */
+export class ModelDiskError extends ModelError {
+  override name = "ModelDiskError";
+}
+/** `AS-MODEL-007`: the id is not in the signed manifest. */
+export class ModelNotInManifestError extends ModelError {
+  override name = "ModelNotInManifestError";
+}
+/** `AS-MODEL-008`: the model is not installed. */
+export class ModelNotInstalledError extends ModelError {
+  override name = "ModelNotInstalledError";
+}
+/** `AS-MODEL-009`: the download was cancelled. */
+export class ModelCancelledError extends ModelError {
+  override name = "ModelCancelledError";
+}
+/** `AS-MODEL-010`: this install is not allowed. */
+export class ModelNotAllowedError extends ModelError {
+  override name = "ModelNotAllowedError";
+}
+/** `AS-MODEL-011`: a folder operation failed. */
+export class ModelIoError extends ModelError {
+  override name = "ModelIoError";
+}
+
+type ModelErrorClass = new (code: ModelErrorCode, status: number, message: string) => ModelError;
+
+/** Each model code, its class, and the one status that carries it. */
+export const MODEL_ERRORS = {
+  "AS-MODEL-001": [ModelSignatureError, 409],
+  "AS-MODEL-002": [ModelManifestError, 409],
+  "AS-MODEL-003": [ModelIntegrityError, 409],
+  "AS-MODEL-004": [ModelLicenceError, 409],
+  "AS-MODEL-005": [ModelNetworkError, 503],
+  "AS-MODEL-006": [ModelDiskError, 503],
+  "AS-MODEL-007": [ModelNotInManifestError, 404],
+  "AS-MODEL-008": [ModelNotInstalledError, 404],
+  "AS-MODEL-009": [ModelCancelledError, 409],
+  "AS-MODEL-010": [ModelNotAllowedError, 409],
+  "AS-MODEL-011": [ModelIoError, 503],
+} as const satisfies { readonly [Code in ModelErrorCode]: readonly [ModelErrorClass, number] };
+
+function modelErrorFrom(status: number, code: unknown, message: unknown): ModelError | undefined {
+  if (typeof code !== "string" || !Object.hasOwn(MODEL_ERRORS, code)) {
+    return undefined;
+  }
+  const modelCode = code as ModelErrorCode;
+  const [ErrorClass, expected] = MODEL_ERRORS[modelCode];
+  if (expected !== status) {
+    return undefined;
+  }
+  const text = typeof message === "string" && message.length > 0 ? message : modelCode;
+  return new ErrorClass(modelCode, status, text.slice(0, 128));
+}
+
 type ApiErrorClass = new (code: ErrorCode, status: number, message: string) => ApiError;
 
 /** Each code, its class, and the one status that carries it. */
@@ -139,6 +230,10 @@ export function errorFromResponse(status: number, body: string): AftersightError
     return new ProtocolError(status, `HTTP ${status} with a malformed error body`);
   }
   const { code, message } = parsed as { code?: unknown; message?: unknown };
+  const model = modelErrorFrom(status, code, message);
+  if (model !== undefined) {
+    return model;
+  }
   if (!isErrorCode(code)) {
     return new ProtocolError(status, `HTTP ${status} with an unknown error code`);
   }

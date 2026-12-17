@@ -23,7 +23,7 @@
     "generate": "node scripts/generate.ts",
     "check:generated": "node scripts/generate.ts --check",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.ts",
+    "test": "node --test test/*.test.ts compat/phase0/search.test.ts",
     "build": "tsc -p tsconfig.build.json",
     "check": "npm run check:generated && npm run typecheck && npm test"
   },

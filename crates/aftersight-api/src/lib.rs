@@ -43,6 +43,7 @@ mod mcp_routes;
 mod mcp_wire;
 mod meeting_routes;
 mod middleware;
+mod model_routes;
 mod onboarding;
 mod openapi;
 mod ops_routes;
@@ -103,6 +104,10 @@ pub use meeting_routes::{
     TranscriptSearchPage, Turn, MAX_SPEAKER_LABEL,
 };
 pub use middleware::{require_loopback, Caller, Transport};
+pub use model_routes::{
+    CatalogError, CatalogFuture, InstallTick, LlmCard, LlmCatalog, ModelCard, ModelCatalog,
+    ModelErrorCode,
+};
 pub use onboarding::{
     Onboarding, PermissionGrants, PermissionKind, PermissionRequest, TestCapture,
     TestCaptureOutcome, TestCaptureReason,

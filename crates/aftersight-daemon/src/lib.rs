@@ -54,6 +54,9 @@ mod local_api;
 #[cfg(target_os = "macos")]
 #[cfg(all(test, target_os = "macos"))]
 mod ml_load_tests;
+mod model_api;
+#[cfg(all(test, target_os = "macos"))]
+mod model_install_api;
 mod models;
 mod onboarding;
 mod panic;

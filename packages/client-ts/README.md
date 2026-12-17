@@ -28,7 +28,7 @@ try {
 }
 ```
 
-Every operation in `openapi.json` has one method. Scopes are ordered `read < control < admin`; each operation's minimum is its `x-aftersight-scope` in the document.
+Every operation in `openapi.json` has one method. `x-aftersight-scope` is the array of scopes that change the answer. The security requirement is the minimum scope that may call the operation. `read` does not include `read_audio` or `chat`.
 
 ## Token handling
 

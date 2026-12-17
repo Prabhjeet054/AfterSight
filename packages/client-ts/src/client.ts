@@ -5,6 +5,7 @@
 // in the Authorization header, and never logged, serialized, or put in an error.
 
 import { AftersightError, ProtocolError, errorFromResponse } from "./errors.ts";
+import { ChatStreamError, parseChatEvents, type ChatEvent } from "./sse.ts";
 import type { components, operations } from "./schema.ts";
 import { describeEndpoint, send, validateEndpoint, type Endpoint } from "./transport.ts";
 
@@ -39,7 +40,7 @@ export type SettingsPatch = Schemas["SettingsPatch"];
 export type LiveEvent = Schemas["LiveEvent"];
 
 /** `as_<scope>_<id>_<secret>`, as `POST /v1/tokens` issues it. */
-const TOKEN_FORMAT = /^as_(read|control|admin)_[1-9][0-9]{0,18}_[A-Za-z0-9_-]{43}$/;
+const TOKEN_FORMAT = /^as_(read|audio|chat|control|admin)_[1-9][0-9]{0,18}_[A-Za-z0-9_-]{43}$/;
 const DEFAULT_TIMEOUT_MS = 15_000;
 /** Frame images are at most 20 MiB. JSON bodies are far smaller. */
 const DEFAULT_MAX_RESPONSE_BYTES = 24 * 1024 * 1024;
@@ -61,12 +62,13 @@ export interface CallOptions {
 }
 
 interface Call {
-  readonly method: "GET" | "POST" | "PATCH" | "DELETE";
+  readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   readonly path: string;
   readonly query?: Readonly<Record<string, string | number | undefined>>;
   readonly body?: unknown;
   /** `false` for ping (no security requirement) and the Unix-socket bootstrap of `cliSession`. */
   readonly auth?: boolean;
+  readonly accept?: string;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -97,7 +99,9 @@ export class AftersightClient {
 
   /** The scope the token was issued with, read from its prefix. */
   get scope(): Scope {
-    return this.#token.split("_")[1] as Scope;
+    const prefix = this.#token.split("_")[1];
+    const scope = prefix === "audio" ? "read_audio" : prefix;
+    return scope as Scope;
   }
 
   /** `GET /v1/ping`. Sends no token. */
@@ -202,6 +206,37 @@ export class AftersightClient {
     return this.#json({ method: "POST", path: "/v1/export", body, signal: options?.signal });
   }
 
+  /**
+   * `POST /v1/chat/sessions/{id}/messages`. Yields SSE events.
+   * The question, tokens, and answer text are never logged.
+   */
+  async *askChat(
+    sessionId: number,
+    question: string,
+    options?: CallOptions,
+  ): AsyncGenerator<ChatEvent, void, void> {
+    if (question.length === 0 || question.length > 2000) {
+      throw new TypeError("question length must be from 1 to 2000");
+    }
+    const response = await this.#send({
+      method: "POST",
+      path: `/v1/chat/sessions/${positiveId(sessionId)}/messages`,
+      body: { question },
+      accept: "text/event-stream",
+      signal: options?.signal,
+    });
+    const type = mediaType(response.headers["content-type"]);
+    if (type !== "text/event-stream") {
+      throw new ProtocolError(response.status, "expected text/event-stream");
+    }
+    for (const event of parseChatEvents(response.body.toString("utf8"))) {
+      if (event.event === "error") {
+        throw new ChatStreamError(event.code, event.message);
+      }
+      yield event;
+    }
+  }
+
   /** `GET /v1/openapi.json`, the document this client was generated from. */
   async openApi(options?: CallOptions): Promise<Record<string, unknown>> {
     return this.#json({ method: "GET", path: "/v1/openapi.json", signal: options?.signal });
@@ -235,7 +270,9 @@ export class AftersightClient {
   }
 
   async #send(call: Call) {
-    const headers: Record<string, string> = { accept: "application/json, image/jpeg" };
+    const headers: Record<string, string> = {
+      accept: call.accept ?? "application/json, image/jpeg",
+    };
     if (call.auth !== false) {
       headers["authorization"] = `Bearer ${this.#token}`;
     }

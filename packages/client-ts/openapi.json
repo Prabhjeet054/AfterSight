@@ -2863,6 +2863,100 @@
           }
         ]
       },
+      "LlmChoice": {
+        "additionalProperties": false,
+        "description": "`PUT /v1/llm/model`.",
+        "properties": {
+          "digest": {
+            "description": "The digest Ollama reported for `name`.",
+            "maxLength": 64,
+            "minLength": 64,
+            "type": "string"
+          },
+          "name": {
+            "description": "An installed model's name.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "digest"
+        ],
+        "type": "object"
+      },
+      "LlmModel": {
+        "additionalProperties": false,
+        "description": "One model Ollama has installed.",
+        "properties": {
+          "digest": {
+            "description": "SHA-256 digest, 64 lowercase hex characters.",
+            "maxLength": 64,
+            "minLength": 64,
+            "type": "string"
+          },
+          "family": {
+            "description": "Family, when Ollama reports one.",
+            "maxLength": 64,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Name to pass to `PUT /v1/llm/model`.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "parameter_size": {
+            "description": "Parameter size, when Ollama reports one.",
+            "maxLength": 32,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quantization": {
+            "description": "Quantization, when Ollama reports one.",
+            "maxLength": 32,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "size": {
+            "description": "Size on disk, bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "digest",
+          "size"
+        ],
+        "type": "object"
+      },
+      "LlmModelList": {
+        "additionalProperties": false,
+        "description": "`GET /v1/llm/models`.",
+        "properties": {
+          "models": {
+            "description": "What Ollama has installed. Nothing is downloaded.",
+            "items": {
+              "$ref": "#/components/schemas/LlmModel"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "models"
+        ],
+        "type": "object"
+      },
       "LlmProvider": {
         "description": "Chat model runtime. Phase 1 has exactly one, on the device.",
         "enum": [
@@ -3640,6 +3734,181 @@
         ],
         "description": "`AS-API-421` error body."
       },
+      "ModelCard": {
+        "additionalProperties": false,
+        "description": "One manifest entry, and whether it is installed.",
+        "properties": {
+          "id": {
+            "description": "Manifest id.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "installed": {
+            "description": "A verified copy is installed.",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "`vad`, `stt`, `diarization`, or `embed`.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "licence": {
+            "description": "SPDX-style licence name.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "licence_allowed": {
+            "description": "The licence is on the allowlist.",
+            "type": "boolean"
+          },
+          "min_ram_mb": {
+            "description": "RAM the model needs, megabytes.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "size_bytes": {
+            "description": "Primary file size, bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "description": "Manifest version.",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "version",
+          "licence",
+          "licence_allowed",
+          "min_ram_mb",
+          "size_bytes",
+          "installed"
+        ],
+        "type": "object"
+      },
+      "ModelErrorBody": {
+        "additionalProperties": false,
+        "description": "Body of an `AS-MODEL-*` error.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ModelErrorCode",
+            "description": "Stable code such as `AS-MODEL-003`."
+          },
+          "message": {
+            "description": "Fixed sentence. It does not include a path, a URL, or file bytes.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "ModelErrorCode": {
+        "description": "`AS-MODEL-001` through `AS-MODEL-011`.",
+        "enum": [
+          "AS-MODEL-001",
+          "AS-MODEL-002",
+          "AS-MODEL-003",
+          "AS-MODEL-004",
+          "AS-MODEL-005",
+          "AS-MODEL-006",
+          "AS-MODEL-007",
+          "AS-MODEL-008",
+          "AS-MODEL-009",
+          "AS-MODEL-010",
+          "AS-MODEL-011"
+        ],
+        "type": "string"
+      },
+      "ModelInstallEvent": {
+        "additionalProperties": false,
+        "description": "One websocket text frame during `POST /v1/models/{id}/install`.",
+        "properties": {
+          "code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelErrorCode",
+                "description": "Set only when `phase` is `failed`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "done_bytes": {
+            "description": "Bytes on disk so far.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "message": {
+            "description": "Fixed sentence. Set only when `phase` is `failed`.",
+            "maxLength": 128,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phase": {
+            "description": "`started`, `downloading`, `verifying`, `installed`, or `failed`.",
+            "maxLength": 16,
+            "type": "string"
+          },
+          "total_bytes": {
+            "description": "Bytes the model needs.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "phase",
+          "done_bytes",
+          "total_bytes"
+        ],
+        "type": "object"
+      },
+      "ModelList": {
+        "additionalProperties": false,
+        "description": "`GET /v1/models`.",
+        "properties": {
+          "models": {
+            "description": "The signed manifest.",
+            "items": {
+              "$ref": "#/components/schemas/ModelCard"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "models"
+        ],
+        "type": "object"
+      },
+      "ModelRemoved": {
+        "additionalProperties": false,
+        "description": "`DELETE /v1/models/{id}`.",
+        "properties": {
+          "removed": {
+            "description": "Always true on 200.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "type": "object"
+      },
       "ModelsState": {
         "description": "Where the audio models are.",
         "enum": [
@@ -4310,6 +4579,14 @@
             "minimum": 1,
             "type": "integer"
           },
+          "matched_by": {
+            "description": "`keyword`, `semantic`, or both. Empty on a timeline page.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2,
+            "type": "array"
+          },
           "rank": {
             "description": "Rank from the search index.",
             "format": "double",
@@ -4318,6 +4595,13 @@
           "snippet": {
             "description": "Scrubbed snippet.",
             "type": "string"
+          },
+          "source": {
+            "description": "`frame` when the hit came from hybrid search. Absent on a timeline page.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "ts": {
             "description": "Capture time, Unix milliseconds.",
@@ -4346,6 +4630,13 @@
         "additionalProperties": false,
         "description": "`GET /v1/search` and `GET /v1/timeline`.",
         "properties": {
+          "degraded": {
+            "description": "Why the page is narrower than `mode` asked for. `semantic_unavailable`\nmeans there was no query vector, so the page is keyword-only.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "hits": {
             "description": "Screen hits, best first for search and newest first for the timeline.",
             "items": {
@@ -4353,6 +4644,13 @@
             },
             "maxItems": 200,
             "type": "array"
+          },
+          "mode": {
+            "description": "`keyword`, `semantic`, or `hybrid`. Present on a hybrid search. The\ndefault mode is hybrid; an empty query stays the Phase 0 frame list\nand omits this field.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "next": {
             "description": "Cursor for the next page. `null` on the last page.",
@@ -5551,7 +5849,9 @@
         "tags": [
           "read"
         ],
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -5671,7 +5971,9 @@
         "tags": [
           "read"
         ],
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -5826,7 +6128,9 @@
           "audio"
         ],
         "x-aftersight-audit": "audio.stream",
-        "x-aftersight-scope": "read_audio",
+        "x-aftersight-scope": [
+          "read_audio"
+        ],
         "x-aftersight-timeout-ms": 60000
       }
     },
@@ -5966,7 +6270,9 @@
         "tags": [
           "admin"
         ],
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -6086,7 +6392,9 @@
         "tags": [
           "admin"
         ],
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -6216,7 +6524,9 @@
         "tags": [
           "admin"
         ],
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -6346,7 +6656,9 @@
         "tags": [
           "admin"
         ],
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -6466,7 +6778,9 @@
         "tags": [
           "read"
         ],
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -6596,7 +6910,9 @@
         "tags": [
           "admin"
         ],
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -6736,7 +7052,9 @@
         "tags": [
           "admin"
         ],
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -6867,7 +7185,9 @@
           "admin"
         ],
         "x-aftersight-audit": "audio.models_install",
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -6997,7 +7317,9 @@
         "tags": [
           "control"
         ],
-        "x-aftersight-scope": "control",
+        "x-aftersight-scope": [
+          "control"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -7117,7 +7439,9 @@
         "tags": [
           "read"
         ],
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -7258,7 +7582,9 @@
           "admin"
         ],
         "x-aftersight-audit": "audio.permission_request",
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 90000
       }
     },
@@ -7390,7 +7716,9 @@
           "control"
         ],
         "x-aftersight-audit": "capture.pause",
-        "x-aftersight-scope": "control",
+        "x-aftersight-scope": [
+          "control"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -7522,7 +7850,9 @@
           "control"
         ],
         "x-aftersight-audit": "capture.resume",
-        "x-aftersight-scope": "control",
+        "x-aftersight-scope": [
+          "control"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -7654,7 +7984,9 @@
           "admin"
         ],
         "x-aftersight-audit": "capture.test",
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 20000
       }
     },
@@ -7775,7 +8107,9 @@
           "chat"
         ],
         "x-aftersight-audit": "chat.delete_all",
-        "x-aftersight-scope": "chat",
+        "x-aftersight-scope": [
+          "chat"
+        ],
         "x-aftersight-timeout-ms": 10000
       },
       "get": {
@@ -7917,7 +8251,9 @@
         "tags": [
           "chat"
         ],
-        "x-aftersight-scope": "chat",
+        "x-aftersight-scope": [
+          "chat"
+        ],
         "x-aftersight-timeout-ms": 10000
       },
       "post": {
@@ -8045,7 +8381,9 @@
         "tags": [
           "chat"
         ],
-        "x-aftersight-scope": "chat",
+        "x-aftersight-scope": [
+          "chat"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -8189,7 +8527,9 @@
           "chat"
         ],
         "x-aftersight-audit": "chat.delete",
-        "x-aftersight-scope": "chat",
+        "x-aftersight-scope": [
+          "chat"
+        ],
         "x-aftersight-timeout-ms": 10000
       },
       "get": {
@@ -8330,7 +8670,9 @@
         "tags": [
           "chat"
         ],
-        "x-aftersight-scope": "chat",
+        "x-aftersight-scope": [
+          "chat"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -8495,7 +8837,11 @@
         "tags": [
           "chat"
         ],
-        "x-aftersight-scope": "chat",
+        "x-aftersight-scope": [
+          "chat",
+          "read",
+          "read_audio"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -8625,7 +8971,9 @@
         "tags": [
           "admin"
         ],
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -8746,7 +9094,9 @@
           "admin"
         ],
         "x-aftersight-audit": "doctor",
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -8876,7 +9226,9 @@
         "tags": [
           "read"
         ],
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -9007,7 +9359,9 @@
         "tags": [
           "read"
         ],
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -9148,7 +9502,9 @@
           "control"
         ],
         "x-aftersight-audit": "forget",
-        "x-aftersight-scope": "control",
+        "x-aftersight-scope": [
+          "control"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -9291,7 +9647,9 @@
         "tags": [
           "read"
         ],
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -9434,7 +9792,9 @@
         "tags": [
           "read"
         ],
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -9589,7 +9949,9 @@
           "read"
         ],
         "x-aftersight-audit": "frames.image",
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -9709,7 +10071,9 @@
         "tags": [
           "system"
         ],
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -9841,7 +10205,284 @@
           "control"
         ],
         "x-aftersight-audit": "index.rebuild",
-        "x-aftersight-scope": "control",
+        "x-aftersight-scope": [
+          "control"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/llm/model": {
+      "put": {
+        "operationId": "selectLlmModel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LlmChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmChoice"
+                }
+              }
+            },
+            "description": "The chat model is pinned. Audited as `llm.model`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The name or digest is not valid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "Ollama has no model with that name."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            },
+            "description": "The digest does not match the installed model."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "Ollama could not be asked."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`PUT /v1/llm/model`: pin the chat model to an installed name and digest.",
+        "tags": [
+          "models"
+        ],
+        "x-aftersight-audit": "llm.model",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/llm/models": {
+      "get": {
+        "operationId": "listLlmModels",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmModelList"
+                }
+              }
+            },
+            "description": "Installed Ollama models."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "Ollama could not be asked."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "`GET /v1/llm/models`: what Ollama has installed. Nothing is pulled.",
+        "tags": [
+          "models"
+        ],
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -9973,7 +10614,9 @@
         ],
         "x-aftersight-audit": "mcp.list_apps",
         "x-aftersight-exact-scope": true,
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -10115,7 +10758,9 @@
         ],
         "x-aftersight-audit": "mcp.get_frame_text",
         "x-aftersight-exact-scope": true,
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -10247,7 +10892,9 @@
         ],
         "x-aftersight-audit": "mcp.recent_activity",
         "x-aftersight-exact-scope": true,
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -10379,7 +11026,9 @@
         ],
         "x-aftersight-audit": "mcp.search_history",
         "x-aftersight-exact-scope": true,
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -10543,7 +11192,9 @@
         "tags": [
           "audio"
         ],
-        "x-aftersight-scope": "read_audio",
+        "x-aftersight-scope": [
+          "read_audio"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -10683,7 +11334,9 @@
         "tags": [
           "control"
         ],
-        "x-aftersight-scope": "control",
+        "x-aftersight-scope": [
+          "control"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -10813,7 +11466,9 @@
         "tags": [
           "control"
         ],
-        "x-aftersight-scope": "control",
+        "x-aftersight-scope": [
+          "control"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -10943,7 +11598,9 @@
         "tags": [
           "control"
         ],
-        "x-aftersight-scope": "control",
+        "x-aftersight-scope": [
+          "control"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -11108,7 +11765,9 @@
         "tags": [
           "audio"
         ],
-        "x-aftersight-scope": "read_audio",
+        "x-aftersight-scope": [
+          "read_audio"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -11272,7 +11931,423 @@
           "control"
         ],
         "x-aftersight-audit": "meetings.forget",
-        "x-aftersight-scope": "control",
+        "x-aftersight-scope": [
+          "control"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "operationId": "listModels",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelList"
+                }
+              }
+            },
+            "description": "Manifest entries. Paths are not included."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The model store is not available."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`GET /v1/models`: the signed manifest, what is installed, and the licence.",
+        "tags": [
+          "models"
+        ],
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/models/{id}": {
+      "delete": {
+        "operationId": "deleteModel",
+        "parameters": [
+          {
+            "description": "Manifest model id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelRemoved"
+                }
+              }
+            },
+            "description": "The install was removed."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The id is not a model id."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelErrorBody"
+                }
+              }
+            },
+            "description": "AS-MODEL-008: the model is not installed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The model store is not available."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`DELETE /v1/models/{id}`.",
+        "tags": [
+          "models"
+        ],
+        "x-aftersight-audit": "models.remove",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/models/{id}/install": {
+      "post": {
+        "description": "A failure frame carries the `AS-MODEL-*` code. The bearer is an\n`Authorization` header; it is not a query parameter and it is not echoed.",
+        "operationId": "installModel",
+        "parameters": [
+          {
+            "description": "Manifest model id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switched to a websocket. Each text frame is a ModelInstallEvent."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The id is not a model id, or the request is not a websocket upgrade."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelErrorBody"
+                }
+              }
+            },
+            "description": "AS-MODEL-007: the id is not in the signed manifest."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelErrorBody"
+                }
+              }
+            },
+            "description": "AS-MODEL: the install was refused before it started."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/models/{id}/install`. Progress is a websocket of [`ModelInstallEvent`].",
+        "tags": [
+          "models"
+        ],
+        "x-aftersight-audit": "models.install",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -11392,7 +12467,9 @@
         "tags": [
           "system"
         ],
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -11512,7 +12589,9 @@
         "tags": [
           "read"
         ],
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -11643,7 +12722,9 @@
           "admin"
         ],
         "x-aftersight-audit": "permissions.request",
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -11727,7 +12808,9 @@
         "tags": [
           "system"
         ],
-        "x-aftersight-scope": "none",
+        "x-aftersight-scope": [
+          "none"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -11799,13 +12882,33 @@
             }
           },
           {
-            "description": "`screen`, `audio`, or `screen,audio`. Default `screen,audio` for a token with `read_audio`. A token without `read_audio` always searches `screen` only, whatever it names.",
+            "description": "`screen`, `audio`, or `screen,audio`. Default `screen`. A token without `read_audio` always searches `screen` only, whatever it names.",
             "in": "query",
             "name": "sources",
             "required": false,
             "schema": {
               "maxLength": 32,
               "type": "string"
+            }
+          },
+          {
+            "description": "`keyword`, `semantic`, or `hybrid`. Default `hybrid` when `q` is not empty. An empty `q` with no mode lists frames, as in Phase 0.",
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Transcripts by this speaker. Requires `sources` to include `audio` and a `read_audio` token. Without `read_audio` the filter is ignored.",
+            "in": "query",
+            "name": "speaker",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -11818,7 +12921,7 @@
                 }
               }
             },
-            "description": "One page of hits. `transcripts` is present only when `audio` is a source."
+            "description": "One page of hits. `mode` and `degraded` are present on a hybrid search. `transcripts` is present only when `audio` was searched."
           },
           "400": {
             "content": {
@@ -11922,7 +13025,10 @@
         "tags": [
           "read"
         ],
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read",
+          "read_audio"
+        ],
         "x-aftersight-timeout-ms": 5000
       }
     },
@@ -12055,7 +13161,9 @@
         ],
         "x-aftersight-audit": "session.issue",
         "x-aftersight-local-bootstrap": true,
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -12176,7 +13284,9 @@
           "admin"
         ],
         "x-aftersight-audit": "settings.read",
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       },
       "patch": {
@@ -12315,7 +13425,9 @@
           "admin"
         ],
         "x-aftersight-audit": "settings.update",
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -12456,7 +13568,9 @@
           "admin"
         ],
         "x-aftersight-audit": "speakers.merge",
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -12600,7 +13714,9 @@
           "admin"
         ],
         "x-aftersight-audit": "speakers.delete",
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       },
       "patch": {
@@ -12752,7 +13868,9 @@
           "admin"
         ],
         "x-aftersight-audit": "speakers.rename",
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -12872,7 +13990,9 @@
         "tags": [
           "read"
         ],
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -13046,7 +14166,9 @@
         "tags": [
           "read"
         ],
-        "x-aftersight-scope": "read",
+        "x-aftersight-scope": [
+          "read"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -13167,7 +14289,9 @@
           "admin"
         ],
         "x-aftersight-audit": "tokens.list",
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       },
       "post": {
@@ -13298,7 +14422,9 @@
         ],
         "x-aftersight-audit": "tokens.create",
         "x-aftersight-local-bootstrap": true,
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -13442,7 +14568,9 @@
           "admin"
         ],
         "x-aftersight-audit": "tokens.delete",
-        "x-aftersight-scope": "admin",
+        "x-aftersight-scope": [
+          "admin"
+        ],
         "x-aftersight-timeout-ms": 10000
       }
     },
@@ -13627,7 +14755,9 @@
         "tags": [
           "audio"
         ],
-        "x-aftersight-scope": "read_audio",
+        "x-aftersight-scope": [
+          "read_audio"
+        ],
         "x-aftersight-timeout-ms": 5000
       }
     }

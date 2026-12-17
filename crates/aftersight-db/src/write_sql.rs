@@ -764,6 +764,18 @@ pub(crate) fn upsert_model_installed(
     Ok(())
 }
 
+/// Deletes the install record for `model_id`. The files are the caller's job.
+pub(crate) fn delete_model_installed(
+    conn: &Connection,
+    model_id: &str,
+) -> Result<bool, StatementError> {
+    require_text(model_id, 1, 64).map_err(StatementError::Db)?;
+    let deleted = conn
+        .execute("DELETE FROM models_installed WHERE model_id = ?1", params![model_id])
+        .map_err(|err| statement_error(&err))?;
+    Ok(deleted > 0)
+}
+
 /// Every installed model record, by id.
 pub(crate) fn select_models_installed(
     conn: &Connection,

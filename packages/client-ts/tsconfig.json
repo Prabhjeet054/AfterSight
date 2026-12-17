@@ -15,5 +15,6 @@
     "resolveJsonModule": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "scripts"]
+  "include": ["src", "test", "scripts", "compat"],
+  "exclude": ["compat/phase0/daemon.test.ts"]
 }

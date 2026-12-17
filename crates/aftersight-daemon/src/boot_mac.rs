@@ -248,6 +248,15 @@ pub(crate) async fn run(paths: &AppPaths, settings: &Settings) -> Result<(), Cor
             ))),
             index_wake: Some(indexer.waker()),
             chat: Some(Arc::clone(&chat) as Arc<dyn aftersight_api::ChatBackend>),
+            models: models.as_ref().map(|store| {
+                Arc::new(crate::model_api::StoreCatalog::new(
+                    Arc::clone(store),
+                    db.reader().clone(),
+                    writer.clone(),
+                    Arc::new(SystemClock),
+                )) as Arc<dyn aftersight_api::ModelCatalog>
+            }),
+            llm: Some(Arc::clone(&chat) as Arc<dyn aftersight_api::LlmCatalog>),
         },
     )
     .await;

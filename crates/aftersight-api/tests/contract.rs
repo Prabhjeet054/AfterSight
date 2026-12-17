@@ -19,7 +19,8 @@ use std::time::Duration;
 use aftersight_api::{
     create_token_local, issue_token, openapi_document, operation_pointer, serve, ApiConfig,
     ApiDeps, AudioControls, AudioGrants, AudioPermissionKind, AudioPlatform, AudioRuntime,
-    CurrentMeeting, DataEraser, DeletedAll, EraseError, MeetingDecisionResult, MicGrant,
+    CatalogError, CatalogFuture, CurrentMeeting, DataEraser, DeletedAll, EraseError, InstallTick,
+    LlmCard, LlmCatalog, MeetingDecisionResult, MicGrant, ModelCard, ModelCatalog, ModelErrorCode,
     Onboarding, PermissionGrants, PermissionKind, Scope, SessionBearers, SettingsHandle,
     SystemAudioGrant, TestCapture, TestCaptureReason, MAX_APP, MAX_FORGET_MINUTES, MAX_LIMIT,
     MAX_QUERY, MAX_TOKEN_NAME, RATE_PER_SECOND, ROUTES,
@@ -37,11 +38,31 @@ use aftersight_db::{
     MeetingStart, NopMediaCleanup, SpeakerRef, SpeakerSource, TextSource, TranscriptWrite,
     WriterSecrets, DEFAULT_READER_COUNT,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UnixStream};
+use tokio::sync::mpsc;
 
 const IMAGE: &[u8] = b"jpeg-bytes-contract";
+
+/// The search page a Phase 0 client reads. Unknown fields are ignored.
+#[derive(Deserialize)]
+struct Phase0Page {
+    untrusted: bool,
+    hits: Vec<Phase0Hit>,
+    next: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Phase0Hit {
+    frame_id: i64,
+    ts: i64,
+    app: String,
+    window_title: Option<String>,
+    snippet: String,
+    rank: f64,
+}
 
 #[tokio::test(flavor = "multi_thread")]
 #[allow(clippy::too_many_lines)]
@@ -323,7 +344,20 @@ async fn every_operation_matches_the_openapi_document() {
     let search = "/v1/search";
     let first =
         c.expect(socket, "GET", search, "/v1/search?q=alpha&limit=1", Some(&read), None, 200).await;
-    let next = first.body_json()["next"].as_str().expect("a second page").to_owned();
+    let page = first.body_json();
+    let phase0: Phase0Page = serde_json::from_value(page.clone()).expect("phase 0 search shape");
+    assert!(phase0.untrusted);
+    assert!(phase0.next.is_some());
+    let hit = &phase0.hits[0];
+    assert!(hit.frame_id > 0);
+    assert!(hit.ts > 0);
+    assert!(!hit.app.is_empty());
+    let _title = &hit.window_title;
+    assert!(!hit.snippet.is_empty());
+    assert!(hit.rank.is_finite());
+    assert!(page.get("transcripts").is_none(), "default sources are screen");
+    assert_eq!(page["mode"], "hybrid");
+    let next = page["next"].as_str().expect("a second page").to_owned();
     let page_two = format!("/v1/search?q=alpha&limit=1&cursor={next}");
     c.expect(socket, "GET", search, &page_two, Some(&read), None, 200).await;
     c.expect(
@@ -407,7 +441,7 @@ async fn every_operation_matches_the_openapi_document() {
 
     // Events: the first websocket message is a `state` LiveEvent.
     let event = websocket_first_message(socket, &read).await;
-    c.record_upgrade("/v1/events");
+    c.record_upgrade("GET", "/v1/events");
     c.validate_component("LiveEvent", &event, "first /v1/events message");
     assert_eq!(event["kind"], "state");
     c.expect(socket, "GET", "/v1/events", "/v1/events", Some(&read), None, 400).await;
@@ -752,6 +786,31 @@ async fn every_operation_matches_the_openapi_document() {
     c.expect(socket, "DELETE", detail, &session, Some(&chat), None, 404).await;
     c.expect(socket, "DELETE", sessions, sessions, Some(&chat), None, 200).await;
 
+    // Models and the pinned chat model.
+    let models = c.expect(socket, "GET", "/v1/models", "/v1/models", Some(&admin), None, 200).await;
+    assert_eq!(models.body_json()["models"][0]["id"], "embed-contract");
+    assert!(models.body_json()["models"][0].get("path").is_none());
+    let missing = "/v1/models/not-a-model";
+    c.expect(socket, "DELETE", "/v1/models/{id}", missing, Some(&admin), None, 404).await;
+    let removed = "/v1/models/embed-contract";
+    c.expect(socket, "DELETE", "/v1/models/{id}", removed, Some(&admin), None, 200).await;
+    c.expect(socket, "DELETE", "/v1/models/{id}", "/v1/models/Bad_Id", Some(&admin), None, 400)
+        .await;
+    let llm =
+        c.expect(socket, "GET", "/v1/llm/models", "/v1/llm/models", Some(&read), None, 200).await;
+    assert_eq!(llm.body_json()["models"][0]["name"], "contract-model:latest");
+    let pin = format!(r#"{{"name":"contract-model:latest","digest":"{}"}}"#, "ab".repeat(32));
+    c.expect(socket, "PUT", "/v1/llm/model", "/v1/llm/model", Some(&admin), Some(&pin), 200).await;
+    let wrong = format!(r#"{{"name":"contract-model:latest","digest":"{}"}}"#, "cd".repeat(32));
+    c.expect(socket, "PUT", "/v1/llm/model", "/v1/llm/model", Some(&admin), Some(&wrong), 409)
+        .await;
+    c.expect(socket, "PUT", "/v1/llm/model", "/v1/llm/model", Some(&admin), Some("{}"), 400).await;
+    let install = install_progress(socket, &admin, "/v1/models/embed-contract/install").await;
+    c.record_upgrade("POST", "/v1/models/{id}/install");
+    c.validate_component("ModelInstallEvent", &install, "install progress");
+    assert_eq!(install["phase"], "installed");
+    assert!(install.get("code").is_none());
+
     // Scope sweep, driven by the route table: no token is 401 everywhere, and
     // a token one scope too low is 403. This checks `x-aftersight-scope`.
     // There are more routes than the anonymous burst, so the sweep goes at
@@ -951,8 +1010,8 @@ impl Contract {
         println!("voiceprint scan: {} responses, {scanned} bytes, none found", self.bodies.len());
     }
 
-    fn record_upgrade(&mut self, template: &str) {
-        let pointer = pointer_for("GET", template);
+    fn record_upgrade(&mut self, method: &str, template: &str) {
+        let pointer = pointer_for(method, template);
         assert!(self.doc.pointer(&format!("{pointer}/responses/101")).is_some());
         self.seen.insert((pointer, 101));
     }
@@ -1186,6 +1245,35 @@ where
     Reply::parse(&raw)
 }
 
+/// `POST /v1/models/{id}/install` as a websocket and returns the first text frame.
+async fn install_progress(socket: &Path, token: &str, path: &str) -> Value {
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
+    );
+    let mut stream = UnixStream::connect(socket).await.expect("uds");
+    stream.write_all(request.as_bytes()).await.expect("write");
+    let mut raw = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let mut chunk = [0_u8; 4096];
+        let read = tokio::time::timeout_at(deadline, stream.read(&mut chunk))
+            .await
+            .expect("install websocket timed out")
+            .expect("read");
+        assert!(read > 0, "the install websocket closed early");
+        raw.extend_from_slice(&chunk[..read]);
+        let Some(split) = raw.windows(4).position(|window| window == b"\r\n\r\n") else {
+            continue;
+        };
+        let head = String::from_utf8_lossy(&raw[..split]).to_ascii_lowercase();
+        assert!(head.starts_with("http/1.1 101"), "{head}");
+        assert!(!head.contains(&token.to_ascii_lowercase()), "the bearer was echoed");
+        if let Some(payload) = text_frame(&raw[split + 4..]) {
+            return serde_json::from_slice(&payload).expect("install event");
+        }
+    }
+}
+
 /// Opens `/v1/events` with the bearer as a subprotocol and returns the first text frame.
 async fn websocket_first_message(socket: &Path, token: &str) -> Value {
     let request = format!(
@@ -1279,6 +1367,8 @@ impl World {
         deps.settings = SettingsHandle::persisted(settings, root.join("config"));
         deps.media_dir = root.join("media");
         deps.chat = Some(Arc::new(EchoChat));
+        deps.models = Some(Arc::new(ContractModels));
+        deps.llm = Some(Arc::new(ContractLlm));
         let token_key = derive_key(&master, KeyClass::TokenHmac, b"").expect("phase 0 key class");
         let session =
             issue_token(db.writer(), &token_key, &SystemClock, "cli-session-read", Scope::Read)
@@ -1549,4 +1639,71 @@ fn health() -> tokio::sync::watch::Receiver<HealthReport> {
             recovery: None,
         }));
     receiver
+}
+
+struct ContractModels;
+
+impl ModelCatalog for ContractModels {
+    fn list(&self) -> CatalogFuture<'_, Result<Vec<ModelCard>, ()>> {
+        Box::pin(async {
+            Ok(vec![ModelCard {
+                id: "embed-contract".to_owned(),
+                kind: "embed".to_owned(),
+                version: "1".to_owned(),
+                licence: "Apache-2.0".to_owned(),
+                licence_allowed: true,
+                min_ram_mb: 512,
+                size_bytes: 1024,
+                installed: false,
+            }])
+        })
+    }
+
+    fn install(
+        &self,
+        id: String,
+        progress: mpsc::UnboundedSender<InstallTick>,
+    ) -> CatalogFuture<'_, Result<(), CatalogError>> {
+        Box::pin(async move {
+            if id != "embed-contract" {
+                return Err(CatalogError {
+                    code: ModelErrorCode::NotInManifest,
+                    message: "the model is not in the signed manifest",
+                });
+            }
+            let _ =
+                progress.send(InstallTick { phase: "installed", done_bytes: 4, total_bytes: 4 });
+            Ok(())
+        })
+    }
+
+    fn remove(&self, id: String) -> CatalogFuture<'_, Result<(), CatalogError>> {
+        Box::pin(async move {
+            if id == "embed-contract" {
+                Ok(())
+            } else {
+                Err(CatalogError {
+                    code: ModelErrorCode::NotInstalled,
+                    message: "the model is not installed",
+                })
+            }
+        })
+    }
+}
+
+struct ContractLlm;
+
+impl LlmCatalog for ContractLlm {
+    fn list(&self, _settings: &Settings) -> CatalogFuture<'_, Result<Vec<LlmCard>, ()>> {
+        Box::pin(async {
+            Ok(vec![LlmCard {
+                name: "contract-model:latest".to_owned(),
+                digest: "ab".repeat(32),
+                size: 10,
+                family: Some("contract".to_owned()),
+                parameter_size: None,
+                quantization: None,
+            }])
+        })
+    }
 }

@@ -717,6 +717,17 @@ pub struct SearchPage {
     /// Cursor for the next page. `null` on the last page.
     #[schema(required = true, min_length = 1, max_length = 512)]
     pub next: Option<String>,
+    /// `keyword`, `semantic`, or `hybrid`. Present on a hybrid search. The
+    /// default mode is hybrid; an empty query stays the Phase 0 frame list
+    /// and omits this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub mode: Option<String>,
+    /// Why the page is narrower than `mode` asked for. `semantic_unavailable`
+    /// means there was no query vector, so the page is keyword-only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub degraded: Option<String>,
 }
 
 /// `GET /v1/frames/{id}`.

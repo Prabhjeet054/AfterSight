@@ -38,6 +38,19 @@ export {
   InternalError,
   MisdirectedError,
   NotFoundError,
+  MODEL_ERRORS,
+  ModelCancelledError,
+  ModelDiskError,
+  ModelError,
+  ModelIntegrityError,
+  ModelIoError,
+  ModelLicenceError,
+  ModelManifestError,
+  ModelNetworkError,
+  ModelNotAllowedError,
+  ModelNotInManifestError,
+  ModelNotInstalledError,
+  ModelSignatureError,
   NotImplementedError,
   PayloadTooLargeError,
   ProtocolError,
@@ -49,6 +62,8 @@ export {
   UnsupportedMediaTypeError,
   errorFromResponse,
 } from "./errors.ts";
-export type { ErrorCode } from "./errors.ts";
+export type { ErrorCode, ModelErrorCode } from "./errors.ts";
+export { ChatStreamError, parseChatEvents } from "./sse.ts";
+export type { ChatEvent } from "./sse.ts";
 export type { Endpoint } from "./transport.ts";
 export type { components, operations, paths } from "./schema.ts";

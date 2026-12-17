@@ -54,6 +54,10 @@ pub struct ApiDeps {
     pub index_wake: Option<Arc<tokio::sync::Notify>>,
     /// Builds the chat answer engine. `None` makes asking answer 503.
     pub chat: Option<Arc<dyn crate::chat_routes::ChatBackend>>,
+    /// Signed model manifest and installs. `None` makes the model routes 503.
+    pub models: Option<Arc<dyn crate::model_routes::ModelCatalog>>,
+    /// Installed Ollama models. `None` makes the LLM routes 503.
+    pub llm: Option<Arc<dyn crate::model_routes::LlmCatalog>>,
 }
 
 impl ApiDeps {
@@ -83,6 +87,8 @@ impl ApiDeps {
             audio: crate::audio_routes::AudioControls::default(),
             index_wake: None,
             chat: None,
+            models: None,
+            llm: None,
         }
     }
 }
@@ -126,6 +132,10 @@ pub struct AppState {
     pub index_wake: Option<Arc<tokio::sync::Notify>>,
     /// Builds the chat answer engine.
     pub chat: Option<Arc<dyn crate::chat_routes::ChatBackend>>,
+    /// Signed model manifest and installs.
+    pub models: Option<Arc<dyn crate::model_routes::ModelCatalog>>,
+    /// Installed Ollama models.
+    pub llm: Option<Arc<dyn crate::model_routes::LlmCatalog>>,
     /// Questions per token per minute.
     pub chat_limiter: Arc<Limiter>,
     /// One answer in progress per token id.
@@ -155,6 +165,8 @@ impl AppState {
             audio: deps.audio,
             index_wake: deps.index_wake,
             chat: deps.chat,
+            models: deps.models,
+            llm: deps.llm,
             chat_limiter: crate::chat_routes::question_limiter(),
             chat_slots: Arc::new(Mutex::new(HashMap::new())),
         }

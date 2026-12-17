@@ -189,6 +189,10 @@ enum Command {
         row: crate::ModelInstalledRow,
         reply: Reply<()>,
     },
+    DeleteModel {
+        model_id: String,
+        reply: Reply<bool>,
+    },
     InsertSegment {
         started_at: i64,
         ended_at: Option<i64>,
@@ -749,6 +753,16 @@ impl DbWriter {
     ) -> Result<(), WriteError> {
         let (reply, rx) = oneshot::channel();
         self.send_wait(Command::RecordModel { row, reply }, rx).await
+    }
+
+    /// Deletes the install record for `model_id`. Waits up to 5 seconds for a queue slot.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError`] when the id is not a model id or the writer is gone.
+    pub async fn delete_model_installed(&self, model_id: &str) -> Result<bool, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::DeleteModel { model_id: model_id.to_owned(), reply }, rx).await
     }
 
     /// Inserts a segment. Frames reference it. Waits up to 5 seconds for a queue slot.
@@ -1641,6 +1655,10 @@ impl Actor {
                 self.run_sql(reply, move |conn| write_sql::upsert_model_installed(conn, &row))
                     .await;
             }
+            Command::DeleteModel { model_id, reply } => {
+                self.run_sql(reply, move |conn| write_sql::delete_model_installed(conn, &model_id))
+                    .await;
+            }
             Command::InsertSegment { started_at, ended_at, key_id, reply } => {
                 self.with_media(reply, move |conn, media| {
                     write_sql::insert_sealed_segment(
@@ -2244,6 +2262,7 @@ fn reject(command: Command) {
         Command::ChatDeleteAll { reply } => fail(reply),
         Command::UpsertApp { reply, .. } => fail(reply),
         Command::RecordModel { reply, .. } => fail(reply),
+        Command::DeleteModel { reply, .. } => fail(reply),
         Command::InsertSegment { reply, .. } => fail(reply),
         Command::StartSession { reply, .. } => fail(reply),
         Command::EndSession { reply, .. } => fail(reply),

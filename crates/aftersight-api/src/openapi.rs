@@ -98,6 +98,11 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         crate::chat_routes::get_session,
         crate::chat_routes::delete_session,
         crate::chat_routes::ask,
+        crate::model_routes::list_models,
+        crate::model_routes::install_model,
+        crate::model_routes::delete_model,
+        crate::model_routes::list_llm_models,
+        crate::model_routes::select_llm_model,
     ),
     components(schemas(
         crate::error::ErrorBody,
@@ -105,7 +110,10 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         ErrorCode,
         crate::events::LiveEvent,
         Scope,
-        crate::scope::Grant
+        crate::scope::Grant,
+        crate::model_routes::ModelErrorBody,
+        crate::model_routes::ModelErrorCode,
+        crate::model_routes::ModelInstallEvent,
     )),
     tags(
         (name = "system", description = "Liveness, health, and this document."),
@@ -276,8 +284,7 @@ fn mcp_audit_action(id: RouteId) -> &'static str {
 }
 
 fn finish_operation(operation: &mut Map<String, Value>, spec: &RouteSpec) {
-    let scope = spec.scope.map_or("none", Scope::as_str);
-    operation.insert(SCOPE_EXTENSION.to_owned(), json!(scope));
+    operation.insert(SCOPE_EXTENSION.to_owned(), json!(spec.required_scopes()));
     let timeout_ms = u64::try_from(spec.timeout.as_millis()).unwrap_or(u64::MAX);
     operation.insert("x-aftersight-timeout-ms".to_owned(), json!(timeout_ms));
     if let Some(action) = spec.audit {
@@ -315,6 +322,12 @@ fn finish_operation(operation: &mut Map<String, Value>, spec: &RouteSpec) {
             raw_bytes(response);
             continue;
         };
+        // A route that names an `AS-MODEL-*` body keeps that schema. The
+        // shared `ErrorBody` codes stay `AS-API-*`.
+        let described_now = response.get("description").and_then(Value::as_str).unwrap_or("");
+        if described_now.contains("AS-MODEL") {
+            continue;
+        }
         let described = response
             .get("description")
             .and_then(Value::as_str)
@@ -438,8 +451,14 @@ mod tests {
         assert_eq!(doc["openapi"].as_str().map(|v| &v[..3]), Some("3.1"));
         for spec in ROUTES {
             let operation = doc.pointer(&operation_pointer(spec)).expect("operation");
-            let expected = spec.scope.map_or("none", crate::scope::Scope::as_str);
-            assert_eq!(operation[SCOPE_EXTENSION], expected, "{}", spec.path);
+            let expected = spec.required_scopes();
+            let listed: Vec<&str> = operation[SCOPE_EXTENSION]
+                .as_array()
+                .expect("scope list")
+                .iter()
+                .map(|value| value.as_str().expect("scope name"))
+                .collect();
+            assert_eq!(listed, expected, "{}", spec.path);
             let security = operation["security"].as_array().expect("security");
             assert_eq!(security.is_empty(), spec.scope.is_none(), "{}", spec.path);
         }
@@ -468,6 +487,10 @@ mod tests {
                 let Some(code) = status.parse().ok().and_then(ErrorCode::from_status) else {
                     continue;
                 };
+                let description = response.get("description").and_then(Value::as_str).unwrap_or("");
+                if description.contains("AS-MODEL") {
+                    continue;
+                }
                 used.insert(code.as_str());
                 let reference = response
                     .pointer("/content/application~1json/schema/$ref")

@@ -5,9 +5,12 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use aftersight_core::FrameId;
+use aftersight_core::{FrameId, SpeakerId};
 use aftersight_crypto::{decrypt_stream, SegmentKey};
-use aftersight_db::{DbError, FrameDetail, SearchCursor, SearchHit, SearchPage, SearchQuery};
+use aftersight_db::{
+    DbError, FrameDetail, HitSource, HybridCursor, HybridHit, HybridPage, HybridQuery,
+    HybridSnapshot, SearchCursor, SearchHit, SearchMode, SearchPage, SearchQuery, SearchSources,
+};
 use aftersight_fs::secure_open_read;
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -49,10 +52,12 @@ const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
         ("app" = Option<String>, Query, max_length = 256, description = "Bundle id filter."),
         ("limit" = Option<i64>, Query, minimum = 1, maximum = 200, description = "Page size, per source. Default 50."),
         ("cursor" = Option<String>, Query, max_length = 512, description = "`next` from the previous page of this query, with the same `sources`."),
-        ("sources" = Option<String>, Query, max_length = 32, description = "`screen`, `audio`, or `screen,audio`. Default `screen,audio` for a token with `read_audio`. A token without `read_audio` always searches `screen` only, whatever it names."),
+        ("sources" = Option<String>, Query, max_length = 32, description = "`screen`, `audio`, or `screen,audio`. Default `screen`. A token without `read_audio` always searches `screen` only, whatever it names."),
+        ("mode" = Option<String>, Query, description = "`keyword`, `semantic`, or `hybrid`. Default `hybrid` when `q` is not empty. An empty `q` with no mode lists frames, as in Phase 0."),
+        ("speaker" = Option<i64>, Query, minimum = 1, description = "Transcripts by this speaker. Requires `sources` to include `audio` and a `read_audio` token. Without `read_audio` the filter is ignored."),
     ),
     responses(
-        (status = 200, description = "One page of hits. `transcripts` is present only when `audio` is a source.", body = PageBody),
+        (status = 200, description = "One page of hits. `mode` and `degraded` are present on a hybrid search. `transcripts` is present only when `audio` was searched.", body = PageBody),
         (status = 400, description = "A parameter is out of range, or the cursor is not from this query."),
     ),
 )]
@@ -277,6 +282,7 @@ pub async fn events(state: AppState, request: Request<Body>) -> Response {
         .into_response()
 }
 
+#[allow(clippy::too_many_lines)]
 async fn page(state: &AppState, request: Request<Body>, timeline: bool) -> Response {
     let audio_allowed = request
         .extensions()
@@ -289,7 +295,7 @@ async fn page(state: &AppState, request: Request<Body>, timeline: bool) -> Respo
     let sources = if timeline {
         Sources { screen: true, audio: false }
     } else {
-        match Sources::parse(query_first(&pairs, "sources"), audio_allowed) {
+        match Sources::parse(query_first(&pairs, "sources")) {
             // ADR 0026: without `read_audio` the search has no audio source.
             // Naming one changes nothing, so the answer is the same as a
             // plain search and says nothing about whether audio exists.
@@ -329,6 +335,49 @@ async fn page(state: &AppState, request: Request<Body>, timeline: bool) -> Respo
         Ok(limit) => limit,
         Err(response) => return response,
     };
+    let mode = if timeline {
+        None
+    } else {
+        match query_first(&pairs, "mode") {
+            None | Some("") => None,
+            Some(value) => match SearchMode::parse(value) {
+                Some(mode) => Some(mode),
+                None => return invalid("mode must be keyword, semantic, or hybrid"),
+            },
+        }
+    };
+    let speaker = if timeline {
+        None
+    } else {
+        match optional_i64(&pairs, "speaker") {
+            Ok(None) => None,
+            Ok(Some(id)) if id > 0 => Some(SpeakerId::from_raw(id)),
+            Ok(Some(_)) | Err(_) => return bad_request(),
+        }
+    };
+    // Empty `q` with no mode and no speaker stays the Phase 0 frame list, so
+    // a client that never sends `mode` still pages every frame. Any query, or
+    // an explicit mode, runs hybrid. The default mode is hybrid.
+    let hybrid = !timeline && (!q.is_empty() || mode.is_some() || speaker.is_some());
+    if hybrid {
+        if audio_allowed && speaker.is_some() && !sources.audio {
+            return invalid("speaker requires an audio source");
+        }
+        return hybrid_page(
+            state,
+            audio_allowed,
+            q,
+            from,
+            to,
+            app,
+            sources,
+            speaker,
+            limit,
+            mode,
+            query_first(&pairs, "cursor"),
+        )
+        .await;
+    }
     if sources.audio {
         return unified(state, sources, q, from, to, app, limit, query_first(&pairs, "cursor"))
             .await;
@@ -363,7 +412,166 @@ fn page_body(page: &SearchPage) -> PageBody {
         hits: page.hits.iter().map(hit_body).collect(),
         transcripts: None,
         next: page.next.as_ref().map(encode_cursor),
+        mode: None,
+        degraded: None,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn hybrid_page(
+    state: &AppState,
+    audio_allowed: bool,
+    q: String,
+    from: Option<i64>,
+    to: Option<i64>,
+    app: Option<String>,
+    sources: Sources,
+    speaker: Option<SpeakerId>,
+    limit: i64,
+    mode: Option<SearchMode>,
+    cursor: Option<&str>,
+) -> Response {
+    let cursor = match cursor {
+        Some(value) if !value.is_empty() => match decode_hybrid_cursor(value) {
+            Ok(cursor) => Some(cursor),
+            Err(response) => return response,
+        },
+        _ => None,
+    };
+    let alpha = state.settings.get().search.hybrid_alpha;
+    let alpha = if (0.0..=1.0).contains(&alpha) { alpha } else { 0.5 };
+    let query = HybridQuery {
+        q,
+        from,
+        to,
+        app,
+        sources: SearchSources { screen: sources.screen, audio: sources.audio },
+        speaker,
+        limit,
+        cursor,
+        mode,
+        alpha,
+        timeout: Some(aftersight_db::SEARCH_TIMEOUT),
+    }
+    .for_caller(audio_allowed);
+    let asked = query.mode.unwrap_or(SearchMode::Hybrid);
+    // No embedder on the request path. Hybrid without a vector is keyword-only
+    // and says so; it is not an error.
+    match state.reader.hybrid_search(query, None).await {
+        Ok(page) => Json(hybrid_body(page, asked)).into_response(),
+        Err(DbError::Invalid) => bad_request(),
+        Err(DbError::Timeout) => timed_out(),
+        Err(_err) => unavailable(),
+    }
+}
+
+fn hybrid_body(page: HybridPage, asked: SearchMode) -> PageBody {
+    let mut hits = Vec::new();
+    let mut transcripts = Vec::new();
+    for hit in page.hits {
+        match hit.source {
+            HitSource::Frame => hits.push(frame_hit(&hit)),
+            HitSource::Transcript => transcripts.push(transcript_hit(&hit)),
+        }
+    }
+    PageBody {
+        untrusted: Untrusted,
+        hits,
+        transcripts: if transcripts.is_empty() { None } else { Some(transcripts) },
+        next: page.next.as_ref().and_then(encode_hybrid_cursor),
+        mode: Some(asked.as_str().to_owned()),
+        degraded: page.degraded.map(|reason| reason.as_str().to_owned()),
+    }
+}
+
+fn frame_hit(hit: &HybridHit) -> crate::client::SearchHit {
+    crate::client::SearchHit {
+        frame_id: hit.id,
+        ts: hit.ts,
+        app: hit.app.clone().unwrap_or_default(),
+        window_title: hit.window_title.clone(),
+        snippet: hit.snippet.clone(),
+        rank: hit.score,
+        source: Some(hit.source.as_str().to_owned()),
+        matched_by: hit.matched_by.iter().map(|matched| matched.as_str().to_owned()).collect(),
+    }
+}
+
+fn transcript_hit(hit: &HybridHit) -> crate::meeting_routes::TranscriptHitBody {
+    crate::meeting_routes::TranscriptHitBody {
+        id: hit.id,
+        start_ts: hit.ts,
+        end_ts: hit.end_ts.unwrap_or(hit.ts),
+        meeting: hit.meeting.map(aftersight_core::MeetingId::as_raw),
+        chunk: hit.audio_chunk.map(aftersight_core::AudioChunkId::as_raw),
+        snippet: hit.snippet.clone(),
+        rank: hit.score,
+        speaker: hit.speaker.as_ref().map(|speaker| crate::meeting_routes::SpeakerRef {
+            id: speaker.id.as_raw(),
+            label: speaker.label.clone(),
+        }),
+    }
+}
+
+/// Hybrid page cursor. The score is the hex of its bits: JSON numbers drop a
+/// bit of some ranks and the next page then matches nothing.
+#[derive(Serialize, Deserialize)]
+struct HybridCursorWire {
+    k: String,
+    score: String,
+    ts: i64,
+    src: String,
+    id: i64,
+    frames: i64,
+    transcripts: i64,
+    chunks: i64,
+}
+
+fn encode_hybrid_cursor(cursor: &HybridCursor) -> Option<String> {
+    let wire = HybridCursorWire {
+        k: "h".to_owned(),
+        score: format!("{:x}", cursor.score.to_bits()),
+        ts: cursor.ts,
+        src: cursor.source.as_str().to_owned(),
+        id: cursor.id,
+        frames: cursor.snapshot.frames,
+        transcripts: cursor.snapshot.transcripts,
+        chunks: cursor.snapshot.chunks,
+    };
+    let bytes = serde_json::to_vec(&wire).ok()?;
+    Some(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn decode_hybrid_cursor(raw: &str) -> Result<HybridCursor, Response> {
+    if raw.len() > MAX_CURSOR {
+        return Err(bad_request());
+    }
+    let bytes = URL_SAFE_NO_PAD.decode(raw).map_err(|_| bad_request())?;
+    let wire: HybridCursorWire = serde_json::from_slice(&bytes).map_err(|_| bad_request())?;
+    if wire.k != "h" {
+        return Err(bad_request());
+    }
+    let bits = u64::from_str_radix(&wire.score, 16).map_err(|_| bad_request())?;
+    let score = f64::from_bits(bits);
+    if !score.is_finite() {
+        return Err(bad_request());
+    }
+    let source = match wire.src.as_str() {
+        "frame" => HitSource::Frame,
+        "transcript" => HitSource::Transcript,
+        _ => return Err(bad_request()),
+    };
+    Ok(HybridCursor {
+        score,
+        ts: wire.ts,
+        source,
+        id: wire.id,
+        snapshot: HybridSnapshot {
+            frames: wire.frames,
+            transcripts: wire.transcripts,
+            chunks: wire.chunks,
+        },
+    })
 }
 
 /// Which stores `GET /v1/search` reads.
@@ -375,10 +583,10 @@ struct Sources {
 
 impl Sources {
     /// `screen`, `audio`, or both, comma separated, each at most once. Empty
-    /// or absent is the default for the caller.
-    fn parse(raw: Option<&str>, audio_allowed: bool) -> Result<Self, Response> {
+    /// or absent is screen only, for every caller.
+    fn parse(raw: Option<&str>) -> Result<Self, Response> {
         let Some(raw) = raw.filter(|raw| !raw.is_empty()) else {
-            return Ok(Self { screen: true, audio: audio_allowed });
+            return Ok(Self { screen: true, audio: false });
         };
         if raw.len() > 32 {
             return Err(bad_request());
@@ -435,6 +643,8 @@ async fn unified(
         hits: Vec::new(),
         transcripts: Some(Vec::new()),
         next: None,
+        mode: None,
+        degraded: None,
     };
     let mut screen_next = None;
     if sources.screen && (first || screen_cursor.is_some()) {
@@ -505,6 +715,8 @@ fn hit_body(hit: &SearchHit) -> crate::client::SearchHit {
         window_title: hit.window_title.clone(),
         snippet: hit.snippet.clone(),
         rank: hit.rank,
+        source: None,
+        matched_by: Vec::new(),
     }
 }
 
