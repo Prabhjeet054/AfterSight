@@ -1,0 +1,50 @@
+# Meeting detection data (Prompt 11, ADR 0034). Compiled into
+# aftersight-audio; `cargo test -p aftersight-audio meeting` checks it.
+#
+# A meeting needs the microphone in use by another process AND one of:
+#   app      a meeting app is running and (when the OS says who uses the
+#            microphone) is the one using it. A bundle id also matches its
+#            helpers (`id.anything`).
+#   app ... strict
+#            an app that is open all day (chat apps): only counts when it
+#            is known to be the one using the microphone, or one of its
+#            windows has a meeting title.
+#   browser  a browser using the microphone whose last scrubbed URL (from
+#            screen capture) has a meeting `host`, or whose window has a
+#            meeting `title`. `mic=` names another process family that
+#            captures for it (Safari records through WebKit's GPU process).
+#   title    any window whose title contains this text (case ignored), when
+#            its app uses the microphone.
+#
+# host patterns: `example.com` matches it and its subdomains;
+# `*.example.com/path` matches it and its subdomains under that path.
+
+app      us.zoom                      Zoom
+app      com.microsoft.teams2         Microsoft Teams
+app      com.microsoft.teams          Microsoft Teams (classic)
+app      Cisco-Systems.Spark          Webex
+app      com.webex.meetingmanager     Webex Meetings
+app      com.apple.FaceTime           FaceTime
+app      com.tinyspeck.slackmacgap    strict Slack
+app      com.hnc.Discord              strict Discord
+
+browser  com.apple.Safari             mic=com.apple.WebKit
+browser  com.apple.SafariTechnologyPreview mic=com.apple.WebKit
+browser  com.google.Chrome
+browser  com.google.Chrome.canary
+browser  org.mozilla.firefox
+browser  com.microsoft.edgemac
+browser  company.thebrowser.Browser
+browser  com.brave.Browser
+browser  com.operasoftware.Opera
+browser  com.vivaldi.Vivaldi
+
+host     meet.google.com
+host     teams.microsoft.com
+host     teams.live.com
+host     *.zoom.us/wc
+host     whereby.com
+
+title    Zoom Meeting
+title    Meeting with
+title    Huddle
