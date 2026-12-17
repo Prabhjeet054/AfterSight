@@ -62,20 +62,20 @@ mod write_routes;
 /// The settings document `GET /v1/settings` returns, and the shortcut rule the
 /// daemon applies, for clients of this API.
 pub use aftersight_config::{
-    valid_jurisdiction, valid_shortcut, AudioMode, MeetingNoticeLevel, ScrubLevel, Settings,
-    DEFAULT_EXCLUDED_BUNDLE_IDS, DEFAULT_MCP_EXCLUDED_BUNDLE_IDS, DEFAULT_MUTE_AUDIO_SHORTCUT,
-    DEFAULT_PAUSE_SHORTCUT,
+    valid_jurisdiction, valid_shortcut, AudioDevices, AudioMode, MeetingNoticeLevel, ScrubLevel,
+    Settings, DEFAULT_EXCLUDED_BUNDLE_IDS, DEFAULT_MCP_EXCLUDED_BUNDLE_IDS,
+    DEFAULT_MUTE_AUDIO_SHORTCUT, DEFAULT_PAUSE_SHORTCUT,
 };
 /// NFKC plus hidden-character stripping, the same pass the chat engine uses
 /// before it wraps captured text.
 pub use aftersight_llm::ask::normalize as normalize_captured;
 pub use audio_routes::{
     recording_possible, AudioConsentRequest, AudioConsentWindow, AudioControls, AudioGrants,
-    AudioModeRequest, AudioPermissionKind, AudioPermissionRequest, AudioPlatform, AudioRuntime,
-    AudioStatus, CurrentMeeting, JurisdictionEntry, JurisdictionList, JurisdictionRequest,
-    MeetingDecision, MeetingDecisionRequest, MeetingDecisionResult, MeetingNoticeRequest, MicGrant,
-    ModelsState, MuteRequest, MuteState, SystemAudioGrant, CONSENT_MESSAGE, CONSENT_WINDOW_MS,
-    MAX_MUTE_MINUTES,
+    AudioModeRequest, AudioPermissionKind, AudioPermissionRequest, AudioPlatform, AudioPreviewBody,
+    AudioRuntime, AudioStatus, ConsentAckBody, ConsentAckList, CurrentMeeting, JurisdictionEntry,
+    JurisdictionList, JurisdictionRequest, MeetingDecision, MeetingDecisionRequest,
+    MeetingDecisionResult, MeetingNoticeRequest, MicGrant, ModelsState, MuteRequest, MuteState,
+    SystemAudioGrant, CONSENT_MESSAGE, CONSENT_WINDOW_MS, MAX_MUTE_MINUTES,
 };
 pub use chat_routes::{
     ChatAskRequest, ChatBackend, ChatCitationRef, ChatDoneEvent, ChatErrorEvent,

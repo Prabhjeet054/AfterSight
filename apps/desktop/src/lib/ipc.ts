@@ -19,6 +19,8 @@ export interface Status {
   readonly paused: boolean;
   readonly paused_until: number | null;
   readonly audio: TrayAudio;
+  /** The meeting in progress, when the tray reports one. */
+  readonly meeting?: number | null;
 }
 
 export interface SearchHit {
@@ -97,6 +99,13 @@ export interface DesktopSettings {
   readonly pause_shortcut: string;
   readonly mute_audio_shortcut: string;
   readonly excluded_bundle_ids_audio: readonly string[];
+  readonly keep_audio_days: number;
+  readonly keep_days: number;
+  readonly system_audio: boolean;
+  readonly remember_speakers: boolean;
+  readonly biometric_notice_version: number;
+  /** `default` or `selected`. Device hashes are not sent to the window. */
+  readonly devices: "default" | "selected";
 }
 
 export interface PermissionGrants {
@@ -200,7 +209,10 @@ export function setBackend(next: Backend): Backend {
 }
 
 /** Subscribes to an app event; resolves to the unsubscribe function. */
-export function onEvent(event: "health" | "confirm-forget", handler: (payload: unknown) => void) {
+export function onEvent(
+  event: "health" | "confirm-forget" | "confirm-dont-record",
+  handler: (payload: unknown) => void,
+) {
   return backend.listen(event, handler);
 }
 
@@ -290,6 +302,73 @@ export interface MeetingDecisionResult {
   readonly shredded_segments: number;
 }
 
+export interface MeetingSummary {
+  readonly id: number;
+  readonly app_bundle_id: string | null;
+  readonly title: string | null;
+  readonly started_at: number;
+  readonly ended_at: number | null;
+  readonly reason: string;
+  readonly transcripts: number;
+}
+
+export interface MeetingPage {
+  readonly untrusted: true;
+  readonly meetings: readonly MeetingSummary[];
+}
+
+export interface MeetingTurn {
+  readonly id: number;
+  readonly start_ts: number;
+  readonly end_ts: number;
+  readonly text: string;
+  readonly speaker_id: number | null;
+  readonly speaker_label: string;
+  readonly chunk: number | null;
+}
+
+export interface SpeakerCard {
+  readonly id: number;
+  readonly label: string;
+  readonly named: boolean;
+  readonly is_self: boolean;
+  readonly source: string;
+  readonly remembered: boolean;
+}
+
+export interface MeetingView {
+  readonly untrusted: true;
+  readonly meeting: MeetingSummary;
+  readonly turns: readonly MeetingTurn[];
+  readonly speakers: readonly SpeakerCard[];
+}
+
+export interface AudioPreview {
+  readonly seconds: number;
+  readonly text: string;
+}
+
+export interface ConsentAck {
+  readonly id: number;
+  readonly kind: string;
+  readonly jurisdiction: string;
+  readonly text_version: number;
+  readonly acked_at: number;
+}
+
+export interface ConsentAckList {
+  readonly acks: readonly ConsentAck[];
+}
+
+export interface AudioSettingsUpdate {
+  readonly keep_audio_days?: number;
+  readonly system_audio?: boolean;
+  readonly remember_speakers?: boolean;
+  readonly acknowledge_biometric?: boolean;
+  readonly devices?: "default";
+  readonly confirm_weaken?: boolean;
+}
+
 export const ipc = {
   status: () => call<Status>("get_status"),
   search: (request: SearchRequest) => call<SearchPage>("search", { request }),
@@ -359,7 +438,27 @@ export const ipc = {
   audioMute: (muted: boolean) => call<MuteState>("audio_mute", { muted }),
   meetingDecision: (decision: MeetingDecision) =>
     call<MeetingDecisionResult>("meeting_decision", { decision }),
+  listMeetings: (from: number, to: number) => call<MeetingPage>("list_meetings", { from, to }),
+  getMeeting: (id: number) => call<MeetingView>("get_meeting", { id }),
+  forgetMeeting: (id: number, confirm: boolean) =>
+    call<MeetingDecisionResult>("forget_meeting", { id, confirm }),
+  renameSpeaker: (id: number, label: string) =>
+    call<{ id: number; label: string | null }>("rename_speaker", { id, label }),
+  mergeSpeakers: (keep: number, merge: number) =>
+    call<{ keep: number; merged: number }>("merge_speakers", { keep, merge }),
+  audioPreview: () => call<AudioPreview>("audio_preview"),
+  listConsentAcks: () => call<ConsentAckList>("list_consent_acks"),
+  updateAudioSettings: (update: AudioSettingsUpdate) =>
+    call<DesktopSettings>("update_audio_settings", { update }),
 } as const;
+
+/** URL of one decrypted audio chunk, served by `aftersight-audio`. For `<audio src>` only. */
+export function audioChunkUrl(id: number): string {
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new CommandError("invalid_input", "The chunk id must be a positive integer.");
+  }
+  return `aftersight-audio://localhost/${id}`;
+}
 
 /** URL of a frame image, served by the app's `aftersight-frame` protocol. */
 export function frameImageUrl(id: number): string {

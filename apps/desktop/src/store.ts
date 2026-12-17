@@ -6,7 +6,7 @@ import { CommandError, ipc, type DayIndex, type DesktopSettings, type Status } f
 
 export type Screen = "loading" | "onboarding" | "main";
 
-export type View = "timeline" | "search" | "privacy" | "status" | "settings";
+export type View = "timeline" | "search" | "privacy" | "status" | "settings" | "meetings";
 
 export const VIEWS: readonly { readonly id: View; readonly label: string; readonly key: string }[] = [
   { id: "timeline", label: "Timeline", key: "1" },
@@ -14,6 +14,7 @@ export const VIEWS: readonly { readonly id: View; readonly label: string; readon
   { id: "privacy", label: "Privacy", key: "3" },
   { id: "status", label: "Status", key: "4" },
   { id: "settings", label: "Settings", key: "5" },
+  { id: "meetings", label: "Meetings", key: "6" },
 ];
 
 export type DayEntry =
@@ -31,7 +32,11 @@ interface AppState {
   readonly error: string | null;
   /** Minutes the tray asked to forget; the confirmation dialog is open. */
   readonly forgetMinutes: number | null;
+  /** The tray asked to confirm "Don't record this meeting". */
+  readonly dontRecordConfirm: boolean;
   readonly view: View;
+  /** The meeting open on the Meetings screen. */
+  readonly meetingId: number | null;
   /** The frame open in the viewer. */
   readonly frameId: number | null;
   readonly paletteOpen: boolean;
@@ -48,7 +53,9 @@ interface AppState {
   setError: (error: string | null) => void;
   finishOnboarding: (status: Status) => void;
   askForget: (minutes: number | null) => void;
+  askDontRecord: (open: boolean) => void;
   setView: (view: View) => void;
+  openMeeting: (id: number | null) => void;
   openFrame: (id: number | null) => void;
   setPalette: (open: boolean) => void;
   setHelp: (open: boolean) => void;
@@ -74,7 +81,9 @@ export const useApp = create<AppState>()((set, get) => ({
   settings: null,
   error: null,
   forgetMinutes: null,
+  dontRecordConfirm: false,
   view: "timeline",
+  meetingId: null,
   frameId: null,
   paletteOpen: false,
   helpOpen: false,
@@ -115,8 +124,14 @@ export const useApp = create<AppState>()((set, get) => ({
   askForget: (minutes) => {
     set({ forgetMinutes: minutes });
   },
+  askDontRecord: (open) => {
+    set({ dontRecordConfirm: open });
+  },
   setView: (view) => {
     set({ view, paletteOpen: false });
+  },
+  openMeeting: (meetingId) => {
+    set({ meetingId, view: "meetings", paletteOpen: false });
   },
   openFrame: (frameId) => {
     set({ frameId, paletteOpen: false });

@@ -21,6 +21,7 @@
 #![allow(clippy::missing_errors_doc, clippy::needless_pass_by_value)]
 
 pub mod apps;
+pub mod audio;
 pub mod commands;
 pub mod daemon;
 pub mod error;
@@ -90,6 +91,14 @@ pub const COMMANDS: &[&str] = &[
     "audio_set_meeting_notice",
     "audio_mute",
     "meeting_decision",
+    "list_meetings",
+    "get_meeting",
+    "forget_meeting",
+    "rename_speaker",
+    "merge_speakers",
+    "audio_preview",
+    "list_consent_acks",
+    "update_audio_settings",
 ];
 
 /// The app without its OS integrations: the frame protocol, the daemon
@@ -98,6 +107,7 @@ pub const COMMANDS: &[&str] = &[
 /// IPC calls pass through the real capability and argument handling.
 pub fn builder<R: Runtime>(base: tauri::Builder<R>, daemon: Arc<Daemon>) -> tauri::Builder<R> {
     base.register_asynchronous_uri_scheme_protocol(frames::SCHEME, frames::handle)
+        .register_asynchronous_uri_scheme_protocol(audio::SCHEME, audio::handle)
         .manage(daemon)
         .manage(update::PendingUpdate::default())
         .manage(shortcut::Registered::default())
@@ -150,6 +160,14 @@ pub fn builder<R: Runtime>(base: tauri::Builder<R>, daemon: Arc<Daemon>) -> taur
             commands::audio_set_meeting_notice,
             commands::audio_mute,
             commands::meeting_decision,
+            commands::list_meetings,
+            commands::get_meeting,
+            commands::forget_meeting,
+            commands::rename_speaker,
+            commands::merge_speakers,
+            commands::audio_preview,
+            commands::list_consent_acks,
+            commands::update_audio_settings,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -324,6 +342,7 @@ mod tests {
         assert_eq!(csp["style-src"], "'self'", "no unsafe-inline in production");
         assert_eq!(csp["connect-src"], "ipc: http://ipc.localhost");
         assert_eq!(csp["img-src"], "'self' asset: blob: aftersight-frame:");
+        assert_eq!(csp["media-src"], "'self' aftersight-audio:");
         assert_eq!(csp["frame-ancestors"], "'none'");
         assert_eq!(csp["object-src"], "'none'");
         for (directive, value) in csp.as_object().expect("csp") {

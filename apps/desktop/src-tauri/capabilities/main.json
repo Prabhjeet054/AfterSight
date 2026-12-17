@@ -56,6 +56,14 @@
     "allow-audio-set-jurisdiction",
     "allow-audio-set-meeting-notice",
     "allow-audio-mute",
-    "allow-meeting-decision"
+    "allow-meeting-decision",
+    "allow-list-meetings",
+    "allow-get-meeting",
+    "allow-forget-meeting",
+    "allow-rename-speaker",
+    "allow-merge-speakers",
+    "allow-audio-preview",
+    "allow-list-consent-acks",
+    "allow-update-audio-settings"
   ]
 }

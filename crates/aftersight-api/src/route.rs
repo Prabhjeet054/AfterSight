@@ -122,6 +122,10 @@ pub enum RouteId {
     AudioMeetingNotice,
     /// `POST /v1/audio/mute`.
     AudioMute,
+    /// `POST /v1/audio/preview`.
+    AudioPreview,
+    /// `GET /v1/audio/consents`.
+    AudioConsents,
     /// `POST /v1/meetings/current/decision`.
     MeetingDecision,
     /// `GET /v1/meetings`.
@@ -583,6 +587,22 @@ pub const ROUTES: &[RouteSpec] = &[
         method: &Method::POST,
         path: "/v1/audio/mute",
         scope: Some(Scope::Control),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::AudioPreview,
+        method: &Method::POST,
+        path: "/v1/audio/preview",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::AudioConsents,
+        method: &Method::GET,
+        path: "/v1/audio/consents",
+        scope: Some(Scope::Admin),
         timeout: REQUEST_TIMEOUT,
         audit: None,
     },

@@ -1003,6 +1003,18 @@ pub struct AudioPatch {
     /// the list.
     #[schema(max_items = 512)]
     pub excluded_bundle_ids_audio: Option<Vec<String>>,
+    /// Days to keep audio files. At most `retention.keep_days`.
+    #[schema(minimum = 1, maximum = 365)]
+    pub keep_audio_days: Option<u32>,
+    /// Record what the Mac plays. `mic_only` still never does.
+    pub system_audio: Option<bool>,
+    /// Keep voiceprints across meetings. On needs the biometric notice.
+    pub remember_speakers: Option<bool>,
+    /// The user read the biometric notice. Sets its version to the current one.
+    pub acknowledge_biometric: Option<bool>,
+    /// `"default"` selects the system input.
+    #[schema(max_length = 16)]
+    pub devices: Option<String>,
 }
 
 /// Capture changes.

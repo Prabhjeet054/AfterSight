@@ -31,6 +31,12 @@ beforeEach(() => {
       pause_shortcut: "Alt+Super+P",
       mute_audio_shortcut: "Alt+Super+M",
       excluded_bundle_ids_audio: [],
+      keep_audio_days: 7,
+      keep_days: 30,
+      system_audio: true,
+      remember_speakers: false,
+      biometric_notice_version: 0,
+      devices: "default",
     },
   });
 });

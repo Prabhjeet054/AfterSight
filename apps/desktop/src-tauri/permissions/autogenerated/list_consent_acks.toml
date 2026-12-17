@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-consent-acks"
+description = "Enables the list_consent_acks command without any pre-configured scope."
+commands.allow = ["list_consent_acks"]
+
+[[permission]]
+identifier = "deny-list-consent-acks"
+description = "Denies the list_consent_acks command without any pre-configured scope."
+commands.deny = ["list_consent_acks"]

@@ -16,7 +16,8 @@
     "dev:mock": "VITE_MOCK=1 vite",
     "test:watch": "vitest",
     "e2e": "playwright test",
-    "screenshots": "SCREENSHOTS=1 playwright test e2e/screenshots.spec.ts"
+    "screenshots": "SCREENSHOTS=1 playwright test e2e/screenshots.spec.ts",
+    "screenshots:phase1": "SCREENSHOTS=1 playwright test e2e/phase1-screenshots.spec.ts --project=ui"
   },
   "dependencies": {
     "@radix-ui/react-alert-dialog": "1.2.4",

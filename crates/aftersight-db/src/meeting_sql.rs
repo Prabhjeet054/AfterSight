@@ -147,6 +147,29 @@ pub(crate) fn record_consent_ack(
     .map_err(|err| statement_error(&err))
 }
 
+/// Newest acknowledgements, at most 50. No transcript text.
+pub(crate) fn list_consent_acks(conn: &Connection) -> Result<Vec<crate::ConsentAck>, DbError> {
+    let mut statement = conn
+        .prepare(
+            "SELECT id, kind, jurisdiction, text_version, acked_at
+             FROM consent_acks ORDER BY acked_at DESC, id DESC LIMIT 50",
+        )
+        .map_err(|_| DbError::Operation)?;
+    let rows = statement
+        .query_map([], |row| {
+            let version: i64 = row.get(3)?;
+            Ok(crate::ConsentAck {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                jurisdiction: row.get(2)?,
+                text_version: u32::try_from(version).unwrap_or(0),
+                acked_at: row.get(4)?,
+            })
+        })
+        .map_err(|_| DbError::Operation)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|_| DbError::Operation)
+}
+
 /// The latest acknowledgement of `kind` for `jurisdiction` at
 /// `min_version` or later.
 pub(crate) fn consent_ack(

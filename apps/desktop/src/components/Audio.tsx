@@ -12,18 +12,23 @@ import {
   ALWAYS_WARNING,
   AUDIO_RECORDED,
   AUDIO_TEXT_VERSION,
+  BIOMETRIC_NOTICE,
   groupJurisdictions,
   MODES,
   NOT_LEGAL_ADVICE,
   OTHER_VOICES,
   RULE_TEXT,
+  WHY_MICROPHONE,
+  WHY_SYSTEM_AUDIO,
 } from "../lib/audio";
 import { shortcutFromKey, shortcutLabel } from "../lib/format";
 import {
   CommandError,
   ipc,
   type AudioMode,
+  type AudioPreview,
   type AudioStatus,
+  type ConsentAck,
   type JurisdictionList,
   type MeetingNoticeLevel,
 } from "../lib/ipc";
@@ -122,12 +127,22 @@ function JurisdictionPicker({
   );
 }
 
-type Stage = "explain" | "microphone" | "system_audio" | "models" | "enable" | "done";
+type Stage =
+  | "explain"
+  | "why_microphone"
+  | "microphone"
+  | "why_system"
+  | "system_audio"
+  | "models"
+  | "test"
+  | "enable"
+  | "done";
 
-const STAGE_TEXT: Readonly<Record<Exclude<Stage, "explain" | "done">, string>> = {
+const STAGE_TEXT: Readonly<Record<"microphone" | "system_audio" | "models" | "test" | "enable", string>> = {
   microphone: "Asking for the microphone",
   system_audio: "Asking to record the sound your Mac plays",
   models: "Installing the voice detector and the speech-to-text model",
+  test: "A 10-second check, then the scrubbed transcript",
   enable: "Turning audio on",
 };
 
@@ -149,6 +164,7 @@ export function AudioSetup({
   const [stage, setStage] = useState<Stage>("explain");
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<AudioPreview | null>(null);
   const rule = list?.jurisdictions.find((entry) => entry.code === jurisdiction)?.rule ?? null;
   const ready = jurisdiction !== "" && (mode !== "always" || alwaysOk);
 
@@ -165,13 +181,14 @@ export function AudioSetup({
     }
   };
 
-  // Runs the steps from `from` on, stopping where the user must act.
-  const run = async (from: Stage) => {
+  // Consent is posted on "I understand", before any OS prompt. Later stages
+  // stop so the user can read why, then the scrubbed check, before enable.
+  const run = async (start: Stage) => {
+    let from = start;
     setBusy(true);
     setMessage(null);
-    let at: Stage = from;
     try {
-      if (at === "explain") {
+      if (from === "explain") {
         await ipc.audioConsent({
           jurisdiction,
           mode,
@@ -179,10 +196,11 @@ export function AudioSetup({
           textVersion: AUDIO_TEXT_VERSION,
           confirmAlways: mode === "always" && alwaysOk,
         });
-        at = "microphone";
+        setStage("why_microphone");
+        return;
       }
-      if (at === "microphone") {
-        setStage(at);
+      if (from === "why_microphone" || from === "microphone") {
+        setStage("microphone");
         const grants = await ipc.audioRequestPermission("microphone");
         if (grants.microphone !== "authorized") {
           setMessage(
@@ -190,18 +208,25 @@ export function AudioSetup({
           );
           return;
         }
-        at = mode === "mic_only" ? "models" : "system_audio";
+        if (mode === "mic_only") {
+          setStage("models");
+          from = "models";
+        } else {
+          setStage("why_system");
+          return;
+        }
       }
-      if (at === "system_audio") {
-        setStage(at);
+      if (from === "why_system" || from === "system_audio") {
+        setStage("system_audio");
         const grants = await ipc.audioRequestPermission("system_audio");
         if (grants.system_audio === "unsupported") {
           setMessage("This Mac cannot record system sound (macOS 14.2 or later is needed). Only your microphone will be recorded.");
         }
-        at = "models";
+        setStage("models");
+        from = "models";
       }
-      if (at === "models") {
-        setStage(at);
+      if (from === "models") {
+        setStage("models");
         const status = await ipc.audioStatus();
         if (status.models !== "ready") {
           await ipc.audioInstallModels();
@@ -210,17 +235,22 @@ export function AudioSetup({
             return;
           }
         }
-        at = "enable";
+        setStage("test");
+        return;
       }
-      if (at === "enable") {
-        setStage(at);
+      if (from === "test") {
+        setStage("test");
+        setPreview(await ipc.audioPreview());
+        return;
+      }
+      if (from === "enable") {
+        setStage("enable");
         const status = await ipc.audioEnable();
         setStage("done");
         onDone(status);
       }
     } catch (error: unknown) {
-      if (error instanceof CommandError && error.code === "needs_confirmation" && at !== "explain") {
-        // The consent window closed (30 minutes): read and confirm again.
+      if (error instanceof CommandError && error.code === "needs_confirmation" && start !== "explain") {
         setStage("explain");
       }
       setMessage(describe(error));
@@ -229,9 +259,32 @@ export function AudioSetup({
     }
   };
 
+  if (stage === "why_microphone" || stage === "why_system") {
+    const microphone = stage === "why_microphone";
+    return (
+      <div className="flex flex-col gap-3">
+        <h2 className="text-lg font-medium text-fg">{microphone ? "Why the microphone" : "Why system audio"}</h2>
+        <p className="text-sm text-fg-soft">{microphone ? WHY_MICROPHONE : WHY_SYSTEM_AUDIO}</p>
+        {message !== null && <Notice tone="warn">{message}</Notice>}
+        <div className="flex gap-2">
+          <Button variant="primary" disabled={busy} onClick={() => void run(stage)}>
+            Continue
+          </Button>
+          {onSkip !== undefined && (
+            <Button variant="ghost" onClick={onSkip}>
+              Keep audio off
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   if (stage !== "explain") {
-    const steps: readonly Exclude<Stage, "explain" | "done">[] =
-      mode === "mic_only" ? ["microphone", "models", "enable"] : ["microphone", "system_audio", "models", "enable"];
+    const steps: readonly ("microphone" | "system_audio" | "models" | "test" | "enable")[] =
+      mode === "mic_only"
+        ? ["microphone", "models", "test", "enable"]
+        : ["microphone", "system_audio", "models", "test", "enable"];
     const position = stage === "done" ? steps.length : steps.indexOf(stage);
     return (
       <div className="flex flex-col gap-3">
@@ -243,6 +296,37 @@ export function AudioSetup({
             </li>
           ))}
         </ol>
+        {stage === "models" && busy && (
+          <p role="progressbar" aria-valuetext="Installing the speech models">
+            Installing the speech models…
+          </p>
+        )}
+        {stage === "test" && preview === null && (
+          <div className="flex flex-col gap-2">
+            <p className="text-sm text-fg-soft">
+              Record a 10-second check. The scrubbed transcript is shown before audio is turned on.
+            </p>
+            <div>
+              <Button variant="primary" disabled={busy} onClick={() => void run("test")}>
+                {busy ? "Listening for 10 seconds…" : "Record a 10-second test"}
+              </Button>
+            </div>
+          </div>
+        )}
+        {preview !== null && stage !== "done" && (
+          <div className="flex flex-col gap-2">
+            <h2 className="font-medium text-fg">Scrubbed transcript</h2>
+            <p className="text-sm text-fg-soft">
+              {preview.seconds} seconds. This is the text after secrets are removed.
+            </p>
+            <p className="rounded-md bg-canvas px-3 py-2 text-sm text-fg">{preview.text}</p>
+            <div>
+              <Button variant="primary" disabled={busy} onClick={() => void run("enable")}>
+                Turn audio on
+              </Button>
+            </div>
+          </div>
+        )}
         {message !== null && <Notice tone="warn">{message}</Notice>}
         {message !== null && stage !== "done" && (
           <div className="flex gap-2">
@@ -627,6 +711,222 @@ function Confirm({
   );
 }
 
+/** Retention, devices, system audio, speaker memory, and consent history. */
+function AudioExtras() {
+  const settings = useApp((state) => state.settings);
+  const setSettings = useApp((state) => state.setSettings);
+  const [acks, setAcks] = useState<readonly ConsentAck[] | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [pending, setPending] = useState<"speakers" | "system" | "days" | null>(null);
+  const [days, setDays] = useState(settings?.keep_audio_days ?? 7);
+
+  useEffect(() => {
+    let live = true;
+    ipc
+      .listConsentAcks()
+      .then((list) => {
+        if (live) {
+          setAcks(list.acks);
+        }
+      })
+      .catch((error: unknown) => {
+        if (live) {
+          setMessage(describe(error));
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  if (settings === null) {
+    return null;
+  }
+
+  const save = async (update: Parameters<typeof ipc.updateAudioSettings>[0]) => {
+    setMessage(null);
+    try {
+      setSettings(await ipc.updateAudioSettings(update));
+      setPending(null);
+    } catch (error: unknown) {
+      setMessage(describe(error));
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <label className="flex flex-col gap-1 text-sm">
+        <span className="font-medium text-fg">Microphone</span>
+        <select
+          aria-label="Microphone"
+          value={settings.devices}
+          onChange={(event) => {
+            if (event.target.value === "default") {
+              void save({ devices: "default" });
+            }
+          }}
+          className="rounded-md border border-line-strong bg-surface px-3 py-1.5 text-sm text-fg"
+        >
+          <option value="default">System default</option>
+          {settings.devices === "selected" && <option value="selected">Selected devices</option>}
+        </select>
+      </label>
+      <label className="flex gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={settings.system_audio}
+          onChange={(event) => {
+            if (event.target.checked) {
+              setPending("system");
+            } else {
+              void save({ system_audio: false });
+            }
+          }}
+        />
+        <span className="text-fg-soft">Record system audio (what the Mac plays). Microphone-only mode never does.</span>
+      </label>
+      <form
+        className="flex items-end gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (days > settings.keep_audio_days) {
+            setPending("days");
+          } else {
+            void save({ keep_audio_days: days });
+          }
+        }}
+      >
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium text-fg">Keep audio for</span>
+          <input
+            type="number"
+            min={1}
+            max={Math.min(365, settings.keep_days)}
+            value={days}
+            aria-describedby="keep-audio-hint"
+            onChange={(event) => {
+              setDays(Number(event.target.value));
+            }}
+            className="w-24 rounded-md border border-line-strong bg-surface px-3 py-1.5 text-sm text-fg"
+          />
+        </label>
+        <Button type="submit">Save</Button>
+      </form>
+      <p id="keep-audio-hint" className="text-xs text-muted">
+        1 to {Math.min(365, settings.keep_days)} days. Screen history is kept {settings.keep_days} days.
+      </p>
+      <label className="flex gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={settings.remember_speakers}
+          onChange={(event) => {
+            if (event.target.checked) {
+              setPending("speakers");
+            } else {
+              void save({ remember_speakers: false });
+            }
+          }}
+        />
+        <span className="text-fg-soft">Remember speakers across meetings. This keeps a voiceprint on this Mac.</span>
+      </label>
+      {message !== null && <Notice tone="error">{message}</Notice>}
+      <div>
+        <h3 className="mb-1 text-sm font-medium text-fg">Consent history</h3>
+        {acks === null ? (
+          <p className="text-sm text-muted">Loading acknowledgements…</p>
+        ) : acks.length === 0 ? (
+          <p className="text-sm text-muted">No acknowledgements yet.</p>
+        ) : (
+          <ul className="space-y-1 text-sm text-fg-soft">
+            {acks.map((ack) => (
+              <li key={ack.id}>
+                {ack.kind === "meeting_notice" ? "Meeting notice" : "Audio on"} · {ack.jurisdiction} · version{" "}
+                {ack.text_version} · {new Date(ack.acked_at).toLocaleString()}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <Confirm
+        open={pending === "system"}
+        title="Record what the Mac plays?"
+        text="System audio includes other people's voices during meetings."
+        cancel="Leave it off"
+        action="Record system audio"
+        onCancel={() => {
+          setPending(null);
+        }}
+        onConfirm={() => void save({ system_audio: true, confirm_weaken: true })}
+      />
+      <Confirm
+        open={pending === "days"}
+        title="Keep audio longer?"
+        text={`Audio files will be kept ${days} days.`}
+        cancel="Keep the current number"
+        action="Keep longer"
+        onCancel={() => {
+          setPending(null);
+        }}
+        onConfirm={() => void save({ keep_audio_days: days, confirm_weaken: true })}
+      />
+      <Confirm
+        open={pending === "speakers"}
+        title="Remember speakers?"
+        text={BIOMETRIC_NOTICE}
+        cancel="Don't remember"
+        action="I understand, remember speakers"
+        onCancel={() => {
+          setPending(null);
+        }}
+        onConfirm={() => void save({ remember_speakers: true, acknowledge_biometric: true, confirm_weaken: true })}
+      />
+    </div>
+  );
+}
+
+/** Confirms the tray's "Don't record this meeting" before anything is deleted. */
+export function DontRecordDialog({ open, onClose }: { readonly open: boolean; readonly onClose: () => void }) {
+  const [message, setMessage] = useState<string | null>(null);
+  return (
+    <AlertDialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) {
+          onClose();
+        }
+      }}
+    >
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
+        <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[30rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-5">
+          <AlertDialog.Title className="text-lg font-semibold text-fg">Don't record this meeting?</AlertDialog.Title>
+          <AlertDialog.Description className="text-sm text-fg-soft">
+            Aftersight stops this meeting and deletes what it has already kept of it.
+          </AlertDialog.Description>
+          {message !== null && <Notice tone="error">{message}</Notice>}
+          <div className="flex justify-end gap-2">
+            <AlertDialog.Cancel asChild>
+              <Button>Keep recording</Button>
+            </AlertDialog.Cancel>
+            <AlertDialog.Action asChild>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  void ipc.meetingDecision("dont_record").then(onClose, (error: unknown) => {
+                    setMessage(describe(error));
+                  });
+                }}
+              >
+                Don't record
+              </Button>
+            </AlertDialog.Action>
+          </div>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  );
+}
+
 /** The audio section of Settings. */
 export function AudioSettings() {
   const settings = useApp((state) => state.settings);
@@ -758,6 +1058,7 @@ export function AudioSettings() {
           </span>
         </label>
       </div>
+      <AudioExtras />
       <AudioExclusions />
       {message !== null && <Notice tone="error">{message}</Notice>}
       <div>

@@ -17,7 +17,7 @@ import {
 } from "react";
 
 import { formatTime } from "../lib/format";
-import { frameImageUrl, type DayFrame } from "../lib/ipc";
+import { frameImageUrl, ipc, type DayFrame, type MeetingSummary } from "../lib/ipc";
 import {
   assignColors,
   buildBands,
@@ -169,6 +169,7 @@ export function TimelineScreen() {
           }
         }}
       />
+      <AudioDay dayStart={dayStart} dayEnd={dayEnd} />
 
       {apps.length > 0 && (
         <ul aria-label="Apps this day" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
@@ -258,6 +259,103 @@ interface ScrubberProps {
   readonly loading: boolean;
   readonly onSelect: (index: number) => void;
   readonly onOpen: () => void;
+}
+
+/** Meetings and speech under the screen bands. The list is the keyboard path. */
+function AudioDay({ dayStart, dayEnd }: { readonly dayStart: number; readonly dayEnd: number }) {
+  const openMeeting = useApp((state) => state.openMeeting);
+  const [meetings, setMeetings] = useState<readonly MeetingSummary[]>([]);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [width, setWidth] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    ipc
+      .listMeetings(dayStart, dayEnd)
+      .then((page) => {
+        if (live) {
+          setMeetings(page.meetings);
+        }
+      })
+      .catch(() => {
+        if (live) {
+          setMeetings([]);
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [dayStart, dayEnd]);
+
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (canvas === null) {
+      return;
+    }
+    const observer = new ResizeObserver(([entry]) => {
+      setWidth(Math.floor(entry?.contentRect.width ?? 0));
+    });
+    observer.observe(canvas);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    if (canvas === null || context === null || context === undefined || width === 0) {
+      return;
+    }
+    const ratio = window.devicePixelRatio || 1;
+    const height = 28;
+    canvas.width = width * ratio;
+    canvas.height = height * ratio;
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, width, height);
+    context.fillStyle = cssColor("--as-raised");
+    context.fillRect(0, 4, width, 20);
+    const span = Math.max(1, dayEnd - dayStart);
+    for (const meeting of meetings) {
+      const end = meeting.ended_at ?? dayEnd;
+      const x = ((meeting.started_at - dayStart) / span) * width;
+      const w = Math.max(2, ((end - meeting.started_at) / span) * width);
+      context.fillStyle = cssColor("--as-accent");
+      context.fillRect(x, 6, w, 16);
+      if (meeting.transcripts > 0) {
+        context.fillStyle = cssColor("--as-ok");
+        context.fillRect(x, 18, w, 4);
+      }
+    }
+  }, [dayEnd, dayStart, meetings, width]);
+
+  return (
+    <section aria-label="Audio this day" className="flex flex-col gap-1">
+      <p className="text-xs text-muted">Audio</p>
+      <canvas ref={canvasRef} aria-hidden="true" className="h-7 w-full" />
+      {meetings.length === 0 ? (
+        <p className="text-xs text-muted">No meetings this day.</p>
+      ) : (
+        <ul className="flex flex-wrap gap-2">
+          {meetings.map((meeting) => (
+            <li key={meeting.id}>
+              <button
+                type="button"
+                onClick={() => {
+                  openMeeting(meeting.id);
+                }}
+                className="rounded-md border border-line px-2 py-1 text-xs text-fg hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                {meeting.title === null || meeting.title === "" ? "Meeting" : meeting.title}
+                {meeting.ended_at === null ? " · in progress" : ""}
+                {meeting.transcripts > 0 ? " · speech" : ""}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
 }
 
 function cssColor(name: string): string {

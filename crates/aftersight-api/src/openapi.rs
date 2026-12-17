@@ -84,6 +84,8 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         crate::audio_routes::set_jurisdiction,
         crate::audio_routes::set_meeting_notice,
         crate::audio_routes::mute,
+        crate::audio_routes::preview,
+        crate::audio_routes::consents,
         crate::audio_routes::meeting_decision,
         crate::meeting_routes::meetings,
         crate::meeting_routes::meeting,

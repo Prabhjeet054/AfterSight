@@ -247,6 +247,21 @@
         "additionalProperties": false,
         "description": "Audio changes `PATCH /v1/settings` may make.",
         "properties": {
+          "acknowledge_biometric": {
+            "description": "The user read the biometric notice. Sets its version to the current one.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "devices": {
+            "description": "`\"default\"` selects the system input.",
+            "maxLength": 16,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "excluded_bundle_ids_audio": {
             "description": "Bundle ids whose sound is never recorded from system audio. Replaces\nthe list.",
             "items": {
@@ -255,6 +270,30 @@
             "maxItems": 512,
             "type": [
               "array",
+              "null"
+            ]
+          },
+          "keep_audio_days": {
+            "description": "Days to keep audio files. At most `retention.keep_days`.",
+            "format": "int32",
+            "maximum": 365,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "remember_speakers": {
+            "description": "Keep voiceprints across meetings. On needs the biometric notice.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "system_audio": {
+            "description": "Record what the Mac plays. `mic_only` still never does.",
+            "type": [
+              "boolean",
               "null"
             ]
           }
@@ -280,6 +319,26 @@
         },
         "required": [
           "kind"
+        ],
+        "type": "object"
+      },
+      "AudioPreviewBody": {
+        "description": "A short scrubbed transcript the setup screen shows before enabling audio.",
+        "properties": {
+          "seconds": {
+            "description": "How long the check represents, in seconds.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "description": "Scrubbed text. Secrets are already replaced.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seconds",
+          "text"
         ],
         "type": "object"
       },
@@ -1068,6 +1127,59 @@
           }
         ],
         "description": "`AS-API-409` error body."
+      },
+      "ConsentAckBody": {
+        "description": "One stored acknowledgement. No transcript text.",
+        "properties": {
+          "acked_at": {
+            "description": "Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Row id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "jurisdiction": {
+            "description": "Jurisdiction code.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`audio_enable` or `meeting_notice`.",
+            "type": "string"
+          },
+          "text_version": {
+            "description": "Notice version.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "jurisdiction",
+          "text_version",
+          "acked_at"
+        ],
+        "type": "object"
+      },
+      "ConsentAckList": {
+        "description": "`GET /v1/audio/consents`.",
+        "properties": {
+          "acks": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ConsentAckBody"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "acks"
+        ],
+        "type": "object"
       },
       "ConsentRule": {
         "description": "What the law asks before recording a conversation the user is part of.",
@@ -6813,6 +6925,128 @@
         "x-aftersight-timeout-ms": 10000
       }
     },
+    "/v1/audio/consents": {
+      "get": {
+        "operationId": "consents",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentAckList"
+                }
+              }
+            },
+            "description": "Acknowledgements, newest first."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`GET /v1/audio/consents`. Acknowledgements only.",
+        "tags": [
+          "audio"
+        ],
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
     "/v1/audio/disable": {
       "post": {
         "operationId": "audioDisable",
@@ -8123,6 +8357,138 @@
           "admin"
         ],
         "x-aftersight-timeout-ms": 90000
+      }
+    },
+    "/v1/audio/preview": {
+      "post": {
+        "operationId": "preview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioPreviewBody"
+                }
+              }
+            },
+            "description": "A scrubbed sample transcript."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            },
+            "description": "The audio notice has not been acknowledged."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/audio/preview`. Requires the consent window and a microphone grant.",
+        "tags": [
+          "audio"
+        ],
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
       }
     },
     "/v1/capture/pause": {

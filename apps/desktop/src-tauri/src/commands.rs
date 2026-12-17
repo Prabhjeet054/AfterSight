@@ -5,19 +5,22 @@
 //! Outputs are the API's response types or the small DTOs here; none carries a
 //! token.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use aftersight_api::{
     AppList, CapturePatch, DeletedAll, ForgetLast, ForgetRange, ForgetRequest, Forgotten,
-    FrameBoxes, FrameResponse, Health, McpPatch, PauseState, PermissionGrants, PermissionKind, PrivacyPatch,
-    RetentionPatch, Revoked, ScrubLevel, SearchPage, SearchQuery, SettingsPatch, Storage,
-    TestCapture, TokenList, UiPatch, DEFAULT_EXCLUDED_BUNDLE_IDS, DEFAULT_MCP_EXCLUDED_BUNDLE_IDS,
+    FrameBoxes, FrameResponse, Health, McpPatch, PauseState, PermissionGrants, PermissionKind,
+    PrivacyPatch, RetentionPatch, Revoked, ScrubLevel, SearchPage, SearchQuery, SettingsPatch,
+    Storage, TestCapture, TokenList, UiPatch, DEFAULT_EXCLUDED_BUNDLE_IDS,
+    DEFAULT_MCP_EXCLUDED_BUNDLE_IDS,
 };
 use aftersight_api::{
     AudioConsentRequest, AudioConsentWindow, AudioGrants, AudioMode, AudioModeRequest, AudioPatch,
-    AudioPermissionKind, AudioStatus, JurisdictionList, JurisdictionRequest, MeetingDecision,
-    MeetingDecisionResult, MeetingNoticeLevel, MeetingNoticeRequest, MuteState,
+    AudioPermissionKind, AudioPreviewBody, AudioStatus, ConsentAckList, JurisdictionList,
+    JurisdictionRequest, Meeting, MeetingDecision, MeetingDecisionResult, MeetingNoticeLevel,
+    MeetingNoticeRequest, MuteState, SpeakerCard, SpeakerRenamed, SpeakersMerged,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime, State};
@@ -52,6 +55,18 @@ pub struct DesktopSettings {
     pub mute_audio_shortcut: String,
     /// Apps whose sound is never recorded from system audio.
     pub excluded_bundle_ids_audio: Vec<String>,
+    /// Days audio files are kept.
+    pub keep_audio_days: u32,
+    /// Days screen history is kept. Audio cannot be kept longer.
+    pub keep_days: u32,
+    /// Record what the Mac plays.
+    pub system_audio: bool,
+    /// Keep voiceprints across meetings.
+    pub remember_speakers: bool,
+    /// The biometric notice version the user has acknowledged. 0 is none.
+    pub biometric_notice_version: u32,
+    /// `default` or `selected` (specific devices, hashes not shown).
+    pub devices: String,
 }
 
 /// The background service and whether the daemon answers.
@@ -157,7 +172,9 @@ pub async fn forget_last(daemon: Shared<'_>, minutes: u32) -> Result<Forgotten, 
     let last_minutes = validate::forget_minutes(minutes)?;
     daemon
         .call(|client| async move {
-            client.forget(&ForgetRequest::Last(ForgetLast { last_minutes })).await
+            client
+                .forget(&ForgetRequest::Last(ForgetLast { last_minutes, delete_cited_chats: None }))
+                .await
         })
         .await
 }
@@ -176,6 +193,15 @@ pub async fn get_settings(daemon: Shared<'_>) -> Result<DesktopSettings, Command
         pause_shortcut: settings.ui.pause_shortcut,
         mute_audio_shortcut: settings.ui.mute_audio_shortcut,
         excluded_bundle_ids_audio: settings.audio.excluded_bundle_ids_audio,
+        keep_audio_days: settings.audio.keep_audio_days,
+        keep_days: settings.retention.keep_days,
+        system_audio: settings.audio.system_audio,
+        remember_speakers: settings.audio.remember_speakers,
+        biometric_notice_version: settings.consent.biometric_notice_version,
+        devices: match settings.audio.devices {
+            aftersight_api::AudioDevices::Default => "default".to_owned(),
+            aftersight_api::AudioDevices::List(_) => "selected".to_owned(),
+        },
     })
 }
 
@@ -269,7 +295,10 @@ pub async fn set_audio_exclusions(
         .call(|client| {
             let patch = SettingsPatch {
                 confirm_weaken,
-                audio: Some(AudioPatch { excluded_bundle_ids_audio: Some(ids.clone()) }),
+                audio: Some(AudioPatch {
+                    excluded_bundle_ids_audio: Some(ids.clone()),
+                    ..AudioPatch::default()
+                }),
                 ..SettingsPatch::default()
             };
             async move { client.update_settings(&patch).await }
@@ -402,6 +431,304 @@ pub async fn meeting_decision(
     decision: MeetingDecision,
 ) -> Result<MeetingDecisionResult, CommandError> {
     daemon.call(|client| async move { client.meeting_decision(decision).await }).await
+}
+
+/// How many pages of 200 a desktop command will follow.
+const MEETING_PAGES: u32 = 20;
+
+/// Meetings in a window of at most a year. Captured titles are untrusted.
+#[derive(Debug, Serialize)]
+pub struct MeetingPage {
+    /// Always true: titles are captured text.
+    pub untrusted: bool,
+    /// Newest first, as the daemon returns them.
+    pub meetings: Vec<Meeting>,
+}
+
+/// One transcript turn, with the audio chunk it was said in when one remains.
+#[derive(Debug, Serialize)]
+pub struct MeetingTurn {
+    /// Transcript segment id.
+    pub id: i64,
+    /// Unix milliseconds.
+    pub start_ts: i64,
+    /// Unix milliseconds.
+    pub end_ts: i64,
+    /// Scrubbed text.
+    pub text: String,
+    /// Speaker id, when diarization knows.
+    pub speaker_id: Option<i64>,
+    /// Display name. `Speaker` when none was stored.
+    pub speaker_label: String,
+    /// Audio chunk id, when the audio is still kept.
+    pub chunk: Option<i64>,
+}
+
+/// A meeting, its turns, and the speakers who appear in them.
+#[derive(Debug, Serialize)]
+pub struct MeetingView {
+    /// Always true.
+    pub untrusted: bool,
+    /// The meeting.
+    pub meeting: Meeting,
+    /// Oldest first.
+    pub turns: Vec<MeetingTurn>,
+    /// Speakers named by the turns.
+    pub speakers: Vec<SpeakerCard>,
+}
+
+/// Audio settings the screen can change without the consent routes.
+#[derive(Debug, Deserialize)]
+pub struct AudioSettingsUpdate {
+    /// Days to keep audio files.
+    pub keep_audio_days: Option<u32>,
+    /// Record what the Mac plays.
+    pub system_audio: Option<bool>,
+    /// Keep voiceprints across meetings.
+    pub remember_speakers: Option<bool>,
+    /// The user read the biometric notice.
+    #[serde(default)]
+    pub acknowledge_biometric: bool,
+    /// `"default"` selects the system input.
+    pub devices: Option<String>,
+    /// The user confirmed a change that keeps more audio.
+    #[serde(default)]
+    pub confirm_weaken: bool,
+}
+
+/// Meetings whose start falls in `[from, to]`, at most a year.
+#[tauri::command]
+pub async fn list_meetings(
+    daemon: Shared<'_>,
+    from: i64,
+    to: i64,
+) -> Result<MeetingPage, CommandError> {
+    let span =
+        to.checked_sub(from).ok_or_else(|| CommandError::invalid("the time range is invalid"))?;
+    if from < 0 || span > 366 * 86_400_000 {
+        return Err(CommandError::invalid("the meeting list covers at most a year"));
+    }
+    let mut meetings = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..MEETING_PAGES {
+        let page_cursor = cursor.clone();
+        let page =
+            daemon
+                .call(move |client| {
+                    let page_cursor = page_cursor.clone();
+                    async move {
+                        client.meetings(Some(from), Some(to), 200, page_cursor.as_deref()).await
+                    }
+                })
+                .await?;
+        let done = page.next.is_none();
+        meetings.extend(page.meetings);
+        cursor = page.next;
+        if done {
+            break;
+        }
+    }
+    Ok(MeetingPage { untrusted: true, meetings })
+}
+
+/// One meeting: every turn, the chunk each turn plays, and its speakers.
+#[tauri::command]
+pub async fn get_meeting(daemon: Shared<'_>, id: i64) -> Result<MeetingView, CommandError> {
+    let id = validate::frame_id(id)?;
+    let mut turns_raw = Vec::new();
+    let mut meeting = None;
+    let mut cursor: Option<String> = None;
+    for _ in 0..MEETING_PAGES {
+        let page_cursor = cursor.clone();
+        let page = daemon
+            .call(move |client| {
+                let page_cursor = page_cursor.clone();
+                async move { client.meeting(id, 200, page_cursor.as_deref()).await }
+            })
+            .await?;
+        meeting = Some(page.meeting);
+        let done = page.next.is_none();
+        turns_raw.extend(page.turns);
+        cursor = page.next;
+        if done {
+            break;
+        }
+    }
+    let meeting = meeting.ok_or_else(|| CommandError::invalid("the meeting was not found"))?;
+    let started = meeting.started_at;
+    let end = meeting.ended_at.unwrap_or(started);
+    let mut chunks = HashMap::new();
+    cursor = None;
+    for _ in 0..MEETING_PAGES {
+        let page_cursor = cursor.clone();
+        let page = daemon
+            .call(move |client| {
+                let page_cursor = page_cursor.clone();
+                async move {
+                    client
+                        .transcripts(
+                            "",
+                            Some(started),
+                            Some(end),
+                            None,
+                            200,
+                            page_cursor.as_deref(),
+                        )
+                        .await
+                }
+            })
+            .await?;
+        let done = page.next.is_none();
+        for hit in page.hits {
+            if hit.meeting == Some(id) {
+                chunks.insert(hit.id, hit.chunk);
+            }
+        }
+        cursor = page.next;
+        if done {
+            break;
+        }
+    }
+    let turns = turns_raw
+        .into_iter()
+        .map(|turn| MeetingTurn {
+            id: turn.id,
+            start_ts: turn.start_ts,
+            end_ts: turn.end_ts,
+            speaker_id: turn.speaker.as_ref().map(|speaker| speaker.id),
+            speaker_label: turn
+                .speaker
+                .map(|speaker| speaker.label)
+                .unwrap_or_else(|| "Speaker".to_owned()),
+            chunk: chunks.get(&turn.id).copied().flatten(),
+            text: turn.text,
+        })
+        .collect::<Vec<_>>();
+    let cards = daemon.call(|client| async move { client.speakers().await }).await?;
+    let speakers = cards
+        .speakers
+        .into_iter()
+        .filter(|card| turns.iter().any(|turn| turn.speaker_id == Some(card.id)))
+        .collect();
+    Ok(MeetingView { untrusted: true, meeting, turns, speakers })
+}
+
+/// Deletes one meeting after the user confirms. In-progress meetings stay.
+#[tauri::command]
+pub async fn forget_meeting(
+    daemon: Shared<'_>,
+    id: i64,
+    confirm: bool,
+) -> Result<MeetingDecisionResult, CommandError> {
+    let id = validate::frame_id(id)?;
+    if !confirm {
+        return Err(CommandError::invalid("Confirm before forgetting a meeting."));
+    }
+    daemon.call(move |client| async move { client.forget_meeting(id).await }).await
+}
+
+/// Renames a speaker. The label is 1 to 64 characters, with no controls.
+#[tauri::command]
+pub async fn rename_speaker(
+    daemon: Shared<'_>,
+    id: i64,
+    label: String,
+) -> Result<SpeakerRenamed, CommandError> {
+    let id = validate::frame_id(id)?;
+    let label = speaker_label(&label)?;
+    daemon
+        .call(move |client| {
+            let label = label.clone();
+            async move { client.rename_speaker(id, Some(label.as_str())).await }
+        })
+        .await
+}
+
+/// Merges two speakers. `merge` is deleted and its turns use `keep`.
+#[tauri::command]
+pub async fn merge_speakers(
+    daemon: Shared<'_>,
+    keep: i64,
+    merge: i64,
+) -> Result<SpeakersMerged, CommandError> {
+    let keep = validate::frame_id(keep)?;
+    let merge = validate::frame_id(merge)?;
+    if keep == merge {
+        return Err(CommandError::invalid("Pick two different speakers."));
+    }
+    daemon.call(move |client| async move { client.merge_speakers(keep, merge).await }).await
+}
+
+/// The scrubbed 10-second check shown before audio is turned on.
+#[tauri::command]
+pub async fn audio_preview(daemon: Shared<'_>) -> Result<AudioPreviewBody, CommandError> {
+    daemon.call(|client| async move { client.audio_preview().await }).await
+}
+
+/// Consent acknowledgements: kind, jurisdiction, version, and date.
+#[tauri::command]
+pub async fn list_consent_acks(daemon: Shared<'_>) -> Result<ConsentAckList, CommandError> {
+    daemon.call(|client| async move { client.audio_consents().await }).await
+}
+
+/// Saves audio retention, system audio, devices, and speaker memory.
+#[tauri::command]
+pub async fn update_audio_settings(
+    daemon: Shared<'_>,
+    update: AudioSettingsUpdate,
+) -> Result<DesktopSettings, CommandError> {
+    if let Some(days) = update.keep_audio_days {
+        if !(1..=365).contains(&days) {
+            return Err(CommandError::invalid("Audio is kept from 1 to 365 days."));
+        }
+    }
+    if update.devices.as_ref().is_some_and(|devices| devices != "default") {
+        return Err(CommandError::invalid(
+            "Only the system default microphone can be chosen here.",
+        ));
+    }
+    if update.remember_speakers == Some(true) && !update.acknowledge_biometric {
+        return Err(CommandError::invalid(
+            "Read the biometric notice before remembering speakers.",
+        ));
+    }
+    let confirm_weaken = update.confirm_weaken;
+    let keep_audio_days = update.keep_audio_days;
+    let system_audio = update.system_audio;
+    let remember_speakers = update.remember_speakers;
+    let acknowledge = update.acknowledge_biometric;
+    let devices = update.devices;
+    daemon
+        .call(move |client| {
+            let patch = SettingsPatch {
+                confirm_weaken,
+                audio: Some(AudioPatch {
+                    keep_audio_days,
+                    system_audio,
+                    remember_speakers,
+                    acknowledge_biometric: acknowledge.then_some(true),
+                    devices: devices.clone(),
+                    ..AudioPatch::default()
+                }),
+                ..SettingsPatch::default()
+            };
+            async move { client.update_settings(&patch).await }
+        })
+        .await?;
+    get_settings(daemon).await
+}
+
+/// A speaker name the user typed: 1 to 64 characters, no control characters.
+fn speaker_label(label: &str) -> Result<String, CommandError> {
+    let label = label.trim();
+    let length = label.chars().count();
+    if !(1..=64).contains(&length) {
+        return Err(CommandError::invalid("Use 1 to 64 characters."));
+    }
+    if label.chars().any(char::is_control) {
+        return Err(CommandError::invalid("The name cannot contain control characters."));
+    }
+    Ok(label.to_owned())
 }
 
 /// Live permission state from the daemon, which is the process that captures.
@@ -623,7 +950,9 @@ pub async fn forget_range(
     let (from, to) = validate::forget_range(from, to)?;
     daemon
         .call(|client| async move {
-            client.forget(&ForgetRequest::Range(ForgetRange { from, to })).await
+            client
+                .forget(&ForgetRequest::Range(ForgetRange { from, to, delete_cited_chats: None }))
+                .await
         })
         .await
 }
@@ -761,6 +1090,7 @@ pub fn privacy_patch(
     };
     let mcp = McpPatch {
         excluded_bundle_ids: mcp_excluded_bundle_ids.map(validate::excluded_apps).transpose()?,
+        share_speaker_names: None,
     };
     let any_privacy = privacy.excluded_bundle_ids.is_some()
         || privacy.excluded_window_title_patterns.is_some()

@@ -13,6 +13,7 @@ export function App() {
   const setStatus = useApp((state) => state.setStatus);
   const setError = useApp((state) => state.setError);
   const askForget = useApp((state) => state.askForget);
+  const askDontRecord = useApp((state) => state.askDontRecord);
 
   useEffect(() => {
     load().catch((error: unknown) => {
@@ -29,6 +30,9 @@ export function App() {
         askForget(payload);
       }
     });
+    const dontRecord = onEvent("confirm-dont-record", () => {
+      askDontRecord(true);
+    });
     return () => {
       void health.then((stop) => {
         stop();
@@ -36,8 +40,11 @@ export function App() {
       void forget.then((stop) => {
         stop();
       });
+      void dontRecord.then((stop) => {
+        stop();
+      });
     };
-  }, [setStatus, askForget]);
+  }, [setStatus, askForget, askDontRecord]);
 
   if (screen === "loading") {
     return <p className="p-8 text-muted">Connecting to Aftersight…</p>;

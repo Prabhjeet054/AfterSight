@@ -28,6 +28,8 @@ pub const POLL: Duration = Duration::from_secs(5);
 pub const HEALTH_EVENT: &str = "health";
 /// Event that asks the webview to show the Forget confirmation.
 pub const FORGET_EVENT: &str = "confirm-forget";
+/// The tray asked to stop the meeting in progress. The window confirms it.
+pub const DONT_RECORD_EVENT: &str = "confirm-dont-record";
 
 const TRAY_ID: &str = "aftersight";
 
@@ -84,6 +86,8 @@ pub struct TrayStatus {
     pub paused_until: Option<i64>,
     /// Audio state: the badge is shown while it is `Live`.
     pub audio: TrayAudio,
+    /// The meeting in progress, when audio reports one.
+    pub meeting: Option<i64>,
 }
 
 impl TrayStatus {
@@ -96,6 +100,7 @@ impl TrayStatus {
             paused: false,
             paused_until: None,
             audio: TrayAudio::Off,
+            meeting: None,
         }
     }
 
@@ -120,13 +125,27 @@ impl TrayStatus {
             }
             HealthStateName::Stopped => (TrayState::Paused, reason.unwrap_or("Capture is off")),
         };
-        Self { state, reason: reason.to_owned(), paused, paused_until, audio: TrayAudio::Off }
+        Self {
+            state,
+            reason: reason.to_owned(),
+            paused,
+            paused_until,
+            audio: TrayAudio::Off,
+            meeting: None,
+        }
     }
 
     /// Adds the audio state.
     #[must_use]
     pub const fn with_audio(mut self, audio: TrayAudio) -> Self {
         self.audio = audio;
+        self
+    }
+
+    /// Adds the meeting in progress.
+    #[must_use]
+    pub const fn with_meeting(mut self, meeting: Option<i64>) -> Self {
+        self.meeting = meeting;
         self
     }
 
@@ -172,6 +191,7 @@ mod item {
     pub const PAUSE_60: &str = "pause-60";
     pub const RESUME: &str = "resume";
     pub const MUTE: &str = "mute-audio";
+    pub const DONT_RECORD: &str = "dont-record";
     pub const FORGET_15: &str = "forget-15";
     pub const OPEN: &str = "open";
     pub const QUIT: &str = "quit";
@@ -184,6 +204,7 @@ pub struct Tray<R: Runtime> {
     resume: MenuItem<R>,
     audio: MenuItem<R>,
     mute: MenuItem<R>,
+    dont_record: MenuItem<R>,
     last: std::sync::Mutex<Option<TrayStatus>>,
 }
 
@@ -196,7 +217,14 @@ pub fn install<R: Runtime>(app: &AppHandle<R>, daemon: Arc<Daemon>) -> tauri::Re
     let status = MenuItem::with_id(app, item::STATUS, "Starting…", false, None::<&str>)?;
     let resume = MenuItem::with_id(app, item::RESUME, "Resume", false, None::<&str>)?;
     let audio = MenuItem::with_id(app, "audio-status", "Audio: off", false, None::<&str>)?;
-    let mute = MenuItem::with_id(app, item::MUTE, "Mute audio", false, Some("Alt+Super+M"))?;
+    let mute = MenuItem::with_id(app, item::MUTE, "Mute audio 15 min", false, Some("Alt+Super+M"))?;
+    let dont_record = MenuItem::with_id(
+        app,
+        item::DONT_RECORD,
+        "Don't record this meeting",
+        false,
+        None::<&str>,
+    )?;
     let menu = Menu::with_items(
         app,
         &[
@@ -208,6 +236,7 @@ pub fn install<R: Runtime>(app: &AppHandle<R>, daemon: Arc<Daemon>) -> tauri::Re
             &PredefinedMenuItem::separator(app)?,
             &audio,
             &mute,
+            &dont_record,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, item::FORGET_15, "Forget last 15 min…", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
@@ -222,7 +251,15 @@ pub fn install<R: Runtime>(app: &AppHandle<R>, daemon: Arc<Daemon>) -> tauri::Re
         .show_menu_on_left_click(true)
         .on_menu_event(on_menu)
         .build(app)?;
-    app.manage(Tray { icon, status, resume, audio, mute, last: std::sync::Mutex::new(None) });
+    app.manage(Tray {
+        icon,
+        status,
+        resume,
+        audio,
+        mute,
+        dont_record,
+        last: std::sync::Mutex::new(None),
+    });
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
@@ -237,8 +274,12 @@ pub fn install<R: Runtime>(app: &AppHandle<R>, daemon: Arc<Daemon>) -> tauri::Re
 pub async fn refresh<R: Runtime>(app: &AppHandle<R>, daemon: &Daemon) {
     let status = match daemon.call(|client| async move { client.health().await }).await {
         Ok(health) => {
-            let audio = daemon.call(|client| async move { client.audio_status().await }).await;
-            TrayStatus::from_health(&health).with_audio(TrayAudio::from_status(audio.ok().as_ref()))
+            let audio = daemon.call(|client| async move { client.audio_status().await }).await.ok();
+            let meeting =
+                audio.as_ref().and_then(|status| status.meeting.as_ref().map(|meeting| meeting.id));
+            TrayStatus::from_health(&health)
+                .with_audio(TrayAudio::from_status(audio.as_ref()))
+                .with_meeting(meeting)
         }
         Err(_) => TrayStatus::unreachable(),
     };
@@ -262,8 +303,9 @@ fn show<R: Runtime>(app: &AppHandle<R>, status: TrayStatus) {
     let _ = tray.mute.set_text(if status.audio == TrayAudio::Muted {
         "Unmute audio"
     } else {
-        "Mute audio"
+        "Mute audio 15 min"
     });
+    let _ = tray.dont_record.set_enabled(status.meeting.is_some());
     let tooltip = match status.audio_line() {
         Some(audio) => format!("Aftersight. {line}. {audio}"),
         None => format!("Aftersight. {line}"),
@@ -306,7 +348,27 @@ fn on_menu<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
                 refresh(&handle, &daemon).await;
             });
         }
-        item::MUTE => crate::shortcut::toggle_mute(handle, daemon),
+        item::MUTE => {
+            tauri::async_runtime::spawn(async move {
+                let muted = daemon
+                    .call(|client| async move { client.audio_status().await })
+                    .await
+                    .is_ok_and(|status| status.muted);
+                if muted {
+                    let _ =
+                        daemon.call(|client| async move { client.audio_mute(false).await }).await;
+                } else {
+                    let _ = daemon
+                        .call(|client| async move { client.audio_mute_for(true, Some(15)).await })
+                        .await;
+                }
+                refresh(&handle, &daemon).await;
+            });
+        }
+        item::DONT_RECORD => {
+            crate::window::show_main(app);
+            let _ = app.emit(DONT_RECORD_EVENT, ());
+        }
         item::FORGET_15 => {
             crate::window::show_main(app);
             let _ = app.emit(FORGET_EVENT, 15_u32);

@@ -8,7 +8,8 @@ import { ipc } from "../lib/ipc";
 import { describe, useApp, VIEWS, type View } from "../store";
 import { CommandPalette, HelpDialog } from "./CommandPalette";
 import { ForgetDialog } from "./ForgetDialog";
-import { MeetingBanner } from "./Audio";
+import { DontRecordDialog, MeetingBanner } from "./Audio";
+import { MeetingsScreen } from "./Meetings";
 import { FrameViewer } from "./FrameViewer";
 import { PrivacyScreen } from "./PrivacyScreen";
 import { SearchScreen } from "./SearchScreen";
@@ -23,6 +24,7 @@ const SCREENS: Readonly<Record<View, () => ReactNode>> = {
   privacy: () => <PrivacyScreen />,
   status: () => <StatusScreen />,
   settings: () => <SettingsPanel />,
+  meetings: () => <MeetingsScreen />,
 };
 
 /** True when a key press belongs to a text field, not to the app. */
@@ -40,13 +42,13 @@ export function useGlobalKeys(): void {
   const setHelp = useApp((state) => state.setHelp);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const { paletteOpen, frameId, helpOpen, forgetMinutes } = useApp.getState();
+      const { paletteOpen, frameId, helpOpen, forgetMinutes, dontRecordConfirm } = useApp.getState();
       if (event.metaKey && !event.altKey && !event.ctrlKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setPalette(!paletteOpen);
         return;
       }
-      const modal = paletteOpen || frameId !== null || helpOpen || forgetMinutes !== null;
+      const modal = paletteOpen || frameId !== null || helpOpen || forgetMinutes !== null || dontRecordConfirm;
       if (event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
         const view = VIEWS.find((entry) => entry.key === event.key);
         if (view !== undefined && !modal) {
@@ -81,6 +83,8 @@ export function MainView() {
   const error = useApp((state) => state.error);
   const setError = useApp((state) => state.setError);
   const askForget = useApp((state) => state.askForget);
+  const dontRecordConfirm = useApp((state) => state.dontRecordConfirm);
+  const askDontRecord = useApp((state) => state.askDontRecord);
   const view = useApp((state) => state.view);
   const setView = useApp((state) => state.setView);
   const setPalette = useApp((state) => state.setPalette);
@@ -180,6 +184,12 @@ export function MainView() {
       <CommandPalette />
       <HelpDialog />
       <ForgetDialog />
+      <DontRecordDialog
+        open={dontRecordConfirm}
+        onClose={() => {
+          askDontRecord(false);
+        }}
+      />
     </div>
   );
 }

@@ -21,6 +21,15 @@ export const AUDIO_RECORDED: readonly string[] = [
 export const OTHER_VOICES =
   "Other people's voices will be recorded: everyone on a call, and anyone near your microphone. They may not expect it, and the law may require you to tell them or to ask first.";
 
+export const WHY_MICROPHONE =
+  "Aftersight needs the microphone to record your voice. macOS will ask next. Nothing is recorded until you turn audio on at the end of this step.";
+
+export const WHY_SYSTEM_AUDIO =
+  "System audio is the sound your Mac plays: the other people on a call. Aftersight records it only while a meeting is on. Your jurisdiction's rule still decides when those other voices are kept.";
+
+export const BIOMETRIC_NOTICE =
+  "Remembering speakers keeps a voiceprint on this Mac so a voice can be recognised in a later meeting. A voiceprint is biometric data. It stays on this Mac, encrypted, and is deleted when you turn this off. This is not legal advice.";
+
 export const NOT_LEGAL_ADVICE =
   "This is not legal advice. Recording laws differ by place, and when people are in different places the stricter law may apply. You are responsible for following the law where you and the other people are.";
 

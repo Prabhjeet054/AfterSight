@@ -76,6 +76,23 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/v1/audio/consents": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /v1/audio/consents`. Acknowledgements only. */
+        readonly get: operations["consents"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/v1/audio/disable": {
         readonly parameters: {
             readonly query?: never;
@@ -256,6 +273,23 @@ export interface paths {
          *     window. Audited.
          */
         readonly post: operations["audioRequestPermission"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/audio/preview": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /v1/audio/preview`. Requires the consent window and a microphone grant. */
+        readonly post: operations["preview"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -1336,11 +1370,24 @@ export interface components {
         };
         /** @description Audio changes `PATCH /v1/settings` may make. */
         readonly AudioPatch: {
+            /** @description The user read the biometric notice. Sets its version to the current one. */
+            readonly acknowledge_biometric?: boolean | null;
+            /** @description `"default"` selects the system input. */
+            readonly devices?: string | null;
             /**
              * @description Bundle ids whose sound is never recorded from system audio. Replaces
              *     the list.
              */
             readonly excluded_bundle_ids_audio?: readonly string[] | null;
+            /**
+             * Format: int32
+             * @description Days to keep audio files. At most `retention.keep_days`.
+             */
+            readonly keep_audio_days?: number | null;
+            /** @description Keep voiceprints across meetings. On needs the biometric notice. */
+            readonly remember_speakers?: boolean | null;
+            /** @description Record what the Mac plays. `mic_only` still never does. */
+            readonly system_audio?: boolean | null;
         };
         /**
          * @description A permission audio needs.
@@ -1351,6 +1398,16 @@ export interface components {
         readonly AudioPermissionRequest: {
             /** @description Which prompt to show. */
             readonly kind: components["schemas"]["AudioPermissionKind"];
+        };
+        /** @description A short scrubbed transcript the setup screen shows before enabling audio. */
+        readonly AudioPreviewBody: {
+            /**
+             * Format: int32
+             * @description How long the check represents, in seconds.
+             */
+            readonly seconds: number;
+            /** @description Scrubbed text. Secrets are already replaced. */
+            readonly text: string;
         };
         /** @description Audio capture. Off by default; turning it on needs the consent flow. */
         readonly AudioSettings: {
@@ -1734,6 +1791,33 @@ export interface components {
         readonly ConflictError: components["schemas"]["ErrorBody"] & {
             /** @constant */
             readonly code?: "AS-API-409";
+        };
+        /** @description One stored acknowledgement. No transcript text. */
+        readonly ConsentAckBody: {
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            readonly acked_at: number;
+            /**
+             * Format: int64
+             * @description Row id.
+             */
+            readonly id: number;
+            /** @description Jurisdiction code. */
+            readonly jurisdiction: string;
+            /** @description `audio_enable` or `meeting_notice`. */
+            readonly kind: string;
+            /**
+             * Format: int32
+             * @description Notice version.
+             */
+            readonly text_version: number;
+        };
+        /** @description `GET /v1/audio/consents`. */
+        readonly ConsentAckList: {
+            /** @description Newest first. */
+            readonly acks: readonly components["schemas"]["ConsentAckBody"][];
         };
         /**
          * @description What the law asks before recording a conversation the user is part of.
@@ -4620,6 +4704,107 @@ export interface operations {
             };
         };
     };
+    readonly consents: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Acknowledgements, newest first. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConsentAckList"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
     readonly audioDisable: {
         readonly parameters: {
             readonly query?: never;
@@ -5676,6 +5861,116 @@ export interface operations {
                 };
             };
             /** @description This daemon cannot show audio prompts. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly preview: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description A scrubbed sample transcript. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AudioPreviewBody"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The audio notice has not been acknowledged. */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConflictError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
             readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;

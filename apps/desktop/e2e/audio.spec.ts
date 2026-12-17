@@ -6,7 +6,7 @@ import type { Page } from "@playwright/test";
 
 import { calls, expect, open, test } from "./fixtures";
 
-const AUDIO_STEPS = new Set(["audio_consent", "audio_request_permission", "audio_install_models", "audio_enable"]);
+const AUDIO_STEPS = new Set(["audio_consent", "audio_request_permission", "audio_install_models", "audio_preview", "audio_enable"]);
 
 async function audioSteps(page: Page): Promise<string[]> {
   return (await calls(page))
@@ -51,12 +51,21 @@ test("turning on audio: a jurisdiction and I understand come before any prompt, 
   expect(await audioSteps(page)).toEqual([]);
 
   await understand.click();
+  await expect(page.getByRole("heading", { name: "Why the microphone" })).toBeVisible();
+  expect(await audioSteps(page)).toEqual(["audio_consent"]);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { name: "Why system audio" })).toBeVisible();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Record a 10-second test" }).click();
+  await expect(page.getByText("[redacted]")).toBeVisible();
+  await page.getByRole("button", { name: "Turn audio on" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Start recording");
   expect(await audioSteps(page)).toEqual([
     "audio_consent",
     "audio_request_permission:microphone",
     "audio_request_permission:system_audio",
     "audio_install_models",
+    "audio_preview",
     "audio_enable",
   ]);
   const consent = (await calls(page)).find((call) => call.command === "audio_consent");
@@ -88,11 +97,16 @@ test("Always mode needs its own confirmation; microphone-only never asks for sys
   await expect(understand).toBeEnabled();
   await page.getByRole("radio", { name: /^Microphone only/ }).check();
   await understand.click();
+  await page.getByRole("heading", { name: "Why the microphone" }).waitFor();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Record a 10-second test" }).click();
+  await page.getByRole("button", { name: "Turn audio on" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Start recording");
   expect(await audioSteps(page)).toEqual([
     "audio_consent",
     "audio_request_permission:microphone",
     "audio_install_models",
+    "audio_preview",
     "audio_enable",
   ]);
 });

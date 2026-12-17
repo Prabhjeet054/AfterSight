@@ -82,6 +82,8 @@ pub async fn dispatch(
             crate::audio_routes::set_meeting_notice(state, request).await
         }
         RouteId::AudioMute => crate::audio_routes::mute(state, request).await,
+        RouteId::AudioPreview => crate::audio_routes::preview(state).await,
+        RouteId::AudioConsents => crate::audio_routes::consents(state).await,
         RouteId::MeetingDecision => crate::audio_routes::meeting_decision(state, request).await,
         RouteId::Meetings => crate::meeting_routes::meetings(state, request).await,
         RouteId::Meeting => crate::meeting_routes::meeting(state, request).await,

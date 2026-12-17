@@ -176,6 +176,11 @@ impl DbReader {
         self.read(|conn| map_statement(crate::write_sql::select_models_installed(conn))).await
     }
 
+    /// Consent acknowledgements, newest first. Ids, kinds, and dates only.
+    pub async fn consent_acks(&self) -> Result<Vec<crate::ConsentAck>, DbError> {
+        self.read(crate::meeting_sql::list_consent_acks).await
+    }
+
     /// Apps and their frame counts.
     pub async fn app_counts(&self) -> Result<Vec<crate::api_read::AppCount>, DbError> {
         self.read(|conn| map_statement(crate::api_read::select_apps(conn))).await

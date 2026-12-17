@@ -274,6 +274,23 @@ impl LocalClient {
         Ok(bytes)
     }
 
+    /// `GET /v1/audio/chunks/{id}/stream`. Ogg/Opus bytes, at most 4 MiB. Audited.
+    pub async fn audio_chunk(&self, id: i64) -> Result<Vec<u8>, ClientError> {
+        if id <= 0 {
+            return Err(ClientError::Protocol("the chunk id must be positive"));
+        }
+        let (headers, bytes) = self
+            .send(Method::GET, format!("/v1/audio/chunks/{id}/stream"), Body::None, true)
+            .await?;
+        if media_type(&headers) != "audio/ogg" {
+            return Err(ClientError::Protocol("the daemon did not return audio"));
+        }
+        if bytes.len() > 4 * 1024 * 1024 {
+            return Err(ClientError::Protocol("the audio chunk is larger than 4 MiB"));
+        }
+        Ok(bytes)
+    }
+
     /// `POST /v1/capture/pause`.
     pub async fn pause(&self, minutes: Option<u32>) -> Result<PauseState, ClientError> {
         let body = to_body(&PauseRequest { minutes })?;
@@ -457,6 +474,17 @@ impl LocalClient {
     ) -> Result<crate::MuteState, ClientError> {
         let body = to_body(&crate::MuteRequest { muted, minutes })?;
         self.json(Method::POST, "/v1/audio/mute".to_owned(), body, true).await
+    }
+
+    /// `POST /v1/audio/preview`. A scrubbed sample, after the consent window is open.
+    pub async fn audio_preview(&self) -> Result<crate::AudioPreviewBody, ClientError> {
+        self.json(Method::POST, "/v1/audio/preview".to_owned(), Body::Json(b"{}".to_vec()), true)
+            .await
+    }
+
+    /// `GET /v1/audio/consents`. Acknowledgement rows, with no transcript text.
+    pub async fn audio_consents(&self) -> Result<crate::ConsentAckList, ClientError> {
+        self.json(Method::GET, "/v1/audio/consents".to_owned(), Body::None, true).await
     }
 
     /// `POST /v1/meetings/current/decision`. Audited.

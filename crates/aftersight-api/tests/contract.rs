@@ -729,9 +729,25 @@ async fn every_operation_matches_the_openapi_document() {
         ("/v1/audio/models/install", "{}"),
         (enable, "{}"),
     ];
-    for (path, body) in steps {
+    let (consent_path, consent_body) = steps[0];
+    c.expect(
+        socket,
+        "POST",
+        consent_path,
+        consent_path,
+        Some(&audio_admin),
+        Some(consent_body),
+        200,
+    )
+    .await;
+    let preview = "/v1/audio/preview";
+    c.expect(socket, "POST", preview, preview, Some(&audio_admin), Some("{}"), 200).await;
+    for (path, body) in steps.into_iter().skip(1) {
         c.expect(socket, "POST", path, path, Some(&audio_admin), Some(body), 200).await;
     }
+    let consents = "/v1/audio/consents";
+    let acks = c.expect(socket, "GET", consents, consents, Some(&audio_admin), None, 200).await;
+    assert!(acks.body_json()["acks"].as_array().is_some_and(|rows| !rows.is_empty()));
     let admin_steps: [(&str, &str); 3] = [
         ("/v1/audio/mode", r#"{"mode":"mic_only","confirm_always":false}"#),
         (

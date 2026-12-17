@@ -51,6 +51,14 @@ const COMMANDS: &[&str] = &[
     "audio_set_meeting_notice",
     "audio_mute",
     "meeting_decision",
+    "list_meetings",
+    "get_meeting",
+    "forget_meeting",
+    "rename_speaker",
+    "merge_speakers",
+    "audio_preview",
+    "list_consent_acks",
+    "update_audio_settings",
 ];
 
 fn main() {

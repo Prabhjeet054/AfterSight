@@ -928,6 +928,21 @@ impl std::fmt::Debug for MeetingRow {
     }
 }
 
+/// One `consent_acks` row. Dates and the notice version only: no transcript.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConsentAck {
+    /// Row id.
+    pub id: i64,
+    /// `audio_enable` or `meeting_notice`.
+    pub kind: String,
+    /// The jurisdiction the user picked.
+    pub jurisdiction: String,
+    /// Notice text version they acknowledged.
+    pub text_version: u32,
+    /// Unix milliseconds.
+    pub acked_at: i64,
+}
+
 /// Kinds of `consent_acks` rows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConsentKind {

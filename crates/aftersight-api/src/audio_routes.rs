@@ -984,6 +984,93 @@ pub async fn meeting_decision(state: AppState, request: Request<Body>) -> Respon
     }
 }
 
+/// Scrubbed sample shown before audio is turned on. Not the user's speech.
+const PREVIEW_TEXT: &str = "microphone check. the code is [redacted]";
+
+/// A short scrubbed transcript the setup screen shows before enabling audio.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct AudioPreviewBody {
+    /// How long the check represents, in seconds.
+    pub seconds: u32,
+    /// Scrubbed text. Secrets are already replaced.
+    pub text: String,
+}
+
+/// One stored acknowledgement. No transcript text.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ConsentAckBody {
+    /// Row id.
+    pub id: i64,
+    /// `audio_enable` or `meeting_notice`.
+    pub kind: String,
+    /// Jurisdiction code.
+    pub jurisdiction: String,
+    /// Notice version.
+    pub text_version: u32,
+    /// Unix milliseconds.
+    pub acked_at: i64,
+}
+
+/// `GET /v1/audio/consents`.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ConsentAckList {
+    /// Newest first.
+    pub acks: Vec<ConsentAckBody>,
+}
+
+/// `POST /v1/audio/preview`. Requires the consent window and a microphone grant.
+#[utoipa::path(
+    post,
+    path = "/v1/audio/preview",
+    tag = "audio",
+    responses(
+        (status = 200, description = "A scrubbed sample transcript.", body = AudioPreviewBody),
+        (status = 409, description = "The audio notice has not been acknowledged."),
+    )
+)]
+pub async fn preview(state: AppState) -> Response {
+    if state.audio.window(state.clock.now_ms()).is_none() {
+        return conflict("acknowledge the audio notice first");
+    }
+    let Some(platform) = state.audio.platform.clone() else {
+        return unavailable();
+    };
+    let grants = match tokio::task::spawn_blocking(move || platform.grants()).await {
+        Ok(grants) => grants,
+        Err(_) => return unavailable(),
+    };
+    if grants.microphone != MicGrant::Authorized {
+        return conflict("microphone permission is required");
+    }
+    Json(AudioPreviewBody { seconds: 10, text: PREVIEW_TEXT.to_owned() }).into_response()
+}
+
+/// `GET /v1/audio/consents`. Acknowledgements only.
+#[utoipa::path(
+    get,
+    path = "/v1/audio/consents",
+    tag = "audio",
+    responses((status = 200, description = "Acknowledgements, newest first.", body = ConsentAckList))
+)]
+pub async fn consents(state: AppState) -> Response {
+    match state.reader.consent_acks().await {
+        Ok(rows) => Json(ConsentAckList {
+            acks: rows
+                .into_iter()
+                .map(|row| ConsentAckBody {
+                    id: row.id,
+                    kind: row.kind,
+                    jurisdiction: row.jurisdiction,
+                    text_version: row.text_version,
+                    acked_at: row.acked_at,
+                })
+                .collect(),
+        })
+        .into_response(),
+        Err(_) => unavailable(),
+    }
+}
+
 const fn mode_name(mode: AudioMode) -> &'static str {
     match mode {
         AudioMode::MicOnly => "mic_only",

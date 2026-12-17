@@ -287,6 +287,13 @@ pub async fn update_settings(state: AppState, request: Request<Body>) -> Respons
         Ok(patch) => patch,
         Err(response) => return response,
     };
+    if patch
+        .audio
+        .as_ref()
+        .is_some_and(|audio| audio.devices.as_ref().is_some_and(|devices| devices != "default"))
+    {
+        return invalid("devices must be \"default\"");
+    }
     let mut next = state.settings.get();
     apply_patch(&mut next, &patch);
     let weakened = state.settings.get().weakening_fields(&next);
@@ -379,6 +386,15 @@ fn apply_patch(settings: &mut Settings, patch: &SettingsPatch) {
     }
     if let Some(audio) = &patch.audio {
         set(&mut settings.audio.excluded_bundle_ids_audio, audio.excluded_bundle_ids_audio.clone());
+        set(&mut settings.audio.keep_audio_days, audio.keep_audio_days);
+        set(&mut settings.audio.system_audio, audio.system_audio);
+        set(&mut settings.audio.remember_speakers, audio.remember_speakers);
+        if audio.devices.as_deref() == Some("default") {
+            settings.audio.devices = aftersight_config::AudioDevices::Default;
+        }
+        if audio.acknowledge_biometric == Some(true) {
+            settings.consent.biometric_notice_version = aftersight_config::BIOMETRIC_NOTICE_VERSION;
+        }
     }
 }
 
