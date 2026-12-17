@@ -5,7 +5,7 @@
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 
 import { formatTime } from "../lib/format";
 import { frameImageUrl, ipc, type DayFrame, type Frame, type TextBox } from "../lib/ipc";
@@ -105,7 +105,7 @@ function FrameBody({
   returnFocusRef,
 }: {
   readonly id: number;
-  readonly returnFocusRef: MutableRefObject<HTMLElement | null>;
+  readonly returnFocusRef: RefObject<HTMLElement | null>;
 }) {
   const openFrame = useApp((state) => state.openFrame);
   const ensureDay = useApp((state) => state.ensureDay);

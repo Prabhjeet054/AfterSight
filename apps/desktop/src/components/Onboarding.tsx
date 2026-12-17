@@ -7,7 +7,7 @@
 
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import * as Checkbox from "@radix-ui/react-checkbox";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type SubmitEvent } from "react";
 
 import { shortcutLabel, testCaptureMessage } from "../lib/format";
 import {
@@ -210,7 +210,7 @@ export function ExclusionsStep({
     setSelected((current) => (on ? [...current, id] : current.filter((item) => item !== id)));
   };
 
-  const add = (event: FormEvent) => {
+  const add = (event: SubmitEvent) => {
     event.preventDefault();
     const id = draft.trim();
     if (!BUNDLE_ID.test(id)) {

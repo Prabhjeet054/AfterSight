@@ -3,7 +3,7 @@
 // history, including everything at once.
 
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
-import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useState, type SubmitEvent } from "react";
 
 import { formatTime } from "../lib/format";
 import {
@@ -323,7 +323,7 @@ function PatternEditor({
 }) {
   const [draft, setDraft] = useState("");
   const typed = draft.trim();
-  const submit = async (event: FormEvent) => {
+  const submit = async (event: SubmitEvent) => {
     event.preventDefault();
     if (typed !== "" && !patterns.includes(typed) && (await onChange([...patterns, typed]))) {
       setDraft("");
@@ -390,7 +390,7 @@ function RetentionSection({ settings, save }: { readonly settings: PrivacySettin
   const capValid = Number.isInteger(capValue) && capValue >= 1 && capValue <= 100_000;
   const changed = daysValue !== settings.keep_days || capValue !== settings.max_storage_gb;
 
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault();
     // Enter in a field submits too; the disabled button alone is not the check.
     if (!daysValid || !capValid || !changed) {

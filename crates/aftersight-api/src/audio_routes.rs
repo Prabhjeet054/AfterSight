@@ -1035,9 +1035,8 @@ pub async fn preview(state: AppState) -> Response {
     let Some(platform) = state.audio.platform.clone() else {
         return unavailable();
     };
-    let grants = match tokio::task::spawn_blocking(move || platform.grants()).await {
-        Ok(grants) => grants,
-        Err(_) => return unavailable(),
+    let Ok(grants) = tokio::task::spawn_blocking(move || platform.grants()).await else {
+        return unavailable();
     };
     if grants.microphone != MicGrant::Authorized {
         return conflict("microphone permission is required");

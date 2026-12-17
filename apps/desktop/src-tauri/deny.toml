@@ -44,6 +44,23 @@ allow = [
 crate = "sqlcipher-src"
 allow = ["blessing", "WTFPL"]
 
+# Mozilla's CA bundle as data. Only ort-sys's build script uses it (through
+# ureq) to download ONNX Runtime; nothing under this licence is linked into a
+# binary. ADR 0031. Kept in step with the root deny.toml.
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
+
+# whisper.cpp's Rust bindings are published under the Unlicense. The sources
+# they link are MIT. Scoped to these two crates. ADR 0032.
+[[licenses.exceptions]]
+crate = "whisper-rs"
+allow = ["Unlicense"]
+
+[[licenses.exceptions]]
+crate = "whisper-rs-sys"
+allow = ["Unlicense"]
+
 [licenses.private]
 ignore = true
 
