@@ -197,6 +197,22 @@ impl Machine {
     }
 
     fn open_db(&self) -> CaptureDb {
+        // A restart can overlap the previous writer task leaving the lock.
+        let started = Instant::now();
+        loop {
+            match self.open_db_once() {
+                Ok(db) => return db,
+                Err(aftersight_db::DbError::AlreadyRunning)
+                    if started.elapsed() < Duration::from_secs(5) =>
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(err) => panic!("db: {err}"),
+            }
+        }
+    }
+
+    fn open_db_once(&self) -> Result<CaptureDb, aftersight_db::DbError> {
         let key = |class| derive_key(&self.master, class, b"").expect("key");
         CaptureDb::open(
             &self.data(),
@@ -212,7 +228,6 @@ impl Machine {
             Arc::new(Metrics::new()),
             DEFAULT_READER_COUNT,
         )
-        .expect("db")
     }
 }
 

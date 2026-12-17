@@ -656,8 +656,9 @@ async fn item_3_read_audio_searches_and_streams(world: &World) {
     let hit = world.get(token, &format!("/v1/transcripts/search?q={CANARY}")).await.json();
     assert_eq!(hit["hits"].as_array().expect("hits").len(), 1);
     assert_eq!(hit["hits"][0]["meeting"], FORGET + 1);
-    // Unified search: the default includes audio for this token.
-    let page = world.get(token, "/v1/search?q=common&limit=10").await.json();
+    // Unified search includes audio when the caller names it. The default
+    // source is screen.
+    let page = world.get(token, "/v1/search?q=common&sources=screen,audio&limit=10").await.json();
     assert_eq!(page["hits"].as_array().expect("hits").len(), 1);
     assert_eq!(page["transcripts"].as_array().expect("transcripts").len(), 10);
     // Paging the unified search: screen runs out on page 1, audio continues.
