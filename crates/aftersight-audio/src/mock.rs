@@ -285,13 +285,18 @@ impl SttEngine for CannedStt {
                     .0;
             }
         }
-        let delay = *lock(&self.delay);
-        let left = deadline.saturating_duration_since(Instant::now());
-        if delay > left {
-            std::thread::sleep(left);
-            return Err(AudioError::Timeout);
+        // Short slices so `set_delay(Duration::ZERO)` ends a call that is
+        // already waiting, instead of sleeping the delay captured at the start.
+        let mut waiting = *lock(&self.delay);
+        while !waiting.is_zero() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(AudioError::Timeout);
+            }
+            let slice = waiting.min(left).min(Duration::from_millis(50));
+            std::thread::sleep(slice);
+            waiting = *lock(&self.delay);
         }
-        std::thread::sleep(delay);
         let text = if self.texts.is_empty() {
             String::new()
         } else {

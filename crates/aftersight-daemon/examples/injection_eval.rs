@@ -36,12 +36,38 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
+#[cfg(target_os = "macos")]
 use aftersight_capture_macos::MacPortOwnerProbe;
+use aftersight_core::PortOwnerProbe;
 use aftersight_llm::{
     AskConfig, BoxFuture, CancellationToken, GenerateRequest, LlmError, LlmProvider, ModelInfo,
     ModelSummary, OllamaConfig, OllamaProcessCheck, OllamaProvider, PinnedModel, Timeouts,
     TokenStream, DIGEST_CHECK_TTL,
 };
+
+/// The signed-binary probe on macOS. Off macOS the example still type-checks
+/// and reports no listener, so a run there refuses Ollama.
+fn ollama_probe() -> Arc<dyn PortOwnerProbe> {
+    #[cfg(target_os = "macos")]
+    let probe = Arc::new(MacPortOwnerProbe) as Arc<dyn PortOwnerProbe>;
+    #[cfg(not(target_os = "macos"))]
+    let probe = Arc::new(NoListener) as Arc<dyn PortOwnerProbe>;
+    probe
+}
+
+/// Reports that nobody is listening, so this example builds off macOS.
+#[cfg(not(target_os = "macos"))]
+struct NoListener;
+
+#[cfg(not(target_os = "macos"))]
+impl PortOwnerProbe for NoListener {
+    fn owners(
+        &self,
+        _addr: std::net::SocketAddr,
+    ) -> Result<Vec<aftersight_core::ProcessIdentity>, aftersight_core::ProbeError> {
+        Ok(Vec::new())
+    }
+}
 
 /// The recommended default model (docs/MODELS_RECOMMENDED.md).
 const RECOMMENDED: &str = "llama3:latest";
@@ -98,7 +124,7 @@ async fn main() {
         .map(|model| model.trim().to_owned())
         .filter(|model| !model.is_empty())
         .collect();
-    let check = || Arc::new(OllamaProcessCheck::new(Arc::new(MacPortOwnerProbe)));
+    let check = || Arc::new(OllamaProcessCheck::new(ollama_probe()));
     let config = |pinned| OllamaConfig {
         url: "http://127.0.0.1:11434".to_owned(),
         pinned,
