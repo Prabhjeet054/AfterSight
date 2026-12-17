@@ -15,7 +15,7 @@ aftersight-db = { path = "../aftersight-db" }
 aftersight-fs = { path = "../aftersight-fs" }
 aftersight-scrub = { path = "../aftersight-scrub" }
 futures-core = "0.3"
-jpeg-encoder = "0.6"
+jpeg-encoder = "0.7"
 thiserror = { workspace = true }
 tokio = { workspace = true }
 
