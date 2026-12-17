@@ -38,8 +38,9 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
 use aftersight_capture_macos::MacPortOwnerProbe;
-use aftersight_core::{SystemClock, TestClock};
+use aftersight_core::{PortOwnerProbe, SystemClock, TestClock};
 use aftersight_db::HitSource;
 use aftersight_embed::{
     DbVectorStore, EmbedConfig, GovernedEmbedder, HybridSearcher, Indexer, IndexerConfig,
@@ -52,6 +53,30 @@ use aftersight_llm::{
     Timeouts, DIGEST_CHECK_TTL,
 };
 use serde_json::json;
+
+/// The signed-binary probe on macOS. Off macOS the example still type-checks
+/// and reports no listener, so a run there refuses Ollama.
+fn ollama_probe() -> Arc<dyn PortOwnerProbe> {
+    #[cfg(target_os = "macos")]
+    let probe = Arc::new(MacPortOwnerProbe) as Arc<dyn PortOwnerProbe>;
+    #[cfg(not(target_os = "macos"))]
+    let probe = Arc::new(NoListener) as Arc<dyn PortOwnerProbe>;
+    probe
+}
+
+/// Reports that nobody is listening, so this example builds off macOS.
+#[cfg(not(target_os = "macos"))]
+struct NoListener;
+
+#[cfg(not(target_os = "macos"))]
+impl PortOwnerProbe for NoListener {
+    fn owners(
+        &self,
+        _addr: std::net::SocketAddr,
+    ) -> Result<Vec<aftersight_core::ProcessIdentity>, aftersight_core::ProbeError> {
+        Ok(Vec::new())
+    }
+}
 
 const EMBED_MODEL: &str = "multilingual-e5-small";
 const DAY: i64 = 86_400_000;
@@ -98,7 +123,7 @@ async fn main() {
 
     let chat_model =
         std::env::var("AFTERSIGHT_CHAT_MODEL").unwrap_or_else(|_| "llama3:latest".to_owned());
-    let check = || Arc::new(OllamaProcessCheck::new(Arc::new(MacPortOwnerProbe)));
+    let check = || Arc::new(OllamaProcessCheck::new(ollama_probe()));
     let config = |pinned| OllamaConfig {
         url: "http://127.0.0.1:11434".to_owned(),
         pinned,
