@@ -35,7 +35,10 @@ pub fn publish_health(mut report: HealthReport) {
 
 /// The sender, for parts that keep a section of the report current (the
 /// governor). `None` until the daemon has published a report.
+///
+/// Only the macOS boot path asks for the sender.
 #[must_use]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn health_sender() -> Option<watch::Sender<HealthReport>> {
     HEALTH.get().cloned()
 }

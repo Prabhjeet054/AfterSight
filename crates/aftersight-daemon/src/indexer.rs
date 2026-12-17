@@ -1,3 +1,5 @@
+// Callers live in the macOS boot path, so Linux clippy sees this module unused.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 //! The semantic indexer in the daemon (Phase 1 Prompt 16, ADR 0024).
 //!
 //! When `search.semantic_enabled` is on and the embedding model is

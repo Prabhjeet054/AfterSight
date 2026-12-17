@@ -1,3 +1,5 @@
+// The runtime is started from macOS boot. The tests below still run everywhere.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 //! Starts the ML governor (startup order: keys, database, model
 //! verification, governor, screen, audio) and keeps its state in the health
 //! report, so `/v1/health` and the websocket carry it.

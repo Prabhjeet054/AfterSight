@@ -1,3 +1,6 @@
+// Callers live in the macOS boot path. The non-macOS prompt stub is async so
+// its signature matches the macOS function.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code, clippy::unused_async))]
 //! The OS side of the audio enable flow (Prompt 12): the Microphone and
 //! system-audio prompts, and the VAD and speech-to-text installs.
 //!

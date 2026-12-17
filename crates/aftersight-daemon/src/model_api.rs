@@ -1,3 +1,5 @@
+// Callers live in the macOS boot path, so Linux clippy sees this module unused.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 //! The API's model catalog, over the signed store. Paths stay in the store.
 
 use std::collections::HashSet;

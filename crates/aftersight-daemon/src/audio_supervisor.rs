@@ -1,3 +1,5 @@
+// Callers live in the macOS boot path, so Linux clippy sees this module unused.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 //! Audio's state, liveness and disk decisions (Phase 1 Prompt 23). Separate
 //! from screen capture: nothing here changes the screen pipeline, and an
 //! audio failure never stops it.

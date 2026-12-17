@@ -1,3 +1,5 @@
+// Callers live in the macOS boot path, so Linux clippy sees this module unused.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 //! Whether audio may start, and its models (Phase 1 Prompt 23).
 //!
 //! Audio starts only when all of these hold, checked in this order:
