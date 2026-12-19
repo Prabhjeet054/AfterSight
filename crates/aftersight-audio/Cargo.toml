@@ -48,7 +48,7 @@ whisper-rs = { version = "=0.16.0", default-features = false, features = ["metal
 aftersight-models-testkit = { path = "../aftersight-models-testkit" }
 # Watches data_dir during the storage tests (FSEvents on macOS): any file but
 # a sealed .asm (or its atomic-write temporary) fails the test.
-notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 serde_json = { workspace = true }
 tempfile = "3"
 # The stt_eval example prints engine warnings (status codes only) to stderr.
