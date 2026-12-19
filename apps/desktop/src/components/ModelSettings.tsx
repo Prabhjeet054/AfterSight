@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import attributions from "../lib/model-attributions.json";
 import { ipc, onEvent, type LlmModel, type ModelCard, type ModelInstallEvent } from "../lib/ipc";
 import { describe } from "../store";
 import { Button, Notice } from "./ui";
@@ -181,6 +182,20 @@ export function ModelSettings() {
           </Button>
         </div>
         {check !== null && <p role="status" className="text-sm text-fg-soft">{check}</p>}
+      </section>
+      <section className="flex flex-col gap-2" aria-labelledby="attributions">
+        <h3 id="attributions" className="text-sm font-medium text-fg">
+          About these models
+        </h3>
+        <ul aria-label="Model attributions" className="flex flex-col gap-2">
+          {attributions.map((model) => (
+            <li key={model.id} className="text-sm text-fg-soft">
+              <span className="font-medium text-fg">{model.id}</span>
+              <span className="text-muted"> · {model.licence} · {model.version}</span>
+              <p>{model.notes}</p>
+            </li>
+          ))}
+        </ul>
       </section>
     </div>
   );

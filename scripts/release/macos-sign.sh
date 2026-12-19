@@ -82,6 +82,9 @@ DENIED_ENTITLEMENTS=(
   com.apple.security.cs.disable-executable-page-protection
   com.apple.security.cs.debugger
   com.apple.security.get-task-allow
+  # Hardened runtime does not require this. Microphone and system audio are
+  # TCC grants plus the usage strings. See docs/adr/0039-no-audio-entitlement.md.
+  com.apple.security.device.audio-input
 )
 
 WORK="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/aftersight-sign.XXXXXX")"

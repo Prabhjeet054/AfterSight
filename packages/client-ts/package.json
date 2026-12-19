@@ -1,6 +1,6 @@
 {
   "name": "@aftersight/client",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Typed client for the Aftersight daemon's local API, for the CLI, the MCP server, tests, and external tools. Node and Bun only.",
   "license": "Apache-2.0",
   "private": true,

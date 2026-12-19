@@ -3,8 +3,8 @@
 Aftersight runs every model on this Mac. Chat uses a model you install in
 Ollama.app; Aftersight pins it by digest and talks to it only on loopback
 (ADR 0027, ADR 0037). This page records which chat models are recommended
-and how each did on the prompt-injection eval. Speech-to-text picks and
-picks by RAM size are added for the 0.2.0 release (Phase 1 Prompt 30).
+and how each did on the prompt-injection eval. Speech-to-text and chat
+picks by RAM size are below.
 
 ## Chat (local LLM)
 
@@ -35,3 +35,21 @@ structural protections, but its follow rate is not measured. To measure it:
 AFTERSIGHT_INJECTION_MODELS=<ollama name> \
   cargo run --profile eval -p aftersight-daemon --example injection_eval
 ```
+
+## Speech to text
+
+| RAM | Install | Why |
+|---|---|---|
+| 8 GB | `whisper-base.en` plus `silero-vad` | Smallest useful speech model. English only. Leave the embedding model until you need semantic search. |
+| 16 GB | `whisper-small` (the default) plus `silero-vad`, `pyannote-segmentation-3.0`, `campplus-en-voxceleb`, and `multilingual-e5-small` | The budget machine. Multilingual speech, diarization, and hybrid search. |
+| 24 GB or more | the 16 GB set, and optionally `whisper-large-v3-turbo-q5` or `parakeet-tdt-0.6b-v3` | Higher accuracy. Parakeet is CC-BY-4.0; the About list names NVIDIA. |
+
+Ollama is separate from these files. It is not in the manifest.
+
+## Chat model by RAM
+
+| RAM | Ollama model | Notes |
+|---|---|---|
+| 8 GB | `qwen3:1.7B` | Fits next to Whisper small only if you do not also load a larger speech model. Injection-follow 1.5% on the harness. |
+| 16 GB | `llama3:latest` (Llama 3 8B, Q4) | The recommended default. About 5 GB for the model, in Ollama's process, not in `aftersightd`. Injection-follow 3.0%, under the 5% gate. |
+| 24 GB or more | the 16 GB default | A larger model is your choice. It gets the same structural checks. Its follow rate is not measured until you run the harness on it. |

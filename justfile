@@ -94,9 +94,17 @@ sbom dir="target/sbom":
 bench-phase0 *args:
     scripts/bench/phase0.sh {{args}}
 
+# 60-minute Phase 1 workload (meetings, podcast, chat, index backfill). Takes over the screen and plays audio.
+bench-phase1 *args:
+    scripts/bench/phase1.sh {{args}}
+
 # Put 25 fake secrets on screen and look for them everywhere (takes over the screen).
 canary *args:
     scripts/security/canary.sh {{args}}
+
+# Speak 20 fake secrets and look for them in transcripts, exports, chat, and the database.
+canary-audio *args:
+    scripts/security/canary-audio.sh {{args}}
 
 # Review daemon and app logs for captured content.
 log-review *args:
@@ -104,7 +112,7 @@ log-review *args:
 
 # Unit tests for the bench report and the canary scanner.
 scripts-test:
-    python3 -m unittest scripts/bench/test_phase0_report.py scripts/security/test_canary_scan.py scripts/test_check_deps.py
+    python3 -m unittest scripts/bench/test_phase0_report.py scripts/bench/test_phase1_report.py scripts/security/test_canary_scan.py scripts/test_check_deps.py
 
 # The suites are empty until those crates gain behaviour; this runs whatever
 # tests named `evals` exist.

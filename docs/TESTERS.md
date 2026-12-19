@@ -1,8 +1,8 @@
-# Aftersight 0.1 — guide for early testers
+# Aftersight 0.2 — guide for early testers
 
 Thank you for testing. Aftersight keeps a searchable, encrypted history of what
-was on your screen, on your Mac only. This is a pre-release: expect rough
-edges, and please tell us about them.
+was on your screen, and, only if you turn it on, what was said, on your Mac
+only. This is a pre-release: expect rough edges, and please tell us about them.
 
 Before you start, read [PRIVACY.md](PRIVACY.md) (ten minutes). It says exactly
 what is captured, what never is, and where it lives.
@@ -14,13 +14,13 @@ what is captured, what never is, and where it lives.
 
 ## Install
 
-1. Download `Aftersight_0.1.0_aarch64.dmg` and `SHA256SUMS` from the
+1. Download `Aftersight_0.2.0_aarch64.dmg` and `SHA256SUMS` from the
    [releases page](https://github.com/Prabhjeet054/AfterSight/releases).
 2. Optional but encouraged, in Terminal:
    ```sh
    cd ~/Downloads && shasum -a 256 -c SHA256SUMS --ignore-missing
    ```
-   It must print `Aftersight_0.1.0_aarch64.dmg: OK`.
+   It must print `Aftersight_0.2.0_aarch64.dmg: OK`.
 3. Open the DMG and drag Aftersight to Applications. It is signed and
    notarized: macOS should open it without a warning. If macOS says it cannot
    check the app for malicious software, **stop** and report it (see below);
@@ -34,10 +34,12 @@ what is captured, what never is, and where it lives.
 | --- | --- | --- |
 | Screen Recording | to take the screenshots | nothing is captured |
 | Accessibility | to read text from apps directly (faster and more accurate than reading pixels) | text comes from on-device OCR only |
+| Microphone | to hear you, only after you turn audio on | audio stays off |
+| System audio | to hear a call or a meeting, only after you allow it | other people's audio is not recorded |
 
 Grant them in System Settings → Privacy & Security when the app asks. It
-never asks for Full Disk Access, Input Monitoring, the microphone, or the
-camera, and it does not log keystrokes.
+never asks for Full Disk Access, Input Monitoring, or the camera, and it does
+not log keystrokes. Audio stays off until you finish the consent screen.
 
 ### The command line (optional)
 
@@ -46,7 +48,7 @@ The `aftersight` command is not in the DMG for 0.1. If you want it (for
 
 ```sh
 git clone https://github.com/Prabhjeet054/AfterSight && cd AfterSight
-git checkout v0.1.0
+git checkout v0.2.0
 cargo install --locked --path crates/aftersight-cli
 aftersight status
 ```
@@ -59,7 +61,21 @@ aftersight status
   also pauses when the screen locks or the Mac sleeps.
 - **Excluded apps:** Settings → Privacy. Password managers, private browser
   windows, and password fields are never captured, whatever you set.
-- **Search:** the Search screen, or `aftersight search "words"`.
+- **Search:** the Search screen, or `aftersight search "words"`. Smart search
+  covers the screen and transcripts.
+- **Audio, if you want it:** Settings → Audio. Read the consent screen. Pick
+  the place you are in. Meetings-only records while a meeting is detected and
+  is the setting to keep if you are unsure. Do not turn on "always" in a
+  shared room. Tell the other people in a call before you record them, and
+  press "Recording OK" only when they have agreed. The menu-bar indicator
+  stays visible while audio is on. Pause with ⌥⌘P or mute audio with ⌥⌘M.
+- **Delete one meeting:** open the meeting and choose delete, or
+  `aftersight meetings forget <id>`. That removes its audio, transcript, and
+  chat citations. It does not remove the rest of your history.
+- **Ask:** the question goes to a model running in Ollama on this Mac.
+  Aftersight does not upload the question, the answer, or the history it
+  used. You can see "nothing left your device" on the answer. If Ollama is
+  not installed, Ask does not run.
 
 If you see something captured that should not have been (a password, a card
 number, a private window), forget it right away (below) and report the *kind*
@@ -101,7 +117,8 @@ the folder you chose. Delete it yourself.
    security delete-generic-password -s com.aftersight.master
    ```
    and remove Aftersight from System Settings → Privacy & Security → Screen
-   Recording and Accessibility, and from General → Login Items.
+   Recording, Accessibility, Microphone, and System Audio, and from General →
+   Login Items.
 
 ## Reporting bugs
 

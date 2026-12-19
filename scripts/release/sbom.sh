@@ -5,6 +5,7 @@
 #   aftersight-cli.cdx.json             the CLI
 #   aftersight-desktop.cdx.json         the Tauri app binary
 #   aftersight-desktop-frontend.cdx.json the bundled JavaScript (production dependencies)
+#   aftersight-models.cdx.json          manifest id, version, hash, and licence
 #
 #   scripts/release/sbom.sh <out dir>
 #
@@ -39,6 +40,7 @@ sbom "$ROOT/apps/desktop/src-tauri/Cargo.toml"
 cp "$ROOT/apps/desktop/src-tauri/$NAME.json" "$OUT/aftersight-desktop.cdx.json"
 
 python3 "$ROOT/scripts/release/js_sbom.py" "$ROOT/apps/desktop" "$OUT/aftersight-desktop-frontend.cdx.json"
+python3 "$ROOT/scripts/release/models_sbom.py" "$ROOT/models/manifest.json" "$OUT/aftersight-models.cdx.json"
 
 for file in "$OUT"/*.cdx.json; do
   python3 - "$file" <<'PY'

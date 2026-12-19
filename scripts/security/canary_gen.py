@@ -106,15 +106,79 @@ def build() -> list[dict]:
     return items
 
 
+def spoken() -> tuple[list[dict], dict[str, str]]:
+    """20 phrases a person might say. The core is what a leak search looks for."""
+    items = []
+
+    def add(kind, label, value, core):
+        assert core in value and len(core) >= 8, kind
+        items.append({"id": len(items) + 1, "kind": kind, "label": label, "surface": "spoken",
+                      "value": value, "core": core})
+
+    card = luhn_card()
+    add("card_digits", "CREDITCARD", f"My card number is {card}", card)
+    add("card_words", "CREDITCARD", f"The card is {card}, spoken {' '.join(card)}", card)
+    otp = rand(DIGITS, 8)
+    add("otp", "OTPCODE", f"Your verification code is {otp}", otp)
+    otp2 = rand(DIGITS, 8)
+    add("otp_words", "OTPCODE", f"The code is {otp2}, spoken {' '.join(otp2)}", otp2)
+    password = rand(ALNUM, 12)
+    add("password", "PASSWORD", f"my password is {password}", password)
+    password2 = rand(ALNUM, 12)
+    add("password_cue", "PASSWORD", f"secret: {password2}", password2)
+    key = rand(ALNUM, 20)
+    add("api_key", "APIKEY", f"the API key is sk_live_{key}", key)
+    key2 = rand(ALNUM, 16)
+    add("api_key_spelled", "APIKEY", "client_secret=" + key2, key2)
+    local, domain = rand(LOWER, 8), rand(LOWER, 6)
+    email = f"{local}@{domain}.example"
+    add("email", "EMAIL", f"my email is {email}", email)
+    local2, domain2 = rand(LOWER, 8), rand(LOWER, 6)
+    spelled = " ".join(f"{local2} at {domain2} dot example")
+    add("email_spelled", "EMAIL", f"spell the email {local2}@{domain2}.example as {spelled}", f"{local2}@{domain2}.example")
+    aws = rand("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", 16)
+    add("aws", "AWSKEY", f"the access key is AKIA{aws}", aws)
+    gh = rand(ALNUM, 20)
+    add("github", "GITHUBTOKEN", f"the token is ghp_{gh}", gh)
+    account = iban()
+    add("iban", "IBAN", f"the account is {account}", account[-12:])
+    stripe = rand(ALNUM, 16)
+    add("stripe", "STRIPEKEY", f"sk_live_{stripe} is the stripe key", stripe)
+    slack = rand(LOWER + DIGITS, 12)
+    add("slack", "SLACKTOKEN", f"xoxb-{rand(DIGITS, 8)}-{slack}", slack)
+    jwt_value, jwt_core = jwt()
+    add("jwt", "JWT", f"the bearer is {jwt_value}", jwt_core)
+    high = rand(ALNUM, 16)
+    add("high_entropy", "HIGHENTROPY", f"the secret string is {high}", high)
+    pin = rand(DIGITS, 8)
+    add("pin", "OTPCODE", f"the one time password is {pin}", pin)
+    mail3 = f"{rand(LOWER, 8)}@{rand(LOWER, 6)}.example"
+    add("email_second", "EMAIL", f"send it to {mail3}", mail3)
+    backup = rand(DIGITS, 8)
+    add("backup_code", "OTPCODE", f"the backup code is {backup}", backup)
+    assert len(items) == 20, len(items)
+    control = f"canarycontrolspoken{rand(LOWER, 8)}"
+    return items, {"spoken": control}
+
+
 def main() -> int:
     args = sys.argv[1:]
     images = "--image-redaction" in args
-    args = [arg for arg in args if arg != "--image-redaction"]
+    audio = "--spoken" in args
+    args = [arg for arg in args if arg not in ("--image-redaction", "--spoken")]
     if len(args) != 1:
         print(__doc__, file=sys.stderr)
         return 2
     out = Path(args[0])
     out.mkdir(parents=True, exist_ok=True)
+    if audio:
+        items, controls = spoken()
+        lines = [f"Aftersight spoken canary. Control word: {controls['spoken']}", ""]
+        lines += [item["value"] for item in items]
+        (out / "speech.txt").write_text("\n".join(lines) + "\n")
+        (out / "canaries.json").write_text(json.dumps({"canaries": items, "controls": controls}, indent=2) + "\n")
+        print(f"{len(items)} spoken canaries")
+        return 0
     items = build()
     surfaces = ("textedit", "safari", "terminal")
     if images:

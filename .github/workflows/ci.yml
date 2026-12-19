@@ -75,6 +75,11 @@ jobs:
       - name: Dependency direction
         run: python3 scripts/check_deps.py
 
+      # The CLI cannot link the models crate. This is the same check the
+      # daemon runs before a model can load, including in a release build.
+      - name: Verify the signed model manifest
+        run: cargo run -p aftersight-models --offline --example verify_bundled
+
   rust-macos:
     name: rust (macos)
     runs-on: macos-26

@@ -26,6 +26,18 @@
 
 set -euo pipefail
 
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+CLI="${AFTERSIGHT_CLI:-aftersight}"
+# AFTERSIGHT_DATA_ROOT: the daemon's --data-root, for an isolated test daemon.
+DATA="${AFTERSIGHT_DATA_ROOT:-$HOME}/Library/Application Support/Aftersight"
+ACTIVE_S=480
+IDLE_S=240
+PROBE_EVERY_S=180
+
+# phase1.sh sources this file for the workload functions. It sets
+# PHASE1_SOURCING=1 first so this file does not parse phase1's arguments
+# or start a run of its own.
+if [[ "${PHASE1_SOURCING:-}" != 1 ]]; then
 MINUTES=60
 OUT=""
 UPDATE=""
@@ -41,15 +53,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ "$MINUTES" =~ ^[0-9]+$ && "$MINUTES" -ge 2 ]] || { echo "--minutes is a whole number, at least 2" >&2; exit 2; }
-
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-CLI="${AFTERSIGHT_CLI:-aftersight}"
-# AFTERSIGHT_DATA_ROOT: the daemon's --data-root, for an isolated test daemon.
-DATA="${AFTERSIGHT_DATA_ROOT:-$HOME}/Library/Application Support/Aftersight"
 OUT="${OUT:-$ROOT/target/bench/phase0-$(date +%Y%m%d-%H%M%S)}"
-ACTIVE_S=480
-IDLE_S=240
-PROBE_EVERY_S=180
+fi
 
 die() { echo "phase0: $*" >&2; exit 1; }
 now_ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
@@ -179,12 +184,16 @@ idle_block() {
   sleep "$IDLE_S"
 }
 
-if [[ "$DRY" == 1 ]]; then
+if [[ "${PHASE1_SOURCING:-}" != 1 && "$DRY" == 1 ]]; then
   echo "plan: $MINUTES minutes in blocks of ${ACTIVE_S}s active / ${IDLE_S}s idle, a probe every ${PROBE_EVERY_S}s"
   echo "out:  $OUT"
   preflight
   echo "preflight ok: aftersightd pid $PID ($DAEMON), load $(load)"
   exit 0
+fi
+
+if [[ "${PHASE1_SOURCING:-}" == 1 ]]; then
+  return 0 2>/dev/null || exit 0
 fi
 
 preflight

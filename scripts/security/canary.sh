@@ -32,7 +32,8 @@ LOGS="$BASE/Library/Logs/Aftersight"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT=""
 WAIT=90
-OCR=""
+# Stored images are OCR'd on every run (Phase 1, Prompt 18). --no-ocr skips it.
+OCR="--ocr-images"
 KEEP=0
 IMAGES=0
 HOLD=300
@@ -41,6 +42,7 @@ while [[ $# -gt 0 ]]; do
     --out) OUT="${2:?}"; shift 2 ;;
     --wait) WAIT="${2:?}"; shift 2 ;;
     --ocr-images) OCR="--ocr-images"; shift ;;
+    --no-ocr) OCR=""; shift ;;
     --keep-frames) KEEP=1; shift ;;
     --image-redaction) IMAGES=1; OCR="--ocr-images"; shift ;;
     --hold) HOLD="${2:?}"; shift 2 ;;

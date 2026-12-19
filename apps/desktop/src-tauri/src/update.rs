@@ -326,6 +326,7 @@ mod tests {
         assert!(is_upgrade(&v("0.1.0"), &v("0.1.1")));
         assert!(is_upgrade(&v("0.1.0"), &v("1.0.0")));
         assert!(!is_upgrade(&v("0.1.0"), &v("0.1.0")), "same version");
+        assert!(!is_upgrade(&v("0.2.0"), &v("0.1.0")), "no downgrade from 0.2.0 to 0.1.0");
         assert!(!is_upgrade(&v("0.2.0"), &v("0.1.9")), "downgrade");
         assert!(!is_upgrade(&v("0.1.0"), &v("0.0.1")), "downgrade");
         assert!(!is_upgrade(&v("0.1.0"), &v("0.2.0-beta.1")), "pre-release to a stable build");

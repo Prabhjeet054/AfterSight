@@ -223,6 +223,7 @@ and the frontend:
 | `aftersight-cli.cdx.json` | `cargo cyclonedx`, `aftersight-cli` | 200 |
 | `aftersight-desktop.cdx.json` | `cargo cyclonedx`, src-tauri | 357 |
 | `aftersight-frontend.cdx.json` | `scripts/release/js_sbom.py`: production dependency closure from `bun.lock` | 52 |
+| `aftersight-models.cdx.json` | `scripts/release/models_sbom.py`: manifest id, version, SHA-256, licence | one component per model |
 
 They are attached to every GitHub release with `SHA256SUMS`, which covers the
 DMG, the updater tarball and signature, `latest.json`, and the SBOMs.

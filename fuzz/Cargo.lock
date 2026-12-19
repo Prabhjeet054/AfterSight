@@ -14,7 +14,7 @@ dependencies = [
 
 [[package]]
 name = "aftersight-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aftersight-core",
  "serde",
@@ -23,7 +23,7 @@ dependencies = [
 
 [[package]]
 name = "aftersight-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "regex",
  "serde",
@@ -34,7 +34,7 @@ dependencies = [
 
 [[package]]
 name = "aftersight-crypto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aead",
  "aftersight-core",
@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "aftersight-fs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aftersight-core",
  "rustix",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "aftersight-scrub"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aftersight-config",
  "aftersight-core",

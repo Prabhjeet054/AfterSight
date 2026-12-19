@@ -18,6 +18,31 @@
       "rss_max_mb": 10.0,
       "latency_p95_s": 0.25,
       "storage_per_8h_gb": 0.05
+    },
+    "phase1_noise_floor": {
+      "cpu_avg_pct": 0.5,
+      "cpu_p95_pct": 1.0,
+      "rss_models_loaded_mb": 20.0,
+      "rss_models_unloaded_mb": 10.0,
+      "audio_per_8h_gb": 0.02,
+      "screen_per_8h_gb": 0.05,
+      "transcript_lag_p95_s": 1.0,
+      "index_lag_s": 5.0,
+      "hybrid_search_p95_s": 0.05,
+      "chat_first_token_s": 0.25
     }
+  },
+  "phase1": {
+    "_comment": "docs/PERF_BUDGET.md Phase 1 top line. cpu_avg_pct is the Phase 0 active cap plus the 2 point audio overhead.",
+    "cpu_avg_pct": 10.0,
+    "cpu_p95_pct": 80.0,
+    "rss_models_loaded_mb": 1200.0,
+    "rss_models_unloaded_mb": 350.0,
+    "audio_per_8h_gb": 0.2,
+    "screen_per_8h_gb": 1.5,
+    "transcript_lag_p95_s": 20.0,
+    "index_lag_s": 60.0,
+    "hybrid_search_p95_s": 0.3,
+    "chat_first_token_s": 3.0
   }
 }

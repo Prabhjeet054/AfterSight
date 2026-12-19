@@ -11,10 +11,10 @@ description = "macOS capture backend: ScreenCaptureKit, accessibility, Vision, N
 workspace = true
 
 [dependencies]
-aftersight-capture = { version = "0.1.0", path = "../aftersight-capture" }
-aftersight-config = { version = "0.1.0", path = "../aftersight-config" }
-aftersight-core = { version = "0.1.0", path = "../aftersight-core" }
-aftersight-governor = { version = "0.1.0", path = "../aftersight-governor" }
+aftersight-capture = { version = "0.2.0", path = "../aftersight-capture" }
+aftersight-config = { version = "0.2.0", path = "../aftersight-config" }
+aftersight-core = { version = "0.2.0", path = "../aftersight-core" }
+aftersight-governor = { version = "0.2.0", path = "../aftersight-governor" }
 futures-core = "0.3"
 tokio.workspace = true
 

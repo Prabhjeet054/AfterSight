@@ -96,6 +96,16 @@ def export_texts(export: Path) -> dict[str, str]:
 
         walk(data)
         out[path.stem] = "\n".join(strings)
+    for folder, prefix in (("transcripts", "transcript"), ("chat", "chat")):
+        directory = export / folder
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.iterdir()):
+            if path.suffix in {".txt", ".json"} and path.is_file():
+                try:
+                    out[f"{prefix}-{path.stem}"] = path.read_text(errors="replace")
+                except OSError:
+                    continue
     return out
 
 

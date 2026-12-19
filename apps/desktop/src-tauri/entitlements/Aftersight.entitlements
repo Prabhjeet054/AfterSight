@@ -14,7 +14,9 @@
   scripts/release/macos-sign.sh refuses to sign if any key appears here that is
   on its deny list (allow-jit, allow-unsigned-executable-memory,
   disable-library-validation, allow-dyld-environment-variables,
-  disable-executable-page-protection, get-task-allow, debugger).
+  disable-executable-page-protection, get-task-allow, debugger, and
+  device.audio-input). Microphone and system audio are TCC grants plus the
+  usage strings, not entitlements. See docs/adr/0039-no-audio-entitlement.md.
 -->
 <plist version="1.0">
 <dict/>

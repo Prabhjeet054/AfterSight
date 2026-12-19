@@ -87,7 +87,7 @@ A miss of the CPU, memory, latency, or storage row blocks the release bench. A m
 
 ## Phase 1
 
-Phase 1 targets for an M1 or M2 MacBook Air with 16 GB of RAM, on power unless a row says otherwise, release build, default Phase 1 settings (`meetings_only`, `whisper-small` with Metal, the default embedding model). Nothing here has been measured yet; the Measured column is filled by the prompt that owns the row and by the Phase 1 bench (`scripts/bench/phase1.sh`, Prompt P1-30), which fails on a regression above 15% against its baseline, like the Phase 0 bench.
+Phase 1 targets for an M1 or M2 MacBook Air with 16 GB of RAM, on power unless a row says otherwise, release build, default Phase 1 settings (`meetings_only`, `whisper-small` with Metal, the default embedding model). The Measured column is filled by the prompt that owns the row and by `scripts/bench/phase1.sh` (`just bench-phase1`). That script runs the Phase 0 workload plus two scripted meetings, background podcast audio, a chat question every 10 minutes, and one index backfill. It records CPU average and p95, powermetrics energy impact when the tool can run, RSS during a meeting and while idle, disk growth split into audio files and the rest, transcript lag p95, index lag, hybrid search p95, and chat first-token latency. `scripts/bench/phase1_report.py` fails a miss of the Phase 1 rows in `scripts/bench/budget.json` or a regression of more than 15% against `docs/perf/phase1-baseline.json`. The 60-minute run has not been recorded on reference hardware yet.
 
 Every Phase 0 budget above still applies, and it must still be met **while Phase 1 ML work is running** (Prompts P1-14, P1-16, P1-29).
 

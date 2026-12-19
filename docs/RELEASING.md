@@ -87,7 +87,7 @@ xcrun stapler validate /Volumes/Aftersight/Aftersight.app
 (cd /path/to/repo/apps/desktop/src-tauri && cargo run -q --example verify-update -- \
    ~/Downloads/rel/Aftersight.app.tar.gz ~/Downloads/rel/Aftersight.app.tar.gz.sig X.Y.Z)
 jq . latest.json      # version X.Y.Z, url on github.com/…/download/vX.Y.Z/, signature present
-ls *.cdx.json         # four SBOMs
+ls *.cdx.json         # five SBOMs, including aftersight-models.cdx.json
 ```
 
 Install it over the previous version on a test Mac and use **Settings →
