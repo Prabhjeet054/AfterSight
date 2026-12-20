@@ -135,7 +135,7 @@ export function ModelSettings() {
                 </Button>
               ) : (
                 <Button
-                  variant="primary"
+                  variant="secondary"
                   disabled={installing !== null || !model.licence_allowed}
                   onClick={() => {
                     install(model.id);
@@ -152,7 +152,7 @@ export function ModelSettings() {
         ))}
       </ul>
       <section aria-labelledby="ollama" className="flex flex-col gap-2">
-        <h3 id="ollama" className="font-medium text-fg">
+        <h3 id="ollama" className="text-[17px] font-bold text-fg">
           Ollama
         </h3>
         <p className="text-sm text-muted">Models already installed by Ollama. Aftersight does not download them.</p>
@@ -214,7 +214,7 @@ export function ModelSettings() {
         {check !== null && <p role="status" className="text-sm text-fg-soft">{check}</p>}
       </section>
       <section className="flex flex-col gap-2" aria-labelledby="attributions">
-        <h3 id="attributions" className="text-sm font-medium text-fg">
+        <h3 id="attributions" className="text-[15px] font-bold text-fg">
           About these models
         </h3>
         <ul aria-label="Model attributions" className="flex flex-col gap-2">

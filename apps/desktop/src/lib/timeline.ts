@@ -88,18 +88,19 @@ export function dayFraction(ts: number, dayStart: number, dayEnd: number): numbe
   return Math.min(1, Math.max(0, (ts - dayStart) / span));
 }
 
-// Ten hues spaced for contrast against both the light and the dark canvas.
+// Ten dye-print hues, spaced for contrast on the light and the dark ground.
+// None is amber: amber is the playhead and the selection.
 const PALETTE = [
-  "#3b82f6",
-  "#f97316",
-  "#10b981",
-  "#a855f7",
-  "#ef4444",
-  "#14b8a6",
-  "#eab308",
-  "#ec4899",
-  "#6366f1",
-  "#84cc16",
+  "#5d8fdb",
+  "#d4604f",
+  "#4fa77d",
+  "#9b78d6",
+  "#c4a22a",
+  "#3fa1a8",
+  "#d46f9e",
+  "#8193ad",
+  "#8fae4a",
+  "#b47a52",
 ] as const;
 
 /** A stable color for an app name. */

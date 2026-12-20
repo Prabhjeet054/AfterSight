@@ -1,14 +1,18 @@
-// Small shared pieces styled with Tailwind.
+// Small shared pieces styled with Tailwind. Every screen builds from these, so
+// buttons, notices, and fields look and behave the same everywhere.
 
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 type Variant = "primary" | "secondary" | "danger" | "ghost";
 
 const VARIANTS: Readonly<Record<Variant, string>> = {
-  primary: "bg-accent text-on-accent hover:bg-accent-hover disabled:opacity-50",
-  secondary: "bg-control text-fg hover:bg-control-hover disabled:text-faint",
-  danger: "bg-danger text-on-danger hover:bg-danger-hover disabled:opacity-50",
-  ghost: "text-fg-soft hover:bg-raised hover:text-fg",
+  primary:
+    "bg-accent text-on-accent hover:bg-accent-hover active:translate-y-px disabled:opacity-45 disabled:hover:bg-accent",
+  secondary:
+    "border border-line-strong bg-surface text-fg hover:border-fg-soft hover:bg-raised active:bg-control disabled:border-line disabled:text-faint disabled:hover:bg-surface",
+  danger:
+    "bg-danger text-on-danger hover:bg-danger-hover active:translate-y-px disabled:opacity-45 disabled:hover:bg-danger",
+  ghost: "text-fg-soft hover:bg-raised hover:text-fg active:bg-control disabled:text-faint disabled:hover:bg-transparent",
 };
 
 export const Button = forwardRef<
@@ -19,11 +23,18 @@ export const Button = forwardRef<
     <button
       ref={ref}
       type={type}
-      className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed ${VARIANTS[variant]} ${className}`}
+      className={`inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-[13px] font-semibold tracking-[0.005em] transition-[background-color,border-color,color,transform] duration-150 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed ${VARIANTS[variant]} ${className}`}
       {...props}
     />
   );
 });
+
+const NOTICE_TONES = {
+  info: { box: "border-line-strong bg-raised text-fg", mark: "bg-muted" },
+  warn: { box: "border-warn/45 bg-warn-tint text-warn-fg", mark: "bg-warn" },
+  error: { box: "border-danger/50 bg-danger-tint text-danger-fg", mark: "bg-danger" },
+  ok: { box: "border-ok/45 bg-ok-tint text-ok-fg", mark: "bg-ok" },
+} as const;
 
 export function Notice({
   tone = "info",
@@ -32,33 +43,32 @@ export function Notice({
   readonly tone?: "info" | "warn" | "error" | "ok";
   readonly children: ReactNode;
 }) {
-  const tones = {
-    info: "border-line-strong bg-raised text-fg",
-    warn: "border-warn/50 bg-warn-tint text-warn-fg",
-    error: "border-danger/50 bg-danger-tint text-danger-fg",
-    ok: "border-ok/50 bg-ok-tint text-ok-fg",
-  } as const;
+  const style = NOTICE_TONES[tone];
   return (
-    <div role={tone === "error" ? "alert" : "status"} className={`rounded-md border px-3 py-2 text-sm ${tones[tone]}`}>
-      {children}
+    <div
+      role={tone === "error" ? "alert" : "status"}
+      className={`flex items-start gap-2.5 rounded-md border px-3 py-2.5 text-sm leading-snug ${style.box}`}
+    >
+      <span aria-hidden="true" className={`mt-[0.4em] inline-block size-1.5 shrink-0 rounded-full ${style.mark}`} />
+      <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
 }
 
 export function StatusDot({ state }: { readonly state: "recording" | "paused" | "degraded" | "faulted" }) {
   const colors = {
-    recording: "bg-danger",
+    recording: "bg-danger animate-[rec-pulse_2.4s_ease-in-out_infinite]",
     paused: "bg-muted",
     degraded: "bg-warn",
-    faulted: "bg-danger ring-2 ring-danger/40",
+    faulted: "bg-danger ring-[3px] ring-danger/30",
   } as const;
-  return <span aria-hidden="true" className={`inline-block size-2.5 rounded-full ${colors[state]}`} />;
+  return <span aria-hidden="true" className={`inline-block size-2.5 shrink-0 rounded-full ${colors[state]}`} />;
 }
 
 /** A key cap, for shortcut hints. */
 export function Kbd({ children }: { readonly children: ReactNode }) {
   return (
-    <kbd className="rounded border border-line-strong bg-raised px-1.5 py-0.5 font-sans text-[11px] text-muted">
+    <kbd className="inline-flex min-w-[1.4rem] items-center justify-center rounded-sm border border-line-strong border-b-2 bg-surface px-1 py-px font-mono text-[10.5px] leading-tight text-muted">
       {children}
     </kbd>
   );
@@ -77,12 +87,12 @@ export function Section({
   readonly children: ReactNode;
 }) {
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-3 border-b border-line pb-6 last:border-b-0">
+    <section aria-labelledby={id} className="flex flex-col gap-3 border-b border-line pb-7 pt-1 last:border-b-0">
       <div>
-        <h2 id={id} className="font-medium text-fg">
+        <h2 id={id} className="text-[17px] font-bold text-fg">
           {title}
         </h2>
-        {description !== undefined && <p className="mt-1 text-sm text-muted">{description}</p>}
+        {description !== undefined && <p className="mt-1 max-w-[68ch] text-sm text-muted">{description}</p>}
       </div>
       {children}
     </section>
@@ -111,12 +121,15 @@ export function Meter({
       aria-valuemax={max}
       aria-valuenow={Math.min(value, max)}
       aria-valuetext={text}
-      className="h-2 w-full overflow-hidden rounded-full bg-control"
+      className="h-1.5 w-full overflow-hidden rounded-xs bg-control"
     >
-      <div className={`h-full ${tone}`} style={{ width: `${(ratio * 100).toFixed(2)}%` }} />
+      <div
+        className={`h-full transition-[width] duration-300 ease-out ${tone}`}
+        style={{ width: `${(ratio * 100).toFixed(2)}%` }}
+      />
     </div>
   );
 }
 
 export const inputClass =
-  "rounded-md border border-line-strong bg-surface px-3 py-1.5 text-sm text-fg placeholder:text-faint focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent";
+  "h-8 rounded-md border border-line-strong bg-surface px-2.5 text-sm text-fg placeholder:text-faint transition-colors duration-150 hover:border-fg-soft focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-accent/40 disabled:cursor-not-allowed disabled:opacity-60";

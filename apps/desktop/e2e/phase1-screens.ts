@@ -102,7 +102,7 @@ export const PHASE1_SCREENS: readonly Screen[] = [
     height: 1100,
     show: async (page) => {
       await open(page, "?view=settings");
-      await page.getByRole("heading", { name: "Models" }).scrollIntoViewIfNeeded();
+      await page.getByRole("heading", { name: "Models", exact: true }).scrollIntoViewIfNeeded();
       await expect(page.getByText("embed-e5")).toBeVisible();
       await expect(page.getByText("llama3.2")).toBeVisible();
     },

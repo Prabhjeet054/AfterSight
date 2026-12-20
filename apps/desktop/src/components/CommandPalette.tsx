@@ -187,7 +187,7 @@ function PaletteBody() {
   return (
     <Dialog.Content
       aria-describedby={undefined}
-      className="fixed z-50 left-1/2 top-[12vh] flex max-h-[70vh] w-[38rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-line-strong bg-surface shadow-2xl"
+      className="fixed z-50 left-1/2 top-[12vh] flex max-h-[70vh] w-[38rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-line-strong bg-surface shadow-overlay"
     >
       <Dialog.Title className="sr-only">Command palette</Dialog.Title>
       <input
@@ -274,9 +274,9 @@ export function HelpDialog() {
         <Dialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="fixed z-50 left-1/2 top-1/2 w-[30rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line-strong bg-surface p-5"
+          className="fixed z-50 left-1/2 top-1/2 w-[30rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line-strong bg-surface p-6 shadow-overlay"
         >
-          <Dialog.Title className="mb-3 text-lg font-semibold text-fg">Keyboard shortcuts</Dialog.Title>
+          <Dialog.Title className="mb-3 text-[20px] font-bold leading-tight text-fg">Keyboard shortcuts</Dialog.Title>
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
             {rows.map(([keys, what]) => (
               <div key={keys} className="contents">

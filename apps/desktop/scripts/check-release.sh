@@ -40,7 +40,7 @@ fi
 # Two inert mentions are allowed: React's error-decoder text (never fetched)
 # and Tailwind's license comment. The CSP would block a load regardless.
 if grep -R -h -o -E 'https?://[A-Za-z0-9.-]+' "$dist" \
-    | grep -v -x -E 'https?://(localhost|ipc\.localhost|www\.w3\.org|reactjs\.org|tailwindcss\.com)'; then
+    | grep -v -x -E 'https?://(localhost|ipc\.localhost|www\.w3\.org|reactjs\.org|react\.dev|tailwindcss\.com)'; then
     fail "the frontend bundle names a remote host"
 fi
 

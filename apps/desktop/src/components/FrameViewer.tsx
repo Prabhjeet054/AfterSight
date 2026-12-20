@@ -12,6 +12,7 @@ import { frameImageUrl, ipc, type DayFrame, type Frame, type TextBox } from "../
 import { describeRedaction, splitRedactions } from "../lib/redaction";
 import { dayBounds, minuteRange } from "../lib/timeline";
 import { describe, useApp } from "../store";
+import { ChevronIcon, CloseIcon } from "./icons";
 import { Button, Kbd, Notice } from "./ui";
 
 const EMPTY: readonly DayFrame[] = [];
@@ -218,7 +219,7 @@ function FrameBody({
       }}
       onKeyDown={onKey}
       aria-describedby="frame-meta"
-      className="fixed z-50 inset-4 flex flex-col gap-3 overflow-hidden rounded-lg border border-line-strong bg-surface p-4 shadow-2xl focus:outline-none"
+      className="fixed z-50 inset-4 flex flex-col gap-3 overflow-hidden rounded-lg border border-line-strong bg-surface p-4 shadow-overlay focus:outline-none"
     >
       <header className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
@@ -240,7 +241,8 @@ function FrameBody({
             }}
             title="Previous frame (←)"
           >
-            <span aria-hidden="true">← </span>Previous frame
+            <ChevronIcon direction="left" />
+            Previous frame
           </Button>
           <Button
             variant="ghost"
@@ -252,7 +254,8 @@ function FrameBody({
             }}
             title="Next frame (→)"
           >
-            Next frame<span aria-hidden="true"> →</span>
+            Next frame
+            <ChevronIcon direction="right" />
           </Button>
           <Button disabled={frame === null} onClick={() => void copy()}>
             Copy text
@@ -268,8 +271,8 @@ function FrameBody({
             Forget this minute
           </Button>
           <Dialog.Close asChild>
-            <Button variant="ghost" aria-label="Close">
-              ✕
+            <Button variant="ghost" aria-label="Close" className="w-8 px-0">
+              <CloseIcon />
             </Button>
           </Dialog.Close>
         </div>
@@ -352,8 +355,8 @@ function FrameBody({
       <AlertDialog.Root open={forgetOpen} onOpenChange={setForgetOpen}>
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="fixed inset-0 z-[60] bg-scrim" />
-          <AlertDialog.Content className="fixed z-[60] left-1/2 top-1/2 w-[26rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-5">
-            <AlertDialog.Title className="text-lg font-semibold text-fg">Forget this minute?</AlertDialog.Title>
+          <AlertDialog.Content className="fixed z-[60] left-1/2 top-1/2 w-[26rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-6 shadow-overlay">
+            <AlertDialog.Title className="text-[20px] font-bold leading-tight text-fg">Forget this minute?</AlertDialog.Title>
             <AlertDialog.Description className="text-sm text-fg-soft">
               Every frame captured from{" "}
               {minute === null ? "" : new Date(minute.from).toLocaleTimeString()} to{" "}
@@ -394,7 +397,7 @@ export function RedactionChip({ kind }: { readonly kind: string }) {
         <Tooltip.Content
           side="top"
           sideOffset={4}
-          className="z-[70] max-w-xs rounded-md border border-line-strong bg-raised px-3 py-2 text-xs text-fg shadow-lg"
+          className="z-[70] max-w-xs rounded-md border border-line-strong bg-raised px-3 py-2 text-xs text-fg shadow-overlay"
         >
           <p className="font-medium">{label}</p>
           <p className="mt-1 text-fg-soft">{detail}</p>

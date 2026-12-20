@@ -161,7 +161,7 @@ export function AskScreen() {
   return (
     <div className="flex h-full min-h-0">
       <aside className="flex w-64 shrink-0 flex-col gap-2 border-r border-line p-3">
-        <h1 className="text-lg font-semibold text-fg">Ask</h1>
+        <h1 className="text-[26px] leading-tight text-fg">Ask</h1>
         <Button
           onClick={() => {
             setOpenId(null);
@@ -349,8 +349,8 @@ function Confirm({
     <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
-        <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[26rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-5">
-          <AlertDialog.Title className="text-lg font-semibold text-fg">{title}</AlertDialog.Title>
+        <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[26rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-6 shadow-overlay">
+          <AlertDialog.Title className="text-[20px] font-bold leading-tight text-fg">{title}</AlertDialog.Title>
           <AlertDialog.Description className="text-sm text-fg-soft">{body}</AlertDialog.Description>
           <div className="flex justify-end gap-2">
             <AlertDialog.Cancel asChild>

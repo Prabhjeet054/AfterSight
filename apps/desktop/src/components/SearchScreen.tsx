@@ -302,7 +302,7 @@ export function SearchScreen() {
         : `hit-t-${activeRow.hit.id}`;
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 p-5">
+    <div className="flex h-full min-h-0 flex-col gap-4 px-6 pb-5 pt-5">
       <h1 className="sr-only">Search</h1>
       <div role="search" className="flex flex-wrap items-end gap-2">
         <div className="flex min-w-64 flex-1 flex-col gap-1">

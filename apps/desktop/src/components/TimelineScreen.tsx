@@ -31,9 +31,16 @@ import {
 } from "../lib/timeline";
 import { useToday } from "../lib/useDebounced";
 import { useApp } from "../store";
+import { ChevronIcon } from "./icons";
 import { Button, Kbd, Notice, inputClass } from "./ui";
 
 const EMPTY: readonly DayFrame[] = [];
+
+/** The time as a film timecode, 24-hour HH:MM:SS, for the strip's edge. */
+function timecode(ms: number): string {
+  const date = new Date(ms);
+  return [date.getHours(), date.getMinutes(), date.getSeconds()].map((part) => String(part).padStart(2, "0")).join(":");
+}
 const THUMB_WIDTH = 176;
 
 function dateValue(dayStart: number): string {
@@ -89,9 +96,9 @@ export function TimelineScreen() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 p-5">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-lg font-semibold text-fg">
+    <div className="flex h-full min-h-0 flex-col gap-4 px-6 pb-5 pt-5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <h1 className="mr-auto text-[26px] leading-none text-fg">
           {new Date(dayStart).toLocaleDateString(undefined, {
             weekday: "long",
             month: "long",
@@ -104,8 +111,9 @@ export function TimelineScreen() {
           onClick={() => {
             changeDay(shiftDay(dayStart, -1));
           }}
+          className="w-8 px-0"
         >
-          ‹
+          <ChevronIcon direction="left" />
         </Button>
         <label className="sr-only" htmlFor="timeline-date">
           Day
@@ -133,8 +141,9 @@ export function TimelineScreen() {
           onClick={() => {
             changeDay(shiftDay(dayStart, 1));
           }}
+          className="w-8 px-0"
         >
-          ›
+          <ChevronIcon direction="right" />
         </Button>
         <Button
           disabled={dayStart === today}
@@ -172,18 +181,20 @@ export function TimelineScreen() {
       <AudioDay dayStart={dayStart} dayEnd={dayEnd} />
 
       {apps.length > 0 && (
-        <ul aria-label="Apps this day" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+        <ul aria-label="Apps this day" className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-fg-soft">
           {apps.map(({ app, frames: count }) => (
             <li key={app} className="flex items-center gap-1.5">
-              <span aria-hidden="true" className="inline-block size-2.5 rounded-sm" style={{ background: colorOf(app) }} />
-              {app} <span className="text-faint">{count.toLocaleString()}</span>
+              <span aria-hidden="true" className="inline-block h-2.5 w-1.5 rounded-xs" style={{ background: colorOf(app) }} />
+              {app} <span className="font-mono text-[11px] text-faint">{count.toLocaleString()}</span>
             </li>
           ))}
         </ul>
       )}
 
       {entry?.state === "ready" && frames.length === 0 && (
-        <p className="text-sm text-muted">Nothing was captured on this day.</p>
+        <div className="film-strip flex h-40 shrink-0 items-center justify-center rounded-md">
+          <p className="text-sm text-edge-dim">Nothing was captured on this day.</p>
+        </div>
       )}
 
       {selected !== undefined && (
@@ -214,15 +225,15 @@ export function TimelineScreen() {
 function Preview({ frame, color, onOpen }: { readonly frame: DayFrame; readonly color: string; readonly onOpen: () => void }) {
   const [failed, setFailed] = useState<number | null>(null);
   return (
-    <figure className="flex min-h-0 flex-1 flex-col gap-2">
+    <figure className="flex min-h-0 flex-1 flex-col gap-2.5">
       <button
         type="button"
         onClick={onOpen}
         aria-label={`Open frame: ${describeFrame(frame)}`}
-        className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas focus-visible:outline-2 focus-visible:outline-accent"
+        className="group flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-md bg-film p-3 transition-shadow duration-200 hover:shadow-[inset_0_0_0_1px_var(--as-edge-dim)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       >
         {failed === frame.id ? (
-          <span className="text-sm text-muted">The image is not available.</span>
+          <span className="text-sm text-edge-dim">The image is not available.</span>
         ) : (
           <img
             key={frame.id}
@@ -232,14 +243,14 @@ function Preview({ frame, color, onOpen }: { readonly frame: DayFrame; readonly 
             onError={() => {
               setFailed(frame.id);
             }}
-            className="max-h-full max-w-full object-contain"
+            className="max-h-full max-w-full rounded-xs object-contain shadow-overlay"
           />
         )}
       </button>
-      <figcaption className="flex items-center gap-2 text-sm">
-        <span aria-hidden="true" className="inline-block size-2.5 rounded-sm" style={{ background: color }} />
-        <span className="font-medium text-fg">{frame.app}</span>
-        <span className="text-muted">{formatTime(frame.ts)}</span>
+      <figcaption className="flex items-center gap-2.5 text-sm">
+        <span aria-hidden="true" className="inline-block h-3 w-1.5 rounded-xs" style={{ background: color }} />
+        <span className="font-semibold text-fg">{frame.app}</span>
+        <span className="font-mono text-[12px] text-accent">{formatTime(frame.ts)}</span>
         <span className="min-w-0 flex-1 truncate text-muted">{frame.title}</span>
         <span className="text-xs text-faint">
           <Kbd>Enter</Kbd> open
@@ -320,7 +331,7 @@ function AudioDay({ dayStart, dayEnd }: { readonly dayStart: number; readonly da
       const end = meeting.ended_at ?? dayEnd;
       const x = ((meeting.started_at - dayStart) / span) * width;
       const w = Math.max(2, ((end - meeting.started_at) / span) * width);
-      context.fillStyle = cssColor("--as-accent");
+      context.fillStyle = cssColor("--as-line-strong");
       context.fillRect(x, 6, w, 16);
       if (meeting.transcripts > 0) {
         context.fillStyle = cssColor("--as-ok");
@@ -331,7 +342,7 @@ function AudioDay({ dayStart, dayEnd }: { readonly dayStart: number; readonly da
 
   return (
     <section aria-label="Audio this day" className="flex flex-col gap-1">
-      <p className="text-xs text-muted">Audio</p>
+      <p className="text-[11px] font-semibold text-muted">Audio</p>
       <canvas ref={canvasRef} aria-hidden="true" className="h-7 w-full" />
       {meetings.length === 0 ? (
         <p className="text-xs text-muted">No meetings this day.</p>
@@ -344,7 +355,7 @@ function AudioDay({ dayStart, dayEnd }: { readonly dayStart: number; readonly da
                 onClick={() => {
                   openMeeting(meeting.id);
                 }}
-                className="rounded-md border border-line px-2 py-1 text-xs text-fg hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent"
+                className="rounded-md border border-line-strong bg-surface px-2 py-1 text-xs text-fg transition-colors duration-150 hover:border-fg-soft hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent"
               >
                 {meeting.title === null || meeting.title === "" ? "Meeting" : meeting.title}
                 {meeting.ended_at === null ? " · in progress" : ""}
@@ -419,8 +430,16 @@ function Scrubber({ frames, bands, colorOf, dayStart, dayEnd, index, loading, on
     }
     if (selected !== undefined) {
       const x = dayFraction(selected.ts, dayStart, dayEnd) * width;
-      context.fillStyle = cssColor("--as-fg");
-      context.fillRect(Math.round(x) - 1, 0, 2, height);
+      // The playhead is the grease-pencil mark: amber, with a cap.
+      const at = Math.round(x);
+      context.fillStyle = cssColor("--as-accent");
+      context.fillRect(at - 1, 0, 2, height);
+      context.beginPath();
+      context.moveTo(at - 5, 0);
+      context.lineTo(at + 5, 0);
+      context.lineTo(at, 6);
+      context.closePath();
+      context.fill();
     }
   }, [bands, colorOf, dayStart, dayEnd, selected, width, scheme]);
 
@@ -509,7 +528,7 @@ function Scrubber({ frames, bands, colorOf, dayStart, dayEnd, index, loading, on
         }}
         className="h-11 w-full cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       />
-      <div aria-hidden="true" className="relative h-4 text-[11px] text-faint">
+      <div aria-hidden="true" className="relative h-4 font-mono text-[10.5px] text-faint">
         {[0, 6, 12, 18].map((hour) => (
           <span key={hour} className="absolute" style={{ left: `${(hour / 24) * 100}%` }}>
             {new Date(dayStart + hour * 60 * MINUTE).toLocaleTimeString(undefined, { hour: "numeric" })}
@@ -560,7 +579,7 @@ export function Filmstrip({ frames, colorOf, index, onSelect, onOpen }: Filmstri
       ref={parentRef}
       role="group"
       aria-label="Filmstrip"
-      className="h-36 shrink-0 overflow-x-auto overflow-y-hidden rounded-lg border border-line bg-canvas"
+      className="film-strip h-[168px] shrink-0 overflow-x-auto overflow-y-hidden rounded-md"
     >
       <div className="relative h-full" style={{ width: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((item) => {
@@ -587,11 +606,19 @@ export function Filmstrip({ frames, colorOf, index, onSelect, onOpen }: Filmstri
               onDoubleClick={() => {
                 onOpen(frame.id);
               }}
-              className={`absolute top-0 flex h-full flex-col gap-1 p-2 text-left ${active ? "bg-raised" : ""}`}
+              className="group absolute top-0 flex h-full flex-col gap-1.5 px-2 pb-4 pt-[17px] text-left focus-visible:outline-none"
               style={{ width: item.size, transform: `translateX(${item.start}px)` }}
             >
+              <span aria-hidden="true" className={`edge-print flex justify-between ${active ? "text-edge" : ""}`}>
+                <span data-edge={String(item.index + 1).padStart(4, "0")} />
+                <span data-edge={timecode(frame.ts)} />
+              </span>
               <span
-                className={`block h-24 w-full overflow-hidden rounded border-2 ${active ? "border-accent" : "border-transparent"}`}
+                className={`block h-[92px] w-full overflow-hidden rounded-xs transition-[outline-color,opacity] duration-150 ${
+                  active
+                    ? "outline-2 outline-offset-2 outline-accent"
+                    : "opacity-80 outline-1 outline-offset-0 outline-transparent group-hover:opacity-100 group-hover:outline-edge-dim"
+                }`}
                 style={{ background: colorOf(frame.app) }}
               >
                 {showImage && (
@@ -600,12 +627,12 @@ export function Filmstrip({ frames, colorOf, index, onSelect, onOpen }: Filmstri
                     alt=""
                     loading="lazy"
                     decoding="async"
-                    className="h-full w-full bg-canvas object-cover"
+                    className="h-full w-full bg-film-frame object-cover"
                   />
                 )}
               </span>
-              <span className="truncate text-[11px] text-muted">
-                {formatTime(frame.ts)} · {frame.app}
+              <span className={`truncate text-[11px] ${active ? "font-semibold text-edge" : "text-edge-dim"}`}>
+                {frame.app}
               </span>
             </button>
           );

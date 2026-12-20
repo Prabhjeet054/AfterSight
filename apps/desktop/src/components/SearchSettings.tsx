@@ -151,8 +151,8 @@ export function SearchSettings() {
       >
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
-          <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[28rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-5">
-            <AlertDialog.Title className="text-lg font-semibold text-fg">
+          <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[28rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-6 shadow-overlay">
+            <AlertDialog.Title className="text-[20px] font-bold leading-tight text-fg">
               {confirm === "rebuild" ? "Rebuild the semantic index?" : "Keep more derived data?"}
             </AlertDialog.Title>
             <AlertDialog.Description className="text-sm text-fg-soft">

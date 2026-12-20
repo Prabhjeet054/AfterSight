@@ -145,8 +145,8 @@ export function MeetingsScreen() {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-5">
-      <h1 className="text-lg font-semibold text-fg">Meetings</h1>
+    <div className="flex h-full min-h-0 flex-col gap-5 overflow-y-auto px-6 pb-8 pt-5">
+      <h1 className="text-[26px] leading-tight text-fg">Meetings</h1>
       <div className="flex flex-wrap gap-3">
         <label className="flex flex-col gap-1 text-sm">
           <span className="font-medium text-fg">App</span>
@@ -184,7 +184,7 @@ export function MeetingsScreen() {
       {meetings !== null && shown.length === 0 && <p className="text-sm text-muted">No meetings in this view.</p>}
       {[...groups].map(([label, rows]) => (
         <section key={label} className="flex flex-col gap-2">
-          <h2 className="text-sm font-medium text-fg">{label}</h2>
+          <h2 className="text-[15px] font-bold text-fg">{label}</h2>
           <ul className="flex flex-col gap-2">
             {rows.map((meeting) => (
               <li key={meeting.id}>
@@ -331,10 +331,10 @@ function MeetingDetail({ id, onBack }: { readonly id: number; readonly onBack: (
 
   const title = view.meeting.title === null || view.meeting.title === "" ? "Untitled meeting" : view.meeting.title;
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-5">
+    <div className="flex h-full min-h-0 flex-col gap-5 overflow-y-auto px-6 pb-8 pt-5">
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={onBack}>All meetings</Button>
-        <h1 className="text-lg font-semibold text-fg">{title}</h1>
+        <h1 className="text-[26px] leading-tight text-fg">{title}</h1>
         {view.meeting.ended_at === null && (
           <span className="rounded-full bg-ok-tint px-2 py-0.5 text-xs font-medium text-ok-fg">In progress</span>
         )}
@@ -453,12 +453,12 @@ function MeetingDetail({ id, onBack }: { readonly id: number; readonly onBack: (
         })}
       </div>
       <section aria-label="Screen frames from this meeting" className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium text-fg">Screen</h2>
+        <h2 className="text-[15px] font-bold text-fg">Screen</h2>
         {frames.length === 0 ? (
           <p className="text-sm text-muted">No screen frames in this meeting.</p>
         ) : (
-          <ul className="flex gap-2 overflow-x-auto">
-            {frames.slice(0, 40).map((frame) => (
+          <ul className="film-strip flex gap-3 overflow-x-auto rounded-md px-3 pb-[18px] pt-[18px]">
+            {frames.slice(0, 40).map((frame, position) => (
               <li key={frame.id} className="shrink-0">
                 <button
                   type="button"
@@ -466,12 +466,17 @@ function MeetingDetail({ id, onBack }: { readonly id: number; readonly onBack: (
                   onClick={() => {
                     useApp.getState().openFrame(frame.id);
                   }}
-                  className="block focus-visible:outline-2 focus-visible:outline-accent"
+                  className="group flex flex-col gap-1 text-left focus-visible:outline-none"
                 >
+                  <span
+                    aria-hidden="true"
+                    data-edge={String(position + 1).padStart(2, "0")}
+                    className="edge-print group-hover:text-edge group-focus-visible:text-edge"
+                  />
                   <img
                     src={frameImageUrl(frame.id)}
                     alt=""
-                    className="h-16 w-28 rounded border border-line object-cover"
+                    className="h-16 w-28 rounded-xs bg-film-frame object-cover opacity-85 outline-offset-2 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:outline-2 group-focus-visible:outline-accent"
                   />
                 </button>
               </li>
@@ -505,7 +510,7 @@ function Speakers({
   }
   return (
     <section aria-label="Speakers" className="flex flex-col gap-2">
-      <h2 className="text-sm font-medium text-fg">Speakers</h2>
+      <h2 className="text-[15px] font-bold text-fg">Speakers</h2>
       <ul className="flex flex-col gap-2">
         {speakers.map((speaker) => (
           <li key={speaker.id} className="flex flex-wrap items-center gap-2 text-sm">

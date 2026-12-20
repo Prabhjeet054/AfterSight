@@ -33,6 +33,7 @@ import {
   type MeetingNoticeLevel,
 } from "../lib/ipc";
 import { describe, useApp } from "../store";
+import { CheckIcon } from "./icons";
 import { Button, Notice } from "./ui";
 
 const MODE_ORDER: readonly AudioMode[] = ["meetings_only", "always", "mic_only"];
@@ -270,7 +271,7 @@ export function AudioSetup({
     const microphone = stage === "why_microphone";
     return (
       <div className="flex flex-col gap-3">
-        <h2 className="text-lg font-medium text-fg">{microphone ? "Why the microphone" : "Why system audio"}</h2>
+        <h2 className="text-[20px] font-bold text-fg">{microphone ? "Why the microphone" : "Why system audio"}</h2>
         <p className="text-sm text-fg-soft">{microphone ? WHY_MICROPHONE : WHY_SYSTEM_AUDIO}</p>
         {message !== null && <Notice tone="warn">{message}</Notice>}
         <div className="flex gap-2">
@@ -297,8 +298,18 @@ export function AudioSetup({
       <div className="flex flex-col gap-3">
         <ol className="space-y-1 text-sm" aria-label="Turning on audio">
           {steps.map((name, index) => (
-            <li key={name} className={index < position ? "text-ok" : index === position ? "text-fg" : "text-faint"}>
-              {index < position ? "✓ " : index === position ? "… " : "· "}
+            <li
+              key={name}
+              className={`flex items-center gap-2 ${index < position ? "text-ok" : index === position ? "font-semibold text-fg" : "text-faint"}`}
+            >
+              <span aria-hidden="true" className="flex w-4 justify-center">
+                {index < position ? (
+                  <CheckIcon size={14} />
+                ) : (
+                  <span className={`inline-block size-1.5 rounded-full ${index === position ? "bg-accent" : "bg-line-strong"}`} />
+                )}
+              </span>
+              {index < position && <span className="sr-only">Done: </span>}
               {STAGE_TEXT[name]}
             </li>
           ))}
@@ -322,7 +333,7 @@ export function AudioSetup({
         )}
         {preview !== null && stage !== "done" && (
           <div className="flex flex-col gap-2">
-            <h2 className="font-medium text-fg">Scrubbed transcript</h2>
+            <h2 className="text-[17px] font-bold text-fg">Scrubbed transcript</h2>
             <p className="text-sm text-fg-soft">
               {preview.seconds} seconds. This is the text after secrets are removed.
             </p>
@@ -361,7 +372,7 @@ export function AudioSetup({
         you finish this step, and nothing is asked of macOS before you choose &quot;I understand&quot;.
       </p>
       <div className="rounded-lg border border-line-strong p-4">
-        <h2 className="mb-2 font-medium text-fg">What is recorded</h2>
+        <h2 className="mb-2 text-[15px] font-bold text-fg">What is recorded</h2>
         <ul className="list-disc space-y-1 pl-5 text-sm text-fg-soft">
           {AUDIO_RECORDED.map((line) => (
             <li key={line}>{line}</li>
@@ -606,7 +617,7 @@ function AudioExclusions() {
 
   return (
     <div className="flex flex-col gap-2">
-      <h3 className="text-sm font-medium text-fg">Apps whose sound is never recorded</h3>
+      <h3 className="text-[15px] font-bold text-fg">Apps whose sound is never recorded</h3>
       <ul className="space-y-1">
         {ids.length === 0 && <li className="text-sm text-muted">None.</li>}
         {ids.map((id) => (
@@ -699,8 +710,8 @@ function Confirm({
     >
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
-        <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[30rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-5">
-          <AlertDialog.Title className="text-lg font-semibold text-fg">{title}</AlertDialog.Title>
+        <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[30rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-6 shadow-overlay">
+          <AlertDialog.Title className="text-[20px] font-bold leading-tight text-fg">{title}</AlertDialog.Title>
           <AlertDialog.Description className="text-sm text-fg-soft">{text}</AlertDialog.Description>
           <div className="flex justify-end gap-2">
             <AlertDialog.Cancel asChild>
@@ -838,7 +849,7 @@ function AudioExtras() {
       </label>
       {message !== null && <Notice tone="error">{message}</Notice>}
       <div>
-        <h3 className="mb-1 text-sm font-medium text-fg">Consent history</h3>
+        <h3 className="mb-1 text-[15px] font-bold text-fg">Consent history</h3>
         {acks === null ? (
           <p className="text-sm text-muted">Loading acknowledgements…</p>
         ) : acks.length === 0 ? (
@@ -905,8 +916,8 @@ export function DontRecordDialog({ open, onClose }: { readonly open: boolean; re
     >
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
-        <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[30rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-5">
-          <AlertDialog.Title className="text-lg font-semibold text-fg">Don't record this meeting?</AlertDialog.Title>
+        <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[30rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-6 shadow-overlay">
+          <AlertDialog.Title className="text-[20px] font-bold leading-tight text-fg">Don't record this meeting?</AlertDialog.Title>
           <AlertDialog.Description className="text-sm text-fg-soft">
             Aftersight stops this meeting and deletes what it has already kept of it.
           </AlertDialog.Description>

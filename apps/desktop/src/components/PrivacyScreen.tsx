@@ -65,8 +65,8 @@ export function PrivacyScreen() {
   const save: Saver = (update) => apply(update, false);
 
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6 p-5">
-      <h1 className="text-lg font-semibold text-fg">Privacy</h1>
+    <div className="mx-auto flex max-w-3xl flex-col gap-7 px-8 pb-10 pt-7">
+      <h1 className="text-[26px] leading-tight text-fg">Privacy</h1>
       <div aria-live="polite" className="flex flex-col gap-2">
         {error !== null && <Notice tone="error">{error}</Notice>}
         {saved !== null && <Notice tone="ok">{saved}</Notice>}
@@ -194,8 +194,8 @@ function WeakenDialog({
     >
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
-        <AlertDialog.Content className="fixed z-50 left-1/2 top-1/2 w-[28rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-5">
-          <AlertDialog.Title className="text-lg font-semibold text-fg">Record more than before?</AlertDialog.Title>
+        <AlertDialog.Content className="fixed z-50 left-1/2 top-1/2 w-[28rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-6 shadow-overlay">
+          <AlertDialog.Title className="text-[20px] font-bold leading-tight text-fg">Record more than before?</AlertDialog.Title>
           <AlertDialog.Description className="text-sm text-fg-soft">
             {pending?.message} This change lets Aftersight capture or keep content it skipped until now.
           </AlertDialog.Description>
@@ -581,8 +581,8 @@ function TokensSection() {
       >
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
-          <AlertDialog.Content className="fixed z-50 left-1/2 top-1/2 w-[26rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-5">
-            <AlertDialog.Title className="text-lg font-semibold text-fg">
+          <AlertDialog.Content className="fixed z-50 left-1/2 top-1/2 w-[26rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-6 shadow-overlay">
+            <AlertDialog.Title className="text-[20px] font-bold leading-tight text-fg">
               Revoke “{revoking?.name}”?
             </AlertDialog.Title>
             <AlertDialog.Description className="text-sm text-fg-soft">
@@ -755,10 +755,10 @@ export function DeleteAllSection() {
       >
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
-          <AlertDialog.Content className="fixed z-50 left-1/2 top-1/2 w-[30rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-danger/60 bg-surface p-5">
+          <AlertDialog.Content className="fixed z-50 left-1/2 top-1/2 w-[30rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-danger/60 bg-surface p-6 shadow-overlay">
             {step === "warn" ? (
               <>
-                <AlertDialog.Title className="text-lg font-semibold text-fg">Delete all data?</AlertDialog.Title>
+                <AlertDialog.Title className="text-[20px] font-bold leading-tight text-fg">Delete all data?</AlertDialog.Title>
                 <AlertDialog.Description asChild>
                   <div className="space-y-2 text-sm text-fg-soft">
                     <p>
@@ -808,7 +808,7 @@ export function DeleteAllSection() {
                 }}
                 className="space-y-3"
               >
-                <AlertDialog.Title className="text-lg font-semibold text-fg">This cannot be undone</AlertDialog.Title>
+                <AlertDialog.Title className="text-[20px] font-bold leading-tight text-fg">This cannot be undone</AlertDialog.Title>
                 <AlertDialog.Description className="text-sm text-fg-soft">
                   To confirm, type <strong className="font-mono text-fg">{DELETE_ALL_PHRASE}</strong> below.
                 </AlertDialog.Description>

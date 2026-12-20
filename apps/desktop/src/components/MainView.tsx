@@ -17,7 +17,14 @@ import { SearchScreen } from "./SearchScreen";
 import { SettingsPanel } from "./SettingsPanel";
 import { StatusScreen } from "./StatusScreen";
 import { TimelineScreen } from "./TimelineScreen";
+import { ViewIcon } from "./icons";
 import { Button, Kbd, Notice, StatusDot } from "./ui";
+
+/** The sections, grouped: what was recorded, then how recording runs. ⌘ keys keep their numbers. */
+const NAV_GROUPS: readonly { readonly label: string; readonly views: readonly View[] }[] = [
+  { label: "Library", views: ["timeline", "search", "meetings", "ask"] },
+  { label: "Recorder", views: ["privacy", "status", "settings"] },
+];
 
 const SCREENS: Readonly<Record<View, () => ReactNode>> = {
   timeline: () => <TimelineScreen />,
@@ -105,47 +112,73 @@ export function MainView() {
 
   const left = status === null ? null : minutesLeft(status.paused_until);
 
+  const state = status?.state;
+  const stateTone =
+    state === "faulted" ? "text-danger" : state === "degraded" ? "text-warn" : state === "recording" ? "text-fg" : "text-muted";
+
   return (
     <div className="flex h-full">
-      <nav aria-label="Sections" className="flex w-48 shrink-0 flex-col gap-1 border-r border-line bg-surface p-3">
-        <p className="px-2 pb-2 text-sm font-semibold text-fg">Aftersight</p>
-        {VIEWS.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            aria-current={view === entry.id ? "page" : undefined}
-            aria-keyshortcuts={`Meta+${entry.key}`}
-            onClick={() => {
-              setView(entry.id);
-            }}
-            className={`flex items-center justify-between rounded-md px-2 py-1.5 text-left text-sm focus-visible:outline-2 focus-visible:outline-accent ${
-              view === entry.id ? "bg-raised font-medium text-fg" : "text-fg-soft hover:bg-raised"
-            }`}
-          >
-            {entry.label}
-            <span className="text-[11px] text-faint">⌘{entry.key}</span>
-          </button>
+      <nav aria-label="Sections" className="flex w-52 shrink-0 flex-col border-r border-line bg-rail px-2.5 pb-3 pt-4">
+        <p className="flex items-baseline gap-2 px-2 pb-5">
+          <span className="text-[19px] font-extrabold leading-none tracking-[-0.02em] text-fg [font-stretch:72%]">
+            Aftersight
+          </span>
+          <span aria-hidden="true" className="font-mono text-[10px] tracking-[0.04em] text-accent">{status?.state === "recording" ? "REC" : "STBY"}</span>
+        </p>
+        {NAV_GROUPS.map((group) => (
+          <div key={group.label} className="mb-4 flex flex-col gap-px">
+            <p className="px-2 pb-1.5 text-[11px] font-semibold text-faint">{group.label}</p>
+            {group.views.map((id) => {
+              const entry = VIEWS.find((candidate) => candidate.id === id);
+              if (entry === undefined) {
+                return null;
+              }
+              const current = view === entry.id;
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  aria-current={current ? "page" : undefined}
+                  aria-keyshortcuts={`Meta+${entry.key}`}
+                  onClick={() => {
+                    setView(entry.id);
+                  }}
+                  className={`group flex h-8 items-center gap-2.5 rounded-md px-2 text-left text-[13.5px] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent ${
+                    current ? "bg-accent-tint font-semibold text-fg" : "text-fg-soft hover:bg-raised hover:text-fg"
+                  }`}
+                >
+                  <span className={current ? "text-accent" : "text-muted group-hover:text-fg-soft"}>
+                    <ViewIcon view={entry.id} />
+                  </span>
+                  <span className="flex-1">{entry.label}</span>
+                  <span className={`font-mono text-[10.5px] ${current ? "text-muted" : "text-faint"}`}>⌘{entry.key}</span>
+                </button>
+              );
+            })}
+          </div>
         ))}
-        <div className="mt-auto flex flex-col gap-2 px-2 text-xs text-faint">
+        <div className="mt-auto flex flex-col gap-2.5 px-1 text-xs text-faint">
           <button
             type="button"
             onClick={() => {
               setPalette(true);
             }}
-            className="flex items-center justify-between rounded-md border border-line px-2 py-1.5 text-left text-muted hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent"
+            className="flex h-8 items-center justify-between rounded-md border border-line bg-surface px-2.5 text-left text-[12.5px] text-muted transition-colors duration-150 hover:border-line-strong hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
           >
             Search & commands <Kbd>⌘K</Kbd>
           </button>
-          <p>
+          <p className="px-1">
             Press <Kbd>?</Kbd> for shortcuts
           </p>
         </div>
       </nav>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-3 border-b border-line px-5 py-3">
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-5">
           {status !== null && <StatusDot state={status.state} />}
           <div className="min-w-0 flex-1" role="status" aria-live="polite">
-            <p className="text-sm font-medium capitalize text-fg">{status?.state ?? "…"}</p>
+            <p className={`text-[14px] font-bold capitalize leading-tight [font-stretch:84%] ${stateTone}`}>
+              {status?.state ?? "…"}
+            </p>
             <p className="truncate text-xs text-muted">
               {status?.reason}
               {status?.paused === true && left !== null && ` · ${left} min left`}
@@ -158,13 +191,14 @@ export function MainView() {
               Resume
             </Button>
           ) : (
-            <>
+            <div className="flex items-center gap-1.5">
               <Button onClick={() => void act(() => ipc.pause(15))} title={`Toggle anywhere with ${shortcutLabel(shortcut)}`}>
                 Pause 15 min
               </Button>
               <Button onClick={() => void act(() => ipc.pause(60))}>Pause 1 h</Button>
-            </>
+            </div>
           )}
+          <span aria-hidden="true" className="mx-1 h-5 w-px bg-line" />
           <Button
             variant="ghost"
             onClick={() => {
@@ -176,7 +210,7 @@ export function MainView() {
         </header>
         <MeetingBanner />
         {error !== null && (
-          <div className="px-5 pt-3">
+          <div className="px-5 pt-4">
             <Notice tone="error">{error}</Notice>
           </div>
         )}

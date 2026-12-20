@@ -1,12 +1,20 @@
 @import "tailwindcss";
+@import "@fontsource-variable/archivo/wdth.css";
+@import "@fontsource-variable/jetbrains-mono/index.css";
 
-/* Semantic colors. Components use these names (bg-surface, text-muted, …),
-   never raw palette colors, so light and dark follow the system setting.
-   Text pairs meet WCAG AA (4.5:1) in both schemes. */
+/* Aftersight's look is a photographer's contact sheet. Dark mode is the
+   darkroom: warm graphite, never blue-black. Light mode is the print: neutral
+   photo-paper white, not cream. Film-stock amber marks the current selection
+   and the primary action; recording red stays for recording and danger.
+
+   Components use the semantic names (bg-surface, text-muted, ...), never raw
+   palette colours, so both schemes follow the system setting. Text pairs
+   meet WCAG AA (4.5:1) in both schemes. */
 @theme inline {
   --color-canvas: var(--as-canvas);
   --color-surface: var(--as-surface);
   --color-raised: var(--as-raised);
+  --color-rail: var(--as-rail);
   --color-control: var(--as-control);
   --color-control-hover: var(--as-control-hover);
   --color-line: var(--as-line);
@@ -17,6 +25,7 @@
   --color-faint: var(--as-faint);
   --color-accent: var(--as-accent);
   --color-accent-hover: var(--as-accent-hover);
+  --color-accent-tint: var(--as-accent-tint);
   --color-on-accent: var(--as-on-accent);
   --color-danger: var(--as-danger);
   --color-danger-hover: var(--as-danger-hover);
@@ -32,101 +41,232 @@
   --color-mark: var(--as-mark);
   --color-mark-fg: var(--as-mark-fg);
   --color-scrim: var(--as-scrim);
+  /* The film itself: dark in both schemes, as on a real contact sheet. */
+  --color-film: var(--as-film);
+  --color-film-frame: var(--as-film-frame);
+  --color-edge: var(--as-edge);
+  --color-edge-dim: var(--as-edge-dim);
+  --color-film-fg: var(--as-film-fg);
+  --color-film-muted: var(--as-film-muted);
+}
+
+@theme {
+  --font-sans: "Archivo Variable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  /* Prints are cut square: small radii everywhere. */
+  --radius-xs: 1px;
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 5px;
+  --radius-xl: 7px;
+  --shadow-overlay: 0 18px 40px -12px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.25);
 }
 
 :root {
   color-scheme: dark;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-  --as-canvas: #020617;
-  --as-surface: #0f172a;
-  --as-raised: #1e293b;
-  --as-control: #334155;
-  --as-control-hover: #475569;
-  --as-line: #1e293b;
-  --as-line-strong: #475569;
-  --as-fg: #f1f5f9;
-  --as-fg-soft: #cbd5e1;
-  --as-muted: #94a3b8;
-  --as-faint: #8696ab;
-  --as-accent: #2dd4bf;
-  --as-accent-hover: #5eead4;
-  --as-on-accent: #042f2e;
-  --as-danger: #be123c;
-  --as-danger-hover: #9f1239;
-  --as-warn: #fbbf24;
-  --as-ok: #2dd4bf;
-  --as-danger-tint: rgb(76 5 25 / 0.5);
-  --as-warn-tint: rgb(69 26 3 / 0.5);
-  --as-ok-tint: rgb(4 47 46 / 0.5);
-  --as-danger-fg: #ffe4e6;
-  --as-warn-fg: #fef3c7;
-  --as-ok-fg: #ccfbf1;
-  --as-mark: #fde047;
-  --as-mark-fg: #1c1917;
-  --as-scrim: rgb(0 0 0 / 0.65);
+  --as-canvas: #141210;
+  --as-surface: #1b1916;
+  --as-raised: #25221e;
+  --as-rail: #0e0d0b;
+  --as-control: #2f2b26;
+  --as-control-hover: #3c3731;
+  --as-line: #2b2823;
+  --as-line-strong: #4d473f;
+  --as-fg: #f3eee6;
+  --as-fg-soft: #d8d1c5;
+  --as-muted: #ada396;
+  --as-faint: #a0978a;
+  --as-accent: #f0a03c;
+  --as-accent-hover: #f6b765;
+  --as-accent-tint: rgb(240 160 60 / 0.14);
+  --as-on-accent: #1e1304;
+  --as-danger: #c8323a;
+  --as-danger-hover: #a8282f;
+  --as-warn: #e3c35a;
+  --as-ok: #7cc495;
+  --as-danger-tint: rgb(120 20 26 / 0.35);
+  --as-warn-tint: rgb(110 86 10 / 0.3);
+  --as-ok-tint: rgb(30 90 52 / 0.3);
+  --as-danger-fg: #ffdadc;
+  --as-warn-fg: #f7ebc0;
+  --as-ok-fg: #d3f0dc;
+  --as-mark: #f5d76e;
+  --as-mark-fg: #1a1408;
+  --as-scrim: rgb(6 5 4 / 0.72);
+  --as-film: #0b0a09;
+  --as-film-frame: #1d1a17;
+  --as-edge: #eda447;
+  --as-edge-dim: #a8875a;
+  --as-film-fg: #f3eee6;
+  --as-film-muted: #9a9184;
 }
 
 @media (prefers-color-scheme: light) {
   :root {
     color-scheme: light;
-    --as-canvas: #f8fafc;
+    --as-canvas: #f3f2f0;
     --as-surface: #ffffff;
-    --as-raised: #f1f5f9;
-    --as-control: #e2e8f0;
-    --as-control-hover: #cbd5e1;
-    --as-line: #e2e8f0;
-    --as-line-strong: #94a3b8;
-    --as-fg: #0f172a;
-    --as-fg-soft: #334155;
-    --as-muted: #475569;
-    --as-faint: #5b6779;
-    --as-accent: #0f766e;
-    --as-accent-hover: #115e59;
+    --as-raised: #ebe9e5;
+    --as-rail: #e6e3de;
+    --as-control: #e1ded8;
+    --as-control-hover: #d3cfc7;
+    --as-line: #dfdcd6;
+    --as-line-strong: #a19a8f;
+    --as-fg: #16130f;
+    --as-fg-soft: #39342d;
+    --as-muted: #575047;
+    --as-faint: #655e54;
+    --as-accent: #974a07;
+    --as-accent-hover: #7c3d06;
+    --as-accent-tint: rgb(200 110 20 / 0.13);
     --as-on-accent: #ffffff;
-    --as-danger: #be123c;
-    --as-danger-hover: #9f1239;
-    --as-warn: #b45309;
-    --as-ok: #0f766e;
-    --as-danger-tint: #fff1f2;
-    --as-warn-tint: #fffbeb;
-    --as-ok-tint: #f0fdfa;
-    --as-danger-fg: #881337;
-    --as-warn-fg: #78350f;
-    --as-ok-fg: #134e4a;
-    --as-mark: #fef08a;
-    --as-mark-fg: #1c1917;
-    --as-scrim: rgb(15 23 42 / 0.45);
+    --as-danger: #bb2830;
+    --as-danger-hover: #9b1f26;
+    --as-warn: #735700;
+    --as-ok: #24663d;
+    --as-danger-tint: #fcecec;
+    --as-warn-tint: #fbf4dc;
+    --as-ok-tint: #e8f4ec;
+    --as-danger-fg: #7a141a;
+    --as-warn-fg: #5a4400;
+    --as-ok-fg: #1d4f31;
+    --as-mark: #f7df7c;
+    --as-mark-fg: #1a1408;
+    --as-scrim: rgb(22 19 15 / 0.42);
+    --as-film: #151310;
+    --as-film-frame: #24211d;
+    --as-edge: #eda447;
+    --as-edge-dim: #a8875a;
+  --as-film-fg: #f3eee6;
+  --as-film-muted: #9a9184;
   }
 }
 
-html,
-body,
-#root {
-  height: 100%;
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--as-canvas);
+    color: var(--as-fg);
+    font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    -webkit-user-select: none;
+    user-select: none;
+    caret-color: var(--as-accent);
+    accent-color: var(--as-accent);
+    scrollbar-color: var(--as-line-strong) transparent;
+  }
+
+  /* Headings are set semi-condensed, like the type on a film box; body text
+     stays at normal width. */
+  h1,
+  h2,
+  h3 {
+    font-stretch: 84%;
+    letter-spacing: -0.012em;
+    text-wrap: balance;
+  }
+
+  h1 {
+    font-stretch: 78%;
+    font-weight: 680;
+    letter-spacing: -0.02em;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  ::selection {
+    background: var(--as-accent-tint);
+    background: color-mix(in srgb, var(--as-accent) 32%, transparent);
+    color: inherit;
+  }
+
+  a {
+    text-underline-offset: 3px;
+  }
+
+  kbd,
+  code,
+  pre {
+    font-feature-settings: "zero" 1;
+  }
+
+  /* Captured text can be selected and copied; the app chrome cannot. */
+  pre,
+  input,
+  textarea,
+  [role="search"],
+  [data-selectable] {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  mark {
+    background: var(--as-mark);
+    color: var(--as-mark-fg);
+    border-radius: 1px;
+    padding-inline: 1px;
+  }
+
+  input[type="search"]::-webkit-search-cancel-button {
+    filter: grayscale(1);
+    opacity: 0.6;
+    cursor: pointer;
+  }
+
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    filter: none;
+    opacity: 0.7;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    input[type="date"]::-webkit-calendar-picker-indicator {
+      filter: invert(0.85) sepia(0.2);
+    }
+  }
 }
 
-body {
-  margin: 0;
-  background: var(--as-canvas);
-  color: var(--as-fg);
-  -webkit-user-select: none;
-  user-select: none;
-}
+@layer components {
+  /* The film: a dark strip with sprocket holes along both edges. */
+  .film-strip {
+    --sprocket: 6px;
+    background-color: var(--as-film);
+    background-image:
+      linear-gradient(to right, var(--as-film-frame) 0 7px, transparent 7px),
+      linear-gradient(to right, var(--as-film-frame) 0 7px, transparent 7px);
+    background-size:
+      14px var(--sprocket),
+      14px var(--sprocket);
+    background-position:
+      4px 5px,
+      4px calc(100% - 5px);
+    background-repeat: repeat-x;
+  }
 
-/* Captured text can be selected and copied; the app chrome cannot. */
-pre,
-input,
-textarea,
-[role="search"],
-[data-selectable] {
-  -webkit-user-select: text;
-  user-select: text;
-}
+  /* Numbers printed along a film's edge: frame number and time. Drawn from
+     data-edge so they stay out of the frame button's accessible name, which
+     already says the time and app in words. */
+  [data-edge]::before {
+    content: attr(data-edge);
+  }
 
-mark {
-  background: var(--as-mark);
-  color: var(--as-mark-fg);
-  border-radius: 2px;
+  /* Numbers printed along a film's edge: frame number and time. */
+  .edge-print {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    line-height: 1;
+    letter-spacing: 0.04em;
+    color: var(--as-edge-dim);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -134,6 +274,18 @@ mark {
   *::before,
   *::after {
     transition-duration: 0s !important;
+    animation-duration: 0s !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* The record light breathes while capture is live; nothing else loops. */
+@keyframes rec-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
   }
 }

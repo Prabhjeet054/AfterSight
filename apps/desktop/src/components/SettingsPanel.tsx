@@ -22,26 +22,26 @@ const SERVICE_TEXT: Readonly<Record<DaemonStatus["service"], string>> = {
 
 export function SettingsPanel() {
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6 p-5">
-      <h1 className="text-lg font-semibold text-fg">Settings</h1>
+    <div className="mx-auto flex max-w-3xl flex-col gap-7 px-8 pb-10 pt-7">
+      <h1 className="text-[26px] leading-tight text-fg">Settings</h1>
       <ShortcutSetting />
       <Separator.Root className="h-px bg-line" />
       <section className="flex flex-col gap-3" aria-labelledby="audio">
-        <h2 id="audio" className="font-medium text-fg">
+        <h2 id="audio" className="text-[17px] font-bold text-fg">
           Audio
         </h2>
         <AudioSettings />
       </section>
       <Separator.Root className="h-px bg-line" />
       <section className="flex flex-col gap-3" aria-labelledby="models">
-        <h2 id="models" className="font-medium text-fg">
+        <h2 id="models" className="text-[17px] font-bold text-fg">
           Models
         </h2>
         <ModelSettings />
       </section>
       <Separator.Root className="h-px bg-line" />
       <section className="flex flex-col gap-3" aria-labelledby="search-settings">
-        <h2 id="search-settings" className="font-medium text-fg">
+        <h2 id="search-settings" className="text-[17px] font-bold text-fg">
           Search
         </h2>
         <SearchSettings />
@@ -96,7 +96,7 @@ function ShortcutSetting() {
 
   return (
     <section className="flex flex-col gap-3" aria-labelledby="shortcut">
-      <h2 id="shortcut" className="font-medium text-fg">
+      <h2 id="shortcut" className="text-[17px] font-bold text-fg">
         Pause shortcut
       </h2>
       <p className="text-sm text-muted">
@@ -156,7 +156,7 @@ function ServiceSetting() {
 
   return (
     <section className="flex flex-col gap-3" aria-labelledby="service">
-      <h2 id="service" className="font-medium text-fg">
+      <h2 id="service" className="text-[17px] font-bold text-fg">
         Background service
       </h2>
       <p className="text-sm text-muted">
@@ -223,7 +223,7 @@ function UpdateSetting() {
   const version = info?.available === true ? info.version : null;
   return (
     <section className="flex flex-col gap-3" aria-labelledby="updates">
-      <h2 id="updates" className="font-medium text-fg">
+      <h2 id="updates" className="text-[17px] font-bold text-fg">
         Updates
       </h2>
       <p className="text-sm text-muted">
@@ -259,8 +259,8 @@ function UpdateSetting() {
       <AlertDialog.Root open={confirming} onOpenChange={setConfirming}>
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
-          <AlertDialog.Content className="fixed z-50 left-1/2 top-1/2 w-[26rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-5">
-            <AlertDialog.Title className="text-lg font-semibold text-fg">Install {version}?</AlertDialog.Title>
+          <AlertDialog.Content className="fixed z-50 left-1/2 top-1/2 w-[26rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-6 shadow-overlay">
+            <AlertDialog.Title className="text-[20px] font-bold leading-tight text-fg">Install {version}?</AlertDialog.Title>
             <AlertDialog.Description className="text-sm text-fg-soft">
               Aftersight checks the package&apos;s signature and version, replaces the app and the background
               service, and restarts both. Recording resumes when they are back.

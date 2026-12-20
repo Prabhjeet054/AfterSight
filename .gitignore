@@ -39,3 +39,6 @@ packages/client-ts/dist/
 
 # Eval model caches (downloaded, hash-checked against models/manifest.json).
 evals/*/.cache/
+
+# Generated UI screenshots (bun run screenshots / screenshots:phase1).
+docs/screenshots/

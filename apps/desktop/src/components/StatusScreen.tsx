@@ -68,9 +68,9 @@ export function StatusScreen() {
         : "…";
 
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6 p-5">
+    <div className="mx-auto flex max-w-3xl flex-col gap-7 px-8 pb-10 pt-7">
       <div className="flex items-center gap-3">
-        <h1 className="mr-auto text-lg font-semibold text-fg">Status</h1>
+        <h1 className="mr-auto text-[26px] leading-tight text-fg">Status</h1>
         <Button
           variant="ghost"
           onClick={() => {

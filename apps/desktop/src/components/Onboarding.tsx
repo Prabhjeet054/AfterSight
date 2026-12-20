@@ -22,6 +22,7 @@ import {
 import { CAPTURED, LIMITATION, NEVER_CAPTURED, SCRUBBED, STORED } from "../lib/privacy";
 import { describe, useApp } from "../store";
 import { AudioSetup } from "./Audio";
+import { CheckIcon } from "./icons";
 import { Button, Notice } from "./ui";
 
 export const STEPS = [
@@ -47,6 +48,17 @@ const TITLES: Readonly<Record<Step, string>> = {
   enable: "Start recording",
 };
 
+const SHORT: Readonly<Record<Step, string>> = {
+  service: "Background service",
+  privacy: "What is kept",
+  exclusions: "Never captured",
+  screen_recording: "Screen Recording",
+  accessibility: "Accessibility",
+  test: "Test capture",
+  audio: "Audio",
+  enable: "Start recording",
+};
+
 export function Onboarding({ initial }: { readonly initial?: Step }) {
   const settings = useApp((state) => state.settings);
   const [step, setStep] = useState<Step>(initial ?? (settings === null ? "service" : "privacy"));
@@ -59,23 +71,53 @@ export function Onboarding({ initial }: { readonly initial?: Step }) {
   }, [step]);
 
   return (
-    <main className="mx-auto flex h-full max-w-2xl flex-col gap-6 px-8 py-10">
-      <header className="flex flex-col gap-2">
-        <p className="text-xs uppercase tracking-wider text-muted">
-          Step {index + 1} of {STEPS.length}
+    <main className="flex h-full min-h-0">
+      <aside className="film-strip hidden w-60 shrink-0 flex-col px-5 pb-6 pt-8 md:flex">
+        <p className="mb-7 text-[22px] font-extrabold leading-none tracking-[-0.02em] text-film-fg [font-stretch:72%]">
+          Aftersight
         </p>
-        <h1 className="text-2xl font-semibold text-fg">{TITLES[step]}</h1>
-        <ol className="flex gap-1" aria-label="Progress">
-          {STEPS.map((name, position) => (
-            <li
-              key={name}
-              aria-current={name === step ? "step" : undefined}
-              className={`h-1 flex-1 rounded ${position <= index ? "bg-accent" : "bg-control"}`}
-            />
-          ))}
+        <ol aria-label="Progress" className="flex flex-col gap-1">
+          {STEPS.map((name, position) => {
+            const current = name === step;
+            const done = position < index;
+            return (
+              <li
+                key={name}
+                aria-current={current ? "step" : undefined}
+                className={`flex items-center gap-3 rounded-xs px-2.5 py-2 text-[13px] ${
+                  current ? "bg-film-frame text-film-fg outline-1 outline-edge" : done ? "text-edge-dim" : "text-film-muted"
+                }`}
+              >
+                <span className={`edge-print w-5 ${current ? "text-edge" : ""}`}>{String(position + 1).padStart(2, "0")}</span>
+                <span className="flex-1">{SHORT[name]}</span>
+                {done && (
+                  <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+                  </svg>
+                )}
+                {done && <span className="sr-only">(done)</span>}
+              </li>
+            );
+          })}
         </ol>
+      </aside>
+      <div className="flex min-w-0 flex-1 flex-col gap-6 overflow-y-auto px-10 py-10">
+      <header className="flex max-w-[44rem] flex-col gap-3">
+        <p className="font-mono text-[11px] text-accent">
+          <span className="sr-only">Step </span>
+          {String(index + 1).padStart(2, "0")}
+          <span aria-hidden="true"> / </span>
+          <span className="sr-only"> of </span>
+          {String(STEPS.length).padStart(2, "0")}
+        </p>
+        <h1 className="text-[34px] leading-[1.05] text-fg">{TITLES[step]}</h1>
+        <div aria-hidden="true" className="flex gap-1 md:hidden">
+          {STEPS.map((name, position) => (
+            <span key={name} className={`h-1 flex-1 rounded-xs ${position <= index ? "bg-accent" : "bg-control"}`} />
+          ))}
+        </div>
       </header>
-      <section className="flex flex-1 flex-col gap-4 overflow-y-auto">
+      <section className="flex max-w-[44rem] flex-1 flex-col gap-4 text-[15px] leading-relaxed">
         {step === "service" && <ServiceStep onDone={next} />}
         {step === "privacy" && <PrivacyStep onDone={next} />}
         {step === "exclusions" && <ExclusionsStep onDone={next} />}
@@ -85,6 +127,7 @@ export function Onboarding({ initial }: { readonly initial?: Step }) {
         {step === "audio" && <AudioSetup onDone={next} onSkip={next} />}
         {step === "enable" && <EnableStep />}
       </section>
+      </div>
     </main>
   );
 }
@@ -141,16 +184,16 @@ function PrivacyStep({ onDone }: { readonly onDone: () => void }) {
     <>
       <p className="text-fg-soft">{STORED}</p>
       <div className="grid gap-4 md:grid-cols-2">
-        <div className="rounded-lg border border-line-strong p-4">
-          <h2 className="mb-2 font-medium text-fg">What is captured</h2>
+        <div className="rounded-lg border border-line-strong bg-surface p-4">
+          <h2 className="mb-2 text-[15px] font-bold text-fg">What is captured</h2>
           <ul className="list-disc space-y-1 pl-5 text-sm text-fg-soft">
             {CAPTURED.map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>
         </div>
-        <div className="rounded-lg border border-ok/50 p-4">
-          <h2 className="mb-2 font-medium text-fg">What is never captured</h2>
+        <div className="rounded-lg border border-ok/45 bg-ok-tint p-4">
+          <h2 className="mb-2 text-[15px] font-bold text-fg">What is never captured</h2>
           <ul className="list-disc space-y-1 pl-5 text-sm text-fg-soft">
             {NEVER_CAPTURED.map((line) => (
               <li key={line}>{line}</li>
@@ -260,7 +303,9 @@ export function ExclusionsStep({
               }}
               className="flex size-4 items-center justify-center rounded border border-line-strong data-[state=checked]:border-accent data-[state=checked]:bg-accent"
             >
-              <Checkbox.Indicator className="text-[10px] font-bold text-on-accent">✓</Checkbox.Indicator>
+              <Checkbox.Indicator className="text-on-accent">
+                <CheckIcon size={11} />
+              </Checkbox.Indicator>
             </Checkbox.Root>
             <label htmlFor={`exclude-${id}`} className="font-mono text-sm text-fg">
               {id}
@@ -295,8 +340,8 @@ export function ExclusionsStep({
       <AlertDialog.Root open={confirming} onOpenChange={setConfirming}>
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
-          <AlertDialog.Content className="fixed z-50 left-1/2 top-1/2 w-[28rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-5">
-            <AlertDialog.Title className="text-lg font-semibold text-fg">
+          <AlertDialog.Content className="fixed z-50 left-1/2 top-1/2 w-[28rem] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-lg border border-line-strong bg-surface p-6 shadow-overlay">
+            <AlertDialog.Title className="text-[20px] font-bold leading-tight text-fg">
               Record these apps?
             </AlertDialog.Title>
             <AlertDialog.Description className="text-sm text-fg-soft">
@@ -396,7 +441,7 @@ export function PermissionStep({
 
   return (
     <>
-      <h2 className="font-medium text-fg">Why</h2>
+      <h2 className="text-[17px] font-bold text-fg">Why</h2>
       <p className="text-fg-soft">{copy.why}</p>
       <p className="text-sm text-muted">{copy.how}</p>
       {granted ? (
@@ -474,7 +519,7 @@ export function TestStep({ onDone }: { readonly onDone: () => void }) {
             alt={`The test capture of ${frame.app}`}
             className="max-h-64 w-full rounded border border-line-strong object-contain"
           />
-          <h2 className="text-sm font-medium text-fg">
+          <h2 className="text-[15px] font-bold text-fg">
             Stored text ({frame.redaction_count} redacted)
           </h2>
           <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-canvas p-3 text-xs text-fg-soft">

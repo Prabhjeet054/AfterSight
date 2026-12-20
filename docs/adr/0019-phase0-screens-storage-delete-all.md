@@ -35,7 +35,7 @@ The key goes first, so from step 2 on everything captured is unreadable cipherte
 
 **Browser-mock mode.** `VITE_MOCK=1` (`bun run dev:mock`) replaces the Tauri backend with an in-memory daemon holding about 10,000 fixture frames per day. Component tests use the same mock. `main.tsx` imports it only behind the build-time `import.meta.env.VITE_MOCK === "1"` check, so a normal build drops it. A test pins that import, and CI and `check-release.sh` fail if the mock's marker string appears in `dist/`.
 
-**UI tests.** Vitest with happy-dom runs the component tests; it replaced `bun test` because Vitest's module mocks and fake timers work with Testing Library. Playwright drives a `VITE_MOCK=1` production build in Chromium for flows, XSS, axe-core accessibility in both themes, and frame rate on a 10,000-frame day, and CI runs it. Screenshots of each screen are in [`docs/screenshots/phase0/`](../screenshots/phase0/).
+**UI tests.** Vitest with happy-dom runs the component tests; it replaced `bun test` because Vitest's module mocks and fake timers work with Testing Library. Playwright drives a `VITE_MOCK=1` production build in Chromium for flows, XSS, axe-core accessibility in both themes, and frame rate on a 10,000-frame day, and CI runs it. `bun run screenshots` in `apps/desktop` writes a screenshot of each screen to `docs/screenshots/phase0/`; they are generated locally and not committed.
 
 **Theme.** Components use semantic color tokens (`bg-surface`, `text-muted`, and so on) defined for light and dark and chosen by `prefers-color-scheme`. Text pairs meet WCAG AA in both.
 
