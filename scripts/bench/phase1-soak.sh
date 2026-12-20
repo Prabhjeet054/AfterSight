@@ -40,14 +40,16 @@ done
 [[ "$MINUTES" =~ ^[0-9]+$ && "$MINUTES" -ge 1 ]] || { echo "--minutes is a whole number, at least 1" >&2; exit 2; }
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-CLI="${AFTERSIGHT_CLI:-aftersight}"
+# shellcheck source=../lib/find-cli.sh
+source "$ROOT/scripts/lib/find-cli.sh"
+aftersight_use_cli "$ROOT"
 OUT="${OUT:-$ROOT/target/bench/phase1-soak-$(date +%Y%m%d-%H%M%S)}"
 
 die() { echo "phase1-soak: $*" >&2; exit 1; }
 now_ms() { python3 -I -c 'import time; print(int(time.time()*1000))'; }
 
 [[ "$(uname -s)" == Darwin ]] || die "macOS only"
-command -v "$CLI" >/dev/null || die "the aftersight CLI is not on PATH (set AFTERSIGHT_CLI)"
+command -v "$CLI" >/dev/null || die "the aftersight CLI was not found (build target/release/aftersight, or set AFTERSIGHT_CLI)"
 PID="$(pgrep -x aftersightd | head -1 || true)"
 [[ -n "$PID" ]] || die "aftersightd is not running"
 case "$(ps -o comm= -p "$PID")" in

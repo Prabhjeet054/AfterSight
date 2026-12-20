@@ -221,6 +221,11 @@ export function AudioSetup({
         const grants = await ipc.audioRequestPermission("system_audio");
         if (grants.system_audio === "unsupported") {
           setMessage("This Mac cannot record system sound (macOS 14.2 or later is needed). Only your microphone will be recorded.");
+        } else if (grants.system_audio !== "requested") {
+          setMessage(
+            "System audio was not allowed. Approve the macOS prompt for Aftersight, then try again.",
+          );
+          return;
         }
         setStage("models");
         from = "models";
@@ -231,7 +236,9 @@ export function AudioSetup({
         if (status.models !== "ready") {
           await ipc.audioInstallModels();
           if (!(await waitForModels())) {
-            setMessage("The models could not be installed. Check the connection and try again.");
+            setMessage(
+              "The speech models could not be installed. The signed model list must verify, and the download must finish.",
+            );
             return;
           }
         }

@@ -27,7 +27,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-CLI="${AFTERSIGHT_CLI:-aftersight}"
+# shellcheck source=../lib/find-cli.sh
+source "$ROOT/scripts/lib/find-cli.sh"
+aftersight_use_cli "$ROOT"
 # AFTERSIGHT_DATA_ROOT: the daemon's --data-root, for an isolated test daemon.
 DATA="${AFTERSIGHT_DATA_ROOT:-$HOME}/Library/Application Support/Aftersight"
 ACTIVE_S=480
@@ -62,7 +64,7 @@ load() { sysctl -n vm.loadavg | awk '{print $2}'; }
 
 preflight() {
   [[ "$(uname -s)" == Darwin ]] || die "macOS only"
-  command -v "$CLI" >/dev/null || die "the aftersight CLI is not on PATH (set AFTERSIGHT_CLI)"
+  command -v "$CLI" >/dev/null || die "the aftersight CLI was not found (build target/release/aftersight, or set AFTERSIGHT_CLI)"
   PID="$(pgrep -x aftersightd | head -1 || true)"
   [[ -n "$PID" ]] || die "aftersightd is not running"
   DAEMON="$(ps -o comm= -p "$PID")"

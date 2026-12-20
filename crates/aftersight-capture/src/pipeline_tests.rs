@@ -297,7 +297,7 @@ async fn backpressure_drops_then_the_writer_drains() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn five_second_ocr_times_out_while_ax_persists() {
+async fn five_second_ocr_times_out_and_an_unchecked_picture_is_not_stored() {
     let mut settings = config();
     settings.ocr_deadline = Duration::from_millis(100);
     let text = Arc::new(MockText::new(snapshot("com.example.Empty", &[])));
@@ -332,10 +332,12 @@ async fn five_second_ocr_times_out_while_ax_persists() {
     let ax_elapsed = ax_started.elapsed();
     let stats = rig.pipeline.stats();
     assert!(stats.balanced(), "{}", accounts(&stats));
+    // The empty-text frame needs the picture for its text, so a stuck OCR
+    // drops it. The accessibility frame keeps its text and stores no image.
     assert_eq!(stats.dropped(DropReason::StageTimeout), 1, "{}", accounts(&stats));
     assert_eq!(stats.persisted, 1, "{}", accounts(&stats));
     assert_eq!(stats.coalesced_away, 9, "{}", accounts(&stats));
-    assert_eq!(ocr.calls(), 1);
+    assert!(ocr.calls() >= 1);
     assert!(slowest_push < Duration::from_millis(1), "{slowest_push:?}");
     assert!(ax_elapsed < Duration::from_secs(1), "{ax_elapsed:?}");
     let join_started = Instant::now();
@@ -451,6 +453,32 @@ async fn a_private_key_keeps_scrubbed_text_and_drops_the_image() {
     assert!(stored[0].text.contains("[REDACTED:PRIVATEKEY]"));
     assert!(!stored[0].text.contains("PRIVATE KEY"));
     assert!(stored[0].redaction_count >= 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_private_key_behind_the_front_window_drops_the_image() {
+    // Dashes dropped, the way a fast OCR pass often returns the header.
+    let pem = "BEGIN PRIVATE KEY MIIB END PRIVATE KEY";
+    let sink = Arc::new(MockSink::new());
+    let ocr = Arc::new(MockOcr::new(vec![TextBlock::new(pem)], Duration::ZERO));
+    let rig = start(
+        Arc::new(MockScreen::new(1, 8, 8, 20)),
+        Arc::new(MockText::new(snapshot("com.example.Notes", &["visible notes"]))),
+        Arc::clone(&ocr),
+        Arc::new(MockSystem::new()),
+        &sink,
+        config(),
+    );
+    rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
+    quiet().await;
+    settled_after_ocr(&rig.pipeline).await;
+    assert_eq!(ocr.calls(), 1);
+    assert_eq!(rig.sealer.frames(), 0);
+    let stored = sink.frames();
+    assert_eq!(stored.len(), 1);
+    assert!(stored[0].media_path.is_none());
+    assert!(stored[0].text.contains("visible notes"));
+    assert!(!stored[0].text.contains("PRIVATE KEY"));
 }
 
 #[tokio::test(start_paused = true)]

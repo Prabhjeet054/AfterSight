@@ -12,11 +12,13 @@
 
 set -euo pipefail
 
-CLI="${AFTERSIGHT_CLI:-aftersight}"
 BASE="${AFTERSIGHT_DATA_ROOT:-$HOME}"
 DATA="$BASE/Library/Application Support/Aftersight"
 LOGS="$BASE/Library/Logs/Aftersight"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=../lib/find-cli.sh
+source "$ROOT/scripts/lib/find-cli.sh"
+aftersight_use_cli "$ROOT"
 OUT=""
 WAIT=90
 KEEP=0
@@ -32,7 +34,7 @@ done
 
 die() { echo "canary-audio: $*" >&2; exit 3; }
 [[ "$(uname -s)" == Darwin ]] || die "macOS only"
-command -v "$CLI" >/dev/null || die "the aftersight CLI is not on PATH"
+command -v "$CLI" >/dev/null || die "the aftersight CLI was not found (build target/release/aftersight, or set AFTERSIGHT_CLI)"
 command -v say >/dev/null || die "say is not available"
 pgrep -x aftersightd >/dev/null || die "aftersightd is not running"
 

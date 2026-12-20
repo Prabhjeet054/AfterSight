@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted
+Superseded by [ADR 0040](0040-hardened-runtime-audio-input.md). The
+hardened runtime does require `com.apple.security.device.audio-input`
+before TCC will prompt for the microphone.
 
 ## Context
 

@@ -72,8 +72,9 @@ MAIN_EXE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$PLIST")"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")"
 [[ "$BUNDLE_ID" == "com.aftersight.app" ]] || die "unexpected bundle id $BUNDLE_ID"
 
-# Entitlement keys that must never be granted. The file ships empty; any of
-# these appearing needs an ADR first, and this list changing in review.
+# Entitlement keys that must never be granted. The only allowed key is the
+# Hardened Runtime audio-input entitlement (ADR 0040). Any other key needs
+# an ADR and a reviewed change here.
 DENIED_ENTITLEMENTS=(
   com.apple.security.cs.allow-jit
   com.apple.security.cs.allow-unsigned-executable-memory
@@ -82,10 +83,8 @@ DENIED_ENTITLEMENTS=(
   com.apple.security.cs.disable-executable-page-protection
   com.apple.security.cs.debugger
   com.apple.security.get-task-allow
-  # Hardened runtime does not require this. Microphone and system audio are
-  # TCC grants plus the usage strings. See docs/adr/0039-no-audio-entitlement.md.
-  com.apple.security.device.audio-input
 )
+ALLOWED_ENTITLEMENT="com.apple.security.device.audio-input"
 
 WORK="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/aftersight-sign.XXXXXX")"
 KEYCHAIN=""
@@ -108,6 +107,14 @@ check_entitlements_file() {
   for key in "${DENIED_ENTITLEMENTS[@]}"; do
     ! grep -q "$key" "$ENTITLEMENTS" || die "entitlements grant $key (needs an ADR and a reviewed change here)"
   done
+  python3 - "$ENTITLEMENTS" "$ALLOWED_ENTITLEMENT" <<'PY' || die "entitlements must grant only $ALLOWED_ENTITLEMENT"
+import plistlib, sys
+path, allowed = sys.argv[1], sys.argv[2]
+with open(path, "rb") as handle:
+    granted = plistlib.load(handle)
+if granted != {allowed: True}:
+    raise SystemExit(1)
+PY
 }
 
 import_certificate() {
@@ -161,7 +168,7 @@ sign_one() {
 }
 
 sign_app() {
-  step "Signing nested code (hardened runtime, no entitlements)"
+  step "Signing nested code (hardened runtime, audio-input entitlement)"
   local found=0 file
   # Inside out: every Mach-O other than the main executable, then the bundle.
   while IFS= read -r -d '' file; do
@@ -201,9 +208,16 @@ verify_code() {
     for key in "${DENIED_ENTITLEMENTS[@]}"; do
       ! grep -q "$key" <<<"$granted" || die "${file#"$APP"/} has $key"
     done
-    if grep -q '<key>' <<<"$granted"; then
-      die "${file#"$APP"/} has entitlements; the policy is none: $granted"
-    fi
+    python3 - "$ALLOWED_ENTITLEMENT" "$granted" <<'PY' || die "${file#"$APP"/} entitlements are not only $ALLOWED_ENTITLEMENT: $granted"
+import plistlib, sys
+allowed, raw = sys.argv[1], sys.argv[2].encode()
+if not raw.strip():
+    raise SystemExit(1)
+granted = plistlib.loads(raw)
+if granted != {allowed: True}:
+    raise SystemExit(1)
+PY
+
   done < <(find "$target/Contents" -type f -print0)
 }
 

@@ -97,7 +97,7 @@ struct TextJob {
     monitor_id: i64,
     snapshot: AxSnapshot,
     frames: Vec<NodeFrame>,
-    buffer: PooledBuffer,
+    buffer: Option<PooledBuffer>,
     hash: u64,
     pixels_changed: bool,
     accurate: bool,
@@ -118,11 +118,16 @@ struct ScrubJob {
     /// Where each part of `text` sits on the image.
     units: Vec<Unit>,
     origin: TextOrigin,
-    buffer: PooledBuffer,
+    /// Absent when the picture could not be read. The text is still stored,
+    /// and the image is not.
+    buffer: Option<PooledBuffer>,
     hash: u64,
     text_hash: u64,
     gray: [u8; GRAY_LEN],
     mean_abs_diff: u32,
+    /// The picture shows a private key or a seed phrase that the front
+    /// window's text did not contain. The image is not stored.
+    withhold_image: bool,
 }
 
 struct EncodeJob {
@@ -145,7 +150,7 @@ struct EncodeJob {
     unmapped: bool,
     /// Rows for `ocr_boxes`.
     boxes: Vec<OcrBoxWrite>,
-    buffer: PooledBuffer,
+    buffer: Option<PooledBuffer>,
     hash: u64,
     text_hash: u64,
     gray: [u8; GRAY_LEN],
@@ -570,7 +575,7 @@ async fn diff(shared: Arc<Shared>) {
                 monitor_id: job.monitor_id,
                 snapshot: job.snapshot,
                 frames: job.frames,
-                buffer: job.buffer,
+                buffer: Some(job.buffer),
                 hash,
                 pixels_changed,
                 accurate: job.accurate,
@@ -592,26 +597,43 @@ async fn text_stage(shared: Arc<Shared>) {
         let preferred = shared.config.ocr_preferred.iter().any(|id| id == &job.snapshot.bundle_id);
         if !preferred && !job.snapshot.text_is_empty() {
             let (text, units) = ax_units(&job);
-            forward_text(&shared, job, text_hash, TextOrigin::Ax, text, units);
+            // Accessibility text is the front window only. The screenshot can
+            // still show a private key in a window behind it, so the picture
+            // is read before the image may be stored. A failed read keeps the
+            // text and drops the image.
+            let Some(picture) = job.buffer else {
+                shared.drop_frame(DropReason::Rejected, Some(StageId::Grab));
+                continue;
+            };
+            let (buffer, withhold_image) = match read_picture(&shared, picture, job.accurate).await
+            {
+                Some((buffer, blocks)) => {
+                    let nodes: Vec<String> = blocks.into_iter().map(|block| block.text).collect();
+                    let (seen, _) = join_with_ranges(&nodes);
+                    // Vision can break the PEM dashes, so the scrubber misses
+                    // the block while the key body is still readable.
+                    let withhold = leaks_in_image(&scrub(&seen, shared.config.scrub_level))
+                        || seen.to_ascii_uppercase().contains("PRIVATE KEY");
+                    (Some(buffer), withhold)
+                }
+                None => (None, true),
+            };
+            forward_text(
+                &shared,
+                TextJob { buffer, ..job },
+                text_hash,
+                TextOrigin::Ax,
+                text,
+                units,
+                withhold_image,
+            );
             continue;
         }
-        shared.metrics.record_ocr_run();
-        let level = if job.accurate { OcrLevel::Accurate } else { OcrLevel::Fast };
-        let deadline = Instant::now() + shared.config.ocr_deadline;
-        let rx = match shared.ocr.try_submit(job.buffer, level, deadline) {
-            Ok(rx) => rx,
-            Err(_buffer) => {
-                shared.drop_frame(DropReason::Backpressure, Some(StageId::Ocr));
-                continue;
-            }
-        };
-        let Ok(Ok(done)) = tokio::time::timeout(shared.config.ocr_deadline, rx).await else {
-            shared.drop_frame(DropReason::StageTimeout, Some(StageId::Ocr));
+        let Some(picture) = job.buffer else {
+            shared.drop_frame(DropReason::Rejected, Some(StageId::Ocr));
             continue;
         };
-        let Ok(blocks) = done.blocks else {
-            drop(done.buffer);
-            shared.drop_frame(DropReason::StageTimeout, Some(StageId::Ocr));
+        let Some((buffer, blocks)) = recognize(&shared, picture, job.accurate).await else {
             continue;
         };
         let placements: Vec<Placement> = blocks.iter().map(place_block).collect();
@@ -630,7 +652,7 @@ async fn text_stage(shared: Arc<Shared>) {
                 monitor_id: job.monitor_id,
                 snapshot: job.snapshot,
                 frames: job.frames,
-                buffer: done.buffer,
+                buffer: Some(buffer),
                 hash: job.hash,
                 pixels_changed: job.pixels_changed,
                 accurate: job.accurate,
@@ -641,8 +663,39 @@ async fn text_stage(shared: Arc<Shared>) {
             TextOrigin::Ocr,
             text,
             units,
+            false,
         );
     }
+}
+
+/// Runs OCR and returns the picture plus its blocks. `None` means the pool
+/// was full, the deadline passed, or recognition failed. The frame is not
+/// dropped here: the caller decides whether the text can still be stored.
+async fn read_picture(
+    shared: &Shared,
+    buffer: PooledBuffer,
+    accurate: bool,
+) -> Option<(PooledBuffer, Vec<crate::model::TextBlock>)> {
+    shared.metrics.record_ocr_run();
+    let level = if accurate { OcrLevel::Accurate } else { OcrLevel::Fast };
+    let deadline = Instant::now() + shared.config.ocr_deadline;
+    let rx = shared.ocr.try_submit(buffer, level, deadline).ok()?;
+    let done = tokio::time::timeout(shared.config.ocr_deadline, rx).await.ok()?.ok()?;
+    let blocks = done.blocks.ok()?;
+    Some((done.buffer, blocks))
+}
+
+/// OCR for a frame whose text comes from the picture. A miss drops the frame.
+async fn recognize(
+    shared: &Shared,
+    buffer: PooledBuffer,
+    accurate: bool,
+) -> Option<(PooledBuffer, Vec<crate::model::TextBlock>)> {
+    if let Some(done) = read_picture(shared, buffer, accurate).await {
+        return Some(done);
+    }
+    shared.drop_frame(DropReason::StageTimeout, Some(StageId::Ocr));
+    None
 }
 
 fn text_matches(shared: &Shared, monitor_id: i64, text_hash: u64) -> bool {
@@ -654,16 +707,15 @@ fn text_matches(shared: &Shared, monitor_id: i64, text_hash: u64) -> bool {
 /// unplaced, which only matters if it holds a hit.
 fn ax_units(job: &TextJob) -> (String, Vec<Unit>) {
     let (text, ranges) = join_with_ranges(&job.snapshot.text_nodes);
-    let shown = job.buffer.get().shown();
+    let shown = job.buffer.as_ref().map(|buffer| buffer.get().shown());
     let units = ranges
         .into_iter()
         .enumerate()
         .map(|(index, range)| {
-            let placement = job
-                .frames
-                .iter()
-                .find(|frame| frame.node == index)
-                .map_or(Placement::Missing, |frame| place_rect(frame.rect, shown));
+            let placement = match (shown, job.frames.iter().find(|frame| frame.node == index)) {
+                (Some(shown), Some(frame)) => place_rect(frame.rect, shown),
+                _ => Placement::Missing,
+            };
             Unit { range, placement }
         })
         .collect();
@@ -677,6 +729,7 @@ fn forward_text(
     origin: TextOrigin,
     text: String,
     units: Vec<Unit>,
+    withhold_image: bool,
 ) {
     shared.enqueue(
         &shared.scrubs,
@@ -696,6 +749,7 @@ fn forward_text(
             text_hash,
             gray: job.gray,
             mean_abs_diff: job.mean_abs_diff,
+            withhold_image,
         },
     );
 }
@@ -718,7 +772,8 @@ async fn scrub_stage(shared: Arc<Shared>) {
             shared.drop_frame(DropReason::StageTimeout, Some(StageId::Scrub));
             continue;
         }
-        let withhold = leaks_in_image(&scrubbed)
+        let withhold = job.withhold_image
+            || leaks_in_image(&scrubbed)
             || title_scrub.as_ref().is_some_and(leaks_in_image)
             || url_scrub.as_ref().is_some_and(leaks_in_image);
         if scrubbed.redaction_count() > 0
@@ -778,7 +833,7 @@ async fn encode_stage(shared: Arc<Shared>) {
             shared.drop_frame(DropReason::StageTimeout, Some(StageId::Encode));
             continue;
         }
-        let keep_image = job.keep_image && paint_regions(&shared, &mut job);
+        let keep_image = job.keep_image && job.buffer.is_some() && paint_regions(&shared, &mut job);
         let media_path = if keep_image {
             match seal_jpeg(&shared, &job, deadline).await {
                 Seal::Ready(path) => Some(path),
@@ -834,9 +889,12 @@ fn paint_regions(shared: &Shared, job: &mut EncodeJob) -> bool {
     if job.regions.is_empty() {
         return true;
     }
-    let buffer = job.buffer.get_mut();
-    let (width, height) = (buffer.width(), buffer.height());
-    if RegionRedactor.paint(buffer.bytes_mut(), width, height, &job.regions).is_ok() {
+    let Some(buffer) = job.buffer.as_mut() else {
+        return false;
+    };
+    let image = buffer.get_mut();
+    let (width, height) = (image.width(), image.height());
+    if RegionRedactor.paint(image.bytes_mut(), width, height, &job.regions).is_ok() {
         shared.metrics.record_frame_image_redacted();
         true
     } else {
@@ -854,7 +912,12 @@ enum Seal {
 async fn seal_jpeg(shared: &Shared, job: &EncodeJob, deadline: Instant) -> Seal {
     let mut jpeg = shared.jpeg.checkout();
     let quality = shared.jpeg_quality.load(Ordering::Relaxed);
-    if encode_jpeg_into(job.buffer.get(), quality, &mut jpeg).is_err() {
+    let Some(buffer) = job.buffer.as_ref() else {
+        shared.jpeg.checkin(jpeg);
+        shared.drop_frame(DropReason::Rejected, Some(StageId::Encode));
+        return Seal::Stop;
+    };
+    if encode_jpeg_into(buffer.get(), quality, &mut jpeg).is_err() {
         shared.jpeg.checkin(jpeg);
         shared.drop_frame(DropReason::Rejected, Some(StageId::Encode));
         return Seal::Stop;

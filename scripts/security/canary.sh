@@ -24,12 +24,14 @@
 
 set -euo pipefail
 
-CLI="${AFTERSIGHT_CLI:-aftersight}"
 # AFTERSIGHT_DATA_ROOT: the daemon's --data-root, for an isolated test daemon.
 BASE="${AFTERSIGHT_DATA_ROOT:-$HOME}"
 DATA="$BASE/Library/Application Support/Aftersight"
 LOGS="$BASE/Library/Logs/Aftersight"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=../lib/find-cli.sh
+source "$ROOT/scripts/lib/find-cli.sh"
+aftersight_use_cli "$ROOT"
 OUT=""
 WAIT=90
 # Stored images are OCR'd on every run (Phase 1, Prompt 18). --no-ocr skips it.
@@ -63,7 +65,7 @@ die() { echo "canary: $*" >&2; exit 3; }
 as() { osascript -e "$1" >/dev/null 2>&1 || true; }
 
 [[ "$(uname -s)" == Darwin ]] || die "macOS only"
-command -v "$CLI" >/dev/null || die "the aftersight CLI is not on PATH (set AFTERSIGHT_CLI)"
+command -v "$CLI" >/dev/null || die "the aftersight CLI was not found (build target/release/aftersight, or set AFTERSIGHT_CLI)"
 pgrep -x aftersightd >/dev/null || die "aftersightd is not running"
 "$CLI" --json status | python3 -c 'import json,sys; s=json.load(sys.stdin); sys.exit(0 if s["state"]=="running" and not s.get("paused") else 1)' \
   || die "capture is not running (paused, stopped, or degraded)"
