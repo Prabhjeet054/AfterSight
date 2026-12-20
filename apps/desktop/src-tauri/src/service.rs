@@ -42,9 +42,18 @@ pub fn status() -> ServiceStatus {
 pub fn start() -> Result<ServiceStatus, CommandError> {
     match status() {
         ServiceStatus::Enabled => restart().map(|()| ServiceStatus::Enabled),
-        ServiceStatus::NotFound => Err(CommandError::service(
-            "this build has no bundled daemon; start it with `aftersight service install`",
-        )),
+        // macOS reports `NotFound` for a bundled agent that was never
+        // registered, as well as for one that is missing. Registering tells
+        // the two apart: it succeeds for the first and fails for the second.
+        ServiceStatus::NotFound => {
+            mac::register().map_err(|code| {
+                CommandError::service(&format!(
+                    "macOS could not find the background service in this app (error {code}). \
+                     Move Aftersight to the Applications folder and open it again."
+                ))
+            })?;
+            Ok(status())
+        }
         ServiceStatus::NotRegistered | ServiceStatus::RequiresApproval => {
             mac::register().map_err(|code| {
                 CommandError::service(&format!("macOS did not register the daemon (error {code})"))

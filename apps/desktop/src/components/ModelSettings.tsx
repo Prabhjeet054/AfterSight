@@ -8,6 +8,22 @@ import { ipc, onEvent, type LlmModel, type ModelCard, type ModelInstallEvent } f
 import { describe } from "../store";
 import { Button, Notice } from "./ui";
 
+const LOAD_RETRIES = 3;
+const LOAD_RETRY_MS = 1500;
+
+async function withRetry<T>(call: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await call();
+    } catch (failure: unknown) {
+      if (attempt >= LOAD_RETRIES) {
+        throw failure;
+      }
+      await new Promise((resolve) => setTimeout(resolve, LOAD_RETRY_MS));
+    }
+  }
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) {
     return `${bytes} B`;
@@ -31,16 +47,27 @@ export function ModelSettings() {
   const [installing, setInstalling] = useState<string | null>(null);
   const [check, setCheck] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [llmError, setLlmError] = useState<string | null>(null);
 
+  // The signed models and Ollama load separately: Ollama being off or
+  // unreachable must not hide the signed models. A daemon that is restarting
+  // answers 503 for a moment, so each list is retried a few times.
   const load = useCallback(() => {
-    Promise.all([ipc.listModels(), ipc.listLlmModels()])
-      .then(([catalog, detected]) => {
+    withRetry(() => ipc.listModels())
+      .then((catalog) => {
         setModels(catalog.models);
-        setLlm(detected.models);
         setError(null);
       })
       .catch((failure: unknown) => {
         setError(describe(failure));
+      });
+    withRetry(() => ipc.listLlmModels())
+      .then((detected) => {
+        setLlm(detected.models);
+        setLlmError(null);
+      })
+      .catch((failure: unknown) => {
+        setLlmError(describe(failure));
       });
   }, []);
 
@@ -96,7 +123,9 @@ export function ModelSettings() {
                   onClick={() => {
                     ipc
                       .removeModel(model.id)
-                      .then(load)
+                      .then(() => {
+                        load();
+                      })
                       .catch((failure: unknown) => {
                         setError(describe(failure));
                       });
@@ -156,6 +185,7 @@ export function ModelSettings() {
             </li>
           ))}
         </ul>
+        {llmError !== null && <Notice tone="error">{llmError}</Notice>}
         {llm !== null && llm.length === 0 && <p className="text-sm text-muted">Ollama reported no models.</p>}
         <div className="flex flex-wrap gap-2">
           <Button

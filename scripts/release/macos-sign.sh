@@ -3,7 +3,7 @@
 # and staples the DMG. See docs/RELEASING.md.
 #
 #   scripts/release/macos-sign.sh --app <Aftersight.app> --out <dir> [--version X.Y.Z]
-#                                 [--no-notarize] [--adhoc]
+#                                 [--no-notarize] [--adhoc | --dev <identity>]
 #
 # Credentials come from the environment, never from arguments or the repo. In
 # GitHub Actions they are encrypted secrets:
@@ -23,6 +23,14 @@
 # --adhoc signs with the ad-hoc identity and skips notarization. It exists to
 # test the signing steps and the entitlement and hardened-runtime checks on a
 # machine without a Developer ID; its output cannot be distributed.
+#
+# --dev signs with a stable local identity, such as "Apple Development: <Name>
+# (<TEAMID>)", and skips notarization. Use it for a build you run on your own
+# Mac. macOS ties Screen Recording, Accessibility, and Microphone grants to the
+# code's designated requirement. An ad-hoc signature's requirement is its
+# cdhash, so every rebuild drops those grants and capture reports the
+# permission as removed. A certificate-based requirement survives rebuilds.
+# Its output cannot be distributed either.
 
 set -euo pipefail
 umask 077
@@ -42,6 +50,7 @@ OUT=""
 VERSION=""
 NOTARIZE=1
 ADHOC=0
+DEV_IDENTITY=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --app) APP="${2:?}"; shift 2 ;;
@@ -49,6 +58,7 @@ while [[ $# -gt 0 ]]; do
     --version) VERSION="${2:?}"; shift 2 ;;
     --no-notarize) NOTARIZE=0; shift ;;
     --adhoc) ADHOC=1; NOTARIZE=0; shift ;;
+    --dev) DEV_IDENTITY="${2:?}"; ADHOC=1; NOTARIZE=0; shift 2 ;;
     -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
@@ -139,6 +149,14 @@ import_certificate() {
 }
 
 resolve_identity() {
+  if [[ -n "$DEV_IDENTITY" ]]; then
+    [[ "$DEV_IDENTITY" != "Developer ID Application: "* ]] \
+      || die "--dev is for local identities; use the release path for Developer ID"
+    security find-identity -v -p codesigning | grep -F "\"$DEV_IDENTITY\"" >/dev/null \
+      || die "the --dev identity is not a valid code-signing identity in any keychain"
+    IDENTITY="$DEV_IDENTITY"
+    return
+  fi
   if [[ "$ADHOC" == 1 ]]; then
     IDENTITY="-"
     return
@@ -308,6 +326,14 @@ codesign --verify --strict --verbose=2 "$DMG"
 if [[ "$NOTARIZE" == 1 ]]; then
   notarize_and_staple "$DMG"
   gatekeeper
+fi
+
+if [[ -n "$DEV_IDENTITY" ]]; then
+  # A grant made to the ad-hoc build is keyed to a cdhash this build no longer
+  # has. The requirement printed here is what the new grants attach to.
+  step "Designated requirements (stable across rebuilds)"
+  codesign -d -r - "$APP" 2>&1 | sed -n 's/^designated => /    app:    /p'
+  codesign -d -r - "$APP/Contents/MacOS/aftersightd" 2>&1 | sed -n 's/^designated => /    daemon: /p'
 fi
 
 step "Done"

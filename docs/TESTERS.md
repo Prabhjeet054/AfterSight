@@ -41,6 +41,24 @@ Grant them in System Settings → Privacy & Security when the app asks. It
 never asks for Full Disk Access, Input Monitoring, or the camera, and it does
 not log keystrokes. Audio stays off until you finish the consent screen.
 
+**Building it yourself.** macOS keys these grants to the app's code
+signature. An ad-hoc signature (`macos-sign.sh --adhoc`, or none) changes on
+every rebuild, so the grants stop applying and Aftersight shows *Faulted:
+Screen Recording permission was removed*. Sign local builds with a stable
+identity instead, then grant the permissions once:
+
+```sh
+(cd apps/desktop && npm run app:build)
+scripts/release/macos-sign.sh --app apps/desktop/src-tauri/target/release/bundle/macos/Aftersight.app \
+  --out /tmp/aftersight-dev --dev "Apple Development: <Name> (<TEAMID>)"
+for s in ScreenCapture Accessibility Microphone AudioCapture; do tccutil reset "$s" com.aftersight.app; done
+aftersight restart
+```
+
+Keep one copy of Aftersight.app. A second copy (an old one in
+/Applications) shows up in System Settings under the same name, and turning
+it on does not help the daemon that is running.
+
 ### The command line (optional)
 
 The `aftersight` command is not in the DMG for 0.1. If you want it (for

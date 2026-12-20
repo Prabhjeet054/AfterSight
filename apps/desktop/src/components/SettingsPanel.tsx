@@ -17,7 +17,7 @@ const SERVICE_TEXT: Readonly<Record<DaemonStatus["service"], string>> = {
   enabled: "Installed. Starts at login and restarts if it stops.",
   not_registered: "Not installed. Nothing is recorded.",
   requires_approval: "Waiting for your approval in System Settings > General > Login Items.",
-  not_found: "This build has no bundled service. Use `aftersight service install`.",
+  not_found: "Not installed. Nothing is recorded.",
 };
 
 export function SettingsPanel() {
