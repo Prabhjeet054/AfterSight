@@ -1,5 +1,5 @@
-# Virtual workspace for Aftersight. Crates under `crates/` are empty on purpose:
-# this skeleton compiles, and later prompts fill in behavior. `aftersight-daemon`
+# Virtual workspace for Aftersight. Phase 2 crates start empty: this skeleton
+# compiles on macOS, Windows and Linux, and later prompts fill in behavior. `aftersight-daemon`
 # builds the `aftersightd` binary. `aftersight-cli` builds the `aftersight` binary.
 
 [workspace]
@@ -24,6 +24,17 @@ members = [
     "crates/aftersight-embed",
     "crates/aftersight-llm",
     "crates/aftersight-governor",
+    # Phase 2 (P2-01 scaffold)
+    "crates/aftersight-platform",
+    "crates/aftersight-egress",
+    "crates/aftersight-capture-windows",
+    "crates/aftersight-capture-linux",
+    "crates/aftersight-audio-windows",
+    "crates/aftersight-audio-linux",
+    "crates/aftersight-vision",
+    "crates/aftersight-adapters",
+    "crates/aftersight-memory",
+    "crates/aftersight-lens",
 ]
 # The desktop app is its own workspace: it needs WebKit to build, which the
 # Linux jobs do not install.

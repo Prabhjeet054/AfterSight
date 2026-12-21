@@ -14,9 +14,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  rust-linux:
-    name: rust (linux)
-    runs-on: ubuntu-latest
+  # Phase 2: every PR builds, lints and unit-tests on all three OSes, and runs
+  # the source checks there. The per-OS jobs below add the full suites.
+  rust:
+    name: rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +45,10 @@ jobs:
         with:
           tool: cargo-nextest
 
+      - name: Linux system packages (pinned list)
+        if: runner.os == 'Linux'
+        run: sudo scripts/ci/install-linux-deps.sh
+
       - name: Format
         run: cargo fmt --all -- --check
 
@@ -44,9 +57,107 @@ jobs:
       - name: Native build tools
         run: cmake --version
 
+      # The whole workspace on macOS and Linux. On Windows, the crates in
+      # scripts/ci/windows-crates.txt until Prompts 04-05 port the Phase 0/1
+      # crates off Unix-only APIs.
+      - name: Packages
+        id: packages
+        run: |
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            args="$(grep -vE '^[[:space:]]*(#|$)' scripts/ci/windows-crates.txt | sed 's/^/-p /' | tr '\n' ' ')"
+          else
+            args="--workspace"
+          fi
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+
       - name: Clippy
-        # aftersight-capture-macos compiles as an empty library off macOS.
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        # Each *-macos / *-windows / *-linux crate compiles as an empty library off its OS.
+        run: cargo clippy ${{ steps.packages.outputs.args }} --all-targets -- -D warnings
+
+      - name: Unit tests
+        run: cargo nextest run ${{ steps.packages.outputs.args }} --lib --bins --no-tests=pass
+
+      - name: Crate headers
+        run: bash scripts/check-headers.sh
+
+      # docs/ARCHITECTURE.md "Dependency direction", for both workspaces.
+      - name: Dependency direction
+        run: |
+          python3 scripts/check_deps.py
+          python3 -m unittest scripts/test_check_deps.py
+
+      - name: No OS conditionals in platform-neutral crates
+        run: bash scripts/ci/no-cfg-os.sh
+
+      - name: Single egress path
+        run: bash scripts/ci/single-egress.sh
+
+  # Phase 2 S21: the local-only flavor has no cloud provider code, and asking
+  # for both flavors at once does not compile.
+  local-only:
+    name: local-only build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.0
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Linux system packages (pinned list)
+        run: sudo scripts/ci/install-linux-deps.sh
+
+      - name: Build the local-only flavor
+        run: |
+          cargo build -p aftersight-llm --no-default-features --features local-only
+          cargo build -p aftersight-daemon --no-default-features --features local-only
+
+      - name: Both flavors at once must not compile
+        run: |
+          set +e
+          out="$(cargo build -p aftersight-llm --no-default-features --features local-only,cloud-providers 2>&1)"
+          status=$?
+          set -e
+          if [[ $status -eq 0 ]] || ! grep -q "local-only and cloud-providers are mutually exclusive" <<<"$out"; then
+            echo "$out" >&2
+            echo "expected the mutual-exclusion compile error" >&2
+            exit 1
+          fi
+
+  rust-linux:
+    name: rust (linux, full suite)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          # Keep in step with rust-toolchain.toml. The action requires it at this ref.
+          toolchain: 1.100.0
+          components: rustfmt, clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2
+        with:
+          tool: cargo-nextest
+
+      - name: Linux system packages (pinned list)
+        run: sudo scripts/ci/install-linux-deps.sh
+
+      # opusic-sys builds the bundled libopus with cmake (ADR 0031). Runner
+      # images ship it; fail here, clearly, if one stops doing so.
+      - name: Native build tools
+        run: cmake --version
 
       - name: Install bun
         # phase0_client runs the TypeScript client against the test daemon.
@@ -68,20 +179,13 @@ jobs:
           cargo nextest run -p aftersight-api --test mcp_injection
           cargo nextest run -p aftersight-cli -E 'test(the_only_tools_read) | test(corpus_content_stays_inside_its_block)'
 
-      - name: Crate headers
-        run: bash scripts/check-headers.sh
-
-      # docs/ARCHITECTURE.md "Dependency direction", for both workspaces.
-      - name: Dependency direction
-        run: python3 scripts/check_deps.py
-
       # The CLI cannot link the models crate. This is the same check the
       # daemon runs before a model can load, including in a release build.
       - name: Verify the signed model manifest
         run: cargo run -p aftersight-models --offline --example verify_bundled
 
   rust-macos:
-    name: rust (macos)
+    name: rust (macos, full suite)
     runs-on: macos-26
     steps:
       - name: Checkout
@@ -106,16 +210,10 @@ jobs:
         with:
           tool: cargo-nextest
 
-      - name: Format
-        run: cargo fmt --all -- --check
-
       # opusic-sys builds the bundled libopus with cmake (ADR 0031). Runner
       # images ship it; fail here, clearly, if one stops doing so.
       - name: Native build tools
         run: cmake --version
-
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Install bun
         # phase0_client runs the TypeScript client against the test daemon.
@@ -151,12 +249,9 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo nextest run --locked
 
-      - name: Crate headers
-        run: bash scripts/check-headers.sh
-
   security:
     name: security
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

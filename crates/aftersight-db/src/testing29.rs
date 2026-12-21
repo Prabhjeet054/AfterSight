@@ -177,7 +177,7 @@ async fn embed(db: &CaptureDb, transcript: i64, ts: i64, seed: u32) {
             chunks: vec![NewChunk {
                 source: IndexSource::Transcript,
                 ts,
-                text: format!("embedded {transcript}"),
+                text: ["embedded ", &transcript.to_string()].concat(),
                 token_count: 4,
                 members: vec![transcript],
                 join: None,
@@ -219,7 +219,7 @@ impl MediaCleanup for StayFull {
 }
 
 fn file_has(path: &std::path::Path, needle: &[u8]) -> bool {
-    std::fs::read(path).ok().is_some_and(|bytes| bytes.windows(needle.len()).any(|w| w == needle))
+    std::fs::read(path).is_ok_and(|bytes| bytes.windows(needle.len()).any(|w| w == needle))
 }
 
 fn tree_has(dir: &std::path::Path, needle: &[u8]) -> bool {
@@ -291,6 +291,7 @@ async fn forty_days_drops_audio_at_seven_and_text_at_thirty() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn forget_last_fifteen_during_a_meeting_clears_audio_text_vectors_and_canaries() {
     let dir = tempfile::tempdir().expect("tempdir");
     let media = dir.path().join("media");

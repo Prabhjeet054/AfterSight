@@ -48,13 +48,86 @@ app-dev:
     cd apps/desktop
     bun run dev
 
-# Check formatting, lint, tests, crate headers, and dependency direction.
+# Check formatting, lint, tests, crate headers, dependency direction, OS conditionals, and egress.
 ci:
     cargo fmt --all -- --check
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace --all-targets
-    ./scripts/check-headers.sh
+    just _source-checks
+
+# The source checks every CI matrix OS runs.
+_source-checks:
+    bash scripts/check-headers.sh
     python3 scripts/check_deps.py
+    python3 -m unittest scripts/test_check_deps.py
+    bash scripts/ci/no-cfg-os.sh
+    bash scripts/ci/single-egress.sh
+
+# What the CI matrix runs on one OS: fmt, clippy, unit tests, source checks.
+_ci-os os:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$(uname -s)" in
+        Darwin) here=macos ;;
+        Linux) here=linux ;;
+        MINGW* | MSYS* | CYGWIN*) here=windows ;;
+        *) here=unknown ;;
+    esac
+    if [[ "$here" != "{{os}}" ]]; then
+        echo "just ci-{{os}} runs the {{os}} CI job and must run on {{os}} (this is $here)" >&2
+        exit 1
+    fi
+    if [[ "{{os}}" == windows ]]; then
+        packages="$(grep -vE '^[[:space:]]*(#|$)' scripts/ci/windows-crates.txt | sed 's/^/-p /' | tr '\n' ' ')"
+    else
+        packages="--workspace"
+    fi
+    cargo fmt --all -- --check
+    cargo clippy $packages --all-targets -- -D warnings
+    cargo nextest run $packages --lib --bins --no-tests=pass
+    just _source-checks
+
+# The Windows CI job, run on a Windows machine (Git Bash).
+ci-windows:
+    just _ci-os windows
+
+# The Linux CI job, run on Linux. Install system packages first: sudo scripts/ci/install-linux-deps.sh
+ci-linux:
+    just _ci-os linux
+
+# The local-only flavor (no cloud provider code), and the check that it excludes cloud-providers.
+local-only:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build -p aftersight-llm --no-default-features --features local-only
+    cargo build -p aftersight-daemon --no-default-features --features local-only
+    if out="$(cargo build -p aftersight-llm --no-default-features --features local-only,cloud-providers 2>&1)"; then
+        echo "local-only + cloud-providers built; it must not" >&2
+        exit 1
+    fi
+    grep -q "local-only and cloud-providers are mutually exclusive" <<<"$out"
+    echo "local-only ok"
+
+# Platform conformance suites (aftersight-platform/tests, aftersight-capture/tests/conformance).
+conformance:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! compgen -G "crates/aftersight-platform/tests/*.rs" >/dev/null; then
+        echo "no conformance suite yet (Phase 2 Prompt 04); running aftersight-platform unit tests"
+        cargo nextest run -p aftersight-platform --no-tests=pass
+        exit 0
+    fi
+    cargo nextest run -p aftersight-platform -p aftersight-capture -E 'test(/conformance/) | binary(/conformance/)'
+
+# Build the lens SDK and first-party lenses (wasm32-wasip2). Skips until lenses/ exists.
+lens-sdk:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ ! -f lenses/Cargo.toml ]]; then
+        echo "no lens SDK yet (lenses/Cargo.toml absent; Phase 2 Prompt 18)"
+        exit 0
+    fi
+    cargo build --manifest-path lenses/Cargo.toml --target wasm32-wasip2 --release
 
 # Typecheck and test the TypeScript client, and check its generated types are current.
 client-ts:

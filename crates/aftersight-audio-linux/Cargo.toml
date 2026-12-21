@@ -1,0 +1,14 @@
+[package]
+name = "aftersight-audio-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Linux audio backend: PipeWire microphone and per-app capture. Empty off Linux."
+
+[lints]
+workspace = true
+
+# Phase 2 scaffold (P2-01): no dependencies until the crate gains behaviour.
+[dependencies]

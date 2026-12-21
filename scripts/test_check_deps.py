@@ -48,6 +48,44 @@ class Direction(unittest.TestCase):
         self.assertTrue(check(("aftersight-desktop", "aftersight-llm")))
         self.assertEqual(check(("aftersight-desktop", "aftersight-core")), [])
 
+    def test_the_phase2_chain_is_allowed(self):
+        self.assertEqual(check(
+            ("aftersight-platform", "aftersight-fs"),
+            ("aftersight-crypto", "aftersight-platform"),
+            ("aftersight-egress", "aftersight-secrets"),
+            ("aftersight-models", "aftersight-egress"),
+            ("aftersight-vision", "aftersight-governor"),
+            ("aftersight-capture-windows", "aftersight-capture"),
+            ("aftersight-audio-linux", "aftersight-audio"),
+            ("aftersight-adapters", "aftersight-capture"),
+            ("aftersight-memory", "aftersight-adapters"),
+            ("aftersight-llm", "aftersight-memory"),
+            ("aftersight-lens", "aftersight-llm"),
+            ("aftersight-api", "aftersight-lens"),
+            ("aftersight-daemon", "aftersight-capture-linux"),
+        ), [])
+
+    def test_memory_never_depends_on_llm(self):
+        self.assertTrue(check(("aftersight-memory", "aftersight-llm")))
+
+    def test_lens_never_reaches_capture_audio_or_platform(self):
+        for dep in ("aftersight-capture", "aftersight-audio", "aftersight-platform",
+                    "aftersight-capture-windows", "aftersight-audio-linux", "aftersight-capture-macos"):
+            self.assertTrue(check(("aftersight-lens", dep)), dep)
+
+    def test_neutral_crates_never_name_an_os_backend(self):
+        for crate in ("aftersight-api", "aftersight-adapters", "aftersight-memory", "aftersight-llm"):
+            for dep in ("aftersight-capture-windows", "aftersight-audio-linux"):
+                self.assertTrue(check((crate, dep)), f"{crate} -> {dep}")
+
+    def test_backends_of_different_oses_are_siblings(self):
+        self.assertTrue(check(("aftersight-capture-windows", "aftersight-capture-linux")))
+        self.assertTrue(check(("aftersight-vision", "aftersight-embed")))
+
+    def test_egress_sits_below_models(self):
+        self.assertTrue(check(("aftersight-egress", "aftersight-models")))
+        self.assertTrue(check(("aftersight-platform", "aftersight-crypto")))
+
     def test_an_unranked_crate_fails(self):
         self.assertTrue(c.violations(["aftersight-new"], []))
 

@@ -22,7 +22,44 @@ These crates are skeletons for now: headers and safety attributes, no behaviour.
 
 **No captured data ever leaves the device**, in Phase 1 as in Phase 0: no screen frames, text, audio, transcripts, embeddings, or model prompts are uploaded. The only network request the product makes is the update check you start yourself.
 
-The Cargo workspace at the repository root holds eighteen crates under `crates/` (twelve from Phase 0, six Phase 1 skeletons). `apps/desktop` is the Tauri desktop app, which bundles the daemon. `packages/client-ts` is the TypeScript client of the local API, generated from its OpenAPI document; `just openapi` regenerates both.
+The Cargo workspace at the repository root holds twenty-nine crates under `crates/`: those from Phases 0 and 1, and ten Phase 2 skeletons. `apps/desktop` is the Tauri desktop app, which bundles the daemon. `packages/client-ts` is the TypeScript client of the local API, generated from its OpenAPI document; `just openapi` regenerates both.
+
+## Phase 2 scope (in progress)
+
+Phase 2 ("Everywhere & Extensible") builds on Phase 1 without changing its behaviour on macOS. It adds:
+
+- **Windows and Linux**: screen, text, OCR and audio capture with each OS's own keystore, file permissions, IPC and permission model. All three OSes pass one shared platform conformance suite.
+- **An egress firewall** (`aftersight-egress`): the only way any byte leaves the device, with a per-purpose host allowlist and a local ledger of what left, when, where and how big (never the content).
+- **Opt-in cloud providers, redact-first**: cloud LLMs and cloud speech-to-text, off by default. Every payload is built from scrubbed data, scrubbed again, optionally pseudonymized, and shown to you before it is sent. Screenshots never leave the device.
+- **Lenses**: signed WebAssembly plugins with declared, user-granted capabilities and no ambient authority.
+- **Structured memory, per-app adapters, visual search and suggestions** (suggestions are off by default, in-app only, and never act).
+
+Sync, team spaces, a lens marketplace, cloud vision and acting agents are Phase 3. The ten Phase 2 crates are skeletons for now: headers and safety attributes, no behaviour.
+
+### Supported operating systems
+
+| OS | Versions |
+| --- | --- |
+| macOS | 14.2 (Sonoma) or later, Apple silicon |
+| Windows | Windows 10 version 2004 or later, and Windows 11; x64 (ARM64 best-effort) |
+| Linux | Ubuntu 24.04 LTS or Fedora 40 and later; GNOME on Wayland (xdg-desktop-portal + PipeWire), with X11 as the fallback |
+
+Windows and Linux capture arrive in later Phase 2 prompts; until then the product runs on macOS. CI builds and unit-tests the whole workspace on macOS and Linux. On Windows it covers the crates listed in `scripts/ci/windows-crates.txt`, because the Phase 0/1 crates still use Unix-only APIs until Prompts 04 and 05 move them behind platform traits.
+
+### Offline mode is on by default
+
+A fresh install sends nothing. With Offline mode on, the only network requests are a model download or update check that you start yourself. Cloud providers and lens network access need Offline mode off (an admin action, shown in the tray) and a provider or lens you enabled.
+
+### Local-only build
+
+The `local-only` flavor compiles every cloud provider out of the binaries:
+
+```bash
+cargo build -p aftersight-daemon --no-default-features --features local-only
+just local-only   # builds it and checks that it cannot be combined with cloud-providers
+```
+
+The standard build has the cloud providers compiled in but off.
 
 ## Connect an AI assistant (MCP)
 
@@ -50,7 +87,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
-The `justfile` wraps the same checks: `just fmt`, `just lint`, `just test`, and `just ci`. It also defines `just deny`, `just audit`, `just fuzz-smoke`, and `just app-dev` for the gates added with CI and the app.
+The `justfile` wraps the same checks: `just fmt`, `just lint`, `just test`, and `just ci`. It also defines `just deny`, `just audit`, `just fuzz-smoke`, and `just app-dev` for the gates added with CI and the app. Phase 2 adds `just ci-windows` and `just ci-linux` (the CI matrix job, run on that OS), `just local-only`, `just conformance`, and `just lens-sdk`. On Linux, install the system packages first with `sudo scripts/ci/install-linux-deps.sh`.
 
 ## License
 

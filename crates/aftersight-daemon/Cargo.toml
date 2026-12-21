@@ -25,7 +25,7 @@ aftersight-embed = { path = "../aftersight-embed" }
 aftersight-fs = { path = "../aftersight-fs" }
 aftersight-governor = { path = "../aftersight-governor" }
 # The chat answer engine behind the API's chat routes (Prompt 21).
-aftersight-llm = { path = "../aftersight-llm" }
+aftersight-llm = { path = "../aftersight-llm", default-features = false }
 aftersight-models = { path = "../aftersight-models" }
 aftersight-secrets = { path = "../aftersight-secrets" }
 secrecy = { workspace = true }
@@ -49,6 +49,12 @@ serde_json = { workspace = true }
 tempfile = "3"
 
 [features]
+# The standard build has the (opt-in, off by default) cloud providers. The
+# local-only flavor compiles them out:
+#   cargo build -p aftersight-daemon --no-default-features --features local-only
+default = ["cloud-providers"]
+cloud-providers = ["aftersight-llm/cloud-providers"]
+local-only = ["aftersight-llm/local-only"]
 # Forwards to aftersight-crypto. A release build with this feature does not compile.
 # rusqlite is only linked for the mock load-test process, which cannot ship in release.
 test-keystore = ["aftersight-crypto/test-keystore", "dep:rusqlite", "dep:zeroize"]

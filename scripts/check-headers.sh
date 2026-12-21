@@ -5,6 +5,14 @@
 #   aftersight-crypto                 #![deny(unsafe_code)]; #[allow] only on chosen modules
 #   aftersight-capture-macos,         #![deny(unsafe_op_in_unsafe_fn)] and
 #   aftersight-audio-macos              #![cfg_attr(not(target_os = "macos"), forbid(unsafe_code))]
+#   aftersight-capture-windows,       #![deny(unsafe_op_in_unsafe_fn)] and
+#   aftersight-audio-windows            #![cfg_attr(not(target_os = "windows"), forbid(unsafe_code))]
+#   aftersight-capture-linux,         #![deny(unsafe_op_in_unsafe_fn)] and
+#   aftersight-audio-linux              #![cfg_attr(not(target_os = "linux"), forbid(unsafe_code))]
+#   aftersight-platform               #![deny(unsafe_code)] at the root; allow(unsafe_code) only on
+#                                       the `macos`, `windows` and `linux` modules, each
+#                                       cfg'd to its OS, and each file has
+#                                       #![deny(unsafe_op_in_unsafe_fn)]
 #   aftersight-audio                  #![deny(unsafe_code)] at the root; unsafe only in
 #                                       src/ffi.rs, which has #![deny(unsafe_op_in_unsafe_fn)];
 #                                       every other `mod` in lib.rs has #[forbid(unsafe_code)]
@@ -57,6 +65,38 @@ for crate_dir in "${crate_dirs[@]}"; do
                 require '^#!\[deny(unsafe_op_in_unsafe_fn)\]' "missing #![deny(unsafe_op_in_unsafe_fn)]"
                 require '^#!\[cfg_attr(not(target_os = "macos"), forbid(unsafe_code))\]' \
                     "missing the non-macOS #![cfg_attr(..., forbid(unsafe_code))]"
+                ;;
+            aftersight-capture-windows | aftersight-audio-windows | aftersight-capture-linux | aftersight-audio-linux)
+                os="${crate##*-}"
+                require '^#!\[deny(unsafe_op_in_unsafe_fn)\]' "missing #![deny(unsafe_op_in_unsafe_fn)]"
+                require "^#!\\[cfg_attr(not(target_os = \"$os\"), forbid(unsafe_code))\\]" \
+                    "missing the non-$os #![cfg_attr(..., forbid(unsafe_code))]"
+                ;;
+            aftersight-platform)
+                require '^#!\[deny(unsafe_code)\]' "missing #![deny(unsafe_code)]"
+                for os in macos windows linux; do
+                    # `#[cfg(target_os = "<os>")]`, `#[allow(unsafe_code)]`, `mod <os>;`
+                    if ! grep -A2 "^#\[cfg(target_os = \"$os\")\]\$" "$file" | grep -q "^mod $os;"; then
+                        echo "FAIL $rel: mod $os must be declared under #[cfg(target_os = \"$os\")]" >&2
+                        failed=1
+                    fi
+                    module="${crate_dir}src/$os.rs"
+                    if [[ ! -f "$module" ]] || ! grep -q '^#!\[deny(unsafe_op_in_unsafe_fn)\]' "$module"; then
+                        echo "FAIL ${module#"$root"/}: missing, or missing #![deny(unsafe_op_in_unsafe_fn)]" >&2
+                        failed=1
+                    fi
+                done
+                # allow(unsafe_code) only directly above `mod macos|windows|linux;`.
+                bad="$(awk '
+                    /allow\(unsafe_code\)/ { pending = NR; next }
+                    pending && /^mod (macos|windows|linux);/ { pending = 0; next }
+                    pending { print pending; pending = 0 }
+                ' "$file")"
+                others="$(grep -rl 'allow(unsafe_code)' "${crate_dir}src" | grep -v '/src/lib\.rs$' || true)"
+                if [[ -n "$bad" || -n "$others" ]]; then
+                    echo "FAIL $rel: allow(unsafe_code) outside the per-OS module declarations" >&2
+                    failed=1
+                fi
                 ;;
             aftersight-db)
                 require '^#!\[deny(unsafe_code)\]' "missing #![deny(unsafe_code)]"

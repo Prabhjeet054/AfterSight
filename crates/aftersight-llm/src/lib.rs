@@ -18,7 +18,10 @@
 //! - Prompts, retrieved context and answers are never logged, at any level.
 //! - Depends on `aftersight-db` (read-only types) and `aftersight-embed` only
 //!   among the Phase 1 data crates; never on audio or capture.
-//! - The `cloud-providers` feature does not compile.
+//! - The `cloud` module exists only with the `cloud-providers` feature (on by
+//!   default) and is empty until Phase 2 Prompt 13. A `local-only` build
+//!   (`--no-default-features --features local-only`) has no cloud provider
+//!   code; enabling both features is a compile error.
 //! - No `unsafe`: the process lookup behind [`OllamaProcessCheck`] is the
 //!   injected `aftersight_core::PortOwnerProbe` (macOS: `aftersight-capture-macos`).
 //!
@@ -31,8 +34,13 @@
 #![forbid(unsafe_code)]
 #![warn(clippy::pedantic)]
 
+#[cfg(all(feature = "local-only", feature = "cloud-providers"))]
+compile_error!("local-only and cloud-providers are mutually exclusive");
+
+/// Opt-in, redact-first cloud providers (Phase 2, Prompt 13). Empty in the
+/// Phase 2 scaffold; absent from `local-only` builds.
 #[cfg(feature = "cloud-providers")]
-compile_error!("Cloud providers are not allowed in Phase 1. See ADR 0023.");
+pub mod cloud {}
 
 pub mod ask;
 mod endpoint;

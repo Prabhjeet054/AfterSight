@@ -19,6 +19,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "aftersight-adapters"
+version = "0.2.0"
+
+[[package]]
 name = "aftersight-api"
 version = "0.2.0"
 dependencies = [
@@ -83,6 +87,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "aftersight-audio-linux"
+version = "0.2.0"
+
+[[package]]
 name = "aftersight-audio-macos"
 version = "0.2.0"
 dependencies = [
@@ -104,6 +112,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "aftersight-audio-windows"
+version = "0.2.0"
+
+[[package]]
 name = "aftersight-capture"
 version = "0.2.0"
 dependencies = [
@@ -122,6 +134,10 @@ dependencies = [
  "thiserror",
  "tokio",
 ]
+
+[[package]]
+name = "aftersight-capture-linux"
+version = "0.2.0"
 
 [[package]]
 name = "aftersight-capture-macos"
@@ -151,6 +167,10 @@ dependencies = [
  "tempfile",
  "tokio",
 ]
+
+[[package]]
+name = "aftersight-capture-windows"
+version = "0.2.0"
 
 [[package]]
 name = "aftersight-cli"
@@ -269,6 +289,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "aftersight-egress"
+version = "0.2.0"
+
+[[package]]
 name = "aftersight-embed"
 version = "0.2.0"
 dependencies = [
@@ -312,6 +336,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "aftersight-lens"
+version = "0.2.0"
+
+[[package]]
 name = "aftersight-llm"
 version = "0.2.0"
 dependencies = [
@@ -340,6 +368,10 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
 ]
+
+[[package]]
+name = "aftersight-memory"
+version = "0.2.0"
 
 [[package]]
 name = "aftersight-models"
@@ -382,6 +414,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "aftersight-platform"
+version = "0.2.0"
+
+[[package]]
 name = "aftersight-scrub"
 version = "0.2.0"
 dependencies = [
@@ -408,6 +444,10 @@ dependencies = [
  "tempfile",
  "zeroize",
 ]
+
+[[package]]
+name = "aftersight-vision"
+version = "0.2.0"
 
 [[package]]
 name = "ahash"

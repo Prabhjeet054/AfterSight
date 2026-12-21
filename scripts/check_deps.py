@@ -25,29 +25,41 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 # Arrow points at the dependency:
-# core <- config <- fs <- crypto <- secrets/scrub <- models <- db <- governor
-#   <- capture/audio/embed <- capture-macos/audio-macos <- llm <- api <- daemon
+# core <- config <- fs <- platform <- crypto <- secrets/scrub <- egress <- models
+#   <- db <- governor <- capture/audio/embed/vision <- capture-*/audio-*
+#   <- adapters <- memory <- llm <- lens <- api <- daemon
 RANKS = {
     "aftersight-core": 0,
     "aftersight-config": 1,
     "aftersight-fs": 2,
-    "aftersight-crypto": 3,
-    "aftersight-secrets": 4,
-    "aftersight-scrub": 4,
-    "aftersight-models": 5,
-    "aftersight-db": 6,
-    "aftersight-governor": 7,
-    "aftersight-capture": 8,
-    "aftersight-audio": 8,
-    "aftersight-embed": 8,
-    "aftersight-capture-macos": 9,
-    "aftersight-audio-macos": 9,
-    "aftersight-llm": 10,
-    "aftersight-api": 11,
-    "aftersight-daemon": 12,
-    # Test-only: the local HTTPS model host. Above models so it can use it;
-    # TEST_ONLY below keeps it out of every normal and build dependency.
-    "aftersight-models-testkit": 6,
+    "aftersight-platform": 3,
+    "aftersight-crypto": 4,
+    "aftersight-secrets": 5,
+    "aftersight-scrub": 5,
+    "aftersight-egress": 6,
+    "aftersight-models": 7,
+    "aftersight-db": 8,
+    "aftersight-governor": 9,
+    "aftersight-capture": 10,
+    "aftersight-audio": 10,
+    "aftersight-embed": 10,
+    "aftersight-vision": 10,
+    "aftersight-capture-macos": 11,
+    "aftersight-capture-windows": 11,
+    "aftersight-capture-linux": 11,
+    "aftersight-audio-macos": 11,
+    "aftersight-audio-windows": 11,
+    "aftersight-audio-linux": 11,
+    "aftersight-adapters": 12,
+    "aftersight-memory": 13,
+    "aftersight-llm": 14,
+    "aftersight-lens": 15,
+    "aftersight-api": 16,
+    "aftersight-daemon": 17,
+    # Test-only: the local HTTPS model host. At the rank of db, above models
+    # so it can use it; TEST_ONLY below keeps it out of every normal and
+    # build dependency.
+    "aftersight-models-testkit": 8,
 }
 
 # Crates that may only ever be dev-dependencies.
@@ -57,11 +69,15 @@ TEST_ONLY = {"aftersight-models-testkit"}
 CLIENTS = {"aftersight-cli", "aftersight-desktop"}
 CLIENT_ALLOWED = {"aftersight-core", "aftersight-api"}
 
+# The per-OS capture and audio backends.
+OS_BACKENDS = tuple(
+    f"aftersight-{kind}-{os}" for kind in ("capture", "audio") for os in ("macos", "windows", "linux")
+)
+
 # Edges the rank rule would allow and the architecture still forbids.
 BANNED = {
-    # The daemon is the only composition root that names a macOS backend.
-    ("aftersight-api", "aftersight-capture-macos"),
-    ("aftersight-api", "aftersight-audio-macos"),
+    # The daemon is the only composition root that names an OS backend.
+    *(("aftersight-api", b) for b in OS_BACKENDS),
     # The capture database and the credential database stay apart.
     ("aftersight-db", "aftersight-secrets"),
     # Core defines the Redactor trait; scrub implements it.
@@ -69,8 +85,7 @@ BANNED = {
     # The model runtime reads stored text and embeddings, never live capture.
     ("aftersight-llm", "aftersight-capture"),
     ("aftersight-llm", "aftersight-audio"),
-    ("aftersight-llm", "aftersight-capture-macos"),
-    ("aftersight-llm", "aftersight-audio-macos"),
+    *(("aftersight-llm", b) for b in OS_BACKENDS),
     # Ollama models are pinned by digest, not by the model manifest (ADR 0027).
     ("aftersight-llm", "aftersight-models"),
     # Phase 1 crates never open the credential store.
@@ -78,6 +93,16 @@ BANNED = {
     ("aftersight-audio", "aftersight-secrets"),
     ("aftersight-embed", "aftersight-secrets"),
     ("aftersight-llm", "aftersight-secrets"),
+    # Phase 2: adapters and memory are platform-neutral; they read stored,
+    # scrubbed data and never name an OS backend.
+    *(("aftersight-adapters", b) for b in OS_BACKENDS),
+    *(("aftersight-memory", b) for b in OS_BACKENDS),
+    # Lenses never see live capture or OS services: everything goes through
+    # host functions the daemon wires.
+    ("aftersight-lens", "aftersight-capture"),
+    ("aftersight-lens", "aftersight-audio"),
+    ("aftersight-lens", "aftersight-platform"),
+    *(("aftersight-lens", b) for b in OS_BACKENDS),
 }
 
 

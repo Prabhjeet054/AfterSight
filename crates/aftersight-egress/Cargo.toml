@@ -1,0 +1,14 @@
+[package]
+name = "aftersight-egress"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "The only outbound network path: broker, host allowlist, Offline mode, ledger, TLS policy."
+
+[lints]
+workspace = true
+
+# Phase 2 scaffold (P2-01): no dependencies until the crate gains behaviour.
+[dependencies]

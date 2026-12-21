@@ -23,6 +23,13 @@ fn invalid() -> StatementError {
     StatementError::Db(DbError::Invalid)
 }
 
+/// Detach voiceprints from an audio chunk that is about to be deleted
+/// (`?1` = the chunk id), so a kept voiceprint survives the chunk delete.
+/// Prepared once per batch by `delete_chunk_ids` in `lifecycle.rs`; kept here
+/// so every statement on `speaker_embeddings` lives in this file.
+pub(crate) const DETACH_EMBEDDINGS_FROM_CHUNK: &str =
+    "UPDATE speaker_embeddings SET source_chunk_id = NULL WHERE source_chunk_id = ?1";
+
 pub(crate) fn validate_speaker(speaker: &ChunkSpeakerWrite) -> Result<(), DbError> {
     let ref_ok = match speaker.speaker {
         SpeakerRef::Existing(id) => id.as_raw() > 0,

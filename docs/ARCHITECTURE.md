@@ -229,48 +229,64 @@ New ADRs written during Phase 1 take the next free number from 0029: [0029](adr/
 
 ## Dependency direction
 
-Ranks increase toward the composition root. A workspace crate may depend on a crate of strictly lower rank. An edge to the same rank or a higher rank is forbidden.
+Ranks increase toward the composition root. A workspace crate may depend on a crate of strictly lower rank. An edge to the same rank or a higher rank is forbidden. Phase 2 (Prompt 01) inserted `aftersight-platform` and `aftersight-egress` and moved `aftersight-llm` above the new memory crates; every Phase 1 edge still points down.
 
 | Rank | Crate |
 | --- | --- |
 | 0 | `aftersight-core` |
 | 1 | `aftersight-config` |
 | 2 | `aftersight-fs` |
-| 3 | `aftersight-crypto` |
-| 4 | `aftersight-secrets` and `aftersight-scrub` (siblings) |
-| 5 | `aftersight-models` (Phase 1) |
-| 6 | `aftersight-db` |
-| 7 | `aftersight-governor` (Phase 1) |
-| 8 | `aftersight-capture`, `aftersight-audio`, and `aftersight-embed` (siblings; audio and embed are Phase 1) |
-| 9 | `aftersight-capture-macos` and `aftersight-audio-macos` (siblings; audio-macos is Phase 1) |
-| 10 | `aftersight-llm` (Phase 1) |
-| 11 | `aftersight-api` |
-| 12 | `aftersight-daemon` |
-| 6 (test only) | `aftersight-models-testkit`: the local HTTPS model host for tests. `scripts/check_deps.py` fails any edge to it that is not a dev-dependency. |
+| 3 | `aftersight-platform` (Phase 2) |
+| 4 | `aftersight-crypto` |
+| 5 | `aftersight-secrets` and `aftersight-scrub` (siblings) |
+| 6 | `aftersight-egress` (Phase 2) |
+| 7 | `aftersight-models` (Phase 1) |
+| 8 | `aftersight-db` |
+| 9 | `aftersight-governor` (Phase 1) |
+| 10 | `aftersight-capture`, `aftersight-audio`, `aftersight-embed`, and `aftersight-vision` (siblings; audio and embed are Phase 1, vision Phase 2) |
+| 11 | `aftersight-capture-macos`, `-capture-windows`, `-capture-linux`, `aftersight-audio-macos`, `-audio-windows`, `-audio-linux` (siblings; the Windows and Linux crates are Phase 2) |
+| 12 | `aftersight-adapters` (Phase 2) |
+| 13 | `aftersight-memory` (Phase 2) |
+| 14 | `aftersight-llm` (Phase 1) |
+| 15 | `aftersight-lens` (Phase 2) |
+| 16 | `aftersight-api` |
+| 17 | `aftersight-daemon` |
+| 8 (test only) | `aftersight-models-testkit`: the local HTTPS model host for tests. `scripts/check_deps.py` fails any edge to it that is not a dev-dependency. |
 
 Written with the arrow pointing at the dependency:
 
 ```
-core <- config <- fs <- crypto <- secrets/scrub <- models <- db <- governor
-  <- capture/audio/embed <- capture-macos/audio-macos <- llm <- api <- daemon
+core <- config <- fs <- platform <- crypto <- secrets/scrub <- egress <- models <- db
+  <- governor <- capture/audio/embed/vision <- capture-*/audio-* <- adapters <- memory
+  <- llm <- lens <- api <- daemon
 ```
 
 `aftersight-cli` is not on this stack. It depends only on API client types (the client module of `aftersight-api`) and on `aftersight-core` for ids, clocks, and error codes. It does not depend on the daemon, the database, capture, audio, models, crypto, or the secrets store. The desktop app's `src-tauri` crate follows the same rule.
 
 Extra edges the rank rule would allow and this document still forbids:
 
-- `aftersight-api` does not depend on `aftersight-capture-macos` or `aftersight-audio-macos`. The daemon is the only composition root that names a macOS backend.
-- `aftersight-llm` does not depend on `aftersight-audio`, `aftersight-capture`, or their macOS backends. It may depend on `aftersight-db` (read-only types) and `aftersight-embed`: the model runtime reads stored, scrubbed text, never live capture.
+- `aftersight-api` does not depend on any OS backend (`aftersight-capture-{macos,windows,linux}`, `aftersight-audio-{macos,windows,linux}`). The daemon is the only composition root that names an OS backend.
+- `aftersight-llm` does not depend on `aftersight-audio`, `aftersight-capture`, or any OS backend. It may depend on `aftersight-db` (read-only types) and `aftersight-embed`: the model runtime reads stored, scrubbed text, never live capture.
+- `aftersight-memory` never depends on `aftersight-llm` (the rank rule already forbids it). Episode summaries go through a `Summarizer` trait defined in `aftersight-memory` and implemented in `aftersight-llm`; the daemon wires the two.
+- `aftersight-adapters` and `aftersight-memory` do not depend on any OS backend: they read stored, scrubbed data and behave identically on every OS.
+- `aftersight-lens` does not depend on `aftersight-capture`, `aftersight-audio`, `aftersight-platform`, or any OS backend. Lenses see data only through host functions the daemon wires.
 - `aftersight-db` does not depend on `aftersight-secrets`. The capture database and the credential database stay apart.
 - `aftersight-api` depends on `aftersight-scrub` only for the second scrub pass on MCP output.
 - `aftersight-core` does not depend on `aftersight-scrub`. Core defines a `Redactor` trait; scrub implements it.
-- Siblings at one rank do not depend on each other (`secrets`/`scrub`, `capture`/`audio`/`embed`, `capture-macos`/`audio-macos`).
+- Siblings at one rank do not depend on each other (`secrets`/`scrub`, `capture`/`audio`/`embed`/`vision`, the six OS backends).
 - `aftersight-llm` does not depend on `aftersight-models`: Ollama models are pinned by digest, not by the model manifest ([ADR 0027](adr/0027-local-llm-via-ollama.md)).
-- `aftersight-models`, `aftersight-audio`, `aftersight-embed`, and `aftersight-llm` do not depend on `aftersight-secrets`. Phase 1 has no provider API keys to store.
+- `aftersight-models`, `aftersight-audio`, `aftersight-embed`, and `aftersight-llm` do not depend on `aftersight-secrets`. Until cloud providers land (Phase 2 Prompt 13) there are no provider API keys to store.
 
 `scripts/check_deps.py` enforces all of this from `cargo metadata` for the root workspace and `apps/desktop/src-tauri`: an edge to the same or a higher rank, a banned edge, a client depending on anything outside `{aftersight-core, aftersight-api}`, or a workspace crate with no rank fails CI. Its unit tests are `scripts/test_check_deps.py`. A new crate is added to the table here and to `RANKS` in the script in the same change.
 
 Dev-dependencies follow the same direction. `proptest` is a dev-dependency only.
+
+### Phase 2 source checks
+
+Two more CI checks, run on every OS of the matrix (`scripts/ci/`):
+
+- `no-cfg-os.sh`: `aftersight-capture`, `-audio`, `-embed`, `-vision`, `-adapters`, `-memory`, `-llm`, `-lens` and `-api` contain no OS conditional (`target_os`, `target_family`, `cfg(unix)`, `cfg(windows)`) in any `.rs` file or `Cargo.toml`. OS code lives in the `*-macos`, `*-windows` and `*-linux` crates, the per-OS modules of `aftersight-platform`, and the daemon. Four Phase 1 files that predate the rule are listed in the script with their exact hit counts (the CoreML/Metal build features of audio and embed, the CoreML provider choice in `embed/src/onnx.rs`, and an API test helper that lists listening sockets); one more conditional in any of them still fails.
+- `single-egress.sh`: no crate but `aftersight-egress` depends on an HTTP client (`reqwest`, `ureq`, `isahc`, hyper or hyper-util with a client feature, and the rest of the Phase 1 list) or uses an outbound socket API (`TcpStream`, `UdpSocket`, `ToSocketAddrs`, `lookup_host`, hyper's client) in `src/`. Exempt by path: the API listener (`aftersight-api/src/listen.rs`) and the API's Unix-socket client; the loopback-only Ollama client (`aftersight-llm/src/http.rs`, which never goes through the broker); the test-only model host. `aftersight-models` is exempt only until Prompt 11 moves model downloads onto the broker. This replaces the Phase 1 grep test in `aftersight-models/tests/network_boundary.rs`.
 
 ## Crates
 
@@ -822,7 +838,7 @@ trait LlmProvider: Send + Sync {                     // no tool calling: the mod
     fn generate_stream(&self, req: GenerateRequest, cancel: CancellationToken) -> BoxStream<'_, Result<Token, LlmError>>;
 }
 struct OllamaProvider;   // loopback-only pinned SocketAddr; no redirects; no proxies; digest pinned; listener-process check
-#[cfg(feature = "cloud-providers")] compile_error!(...); // the cloud slot; must not build in Phase 1
+#[cfg(feature = "cloud-providers")] pub mod cloud {} // Phase 2 slot (default on, empty until P2-13); local-only + cloud-providers = compile_error!
 
 struct AnswerEngine;     // ADR 0037
 impl AnswerEngine {
@@ -869,6 +885,29 @@ Dependencies forbidden (enforced by `scripts/check_deps.py`): `aftersight-audio`
 - **aftersight-daemon:** wires everything in the startup order keys → DB → model verification → governor → screen → audio (only with consent ack and permission) → meeting detector → indexer → LLM (only if enabled) → API. A Phase 1 failure degrades that component and never stops screen capture.
 - **aftersight-cli:** `audio`, `meetings`, `transcripts`, `models`, `index`, `ask`, `speakers`; exit code 5 = feature disabled or not configured.
 
+### Phase 2 crates
+
+Added as skeletons in Phase 2 Prompt 01: a `//!` header (purpose, invariants, must never) and safety attributes, no behaviour and no dependencies. Later prompts fill them in.
+
+| Crate | Responsibility | `unsafe` rule |
+| --- | --- | --- |
+| `aftersight-platform` | OS-neutral traits (`KeyStore`, `SecurePerms`, `IpcTransport`, `SessionState`, `PowerSource`, `ProcessIdentity`) and the conformance suite. | `#![deny(unsafe_code)]` at the root; `#[allow(unsafe_code)]` only on the `macos`, `windows` and `linux` modules, each compiled only on its OS, each with `#![deny(unsafe_op_in_unsafe_fn)]`. |
+| `aftersight-egress` | The only outbound network path: broker, per-purpose allowlist, Offline mode (on by default), ledger, TLS policy. | `#![forbid(unsafe_code)]` |
+| `aftersight-capture-windows` | Windows.Graphics.Capture, UI Automation, Windows.Media.Ocr, WinEvent hooks, WTS session state. | `#![deny(unsafe_op_in_unsafe_fn)]`; `forbid(unsafe_code)` off Windows. |
+| `aftersight-capture-linux` | Portal ScreenCast + PipeWire, X11 fallback, AT-SPI2, Tesseract, logind / ScreenSaver. | `#![deny(unsafe_op_in_unsafe_fn)]`; `forbid(unsafe_code)` off Linux. |
+| `aftersight-audio-windows` | WASAPI microphone and process loopback. | as capture-windows |
+| `aftersight-audio-linux` | PipeWire microphone and per-app capture. | as capture-linux |
+| `aftersight-vision` | Image embeddings over already-redacted screenshots, image indexer. | `#![forbid(unsafe_code)]` |
+| `aftersight-adapters` | Per-app structured context extractors (pure functions). | `#![forbid(unsafe_code)]` |
+| `aftersight-memory` | Entities, mentions, episodes, suggestion engine; defines `Summarizer`. | `#![forbid(unsafe_code)]` |
+| `aftersight-lens` | wasmtime host, WIT interface, manifests, signing, capability broker, per-lens storage. | `#![forbid(unsafe_code)]` (wasmtime's `unsafe` is reviewed as a dependency) |
+
+Each `*-windows` crate compiles to an empty library off Windows, and each `*-linux` crate off Linux, with the same pattern as `aftersight-capture-macos`. `scripts/check-headers.sh` enforces the attributes above.
+
+CI runs a matrix of macos-14, windows-2022 and ubuntu-24.04: format, clippy, unit tests, and the source checks (headers, dependency direction, `no-cfg-os.sh`, `single-egress.sh`). macOS and Linux build the whole workspace. Windows builds the crates in `scripts/ci/windows-crates.txt`: the Phase 0/1 crates (`fs`, `config`, `core`, `crypto`, `secrets`, `db`, `models`, `audio`, `api`, `cli`, `daemon`) use Unix-only APIs without a Windows path. Prompt 04 moves those behind `aftersight-platform` traits and Prompt 05 adds the Windows implementations, and the list grows until the Windows leg can build `--workspace`. Linux system packages come from one pinned script, `scripts/ci/install-linux-deps.sh`.
+
+`aftersight-llm` features (Phase 2 Prompt 01): `cloud-providers` is on by default and holds an empty `cloud` module until Prompt 13. `local-only` builds compile every cloud provider out (`cargo build -p aftersight-daemon --no-default-features --features local-only`, or `just local-only`). Enabling both is a compile error: "local-only and cloud-providers are mutually exclusive". `aftersight-api` depends on `aftersight-llm` without default features; the daemon's `cloud-providers` and `local-only` features choose the flavor.
+
 ## Desktop app and TypeScript client
 
 `apps/desktop` is Tauri 2 with React 18, TypeScript (strict), Vite, Tailwind, Radix UI primitives, and Zustand, built with bun. `src-tauri` is its own Cargo workspace and follows the CLI's dependency rule: `aftersight-core` and `aftersight-api` only.
@@ -897,6 +936,8 @@ See [ADR 0018](adr/0018-desktop-app.md).
 `packages/client-ts` is a Node and Bun client for the CLI's scripts, the MCP server, tests, and external tools. The webview does not use it: it talks to Rust over Tauri IPC and never holds a token. Types are generated from the committed `openapi.json` with openapi-typescript. The client requires a token at construction, sends it only in `Authorization`, and redacts it from `inspect`, `JSON.stringify`, and errors. It speaks HTTP over the Unix socket or `127.0.0.1`, maps each `AS-API-*` code to a typed error class, and treats response bodies as untrusted data. CI fails when the generated types differ from `openapi.json`.
 
 ## Phase boundaries
+
+Phase 2 (in progress) adds Windows and Linux, the egress firewall, opt-in redact-first cloud providers, lenses, structured memory, per-app adapters, visual search and suggestions; see the Phase 2 crates above. It leaves seams for Phase 3 (sync, team spaces and enterprise policy, a lens marketplace, cloud vision, acting lenses) without implementing them.
 
 Phase 1 builds audio, semantic search, and local chat on the Phase 0 seams. It does not implement Windows and Linux capture, the WASM plugin ("lens") runtime and egress firewall, cloud LLM or STT providers, structured memory, visual (CLIP-style) image search (Phase 2), or end-to-end-encrypted sync and team features (Phase 3). It leaves seams for them: `AudioSource` and `ScreenSource` traits with no macOS types, an `LlmProvider` trait whose cloud slot is compiled out, and reserved `SyncRoot` and `Lens` key classes. Those seams are not implementations.
 

@@ -1276,9 +1276,7 @@ fn delete_chunk_ids(
             )
             .map_err(|err| statement_error(&err))?;
         let mut detach = tx
-            .prepare(
-                "UPDATE speaker_embeddings SET source_chunk_id = NULL WHERE source_chunk_id = ?1",
-            )
+            .prepare(crate::speaker_sql::DETACH_EMBEDDINGS_FROM_CHUNK)
             .map_err(|err| statement_error(&err))?;
         let mut drop_chunk = tx
             .prepare("DELETE FROM audio_chunks WHERE id = ?1")
