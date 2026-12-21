@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use aftersight_core::{CoreError, SegmentId};
+use aftersight_core::{CoreError, LensId, SegmentId};
 use proptest::prelude::*;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -11,8 +11,9 @@ use crate::{
     derive_key as try_derive_key, key_check_value, rewrap_audio_segment_key, rewrap_segment_key,
     unwrap_audio_segment_key, unwrap_segment_key, verify_key_check, wrap_audio_segment_key,
     wrap_segment_key, CryptoError, DerivedKey, InMemoryStore, KeyCheckFailure, KeyClass, KeyStore,
-    MasterKey, ReservedClass, SegmentKey,
+    LensKey, MasterKey, ReservedClass, SegmentKey,
 };
+use crate::{rewrap_lens_key, unwrap_lens_key, wrap_lens_key, WrappedLensKey};
 
 /// Derives a key for a class that is not reserved.
 fn derive_key(master: &MasterKey, class: KeyClass, context: &[u8]) -> DerivedKey {
@@ -27,6 +28,10 @@ fn master_bytes(key: &MasterKey) -> [u8; 32] {
 }
 
 fn derived_bytes(key: &DerivedKey) -> [u8; 32] {
+    key.with_key(|bytes| *bytes)
+}
+
+fn lens_bytes(key: &LensKey) -> [u8; 32] {
     key.with_key(|bytes| *bytes)
 }
 
@@ -125,6 +130,8 @@ fn hex(bytes: &[u8; 32]) -> String {
 /// (commit 7a8144f, the last change to this crate before Phase 1) and checked
 /// against an independent HKDF-SHA256 (RFC 5869, empty salt) over the
 /// documented info strings.
+/// Re-recorded by running the v0.2.0 code (HEAD 541d17e) in P2-03 testing:
+/// every value matched.
 /// If any value changes, every v0.1.0 database, media file, token hash, and
 /// audit chain becomes unreadable. Never update these values to make a test pass.
 #[test]
@@ -172,13 +179,201 @@ fn reserved_classes_derive_nothing() {
         panic!("SyncRoot derived a key");
     };
     assert_eq!(sync, CryptoError::Reserved(ReservedClass::SyncRoot));
-    let Err(lens) = try_derive_key(&master, KeyClass::Lens, b"ctx") else {
-        panic!("Lens derived a key");
+    let Err(policy) = try_derive_key(&master, KeyClass::PolicyRoot, b"ctx") else {
+        panic!("PolicyRoot derived a key");
     };
-    assert_eq!(lens, CryptoError::Reserved(ReservedClass::Lens));
-    let core: CoreError = lens.into();
+    assert_eq!(policy, CryptoError::Reserved(ReservedClass::PolicyRoot));
+    let core: CoreError = policy.into();
     assert_eq!(core.kind(), aftersight_core::ErrorKind::Crypto);
     assert_eq!(core.message(), "key class is reserved for a later phase");
+}
+
+/// Phase 1 keys for master `[0x5A; 32]`. Recorded by running the v0.2.0 code
+/// (HEAD 541d17e, crypto unchanged since 05865ff) and checked against an
+/// independent HKDF-SHA256 over the documented info strings. Never update these
+/// values to make a test pass: every v0.2.0 audio file depends on them.
+#[test]
+fn phase_1_key_classes_derive_byte_identical_keys() {
+    let master = fixed_master(0x5A);
+    let golden: [(KeyClass, &[u8], &str); 3] = [
+        (
+            KeyClass::AudioRoot,
+            b"",
+            "34915af5c1810350a947e1dac3151306afbd4442e463c45cb8ad7cf632f58a20",
+        ),
+        (
+            KeyClass::AudioSegment(SegmentId::from_raw(7)),
+            b"seg",
+            "d19fd00080747353079d92913bd6fc551ea4ea349ed5691157fec1958da8493c",
+        ),
+        (
+            KeyClass::AudioSegment(SegmentId::from_raw(-1)),
+            b"",
+            "1a24676231fc7d42c34fb725bbb9ed01423cd78895549328de70bca3244785da",
+        ),
+    ];
+    for (class, context, expected) in golden {
+        let derived = derive_key(&master, class, context);
+        assert_eq!(hex(&derived_bytes(&derived)), expected, "class {}", class.label());
+    }
+}
+
+/// Phase 2 classes, pinned from their first release so later versions cannot
+/// drift. Checked against an independent HKDF-SHA256.
+#[test]
+fn phase_2_key_classes_derive_pinned_keys() {
+    let master = fixed_master(0x5A);
+    let golden: [(KeyClass, &[u8], &str); 3] = [
+        (
+            KeyClass::LensRoot,
+            b"",
+            "83964e3b7212550a8f464d2b0354544bf4ed9ac127db2196f60ac4cfc6098b15",
+        ),
+        (
+            KeyClass::Lens(LensId::from_raw(3)),
+            b"ctx",
+            "f6ee1435dc16a4132971f91288c5fe22e742d68a39a259b1d3caf1741a8391f4",
+        ),
+        (
+            KeyClass::Pseudonym,
+            b"",
+            "80fc3b89f4d26e96b8d2a904f95901454e13378016280f48ff91e3398e20d5aa",
+        ),
+    ];
+    for (class, context, expected) in golden {
+        let derived = derive_key(&master, class, context);
+        assert_eq!(hex(&derived_bytes(&derived)), expected, "class {}", class.label());
+    }
+}
+
+#[test]
+fn phase_2_classes_are_distinct_from_every_earlier_class() {
+    let master = fixed_master(4);
+    let earlier = [
+        KeyClass::Db,
+        KeyClass::MediaRoot,
+        KeyClass::Secrets,
+        KeyClass::TokenHmac,
+        KeyClass::Audit,
+        KeyClass::AudioRoot,
+    ];
+    let mut seen: HashSet<[u8; 32]> =
+        earlier.iter().map(|class| derived_bytes(&derive_key(&master, *class, b""))).collect();
+    for class in [KeyClass::LensRoot, KeyClass::Pseudonym, KeyClass::Lens(LensId::from_raw(1))] {
+        assert!(seen.insert(derived_bytes(&derive_key(&master, class, b""))), "{}", class.label());
+    }
+    // A lens id never collides with the media or audio segment of the same id.
+    let lens = derived_bytes(&derive_key(&master, KeyClass::Lens(LensId::from_raw(9)), b""));
+    let media =
+        derived_bytes(&derive_key(&master, KeyClass::MediaSegment(SegmentId::from_raw(9)), b""));
+    assert_ne!(lens, media);
+}
+
+/// Lens keys for 1,000 random lens ids: no two lenses share a key, and no
+/// lens key equals the media or audio segment key of the same id.
+#[test]
+fn a_thousand_lens_ids_give_zero_collisions_with_each_other_or_media_and_audio() {
+    let master = fixed_master(12);
+    let mut rng = StdRng::seed_from_u64(0x1E45_0003);
+    let mut ids = HashSet::new();
+    while ids.len() < 1000 {
+        ids.insert(rng.random::<i64>());
+    }
+    let mut seen = HashSet::new();
+    for id in &ids {
+        for class in [
+            KeyClass::Lens(LensId::from_raw(*id)),
+            KeyClass::MediaSegment(SegmentId::from_raw(*id)),
+            KeyClass::AudioSegment(SegmentId::from_raw(*id)),
+        ] {
+            assert!(
+                seen.insert(derived_bytes(&derive_key(&master, class, b""))),
+                "collision at {id}"
+            );
+        }
+    }
+    assert_eq!(seen.len(), 3000);
+    // And none equals a root or a fixed class.
+    for class in [
+        KeyClass::Db,
+        KeyClass::MediaRoot,
+        KeyClass::AudioRoot,
+        KeyClass::LensRoot,
+        KeyClass::Pseudonym,
+        KeyClass::Secrets,
+        KeyClass::TokenHmac,
+        KeyClass::Audit,
+    ] {
+        assert!(!seen.contains(&derived_bytes(&derive_key(&master, class, b""))));
+    }
+}
+
+/// 1,000 random lens keys wrapped and unwrapped: each round-trips, and each
+/// random key is distinct.
+#[test]
+fn a_thousand_wrapped_lens_keys_round_trip_and_are_distinct() {
+    let lens_root = derive_key(&fixed_master(13), KeyClass::LensRoot, b"");
+    let mut keys = HashSet::new();
+    for raw in 0..1000_i64 {
+        let lens = LensId::from_raw(raw);
+        let (key, wrapped) = must(wrap_lens_key(&lens_root, lens));
+        let stored = must(WrappedLensKey::from_bytes(wrapped.as_bytes()));
+        assert_eq!(lens_bytes(&must(unwrap_lens_key(&lens_root, lens, &stored))), lens_bytes(&key));
+        assert!(keys.insert(lens_bytes(&key)));
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1000))]
+    #[test]
+    fn lens_keys_differ_per_id_and_from_media_and_audio(id in any::<i64>(), other in any::<i64>()) {
+        let master = fixed_master(14);
+        let lens = derived_bytes(&derive_key(&master, KeyClass::Lens(LensId::from_raw(id)), b""));
+        let media = derived_bytes(&derive_key(&master, KeyClass::MediaSegment(SegmentId::from_raw(id)), b""));
+        let audio = derived_bytes(&derive_key(&master, KeyClass::AudioSegment(SegmentId::from_raw(id)), b""));
+        prop_assert_ne!(lens, media);
+        prop_assert_ne!(lens, audio);
+        prop_assume!(id != other);
+        let lens_other = derive_key(&master, KeyClass::Lens(LensId::from_raw(other)), b"");
+        prop_assert_ne!(lens, derived_bytes(&lens_other));
+    }
+}
+
+#[test]
+fn wrapped_lens_keys_round_trip_rewrap_and_stay_in_their_domain() {
+    let master = fixed_master(1);
+    let lens_root = derive_key(&master, KeyClass::LensRoot, b"");
+    let media_root = derive_key(&master, KeyClass::MediaRoot, b"");
+    let lens = LensId::from_raw(42);
+    let (key, wrapped) = must(wrap_lens_key(&lens_root, lens));
+    let opened = must(unwrap_lens_key(&lens_root, lens, &wrapped));
+    assert_eq!(lens_bytes(&key), lens_bytes(&opened));
+
+    // Another lens id, another root, or a media-domain open fails.
+    assert!(unwrap_lens_key(&lens_root, LensId::from_raw(43), &wrapped).is_err());
+    assert!(unwrap_lens_key(&media_root, lens, &wrapped).is_err());
+    let as_segment = must(crate::WrappedSegmentKey::from_bytes(wrapped.as_bytes()));
+    assert!(unwrap_segment_key(&lens_root, SegmentId::from_raw(42), &as_segment).is_err());
+    assert!(unwrap_audio_segment_key(&lens_root, SegmentId::from_raw(42), &as_segment).is_err());
+    // A media key wrapped under the same bytes never opens as a lens key.
+    let (_, media_wrapped) = must(wrap_segment_key(&lens_root, SegmentId::from_raw(42)));
+    let as_lens = must(WrappedLensKey::from_bytes(media_wrapped.as_bytes()));
+    assert!(unwrap_lens_key(&lens_root, lens, &as_lens).is_err());
+
+    // Rotation keeps the lens key and changes the blob.
+    let new_root = derive_key(&fixed_master(2), KeyClass::LensRoot, b"");
+    let rewrapped = must(rewrap_lens_key(&lens_root, &new_root, lens, &wrapped));
+    assert_ne!(rewrapped.as_bytes(), wrapped.as_bytes());
+    assert_eq!(lens_bytes(&must(unwrap_lens_key(&new_root, lens, &rewrapped))), lens_bytes(&key));
+    assert!(unwrap_lens_key(&lens_root, lens, &rewrapped).is_err());
+
+    // Tampering and bad framing fail closed.
+    let mut bytes = *wrapped.as_bytes();
+    bytes[30] ^= 1;
+    assert!(unwrap_lens_key(&lens_root, lens, &must(WrappedLensKey::from_bytes(&bytes))).is_err());
+    assert!(WrappedLensKey::from_bytes(&bytes[1..]).is_err());
+    bytes[0] = 2;
+    assert!(WrappedLensKey::from_bytes(&bytes).is_err());
 }
 
 #[test]

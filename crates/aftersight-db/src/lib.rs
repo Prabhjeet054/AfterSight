@@ -129,6 +129,8 @@ mod lifecycle_tests;
 #[cfg(test)]
 mod phase1_lifecycle;
 #[cfg(test)]
+mod phase2_schema_tests;
+#[cfg(test)]
 mod search_load;
 #[cfg(test)]
 mod search_tests;

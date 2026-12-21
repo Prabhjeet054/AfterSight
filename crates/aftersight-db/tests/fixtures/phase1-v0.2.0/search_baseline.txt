@@ -1,0 +1,8 @@
+keyword:fixturecanary hits=[2:-0.000001:fixturecanary v020 atlas roadmap token [REDACTED:APIKEY]][1:-0.000001:fixturecanary v020 editing billing-service invoice totals][3:-0.000001:fixturecanary v020 meeting notes follow up with Dana]
+keyword:invoice hits=[1:-0.504924:fixturecanary v020 editing billing-service invoice totals]
+keyword:roadmap hits=[2:-0.731787:fixturecanary v020 atlas roadmap token [REDACTED:APIKEY]]
+transcript:fixturespoken mode=Keyword degraded=None hits=[Transcript:1:0.016393:[Keyword]:fixturespoken v020 ship the invoice fix by friday]
+transcript:invoice mode=Keyword degraded=None hits=[Transcript:1:0.016393:[Keyword]:fixturespoken v020 ship the invoice fix by friday][Frame:1:0.016393:[Keyword]:fixturecanary v020 editing billing-service invoice totals]
+hybrid:invoice mode=Hybrid degraded=None hits=[Transcript:1:0.032787:[Keyword, Semantic]:fixturespoken v020 ship the invoice fix by friday][Frame:1:0.032522:[Keyword, Semantic]:fixturecanary v020 editing billing-service invoice totals]
+hybrid:roadmap mode=Hybrid degraded=None hits=[Frame:2:0.016393:[Keyword]:fixturecanary v020 atlas roadmap token [REDACTED:APIKEY]][Frame:1:0.016393:[Semantic]:fixturecanary v020 editing billing-service invoice totals][Transcript:1:0.016129:[Semantic]:fixturespoken v020 ship the invoice fix by friday]
+semantic:seed3 mode=Semantic degraded=None hits=[Frame:1:0.016393:[Semantic]:fixturecanary v020 editing billing-service invoice totals][Transcript:1:0.016129:[Semantic]:fixturespoken v020 ship the invoice fix by friday]

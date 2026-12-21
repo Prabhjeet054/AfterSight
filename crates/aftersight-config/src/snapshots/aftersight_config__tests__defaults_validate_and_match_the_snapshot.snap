@@ -6,7 +6,7 @@ expression: settings.to_toml().unwrap()
 # There is no setting that disables API authentication. Every route except
 # GET /v1/ping requires a bearer token.
 
-schema_version = 2
+schema_version = 3
 
 [capture]
 enabled = true
@@ -72,6 +72,9 @@ excluded_bundle_ids = [
     "com.facebook.archon",
 ]
 share_speaker_names = false
+share_people = false
+share_entities = true
+visual_search = true
 
 [audio]
 enabled = false
@@ -108,3 +111,82 @@ max_context_tokens = 8192
 pause_ml_on_battery_below = 30
 max_ml_cores = 2
 thermal_backoff = true
+
+[egress]
+offline_mode = true
+proxy = "none"
+update_checks = false
+
+[cloud]
+llm_provider = "none"
+stt_provider = "none"
+approval = "preview"
+pseudonymize = true
+send_audio_transcripts = false
+local_only_bundle_ids = [
+    "com.1password.1password",
+    "com.agilebits.onepassword7",
+    "com.bitwarden.desktop",
+    "com.lastpass.LastPass",
+    "com.dashlane.Dashlane",
+    "org.keepassxc.keepassxc",
+    "com.apple.Passwords",
+    "com.apple.keychainaccess",
+    "com.apple.Health",
+    "com.apple.Wallet",
+]
+local_only_hosts = [
+    "*.gov",
+    "*.mil",
+    "*.gov.uk",
+    "*.gov.au",
+    "*.gc.ca",
+    "*.gov.in",
+    "*.europa.eu",
+    "*.1password.com",
+    "*.bitwarden.com",
+    "*.lastpass.com",
+    "*.dashlane.com",
+    "*.paypal.com",
+    "*.stripe.com",
+    "*.chase.com",
+    "*.bankofamerica.com",
+    "*.wellsfargo.com",
+    "*.citi.com",
+    "*.hsbc.com",
+    "*.mychart.com",
+    "*.nhs.uk",
+]
+monthly_budget_usd = 0
+
+[lenses]
+enabled = true
+allow_unsigned = false
+default_memory_mb = 64
+default_fuel = 1000000000
+max_runs_per_hour = 60
+
+[memory]
+entities_enabled = true
+people_entities = true
+episodes_enabled = true
+episode_summaries = "off"
+suggestions_enabled = false
+max_suggestions_per_day = 5
+os_notifications = "generic"
+
+[memory.quiet_hours]
+enabled = true
+start = "22:00"
+end = "08:00"
+
+[vision]
+enabled = true
+index_on_battery = false
+
+[platform.linux]
+capture_backend = "auto"
+keystore = "secret_service"
+
+[platform.windows]
+capture_mode = "window"

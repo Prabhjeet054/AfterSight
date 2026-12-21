@@ -7,6 +7,9 @@ use crate::migrate::{Migrator, CURRENT_SCHEMA_VERSION};
 use crate::phase1::{
     AudioDevices, AudioSettings, ConsentSettings, GovernorSettings, LlmSettings, SearchSettings,
 };
+use crate::phase2::{
+    CloudSettings, EgressSettings, LensSettings, MemorySettings, PlatformSettings, VisionSettings,
+};
 
 /// Bundle ids excluded before a frame is captured.
 ///
@@ -84,7 +87,7 @@ const TOML_HEADER: &str = "\
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
-    /// File shape this build writes. Version 1 files are migrated to 2 on load.
+    /// File shape this build writes. Older files are migrated to 3 on load.
     #[cfg_attr(feature = "openapi", schema(minimum = 1))]
     pub schema_version: u32,
     /// When and how frames are taken.
@@ -109,6 +112,18 @@ pub struct Settings {
     pub llm: LlmSettings,
     /// Background ML budgets.
     pub governor: GovernorSettings,
+    /// Network policy (Phase 2). Offline mode is on by default.
+    pub egress: EgressSettings,
+    /// Opt-in cloud providers (Phase 2). None by default.
+    pub cloud: CloudSettings,
+    /// The lens runtime (Phase 2).
+    pub lenses: LensSettings,
+    /// Entities, episodes and suggestions (Phase 2).
+    pub memory: MemorySettings,
+    /// Visual search (Phase 2).
+    pub vision: VisionSettings,
+    /// Per-OS choices (Phase 2).
+    pub platform: PlatformSettings,
 }
 
 /// Capture timing, monitors, and JPEG bounds.
@@ -309,11 +324,25 @@ pub struct McpSettings {
     /// user gave a speaker. Turning it on tells the connected agent those names.
     #[cfg_attr(feature = "openapi", schema(default = false))]
     pub share_speaker_names: bool,
+    /// When false (the default), MCP never returns person entities.
+    /// Environment and CLI cannot turn it on.
+    #[cfg_attr(feature = "openapi", schema(default = false))]
+    pub share_people: bool,
+    /// Return non-person entities (projects, repos, tickets, documents).
+    pub share_entities: bool,
+    /// Offer visual search over MCP (text results only, never images or vectors).
+    pub visual_search: bool,
 }
 
 impl Default for McpSettings {
     fn default() -> Self {
-        Self { excluded_bundle_ids: default_mcp_excluded_bundle_ids(), share_speaker_names: false }
+        Self {
+            excluded_bundle_ids: default_mcp_excluded_bundle_ids(),
+            share_speaker_names: false,
+            share_people: false,
+            share_entities: true,
+            visual_search: true,
+        }
     }
 }
 
@@ -340,6 +369,12 @@ impl Default for Settings {
             search: SearchSettings::default(),
             llm: LlmSettings::default(),
             governor: GovernorSettings::default(),
+            egress: EgressSettings::default(),
+            cloud: CloudSettings::default(),
+            lenses: LensSettings::default(),
+            memory: MemorySettings::default(),
+            vision: VisionSettings::default(),
+            platform: PlatformSettings::default(),
         }
     }
 }

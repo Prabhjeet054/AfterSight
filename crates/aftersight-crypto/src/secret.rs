@@ -86,3 +86,9 @@ impl MasterKey {
         Ok(Self::from_bytes(random_bytes()?))
     }
 }
+
+secret_key! {
+    /// The random key that encrypts one lens's storage and compiled-component
+    /// cache (Phase 2). Destroying its wrapped copy crypto-shreds the lens's data.
+    LensKey
+}

@@ -14,11 +14,12 @@ use crate::secret::{DerivedKey, MasterKey};
 /// `aftersight/v1/media-segment/<id>/<context>`. The same master, class, and
 /// context always produce the same key. A different class, segment id, or
 /// context produces a different key. [`KeyClass::AudioSegment`] uses the same
-/// layout with the label `audio-segment`.
+/// layout with the label `audio-segment`, and [`KeyClass::Lens`] with `lens`
+/// and the lens id.
 ///
 /// # Errors
 ///
-/// [`CryptoError::Reserved`] for [`KeyClass::SyncRoot`] and [`KeyClass::Lens`].
+/// [`CryptoError::Reserved`] for [`KeyClass::SyncRoot`] and [`KeyClass::PolicyRoot`].
 /// Nothing is derived for a reserved class.
 pub fn derive_key(
     master: &MasterKey,
@@ -43,8 +44,8 @@ fn info_bytes(class: KeyClass, context: &[u8]) -> Vec<u8> {
     info.extend_from_slice(b"aftersight/v1/");
     info.extend_from_slice(class.label().as_bytes());
     info.push(b'/');
-    if let Some(segment) = class.segment() {
-        info.extend_from_slice(&segment.as_raw().to_be_bytes());
+    if let Some(id) = class.bound_id() {
+        info.extend_from_slice(&id.to_be_bytes());
         info.push(b'/');
     }
     info.extend_from_slice(context);

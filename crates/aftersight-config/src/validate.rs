@@ -9,6 +9,9 @@ use crate::phase1::{
     AudioDevices, AudioMode, ALWAYS_MODE_NOTICE_VERSION, AUDIO_NOTICE_VERSION,
     BIOMETRIC_NOTICE_VERSION, JURISDICTION_UNSET, MAX_AUDIO_EXCLUDED_BUNDLE_IDS,
 };
+use crate::phase2::{
+    valid_clock_time, valid_host_pattern, valid_proxy_url, ProxySetting, MAX_LOCAL_ONLY_ENTRIES,
+};
 use crate::settings::{Monitors, Settings};
 
 /// Allowed `capture.idle_capture_interval_secs`.
@@ -34,6 +37,17 @@ pub const MAX_CONTEXT_TOKENS_RANGE: RangeInclusive<u32> = 512..=131_072;
 pub const BATTERY_PERCENT_RANGE: RangeInclusive<u32> = 0..=100;
 /// Allowed `governor.max_ml_cores`.
 pub const MAX_ML_CORES_RANGE: RangeInclusive<u32> = 1..=64;
+
+/// Allowed `lenses.default_memory_mb`.
+pub const LENS_MEMORY_MB_RANGE: RangeInclusive<u32> = 16..=512;
+/// Allowed `lenses.default_fuel`.
+pub const LENS_FUEL_RANGE: RangeInclusive<u64> = 1_000_000..=50_000_000_000;
+/// Allowed `lenses.max_runs_per_hour`.
+pub const LENS_RUNS_PER_HOUR_RANGE: RangeInclusive<u32> = 1..=3_600;
+/// Allowed `memory.max_suggestions_per_day`.
+pub const SUGGESTIONS_PER_DAY_RANGE: RangeInclusive<u32> = 1..=50;
+/// Allowed `cloud.monthly_budget_usd`.
+pub const MONTHLY_BUDGET_USD_RANGE: RangeInclusive<u32> = 0..=100_000;
 
 /// One setting that failed validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,6 +216,7 @@ impl Settings {
             ));
         }
         self.validate_phase1(&mut violations);
+        self.validate_phase2(&mut violations);
         violations
     }
 
@@ -409,6 +424,109 @@ impl Settings {
             self.governor.max_ml_cores,
             MAX_ML_CORES_RANGE,
         );
+    }
+}
+
+impl Settings {
+    fn validate_phase2(&self, violations: &mut Vec<Violation>) {
+        if self.egress.offline_mode && self.egress.update_checks {
+            violations.push(Violation::new(
+                "egress.update_checks",
+                "AS-CONFIG-057",
+                "background update checks cannot be on while Offline mode is on",
+            ));
+        }
+        if let ProxySetting::Explicit(proxy) = &self.egress.proxy {
+            if !valid_proxy_url(&proxy.url) {
+                violations.push(Violation::new(
+                    "egress.proxy.url",
+                    "AS-CONFIG-058",
+                    "the proxy must be http:// or https:// with a host and port, and no user name or password",
+                ));
+            }
+            if proxy.no_proxy.len() > 256
+                || proxy.no_proxy.iter().any(|host| !valid_host_pattern(host))
+            {
+                violations.push(Violation::new(
+                    "egress.proxy.no_proxy",
+                    "AS-CONFIG-059",
+                    "no_proxy holds at most 256 host names",
+                ));
+            }
+        }
+        let cloud = &self.cloud;
+        if cloud.local_only_bundle_ids.len() > MAX_LOCAL_ONLY_ENTRIES
+            || cloud.local_only_bundle_ids.iter().any(|id| id.trim().is_empty() || id.len() > 255)
+        {
+            violations.push(Violation::new(
+                "cloud.local_only_bundle_ids",
+                "AS-CONFIG-060",
+                "local-only apps must be non-empty ids, at most 1024 of them",
+            ));
+        }
+        if cloud.local_only_hosts.len() > MAX_LOCAL_ONLY_ENTRIES
+            || cloud.local_only_hosts.iter().any(|host| !valid_host_pattern(host))
+        {
+            violations.push(Violation::new(
+                "cloud.local_only_hosts",
+                "AS-CONFIG-061",
+                "local-only sites must be host names or *.domain patterns, at most 1024 of them",
+            ));
+        }
+        check_range(
+            violations,
+            "cloud.monthly_budget_usd",
+            "AS-CONFIG-062",
+            "the monthly cloud budget must be from 0 to 100000 dollars",
+            cloud.monthly_budget_usd,
+            MONTHLY_BUDGET_USD_RANGE,
+        );
+        check_range(
+            violations,
+            "lenses.default_memory_mb",
+            "AS-CONFIG-063",
+            "lens memory must be from 16 to 512 MB",
+            self.lenses.default_memory_mb,
+            LENS_MEMORY_MB_RANGE,
+        );
+        if !LENS_FUEL_RANGE.contains(&self.lenses.default_fuel) {
+            violations.push(Violation::new(
+                "lenses.default_fuel",
+                "AS-CONFIG-064",
+                "lens fuel must be from one million to 50 billion",
+            ));
+        }
+        check_range(
+            violations,
+            "lenses.max_runs_per_hour",
+            "AS-CONFIG-065",
+            "lens runs per hour must be from 1 to 3600",
+            self.lenses.max_runs_per_hour,
+            LENS_RUNS_PER_HOUR_RANGE,
+        );
+        check_range(
+            violations,
+            "memory.max_suggestions_per_day",
+            "AS-CONFIG-066",
+            "suggestions per day must be from 1 to 50",
+            self.memory.max_suggestions_per_day,
+            SUGGESTIONS_PER_DAY_RANGE,
+        );
+        let quiet = &self.memory.quiet_hours;
+        if !valid_clock_time(&quiet.start) || !valid_clock_time(&quiet.end) {
+            violations.push(Violation::new(
+                "memory.quiet_hours",
+                "AS-CONFIG-067",
+                "quiet hours must be HH:MM times",
+            ));
+        }
+        if self.mcp.share_people && !self.mcp.share_entities {
+            violations.push(Violation::new(
+                "mcp.share_people",
+                "AS-CONFIG-068",
+                "sharing people over MCP needs share_entities on",
+            ));
+        }
     }
 }
 

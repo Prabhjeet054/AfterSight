@@ -9,8 +9,8 @@ use aftersight_core::CoreError;
 pub enum ReservedClass {
     /// Phase 3 end-to-end encrypted sync.
     SyncRoot,
-    /// Phase 2 plugin ("lens") sandbox.
-    Lens,
+    /// Phase 3 enterprise policy.
+    PolicyRoot,
 }
 
 /// Errors from key derivation that callers must handle.

@@ -1112,6 +1112,121 @@
         ],
         "type": "string"
       },
+      "CloudApproval": {
+        "description": "How a cloud request is approved.",
+        "enum": [
+          "preview",
+          "grant"
+        ],
+        "type": "string"
+      },
+      "CloudLlmProvider": {
+        "description": "Cloud chat providers (`docs/adr/0047-redact-first-cloud.md`).",
+        "enum": [
+          "none",
+          "anthropic",
+          "openai",
+          "openai_compat"
+        ],
+        "type": "string"
+      },
+      "CloudSettings": {
+        "additionalProperties": false,
+        "description": "Opt-in cloud providers. None is configured and the budget is zero.",
+        "properties": {
+          "approval": {
+            "$ref": "#/components/schemas/CloudApproval",
+            "default": "preview",
+            "description": "How a request is approved by default: an exact preview each time, or a\nstanding grant the user created in the app."
+          },
+          "llm_provider": {
+            "$ref": "#/components/schemas/CloudLlmProvider",
+            "default": "none",
+            "description": "Cloud chat provider. Environment and CLI can never set one."
+          },
+          "local_only_bundle_ids": {
+            "default": [
+              "com.1password.1password",
+              "com.agilebits.onepassword7",
+              "com.bitwarden.desktop",
+              "com.lastpass.LastPass",
+              "com.dashlane.Dashlane",
+              "org.keepassxc.keepassxc",
+              "com.apple.Passwords",
+              "com.apple.keychainaccess",
+              "com.apple.Health",
+              "com.apple.Wallet"
+            ],
+            "description": "Apps whose content is never sent to a provider.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1024,
+            "type": "array"
+          },
+          "local_only_hosts": {
+            "default": [
+              "*.gov",
+              "*.mil",
+              "*.gov.uk",
+              "*.gov.au",
+              "*.gc.ca",
+              "*.gov.in",
+              "*.europa.eu",
+              "*.1password.com",
+              "*.bitwarden.com",
+              "*.lastpass.com",
+              "*.dashlane.com",
+              "*.paypal.com",
+              "*.stripe.com",
+              "*.chase.com",
+              "*.bankofamerica.com",
+              "*.wellsfargo.com",
+              "*.citi.com",
+              "*.hsbc.com",
+              "*.mychart.com",
+              "*.nhs.uk"
+            ],
+            "description": "Websites whose content is never sent to a provider. `*.example.com`\nmatches the domain and its subdomains.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1024,
+            "type": "array"
+          },
+          "monthly_budget_usd": {
+            "default": 0,
+            "description": "Monthly spend cap in whole US dollars. 0 refuses every cloud request.",
+            "format": "int32",
+            "maximum": 100000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pseudonymize": {
+            "default": true,
+            "description": "Replace names, emails and phone numbers with stable placeholders before sending.",
+            "type": "boolean"
+          },
+          "send_audio_transcripts": {
+            "default": false,
+            "description": "Allow meeting transcripts in cloud chat payloads.",
+            "type": "boolean"
+          },
+          "stt_provider": {
+            "$ref": "#/components/schemas/CloudSttProvider",
+            "default": "none",
+            "description": "Cloud speech-to-text provider, used only for meetings the user opts in\none at a time. Environment and CLI can never set one."
+          }
+        },
+        "type": "object"
+      },
+      "CloudSttProvider": {
+        "description": "Cloud speech-to-text providers. P2-14 adds the chosen providers (at most two).",
+        "enum": [
+          "none"
+        ],
+        "type": "string"
+      },
       "ConflictError": {
         "allOf": [
           {
@@ -1423,6 +1538,36 @@
         ],
         "type": "object"
       },
+      "EgressSettings": {
+        "additionalProperties": false,
+        "description": "Network policy. Offline mode is on until the user turns it off in the app.",
+        "properties": {
+          "offline_mode": {
+            "default": true,
+            "description": "When true, the broker refuses every request except a model download or\nan update check the user started. Environment and CLI can turn it on,\nnever off.",
+            "type": "boolean"
+          },
+          "proxy": {
+            "$ref": "#/components/schemas/ProxySetting",
+            "default": "none",
+            "description": "An explicit proxy, or `\"none\"`. Proxy environment variables\n(`HTTPS_PROXY` and the rest) are always ignored. A proxy password lives\nin the credential store, never in this file."
+          },
+          "update_checks": {
+            "default": false,
+            "description": "Background update checks. Must be false while `offline_mode` is true;\nthe manual \"Check for updates\" button is not affected.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "EpisodeSummaries": {
+        "description": "Who writes episode summaries.",
+        "enum": [
+          "off",
+          "local"
+        ],
+        "type": "string"
+      },
       "ErrorBody": {
         "additionalProperties": false,
         "description": "Body of every error response.",
@@ -1481,6 +1626,28 @@
           "choose_model"
         ],
         "type": "string"
+      },
+      "ExplicitProxy": {
+        "additionalProperties": false,
+        "description": "An explicit HTTP(S) proxy.",
+        "properties": {
+          "no_proxy": {
+            "description": "Hosts reached directly, without the proxy.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "url": {
+            "description": "`http://host:port` or `https://host:port`. No user name or password.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
       },
       "ExportRequest": {
         "additionalProperties": false,
@@ -1807,9 +1974,9 @@
         "type": "object"
       },
       "Grant": {
-        "description": "Scopes joined by `,` in the order read, read_audio, chat, control, admin. `admin` stands alone and implies every scope; `control` implies `read`.",
+        "description": "Scopes joined by `,` in the order read, read_audio, read_memory, chat, chat_cloud, control, admin. `admin` stands alone and implies every scope; `control` implies `read`.",
         "maxLength": 64,
-        "pattern": "^(admin|(read|read_audio|chat|control)(,(read_audio|chat|control))*)$",
+        "pattern": "^(admin|(read|read_audio|read_memory|chat|chat_cloud|control)(,(read_audio|read_memory|chat|chat_cloud|control))*)$",
         "type": "string"
       },
       "Health": {
@@ -2606,6 +2773,81 @@
           "understood",
           "text_version"
         ],
+        "type": "object"
+      },
+      "LensSettings": {
+        "additionalProperties": false,
+        "description": "The lens runtime.",
+        "properties": {
+          "allow_unsigned": {
+            "default": false,
+            "description": "Allow lenses not signed by Aftersight or a trusted publisher. Even then,\nunsigned lenses never get egress, `read:audio` or `read:people`.",
+            "type": "boolean"
+          },
+          "default_fuel": {
+            "default": 1000000000,
+            "description": "Fuel per invocation. See [`DEFAULT_LENS_FUEL`].",
+            "format": "int64",
+            "maximum": 50000000000,
+            "minimum": 1000000,
+            "type": "integer"
+          },
+          "default_memory_mb": {
+            "default": 64,
+            "description": "Memory cap per lens instance, MiB.",
+            "format": "int32",
+            "maximum": 512,
+            "minimum": 16,
+            "type": "integer"
+          },
+          "enabled": {
+            "default": true,
+            "description": "When false, no lens runs.",
+            "type": "boolean"
+          },
+          "max_runs_per_hour": {
+            "default": 60,
+            "description": "Most invocations of one lens per hour.",
+            "format": "int32",
+            "maximum": 3600,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "LinuxCaptureBackend": {
+        "description": "Linux screen capture backend (`docs/adr/0045-linux-capture-wayland-x11.md`).",
+        "enum": [
+          "auto",
+          "portal",
+          "x11"
+        ],
+        "type": "string"
+      },
+      "LinuxKeystore": {
+        "description": "Linux master-key storage (`docs/adr/0043-linux-keystore-and-passphrase-mode.md`).",
+        "enum": [
+          "secret_service",
+          "passphrase"
+        ],
+        "type": "string"
+      },
+      "LinuxPlatformSettings": {
+        "additionalProperties": false,
+        "description": "Linux capture backend and key storage.",
+        "properties": {
+          "capture_backend": {
+            "$ref": "#/components/schemas/LinuxCaptureBackend",
+            "default": "auto",
+            "description": "`auto` picks the portal on Wayland and X11 on X11."
+          },
+          "keystore": {
+            "$ref": "#/components/schemas/LinuxKeystore",
+            "default": "secret_service",
+            "description": "Where the master key is kept. Changing it re-wraps the key (P2-08)."
+          }
+        },
         "type": "object"
       },
       "LiveEvent": {
@@ -3807,15 +4049,33 @@
             "maxItems": 512,
             "type": "array"
           },
+          "share_entities": {
+            "default": true,
+            "description": "Return non-person entities (projects, repos, tickets, documents).",
+            "type": "boolean"
+          },
+          "share_people": {
+            "default": false,
+            "description": "When false (the default), MCP never returns person entities.\nEnvironment and CLI cannot turn it on.",
+            "type": "boolean"
+          },
           "share_speaker_names": {
             "default": false,
             "description": "When false (the default), MCP shows \"Speaker N\" instead of a name the\nuser gave a speaker. Turning it on tells the connected agent those names.",
+            "type": "boolean"
+          },
+          "visual_search": {
+            "default": true,
+            "description": "Offer visual search over MCP (text results only, never images or vectors).",
             "type": "boolean"
           }
         },
         "required": [
           "excluded_bundle_ids",
-          "share_speaker_names"
+          "share_entities",
+          "share_people",
+          "share_speaker_names",
+          "visual_search"
         ],
         "type": "object"
       },
@@ -4245,6 +4505,60 @@
         ],
         "type": "object"
       },
+      "MemorySettings": {
+        "additionalProperties": false,
+        "description": "Entities, episodes and suggestions. All extraction is on the device.",
+        "properties": {
+          "entities_enabled": {
+            "default": true,
+            "description": "Extract projects, repos, tickets, documents, sites, organizations.",
+            "type": "boolean"
+          },
+          "episode_summaries": {
+            "$ref": "#/components/schemas/EpisodeSummaries",
+            "default": "off",
+            "description": "Episode summaries: off, or written by the local model."
+          },
+          "episodes_enabled": {
+            "default": true,
+            "description": "Group activity into episodes.",
+            "type": "boolean"
+          },
+          "max_suggestions_per_day": {
+            "default": 5,
+            "description": "Most suggestions shown per day.",
+            "format": "int32",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "os_notifications": {
+            "$ref": "#/components/schemas/OsNotifications",
+            "default": "generic",
+            "description": "OS notifications for suggestions: a generic count, or none. They never\ncarry names or text."
+          },
+          "people_entities": {
+            "default": true,
+            "description": "Also extract people. Turning it off deletes person entities.",
+            "type": "boolean"
+          },
+          "quiet_hours": {
+            "$ref": "#/components/schemas/QuietHours",
+            "default": {
+              "enabled": true,
+              "end": "08:00",
+              "start": "22:00"
+            },
+            "description": "No suggestions or notifications in this window, local time."
+          },
+          "suggestions_enabled": {
+            "default": false,
+            "description": "Show suggestions. Off by default; environment and CLI cannot turn it on.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "MicGrant": {
         "description": "The microphone permission as macOS reports it.",
         "enum": [
@@ -4578,6 +4892,14 @@
         ],
         "description": "`AS-API-501` error body."
       },
+      "OsNotifications": {
+        "description": "What an OS notification may say.",
+        "enum": [
+          "generic",
+          "off"
+        ],
+        "type": "string"
+      },
       "PauseRequest": {
         "additionalProperties": false,
         "description": "`POST /v1/capture/pause`. An empty body pauses until resume.",
@@ -4833,6 +5155,28 @@
         ],
         "type": "object"
       },
+      "PlatformSettings": {
+        "additionalProperties": false,
+        "description": "Per-OS choices. Each OS reads only its own table.",
+        "properties": {
+          "linux": {
+            "$ref": "#/components/schemas/LinuxPlatformSettings",
+            "default": {
+              "capture_backend": "auto",
+              "keystore": "secret_service"
+            },
+            "description": "Linux."
+          },
+          "windows": {
+            "$ref": "#/components/schemas/WindowsPlatformSettings",
+            "default": {
+              "capture_mode": "window"
+            },
+            "description": "Windows."
+          }
+        },
+        "type": "object"
+      },
       "PowerName": {
         "description": "Power source.",
         "enum": [
@@ -4990,6 +5334,48 @@
         ],
         "type": "object"
       },
+      "ProxyOff": {
+        "description": "The literal `\"none\"`.",
+        "enum": [
+          "none"
+        ],
+        "type": "string"
+      },
+      "ProxySetting": {
+        "description": "`proxy = \"none\"`, or a table with `url` and `no_proxy`.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ProxyOff",
+            "description": "No proxy."
+          },
+          {
+            "$ref": "#/components/schemas/ExplicitProxy",
+            "description": "Connect through this proxy."
+          }
+        ]
+      },
+      "QuietHours": {
+        "additionalProperties": false,
+        "description": "A daily quiet window, `HH:MM` local time. `start` after `end` wraps midnight.",
+        "properties": {
+          "enabled": {
+            "default": true,
+            "description": "When false, there is no quiet window.",
+            "type": "boolean"
+          },
+          "end": {
+            "default": "08:00",
+            "description": "End, `HH:MM`.",
+            "type": "string"
+          },
+          "start": {
+            "default": "22:00",
+            "description": "Start, `HH:MM`.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "RateLimitedError": {
         "allOf": [
           {
@@ -5118,7 +5504,9 @@
         "enum": [
           "read",
           "read_audio",
+          "read_memory",
           "chat",
+          "chat_cloud",
           "control",
           "admin"
         ],
@@ -5404,6 +5792,52 @@
             },
             "description": "When and how frames are taken."
           },
+          "cloud": {
+            "$ref": "#/components/schemas/CloudSettings",
+            "default": {
+              "approval": "preview",
+              "llm_provider": "none",
+              "local_only_bundle_ids": [
+                "com.1password.1password",
+                "com.agilebits.onepassword7",
+                "com.bitwarden.desktop",
+                "com.lastpass.LastPass",
+                "com.dashlane.Dashlane",
+                "org.keepassxc.keepassxc",
+                "com.apple.Passwords",
+                "com.apple.keychainaccess",
+                "com.apple.Health",
+                "com.apple.Wallet"
+              ],
+              "local_only_hosts": [
+                "*.gov",
+                "*.mil",
+                "*.gov.uk",
+                "*.gov.au",
+                "*.gc.ca",
+                "*.gov.in",
+                "*.europa.eu",
+                "*.1password.com",
+                "*.bitwarden.com",
+                "*.lastpass.com",
+                "*.dashlane.com",
+                "*.paypal.com",
+                "*.stripe.com",
+                "*.chase.com",
+                "*.bankofamerica.com",
+                "*.wellsfargo.com",
+                "*.citi.com",
+                "*.hsbc.com",
+                "*.mychart.com",
+                "*.nhs.uk"
+              ],
+              "monthly_budget_usd": 0,
+              "pseudonymize": true,
+              "send_audio_transcripts": false,
+              "stt_provider": "none"
+            },
+            "description": "Opt-in cloud providers (Phase 2). None by default."
+          },
           "consent": {
             "$ref": "#/components/schemas/ConsentSettings",
             "default": {
@@ -5415,6 +5849,15 @@
             },
             "description": "The jurisdiction and notice the user acknowledged for audio."
           },
+          "egress": {
+            "$ref": "#/components/schemas/EgressSettings",
+            "default": {
+              "offline_mode": true,
+              "proxy": "none",
+              "update_checks": false
+            },
+            "description": "Network policy (Phase 2). Offline mode is on by default."
+          },
           "governor": {
             "$ref": "#/components/schemas/GovernorSettings",
             "default": {
@@ -5423,6 +5866,17 @@
               "thermal_backoff": true
             },
             "description": "Background ML budgets."
+          },
+          "lenses": {
+            "$ref": "#/components/schemas/LensSettings",
+            "default": {
+              "allow_unsigned": false,
+              "default_fuel": 1000000000,
+              "default_memory_mb": 64,
+              "enabled": true,
+              "max_runs_per_hour": 60
+            },
+            "description": "The lens runtime (Phase 2)."
           },
           "llm": {
             "$ref": "#/components/schemas/LlmSettings",
@@ -5446,9 +5900,43 @@
                 "com.hnc.Discord",
                 "com.facebook.archon"
               ],
-              "share_speaker_names": false
+              "share_entities": true,
+              "share_people": false,
+              "share_speaker_names": false,
+              "visual_search": true
             },
             "description": "What `aftersight mcp` may return to an AI client."
+          },
+          "memory": {
+            "$ref": "#/components/schemas/MemorySettings",
+            "default": {
+              "entities_enabled": true,
+              "episode_summaries": "off",
+              "episodes_enabled": true,
+              "max_suggestions_per_day": 5,
+              "os_notifications": "generic",
+              "people_entities": true,
+              "quiet_hours": {
+                "enabled": true,
+                "end": "08:00",
+                "start": "22:00"
+              },
+              "suggestions_enabled": false
+            },
+            "description": "Entities, episodes and suggestions (Phase 2)."
+          },
+          "platform": {
+            "$ref": "#/components/schemas/PlatformSettings",
+            "default": {
+              "linux": {
+                "capture_backend": "auto",
+                "keystore": "secret_service"
+              },
+              "windows": {
+                "capture_mode": "window"
+              }
+            },
+            "description": "Per-OS choices (Phase 2)."
           },
           "privacy": {
             "$ref": "#/components/schemas/PrivacySettings",
@@ -5493,8 +5981,8 @@
             "description": "How long frames are kept."
           },
           "schema_version": {
-            "default": 2,
-            "description": "File shape this build writes. Version 1 files are migrated to 2 on load.",
+            "default": 3,
+            "description": "File shape this build writes. Older files are migrated to 3 on load.",
             "format": "int32",
             "minimum": 1,
             "type": "integer"
@@ -5518,21 +6006,35 @@
               "show_menu_bar_indicator": true
             },
             "description": "Menu bar and login behavior."
+          },
+          "vision": {
+            "$ref": "#/components/schemas/VisionSettings",
+            "default": {
+              "enabled": true,
+              "index_on_battery": false
+            },
+            "description": "Visual search (Phase 2)."
           }
         },
         "required": [
           "api",
           "audio",
           "capture",
+          "cloud",
           "consent",
+          "egress",
           "governor",
+          "lenses",
           "llm",
           "mcp",
+          "memory",
+          "platform",
           "privacy",
           "retention",
           "schema_version",
           "search",
-          "ui"
+          "ui",
+          "vision"
         ],
         "type": "object"
       },
@@ -6419,6 +6921,43 @@
           "ok",
           "message"
         ],
+        "type": "object"
+      },
+      "VisionSettings": {
+        "additionalProperties": false,
+        "description": "Visual search over stored screenshots.",
+        "properties": {
+          "enabled": {
+            "default": true,
+            "description": "On, but nothing is indexed until the user installs the image model.",
+            "type": "boolean"
+          },
+          "index_on_battery": {
+            "default": false,
+            "description": "Index while on battery (still paused below the governor's threshold).",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "WindowsCaptureMode": {
+        "description": "Windows capture scope (`docs/adr/0044-windows-capture-api.md`).",
+        "enum": [
+          "window",
+          "monitor"
+        ],
+        "type": "string"
+      },
+      "WindowsPlatformSettings": {
+        "additionalProperties": false,
+        "description": "Windows capture scope.",
+        "properties": {
+          "capture_mode": {
+            "$ref": "#/components/schemas/WindowsCaptureMode",
+            "default": "window",
+            "description": "`window` captures only the foreground window."
+          }
+        },
         "type": "object"
       }
     },

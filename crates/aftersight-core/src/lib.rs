@@ -52,7 +52,7 @@ pub use health::{
     PipelineTotals, PIPELINE_DROP_REASONS, PIPELINE_SKIP_REASONS, STALL_AFTER_MS,
 };
 pub use id::{
-    AppId, AudioChunkId, FrameId, IdParseError, MeetingId, SegmentId, SessionId, SpeakerId,
+    AppId, AudioChunkId, FrameId, IdParseError, LensId, MeetingId, SegmentId, SessionId, SpeakerId,
     TokenId, TranscriptId, TurnId,
 };
 pub use index_health::{IndexHealth, IndexReason};

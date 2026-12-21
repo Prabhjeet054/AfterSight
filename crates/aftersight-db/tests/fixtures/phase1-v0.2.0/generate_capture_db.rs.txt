@@ -1,0 +1,278 @@
+//! Writes the v0.2.0 (Phase 1) data-directory fixture with the v0.2.0 code.
+//!
+//! Run in a checkout of v0.2.0 (commit 541d17e or any commit with migrations
+//! 0001–0009 and the Phase 1 writer), never in a later tree:
+//!
+//! ```text
+//! FIXTURE_OUT=/abs/path/phase1-v0.2.0 \
+//!   cargo test -p aftersight-db --lib generate_fixture_v020 -- --ignored
+//! ```
+//!
+//! Nothing here is real user data. The master key is `[0x5A; 32]`.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use aftersight_core::{AudioChunkId, FrameId, Metrics, TestClock};
+use aftersight_crypto::{
+    derive_key, encrypt_media_to_file, encrypt_to_file, KeyClass, MasterKey, MediaObject,
+};
+
+use crate::index_sql::{ChunkBatch, IndexSource, NewChunk, VECTOR_DIM};
+use crate::rows::{
+    AudioChunkWrite, ChunkSpeakerWrite, ChunkTranscriptWrite, FrameWrite, MeetingReason,
+    MeetingStart, ModelInstalledRow, SpeakerRef, SpeakerSource, TextSource, TranscriptWrite,
+    SPEAKER_EMBEDDING_DIM,
+};
+use crate::{CaptureDb, ChatCitation, ChatExchangeWrite, ConsentKind, DbError, NopMediaCleanup, WriterSecrets};
+
+/// 2026-06-01T10:00:00Z.
+const T0: i64 = 1_780_308_000_000;
+const MIN: i64 = 60_000;
+const DEVICE_HASH: &str = "5d8f0e1c2b3a49586776a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
+fn vector(seed: usize) -> Vec<f32> {
+    let mut out = vec![0.0; VECTOR_DIM];
+    out[seed % VECTOR_DIM] = 1.0;
+    out
+}
+
+async fn chunk_id_for(db: &CaptureDb, source: &'static str, id: i64) -> i64 {
+    db.reader()
+        .read(move |conn| {
+            conn.query_row(
+                "SELECT chunk_id FROM chunk_members WHERE source = ?1 AND source_id = ?2",
+                rusqlite::params![source, id],
+                |row| row.get(0),
+            )
+            .map_err(|_| DbError::Operation)
+        })
+        .await
+        .expect("chunk id")
+}
+
+#[tokio::test]
+#[ignore = "writes the committed v0.2.0 fixture; run by hand in a v0.2.0 tree"]
+#[allow(clippy::too_many_lines)]
+async fn generate_fixture_v020() {
+    let out = std::path::PathBuf::from(std::env::var("FIXTURE_OUT").expect("FIXTURE_OUT"));
+    assert!(!out.exists(), "FIXTURE_OUT must not exist yet");
+    std::fs::create_dir_all(out.join("media")).expect("mkdir");
+    let media = out.join("media");
+
+    let master = MasterKey::from_test_bytes([0x5A; 32]);
+    let key = |class| derive_key(&master, class, b"").expect("key class");
+    let clock = TestClock::new(T0);
+    let db = CaptureDb::open(
+        &out,
+        &key(KeyClass::Db),
+        WriterSecrets {
+            media_root: key(KeyClass::MediaRoot),
+            audio_root: key(KeyClass::AudioRoot),
+            audit_key: key(KeyClass::Audit),
+        },
+        Arc::new(NopMediaCleanup),
+        "0.2.0",
+        &clock,
+        Arc::new(Metrics::new()),
+        1,
+    )
+    .expect("open");
+    let w = db.writer();
+
+    // Screen: one session, two apps, three frames with encrypted media.
+    let session = w.start_session(T0).await.expect("session");
+    let editor = w.upsert_app("com.microsoft.VSCode", "Code").await.expect("app");
+    let browser = w.upsert_app("com.apple.Safari", "Safari").await.expect("app");
+    let frames: [(i64, i64, aftersight_core::AppId, &str, Option<&str>, &str, i64); 3] = [
+        (1, T0 + MIN, editor, "billing-service — main.rs", None, "fixturecanary v020 editing billing-service invoice totals", 0),
+        (2, T0 + 2 * MIN, browser, "Atlas roadmap", Some("https://example.com/atlas"), "fixturecanary v020 atlas roadmap token [REDACTED:APIKEY]", 1),
+        (3, T0 + 40 * MIN, editor, "billing-service — tests.rs", None, "fixturecanary v020 meeting notes follow up with Dana", 0),
+    ];
+    for (id, ts, app, title, url, text, redactions) in frames {
+        let opened = w.open_segment_key(ts).await.expect("segment key");
+        let relative = format!("2026/06/01/{}/{id}.asm", opened.segment_id.as_raw());
+        let dest = media.join(&relative);
+        std::fs::create_dir_all(dest.parent().expect("parent")).expect("dirs");
+        let plain = format!("FIXTURE-V020-IMAGE-{id}");
+        encrypt_to_file(&opened.key, &opened.key_id, FrameId::from_raw(id), plain.as_bytes(), &dest)
+            .expect("encrypt frame");
+        w.try_insert_frame(FrameWrite {
+            id: Some(FrameId::from_raw(id)),
+            ts,
+            segment_id: opened.segment_id,
+            monitor_id: 1,
+            app_id: app,
+            window_title: Some(title.to_owned()),
+            url: url.map(str::to_owned),
+            media_path: Some(relative),
+            phash: None,
+            text_source: TextSource::Ax,
+            redaction_count: redactions,
+            text: text.to_owned(),
+        })
+        .expect("queue")
+        .await
+        .expect("reply")
+        .expect("frame");
+    }
+    w.end_session(session, T0 + 50 * MIN, Some("user_stop")).await.expect("end session");
+
+    // Audio: consent, a meeting, one encrypted chunk, a transcript with a
+    // scoped speaker and its voiceprint.
+    let ack = w
+        .record_consent_ack(ConsentKind::MeetingNotice, "US-NY", 1, T0 + 29 * MIN)
+        .await
+        .expect("ack");
+    w.record_consent_ack(ConsentKind::AudioEnable, "US-NY", 1, T0 + 28 * MIN).await.expect("ack");
+    let meeting = w
+        .start_meeting(MeetingStart {
+            app_bundle_id: Some("us.zoom.xos".to_owned()),
+            title: Some("Billing sync".to_owned()),
+            started_at: T0 + 30 * MIN,
+            reason: MeetingReason::App,
+            consent_ack_id: Some(ack),
+        })
+        .await
+        .expect("meeting");
+    let device = w.upsert_audio_device(DEVICE_HASH, "mic", T0 + 30 * MIN).await.expect("device");
+    let audio = w.open_audio_segment_key(T0 + 31 * MIN).await.expect("audio key");
+    let chunk = 1_i64;
+    let audio_rel = format!("audio/2026/06/01/{}/{chunk}.asm", audio.segment_id.as_raw());
+    let audio_dest = media.join(&audio_rel);
+    std::fs::create_dir_all(audio_dest.parent().expect("parent")).expect("dirs");
+    encrypt_media_to_file(
+        &audio.key,
+        &audio.key_id,
+        MediaObject::AudioChunk(AudioChunkId::from_raw(chunk)),
+        &b"FIXTURE-V020-OPUS-1"[..],
+        &audio_dest,
+    )
+    .expect("encrypt audio");
+    w.try_insert_audio_chunk(AudioChunkWrite {
+        id: AudioChunkId::from_raw(chunk),
+        device_id: device,
+        segment_id: audio.segment_id,
+        start_ts: T0 + 31 * MIN,
+        end_ts: T0 + 31 * MIN + 5_000,
+        media_path: audio_rel,
+        vad_speech_ms: 4_000,
+        meeting_id: Some(meeting.as_raw()),
+        vad_spans: vec![(0, 4_000)],
+    })
+    .expect("queue")
+    .await
+    .expect("reply")
+    .expect("chunk");
+    let transcript = w
+        .insert_transcript(ChunkTranscriptWrite {
+            chunk: AudioChunkId::from_raw(chunk),
+            engine: "whisper",
+            model_id: "whisper-small".to_owned(),
+            segments: vec![TranscriptWrite {
+                start_ts: T0 + 31 * MIN,
+                end_ts: T0 + 31 * MIN + 4_000,
+                text: "fixturespoken v020 ship the invoice fix by friday".to_owned(),
+                avg_logprob: Some(-0.2),
+                redaction_count: 0,
+                speaker: Some(0),
+                speaker_confidence: Some(0.9),
+            }],
+            speakers: vec![ChunkSpeakerWrite {
+                speaker: SpeakerRef::Scoped { scope: 0x20, ordinal: 1 },
+                meeting: Some(meeting),
+                source: SpeakerSource::Mic,
+                is_self: false,
+                remembered: false,
+                embedding: Some(vec![0.25; SPEAKER_EMBEDDING_DIM]),
+            }],
+        })
+        .await
+        .expect("transcript")[0];
+    w.end_meeting(meeting, T0 + 35 * MIN).await.expect("end meeting");
+
+    // Vectors: one screen chunk and one transcript chunk.
+    w.index_chunks(ChunkBatch {
+        chunks: vec![
+            NewChunk {
+                source: IndexSource::Frame,
+                ts: T0 + MIN,
+                text: "fixturecanary v020 editing billing-service invoice totals".to_owned(),
+                token_count: 8,
+                members: vec![1],
+                join: None,
+            },
+            NewChunk {
+                source: IndexSource::Transcript,
+                ts: T0 + 31 * MIN,
+                text: "fixturespoken v020 ship the invoice fix by friday".to_owned(),
+                token_count: 9,
+                members: vec![transcript],
+                join: None,
+            },
+        ],
+        frames_done: Some(1),
+        transcripts_done: Some(transcript),
+    })
+    .await
+    .expect("chunks");
+    let frame_chunk = chunk_id_for(&db, "frame", 1).await;
+    let audio_chunk = chunk_id_for(&db, "transcript", transcript).await;
+    w.index_vectors(
+        "multilingual-e5-small",
+        vec![(frame_chunk, vector(3)), (audio_chunk, vector(7))],
+        T0 + 45 * MIN,
+        10_000,
+    )
+    .await
+    .expect("vectors");
+
+    // Chat: one session, one grounded exchange citing a frame and a transcript.
+    let chat = w.create_chat_session(T0 + 46 * MIN, "llama3.1:8b").await.expect("chat");
+    w.append_chat_exchange(ChatExchangeWrite {
+        session_id: chat,
+        question: "what did we agree about the invoice fix".to_owned(),
+        asked_at: T0 + 46 * MIN,
+        answer: "fixturechat v020 ship it by friday [F1] [T1]".to_owned(),
+        citations: vec![ChatCitation::Frame(1), ChatCitation::Transcript(transcript)],
+        grounded: true,
+        answered_at: T0 + 46 * MIN + 1_500,
+        used_screen: true,
+        used_audio: true,
+    })
+    .await
+    .expect("exchange");
+
+    // An installed model record.
+    w.record_model_installed(ModelInstalledRow {
+        model_id: "whisper-small".to_owned(),
+        kind: "stt".to_owned(),
+        version: "1".to_owned(),
+        sha256: "a".repeat(64),
+        path: "models/whisper-small".to_owned(),
+        licence: "MIT".to_owned(),
+        verified_at: T0 + 20 * MIN,
+    })
+    .await
+    .expect("model");
+
+    // Tokens covering every Phase 1 grant shape, and a chained audit log.
+    for (name, scope, byte) in [
+        ("fixture-read", "read", 0x11_u8),
+        ("fixture-audio", "read,read_audio", 0x12),
+        ("fixture-chat", "read,chat", 0x13),
+        ("fixture-control", "control", 0x14),
+        ("fixture-admin", "admin", 0x15),
+    ] {
+        let id = w.create_token(name, scope, &[byte; 32], T0 + 47 * MIN).await.expect("token");
+        w.append_chained_audit(T0 + 47 * MIN, None, "token.create", Some(&id.to_string()), "ok")
+            .await
+            .expect("audit");
+    }
+    w.append_chained_audit(T0 + 48 * MIN, None, "audio.enable", None, "ok").await.expect("audit");
+
+    w.flush_and_checkpoint().await.expect("checkpoint");
+    drop(db);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!out.join("capture.db-wal").exists() || std::fs::metadata(out.join("capture.db-wal")).expect("wal").len() == 0);
+}

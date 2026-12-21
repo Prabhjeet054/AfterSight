@@ -106,6 +106,12 @@ id_newtype! {
     TokenId
 }
 
+id_newtype! {
+    /// One installed lens: the row id in `lenses` (Phase 2). Its storage key is
+    /// a random key wrapped under the lens root.
+    LensId
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +145,7 @@ mod tests {
             assert_round_trip::<SessionId>(value);
             assert_round_trip::<AppId>(value);
             assert_round_trip::<TokenId>(value);
+            assert_round_trip::<LensId>(value);
         }
     }
 

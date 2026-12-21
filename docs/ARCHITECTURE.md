@@ -176,7 +176,7 @@ Master Key (256-bit, random)  ── macOS Keychain (kSecAttrAccessibleWhenUnloc
 
 - `KeyClass::AudioRoot` derives `audio_root_key`. `KeyClass::AudioSegment(SegmentId)` is a random per-segment key wrapped under it and stored in `audio_segments.wrapped_key`, the same pattern as screen media ([ADR 0010](adr/0010-retention-and-forget.md)). Audio segments are 1-hour buckets independent of screen segments, so audio can be kept for fewer days (`keep_audio_days`, default 7) than screens.
 - ASM1 version 2 adds a `content_type` byte (0 = JPEG, 1 = Opus) that is part of the AAD. Header: magic `ASM1` | version `2` | content_type | key id (16) | nonce base (19) | chunk size u32 = 45 bytes (version 1 is 44 bytes, no content type, JPEG only). The AAD is the whole header plus the 8-byte big-endian object id (`FrameId` or `AudioChunkId`). New files are always written as version 2; version 1 files still decrypt. A reader that expects audio refuses a JPEG file before decrypting, and vice versa.
-- `KeyClass::SyncRoot` and `KeyClass::Lens` exist and return `CryptoError::Reserved`. `derive_key` is therefore fallible (`Result<DerivedKey, CryptoError>`); `CryptoError` converts to `CoreError` of kind `Crypto`.
+- `KeyClass::SyncRoot` and `KeyClass::Lens` exist and return `CryptoError::Reserved`. (Phase 2, P2-03: `Lens` became `Lens(LensId)` and derives a key; `PolicyRoot` is now the second reserved class.) `derive_key` is therefore fallible (`Result<DerivedKey, CryptoError>`); `CryptoError` converts to `CoreError` of kind `Crypto`.
 - Wrapped audio segment keys use their own AAD domain (`aftersight/v1/wrapped-audio-segment/`), so a wrapped screen key never unwraps as an audio key even under the same root bytes.
 - The model-manifest key is a public verification key, not a secret, and is not part of the master-key hierarchy. Its private half lives only in CI secrets and offline backup, separate from the updater key.
 - Text and speaker embeddings, and chat history, are protected by `db_key` because they live inside SQLCipher.
@@ -306,11 +306,11 @@ Master Key (256-bit, random)
    └── (reserved)         → sync_root_key (Phase 3), policy_pk (Phase 3)
 ```
 
-P2-03 activates `KeyClass::LensRoot` and `KeyClass::Lens(LensId)`, adds `KeyClass::Pseudonym`, keeps `SyncRoot` reserved and adds `PolicyRoot` as reserved. Every Phase 0/1 derived key stays byte-identical (golden test). Keystore choices: [ADR 0042](adr/0042-windows-keystore.md) (Windows), [ADR 0043](adr/0043-linux-keystore-and-passphrase-mode.md) (Linux).
+P2-03 activates `KeyClass::LensRoot` and `KeyClass::Lens(LensId)`, adds `KeyClass::Pseudonym`, keeps `SyncRoot` reserved and adds `PolicyRoot` as reserved. Every Phase 0/1 derived key stays byte-identical (golden tests: Phase 0 values from v0.1.0, Phase 1 values `AudioRoot`/`AudioSegment` recorded by running the v0.2.0 code; Phase 2 classes are pinned too). Per-lens storage keys are random keys sealed under the lens root (`wrap_lens_key`, associated data `aftersight/v1/wrapped-lens/<id>`), the MediaSegment pattern, so a lens key never opens as a media or audio key. Keystore choices: [ADR 0042](adr/0042-windows-keystore.md) (Windows), [ADR 0043](adr/0043-linux-keystore-and-passphrase-mode.md) (Linux).
 
 ### Phase 2 data model
 
-Migration 0004 (P2-03) creates every table below except `image_vec`, which is migration 0005 (P2-23). All are inside SQLCipher. Derived tables (marked †) are rebuildable from source data and deleted when their sources are forgotten or expire (P2-29).
+Migration `0010_phase2` (P2-03; the plan calls it "0004", but Phase 1 already used 0004–0009) creates every table below except `image_vec`, which is migration `0011` (P2-23; the plan's "0005"). It runs in the migrator's single transaction and is checksummed like every migration. A v0.2.0 data directory upgrades in place (`crates/aftersight-db/tests/upgrade_v0_2_0.rs`, fixture `tests/fixtures/phase1-v0.2.0`, written by the v0.2.0 code). All are inside SQLCipher. Derived tables (marked †) are rebuildable from source data and deleted when their sources are forgotten or expire (P2-29).
 
 | Table | Purpose |
 |---|---|
@@ -319,15 +319,15 @@ Migration 0004 (P2-03) creates every table below except `image_vec`, which is mi
 | `entities` † | id, kind (`person` / `org` / `project` / `repo` / `ticket` / `doc` / `site` / `product`), canonical_name (scrubbed), aliases (JSON), first_seen, last_seen, mention_count, user_confirmed, hidden, source_classes (`screen` / `audio` bitmask) |
 | `entity_mentions` † | id, entity_id, source (`frame` / `transcript`), source_id, ts, span_start, span_end, extractor, confidence |
 | `entity_fts` † | FTS5 over entity canonical_name + aliases |
-| `episodes` † | id, started_at, ended_at, title (template, scrubbed), summary (nullable, local LLM, scrubbed), primary_app, project_entity_id, meeting_id, frame_count, boundary_reason |
+| `episodes` † | id, started_at, ended_at, title (template, scrubbed), summary (nullable, local LLM, scrubbed), primary_app_id, project_entity_id, meeting_id, frame_count, boundary_reason |
 | `episode_entities` † | episode_id, entity_id, weight |
 | `image_vec` † | sqlite-vec virtual table (frame_id INTEGER PRIMARY KEY, embedding float[dim]) |
 | `image_index_state` † | frame_id, model_id, embedded_at, skipped_reason |
-| `suggestions` † | id, kind, created_at, expires_at, title (scrubbed), body (scrubbed), citations (JSON ids), source (`engine` / `lens:<id>`), state (`new` / `seen` / `dismissed` / `snoozed`), feedback |
-| `egress_ledger` | id, ts, purpose (`model_download` / `update_check` / `cloud_llm` / `cloud_stt` / `lens:<id>`), host, bytes_out, bytes_in, data_classes (bitmask), redaction_count, pseudonym_count, payload_sha256, approval (`preview` / `grant:<id>` / `system`), outcome, hmac_chain. Never the payload. |
-| `egress_grants` | id, purpose, provider, data_classes, max_requests, max_bytes, expires_at, created_at, revoked_at |
+| `suggestions` † | id, kind, created_at, expires_at, title (scrubbed), body (scrubbed), citations (JSON ids), source (`engine` / `lens:<id>`), state (`new` / `seen` / `dismissed` / `snoozed`), snoozed_until, feedback (`useful` / `not_useful`) |
+| `egress_ledger` | id, ts, purpose (`model_download` / `update_check` / `cloud_llm` / `cloud_stt` / `lens:<id>`), host, bytes_out, bytes_in, data_classes (bitmask), redaction_count, pseudonym_count, payload_sha256, approval (`preview` / `grant:<id>` / `system`, NULL when refused before approval), outcome, prev_hmac, hmac (chained under the audit key, like `audit_log`). Never the payload. |
+| `egress_grants` | id, purpose, provider_id, data_classes, max_requests, max_bytes, used_requests, used_bytes, created_at, expires_at (at most 30 days after created_at, enforced by a CHECK), revoked_at |
 | `cloud_providers` | id, kind (`anthropic` / `openai` / `openai_compat` / `stt_*`), base_url, model, secret_ref, enabled, created_at. The key itself is in `aftersight-secrets`. |
-| `lenses` | id, publisher_key_id, version, manifest (JSON), wasm_sha256, granted_caps (JSON), state (`enabled` / `disabled` / `quarantined`), installed_at, wrapped_key |
+| `lenses` | id (the `LensId` bound into `KeyClass::Lens`), package_id (manifest reverse-DNS id, unique), publisher_key_id (NULL when unsigned), version, manifest (JSON), wasm_sha256, granted_caps (JSON), state (`enabled` / `disabled` / `quarantined`), installed_at, wrapped_key (73 bytes, sealed under the lens root; NULL after uninstall) |
 | `lens_storage` † | lens_id, key, value (encrypted with the per-lens key), source_refs (JSON), updated_at |
 | `lens_runs` | id, lens_id, trigger, started_at, duration_ms, fuel_used, mem_peak, outcome, error_code |
 | `trusted_publishers` | key_id, public_key, display_name, added_at, added_by |

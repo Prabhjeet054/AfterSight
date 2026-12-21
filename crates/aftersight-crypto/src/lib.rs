@@ -24,7 +24,10 @@
 //!   Version 1 files (Phase 0 JPEG) still decrypt. Parsing a file never panics.
 //!   A bad version or content type, an oversized chunk, or a short header fails closed.
 //! - Phase 0 key classes derive byte-identical keys in every later version
-//!   (golden test). Reserved classes (`SyncRoot`, `Lens`) derive nothing.
+//!   (golden test). Reserved classes (`SyncRoot`,
+//!   `PolicyRoot`) derive nothing. Phase 1 classes are pinned the same way.
+//! - Per-lens keys (Phase 2) are random keys wrapped under the lens root with
+//!   their own associated data; deleting the wrapped key crypto-shreds the lens.
 //! - Audio segment keys are wrapped under the audio root with their own
 //!   associated data, so a screen key never opens as an audio key.
 //!
@@ -47,6 +50,7 @@ mod class;
 mod error;
 mod kcv;
 mod kdf;
+mod lens;
 mod random;
 mod secret;
 mod store;
@@ -66,7 +70,10 @@ pub use class::KeyClass;
 pub use error::{CryptoError, ReservedClass};
 pub use kcv::{key_check_value, verify_key_check, KeyCheckFailure, KeyCheckValue, KEY_CHECK_LABEL};
 pub use kdf::derive_key;
-pub use secret::{DerivedKey, MasterKey, SegmentKey};
+pub use lens::{
+    rewrap_lens_key, unwrap_lens_key, wrap_lens_key, WrappedLensKey, WRAPPED_LENS_KEY_LEN,
+};
+pub use secret::{DerivedKey, LensKey, MasterKey, SegmentKey};
 pub use store::{KeyRotation, KeyStore};
 
 #[cfg(any(test, feature = "test-keystore"))]

@@ -37,6 +37,7 @@ packages/client-ts/dist/
 
 # Phase 0 v0.1.0 upgrade fixture (synthetic, test key only).
 !crates/aftersight-db/tests/fixtures/phase0-v0.1.0/capture.db
+!crates/aftersight-db/tests/fixtures/phase1-v0.2.0/capture.db
 
 # Eval model caches (downloaded, hash-checked against models/manifest.json).
 evals/*/.cache/

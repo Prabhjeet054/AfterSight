@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (Phase 2 design, Prompt 02). Plan number: "ADR 0031". Implemented by P2-23 (engine, indexer, migration 0005, evals/visual), P2-24 (routes), P2-28 (UI), P2-29 (lifecycle). P2-23 records the chosen model (both towers), its licence, dimension and size, and its manifest entries in an "As built" section.
+Accepted (Phase 2 design, Prompt 02). Plan number: "ADR 0031". Implemented by P2-23 (engine, indexer, migration 0011 (the plan's "0005"), evals/visual), P2-24 (routes), P2-28 (UI), P2-29 (lifecycle). P2-23 records the chosen model (both towers), its licence, dimension and size, and its manifest entries in an "As built" section.
 
 ## Context
 
@@ -12,7 +12,7 @@ Text search misses what is only visual: a chart, a diagram, a slide layout, a re
 
 1. `ImageEmbedder` (image tower) and `TextToImageEmbedder` (text tower) traits in `aftersight-vision`, implemented with ONNX Runtime and a small, permissively licensed CLIP/SigLIP-style model; both towers are in the signed model manifest as kind `image_embed`. CoreML or DirectML execution providers where available, CPU otherwise.
 2. **Input is only stored, already-redacted images:** decrypt the ASM1 file in memory, decode, resize, normalize. Frames without media are skipped and the reason recorded. **Never embed raw capture buffers**, so a secret painted over by the region redactor ([ADR 0028](0028-image-region-redaction.md)) never reaches the model.
-3. Vectors live in `image_vec` (sqlite-vec `vec0`) **inside SQLCipher** (migration 0005), never in side files, like text vectors ([ADR 0024](0024-vector-index-in-sqlcipher.md)).
+3. Vectors live in `image_vec` (sqlite-vec `vec0`) **inside SQLCipher** (migration 0011; the plan's "0005"), never in side files, like text vectors ([ADR 0024](0024-vector-index-in-sqlcipher.md)).
 4. `VisionIndexer`: background, recent first, `WorkClass::Vision`, at most one core, paused on battery unless `vision.index_on_battery`; near-duplicates share one vector; capped (default 1M vectors, oldest dropped first).
 5. Search: `visual_search` ranks by cosine similarity; a `Visual` mode, and optional RRF fusion into hybrid search when a deterministic classifier says the query is visual (switchable). "Find similar" from a frame.
 6. Deleting a frame deletes its vector in the same transaction. **No API, MCP tool, export or log returns a vector** (tests scan outputs for float arrays).

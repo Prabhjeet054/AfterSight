@@ -1,9 +1,10 @@
-//! Schema migrations. Version 2 is current; version 1 files gain the Phase 1 sections.
+//! Schema migrations. Version 3 is current. Version 1 files gain the Phase 1
+//! sections; version 2 files gain the Phase 2 sections.
 
 use crate::error::ConfigError;
 
 /// Schema version this build reads and writes.
-pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
 
 /// One step from `from_version` to `to_version`.
 pub struct Migration {
@@ -22,9 +23,14 @@ pub struct Migrator {
 }
 
 impl Migrator {
-    /// The steps this build ships: version 1 to 2.
+    /// The steps this build ships: version 1 to 2, and 2 to 3.
     pub fn builtin() -> Self {
-        Self { steps: vec![Migration { from_version: 1, to_version: 2, apply: v1_to_v2 }] }
+        Self {
+            steps: vec![
+                Migration { from_version: 1, to_version: 2, apply: v1_to_v2 },
+                Migration { from_version: 2, to_version: 3, apply: v2_to_v3 },
+            ],
+        }
     }
 
     /// No steps, for building a custom chain.
@@ -147,6 +153,66 @@ fn v1_to_v2(mut document: toml::Value) -> Result<toml::Value, ConfigError> {
     Ok(document)
 }
 
+/// Sections and MCP keys that did not exist in version 2.
+const PHASE_2_SECTIONS: [&str; 6] = ["egress", "cloud", "lenses", "memory", "vision", "platform"];
+const PHASE_2_MCP_KEYS: [&str; 3] = ["share_people", "share_entities", "visual_search"];
+
+/// Version 2 had no egress, cloud, lens, memory, vision, or platform sections.
+///
+/// The step writes the private choices explicitly, so an upgraded file says
+/// what it means: Offline mode on, no cloud provider, a zero cloud budget,
+/// unsigned lenses refused, suggestions off, people hidden from MCP. Everything
+/// else takes its default. A version 2 file could not hold these keys (unknown
+/// keys were errors), so one that does is refused rather than merged.
+fn v2_to_v3(mut document: toml::Value) -> Result<toml::Value, ConfigError> {
+    let Some(table) = document.as_table_mut() else {
+        return Err(ConfigError::Schema {
+            found: Some(2),
+            message: "settings document must be a table",
+        });
+    };
+    let smuggled_mcp = table
+        .get("mcp")
+        .and_then(toml::Value::as_table)
+        .is_some_and(|mcp| PHASE_2_MCP_KEYS.iter().any(|key| mcp.contains_key(*key)));
+    if smuggled_mcp || PHASE_2_SECTIONS.iter().any(|section| table.contains_key(*section)) {
+        return Err(ConfigError::Schema {
+            found: Some(2),
+            message: "a version 2 file cannot contain Phase 2 settings",
+        });
+    }
+    let section = |pairs: &[(&str, toml::Value)]| {
+        toml::Value::Table(pairs.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect())
+    };
+    let off = toml::Value::Boolean(false);
+    let none = toml::Value::String("none".to_owned());
+    table.insert(
+        "egress".to_owned(),
+        section(&[
+            ("offline_mode", toml::Value::Boolean(true)),
+            ("proxy", none.clone()),
+            ("update_checks", off.clone()),
+        ]),
+    );
+    table.insert(
+        "cloud".to_owned(),
+        section(&[
+            ("llm_provider", none.clone()),
+            ("stt_provider", none),
+            ("send_audio_transcripts", off.clone()),
+            ("monthly_budget_usd", toml::Value::Integer(0)),
+        ]),
+    );
+    table.insert("lenses".to_owned(), section(&[("allow_unsigned", off.clone())]));
+    table.insert("memory".to_owned(), section(&[("suggestions_enabled", off.clone())]));
+    if let Some(mcp) = table.get_mut("mcp").and_then(toml::Value::as_table_mut) {
+        mcp.insert("share_people".to_owned(), off);
+    } else {
+        table.insert("mcp".to_owned(), section(&[("share_people", off)]));
+    }
+    Ok(document)
+}
+
 impl Migrator {
     pub(crate) fn migrate_current(document: toml::Value) -> Result<toml::Value, ConfigError> {
         Self::builtin().run(document, CURRENT_SCHEMA_VERSION)
@@ -179,22 +245,22 @@ mod tests {
     #[test]
     fn a_gap_and_a_future_version_are_rejected() {
         let current =
-            Migrator::migrate_current(toml::from_str("schema_version = 2").unwrap()).unwrap();
-        assert_eq!(current["schema_version"].as_integer(), Some(2));
+            Migrator::migrate_current(toml::from_str("schema_version = 3").unwrap()).unwrap();
+        assert_eq!(current["schema_version"].as_integer(), Some(3));
 
         let missing = Migrator::migrate_current(toml::from_str("schema_version = 0").unwrap());
         assert!(missing.is_err());
 
-        let newer = Migrator::migrate_current(toml::from_str("schema_version = 3").unwrap());
+        let newer = Migrator::migrate_current(toml::from_str("schema_version = 4").unwrap());
         let display = newer.unwrap_err().to_string();
-        assert!(display.contains('3'), "{display}");
+        assert!(display.contains('4'), "{display}");
         assert!(display.contains("newer"), "{display}");
     }
 
     #[test]
     fn version_1_gains_private_phase_1_sections() {
         let v1 = toml::from_str("schema_version = 1\n[capture]\njpeg_quality = 40\n").unwrap();
-        let v2 = Migrator::migrate_current(v1).unwrap();
+        let v2 = Migrator::builtin().run(v1, 2).unwrap();
         assert_eq!(v2["schema_version"].as_integer(), Some(2));
         assert_eq!(v2["capture"]["jpeg_quality"].as_integer(), Some(40));
         assert_eq!(v2["audio"]["enabled"].as_bool(), Some(false));
@@ -207,6 +273,49 @@ mod tests {
         let smuggled = toml::from_str("schema_version = 1\n[audio]\nenabled = true\n").unwrap();
         let error = Migrator::migrate_current(smuggled).unwrap_err().to_string();
         assert!(error.contains("Phase 1"), "{error}");
+    }
+
+    #[test]
+    fn version_1_walks_through_version_2_to_3() {
+        let v1 = toml::from_str("schema_version = 1\n[capture]\njpeg_quality = 40\n").unwrap();
+        let v3 = Migrator::migrate_current(v1).unwrap();
+        assert_eq!(v3["schema_version"].as_integer(), Some(3));
+        assert_eq!(v3["audio"]["enabled"].as_bool(), Some(false));
+        assert_eq!(v3["egress"]["offline_mode"].as_bool(), Some(true));
+    }
+
+    #[test]
+    fn version_2_gains_private_phase_2_sections() {
+        let v2 = toml::from_str(
+            "schema_version = 2\n[llm]\nenabled = true\n[mcp]\nshare_speaker_names = true\n",
+        )
+        .unwrap();
+        let v3 = Migrator::migrate_current(v2).unwrap();
+        assert_eq!(v3["schema_version"].as_integer(), Some(3));
+        assert_eq!(v3["llm"]["enabled"].as_bool(), Some(true));
+        assert_eq!(v3["mcp"]["share_speaker_names"].as_bool(), Some(true));
+        assert_eq!(v3["mcp"]["share_people"].as_bool(), Some(false));
+        assert_eq!(v3["egress"]["offline_mode"].as_bool(), Some(true));
+        assert_eq!(v3["egress"]["update_checks"].as_bool(), Some(false));
+        assert_eq!(v3["cloud"]["llm_provider"].as_str(), Some("none"));
+        assert_eq!(v3["cloud"]["stt_provider"].as_str(), Some("none"));
+        assert_eq!(v3["cloud"]["monthly_budget_usd"].as_integer(), Some(0));
+        assert_eq!(v3["lenses"]["allow_unsigned"].as_bool(), Some(false));
+        assert_eq!(v3["memory"]["suggestions_enabled"].as_bool(), Some(false));
+    }
+
+    #[test]
+    fn a_version_2_file_with_phase_2_settings_is_refused() {
+        for smuggled in [
+            "schema_version = 2\n[egress]\noffline_mode = false\n",
+            "schema_version = 2\n[cloud]\nllm_provider = \"openai\"\n",
+            "schema_version = 2\n[mcp]\nshare_people = true\n",
+        ] {
+            let error = Migrator::migrate_current(toml::from_str(smuggled).unwrap())
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("Phase 2"), "{error}");
+        }
     }
 
     #[test]

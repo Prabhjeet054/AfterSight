@@ -9,12 +9,22 @@
 //! audio retention but not the reverse. `llm.ollama_url` and the `consent`
 //! fields can only be set in the file, because the consent flow writes them
 //! after the user acknowledges the notice.
+//!
+//! Phase 2: environment and CLI can turn Offline mode on but never off; can
+//! never set a cloud provider (only `none`); cannot turn on unsigned lenses,
+//! suggestions, cloud transcripts, or `mcp.share_people`; and may only lower
+//! the cloud budget and lens limits. The proxy, the Linux key store, and the
+//! Linux capture backend are file-only. Proxy variables such as `HTTPS_PROXY`
+//! are not `AFTERSIGHT_*` names and are never read.
 
 use std::fmt;
 use std::path::Path;
 
 use crate::error::{ConfigError, Rejection};
 use crate::phase1::{AudioMode, MeetingNoticeLevel};
+use crate::phase2::{
+    CloudApproval, CloudLlmProvider, CloudSttProvider, OsNotifications, WindowsCaptureMode,
+};
 use crate::settings::{Monitors, ScrubLevel, Settings};
 
 /// `AFTERSIGHT_*` variables supplied by the caller.
@@ -104,6 +114,14 @@ pub struct Overrides {
     pub audio_enabled: Option<bool>,
     /// Sets `llm.enabled`. Only `false` is accepted; `true` is a weakening.
     pub llm_enabled: Option<bool>,
+    /// Sets `egress.offline_mode`. Only `true` is accepted; `false` is a weakening.
+    pub offline_mode: Option<bool>,
+    /// Sets `lenses.allow_unsigned`. Only `false` is accepted.
+    pub lenses_allow_unsigned: Option<bool>,
+    /// Sets `memory.suggestions_enabled`. Only `false` is accepted.
+    pub suggestions_enabled: Option<bool>,
+    /// Sets `mcp.share_people`. Only `false` is accepted.
+    pub mcp_share_people: Option<bool>,
 }
 
 impl fmt::Debug for Overrides {
@@ -119,6 +137,10 @@ impl fmt::Debug for Overrides {
             .field("pause_on_screen_lock", &self.pause_on_screen_lock)
             .field("audio_enabled", &self.audio_enabled)
             .field("llm_enabled", &self.llm_enabled)
+            .field("offline_mode", &self.offline_mode)
+            .field("lenses_allow_unsigned", &self.lenses_allow_unsigned)
+            .field("suggestions_enabled", &self.suggestions_enabled)
+            .field("mcp_share_people", &self.mcp_share_people)
             .finish()
     }
 }
@@ -437,7 +459,241 @@ fn apply_phase1_env_var(
                 _ => rejections.push(Rejection::InvalidValue { key: key.to_string() }),
             }
         }
+        _ => apply_phase2_env_var(settings, key, value, rejections),
+    }
+}
+
+/// Phase 2 variables. Each one can only make settings stricter.
+#[allow(clippy::too_many_lines)]
+fn apply_phase2_env_var(
+    settings: &mut Settings,
+    key: &str,
+    value: &str,
+    rejections: &mut Vec<Rejection>,
+) {
+    match key {
+        "AFTERSIGHT_EGRESS_OFFLINE_MODE" => {
+            if let Some(parsed) = parse_bool(key, value, rejections) {
+                set_offline_mode(settings, parsed, rejections);
+            }
+        }
+        "AFTERSIGHT_EGRESS_UPDATE_CHECKS" => {
+            if let Some(parsed) = parse_bool(key, value, rejections) {
+                settings.egress.update_checks = tighten_off(
+                    settings.egress.update_checks,
+                    parsed,
+                    "egress.update_checks",
+                    rejections,
+                );
+            }
+        }
+        "AFTERSIGHT_EGRESS_PROXY" => rejections.push(Rejection::FileOnly { field: "egress.proxy" }),
+        // Only `none` is accepted: environment can switch a provider off, never on.
+        "AFTERSIGHT_CLOUD_LLM_PROVIDER" => match value.trim().to_ascii_lowercase().as_str() {
+            "none" => settings.cloud.llm_provider = CloudLlmProvider::None,
+            _ => rejections.push(Rejection::Weakening { field: "cloud.llm_provider" }),
+        },
+        "AFTERSIGHT_CLOUD_STT_PROVIDER" => match value.trim().to_ascii_lowercase().as_str() {
+            "none" => settings.cloud.stt_provider = CloudSttProvider::None,
+            _ => rejections.push(Rejection::Weakening { field: "cloud.stt_provider" }),
+        },
+        "AFTERSIGHT_CLOUD_APPROVAL" => match value.trim().to_ascii_lowercase().as_str() {
+            "preview" => settings.cloud.approval = CloudApproval::Preview,
+            "grant" => {
+                if settings.cloud.approval != CloudApproval::Grant {
+                    rejections.push(Rejection::Weakening { field: "cloud.approval" });
+                }
+            }
+            _ => rejections.push(Rejection::InvalidValue { key: key.to_string() }),
+        },
+        "AFTERSIGHT_CLOUD_PSEUDONYMIZE" => {
+            if let Some(parsed) = parse_bool(key, value, rejections) {
+                settings.cloud.pseudonymize = tighten_on(
+                    settings.cloud.pseudonymize,
+                    parsed,
+                    "cloud.pseudonymize",
+                    rejections,
+                );
+            }
+        }
+        "AFTERSIGHT_CLOUD_SEND_AUDIO_TRANSCRIPTS" => {
+            if let Some(parsed) = parse_bool(key, value, rejections) {
+                settings.cloud.send_audio_transcripts = tighten_off(
+                    settings.cloud.send_audio_transcripts,
+                    parsed,
+                    "cloud.send_audio_transcripts",
+                    rejections,
+                );
+            }
+        }
+        "AFTERSIGHT_CLOUD_LOCAL_ONLY_BUNDLE_IDS" => {
+            union_strings(&mut settings.cloud.local_only_bundle_ids, split_list(value));
+        }
+        "AFTERSIGHT_CLOUD_LOCAL_ONLY_HOSTS" => {
+            union_strings(&mut settings.cloud.local_only_hosts, split_list(value));
+        }
+        "AFTERSIGHT_CLOUD_MONTHLY_BUDGET_USD" => {
+            if let Some(parsed) = parse_u32(key, value, rejections) {
+                settings.cloud.monthly_budget_usd = lower_only(
+                    settings.cloud.monthly_budget_usd,
+                    parsed,
+                    "cloud.monthly_budget_usd",
+                    rejections,
+                );
+            }
+        }
+        "AFTERSIGHT_LENSES_ENABLED" => {
+            if let Some(parsed) = parse_bool(key, value, rejections) {
+                settings.lenses.enabled =
+                    tighten_off(settings.lenses.enabled, parsed, "lenses.enabled", rejections);
+            }
+        }
+        "AFTERSIGHT_LENSES_ALLOW_UNSIGNED" => {
+            if let Some(parsed) = parse_bool(key, value, rejections) {
+                settings.lenses.allow_unsigned = tighten_off(
+                    settings.lenses.allow_unsigned,
+                    parsed,
+                    "lenses.allow_unsigned",
+                    rejections,
+                );
+            }
+        }
+        "AFTERSIGHT_LENSES_DEFAULT_MEMORY_MB" => {
+            if let Some(parsed) = parse_u32(key, value, rejections) {
+                settings.lenses.default_memory_mb = lower_only(
+                    settings.lenses.default_memory_mb,
+                    parsed,
+                    "lenses.default_memory_mb",
+                    rejections,
+                );
+            }
+        }
+        "AFTERSIGHT_LENSES_DEFAULT_FUEL" => {
+            if let Some(parsed) = parse_u64(key, value, rejections) {
+                if parsed > settings.lenses.default_fuel {
+                    rejections.push(Rejection::Weakening { field: "lenses.default_fuel" });
+                } else {
+                    settings.lenses.default_fuel = parsed;
+                }
+            }
+        }
+        "AFTERSIGHT_LENSES_MAX_RUNS_PER_HOUR" => {
+            if let Some(parsed) = parse_u32(key, value, rejections) {
+                settings.lenses.max_runs_per_hour = lower_only(
+                    settings.lenses.max_runs_per_hour,
+                    parsed,
+                    "lenses.max_runs_per_hour",
+                    rejections,
+                );
+            }
+        }
+        _ => apply_phase2_memory_env_var(settings, key, value, rejections),
+    }
+}
+
+fn apply_phase2_memory_env_var(
+    settings: &mut Settings,
+    key: &str,
+    value: &str,
+    rejections: &mut Vec<Rejection>,
+) {
+    let memory = &mut settings.memory;
+    let off_only = |current: &mut bool, field: &'static str, rejections: &mut Vec<Rejection>| {
+        if let Some(parsed) = parse_bool(key, value, rejections) {
+            *current = tighten_off(*current, parsed, field, rejections);
+        }
+    };
+    match key {
+        "AFTERSIGHT_MEMORY_ENTITIES_ENABLED" => {
+            off_only(&mut memory.entities_enabled, "memory.entities_enabled", rejections);
+        }
+        "AFTERSIGHT_MEMORY_PEOPLE_ENTITIES" => {
+            off_only(&mut memory.people_entities, "memory.people_entities", rejections);
+        }
+        "AFTERSIGHT_MEMORY_EPISODES_ENABLED" => {
+            off_only(&mut memory.episodes_enabled, "memory.episodes_enabled", rejections);
+        }
+        "AFTERSIGHT_MEMORY_SUGGESTIONS_ENABLED" => {
+            off_only(&mut memory.suggestions_enabled, "memory.suggestions_enabled", rejections);
+        }
+        "AFTERSIGHT_MEMORY_EPISODE_SUMMARIES" => match value.trim().to_ascii_lowercase().as_str() {
+            "off" => memory.episode_summaries = crate::phase2::EpisodeSummaries::Off,
+            "local" => {
+                if memory.episode_summaries != crate::phase2::EpisodeSummaries::Local {
+                    rejections.push(Rejection::Weakening { field: "memory.episode_summaries" });
+                }
+            }
+            _ => rejections.push(Rejection::InvalidValue { key: key.to_string() }),
+        },
+        "AFTERSIGHT_MEMORY_OS_NOTIFICATIONS" => match value.trim().to_ascii_lowercase().as_str() {
+            "off" => memory.os_notifications = OsNotifications::Off,
+            "generic" => {
+                if memory.os_notifications != OsNotifications::Generic {
+                    rejections.push(Rejection::Weakening { field: "memory.os_notifications" });
+                }
+            }
+            _ => rejections.push(Rejection::InvalidValue { key: key.to_string() }),
+        },
+        "AFTERSIGHT_VISION_ENABLED" => {
+            off_only(&mut settings.vision.enabled, "vision.enabled", rejections);
+        }
+        "AFTERSIGHT_VISION_INDEX_ON_BATTERY" => {
+            off_only(&mut settings.vision.index_on_battery, "vision.index_on_battery", rejections);
+        }
+        "AFTERSIGHT_MCP_SHARE_PEOPLE" => {
+            off_only(&mut settings.mcp.share_people, "mcp.share_people", rejections);
+        }
+        "AFTERSIGHT_MCP_SHARE_ENTITIES" => {
+            off_only(&mut settings.mcp.share_entities, "mcp.share_entities", rejections);
+        }
+        "AFTERSIGHT_MCP_VISUAL_SEARCH" => {
+            off_only(&mut settings.mcp.visual_search, "mcp.visual_search", rejections);
+        }
+        // Monitor mode captures more than the foreground window: narrowing only.
+        "AFTERSIGHT_PLATFORM_WINDOWS_CAPTURE_MODE" => {
+            match value.trim().to_ascii_lowercase().as_str() {
+                "window" => settings.platform.windows.capture_mode = WindowsCaptureMode::Window,
+                "monitor" => {
+                    if settings.platform.windows.capture_mode != WindowsCaptureMode::Monitor {
+                        rejections
+                            .push(Rejection::Weakening { field: "platform.windows.capture_mode" });
+                    }
+                }
+                _ => rejections.push(Rejection::InvalidValue { key: key.to_string() }),
+            }
+        }
+        "AFTERSIGHT_PLATFORM_LINUX_CAPTURE_BACKEND" => {
+            rejections.push(Rejection::FileOnly { field: "platform.linux.capture_backend" });
+        }
+        "AFTERSIGHT_PLATFORM_LINUX_KEYSTORE" => {
+            rejections.push(Rejection::FileOnly { field: "platform.linux.keystore" });
+        }
         _ => rejections.push(Rejection::UnknownEnv { key: key.to_string() }),
+    }
+}
+
+/// Offline mode on is the stricter value. Turning it on also turns background
+/// update checks off, so the merged settings stay valid.
+fn set_offline_mode(settings: &mut Settings, requested: bool, rejections: &mut Vec<Rejection>) {
+    settings.egress.offline_mode =
+        tighten_on(settings.egress.offline_mode, requested, "egress.offline_mode", rejections);
+    if settings.egress.offline_mode {
+        settings.egress.update_checks = false;
+    }
+}
+
+/// A smaller number is stricter. A request to raise it is recorded and ignored.
+fn lower_only(
+    current: u32,
+    requested: u32,
+    field: &'static str,
+    rejections: &mut Vec<Rejection>,
+) -> u32 {
+    if requested > current {
+        rejections.push(Rejection::Weakening { field });
+        current
+    } else {
+        requested
     }
 }
 
@@ -515,6 +771,25 @@ fn apply_cli(settings: &mut Settings, cli: &Overrides, rejections: &mut Vec<Reje
     }
     if let Some(value) = cli.llm_enabled {
         settings.llm.enabled = tighten_off(settings.llm.enabled, value, "llm.enabled", rejections);
+    }
+    if let Some(value) = cli.offline_mode {
+        set_offline_mode(settings, value, rejections);
+    }
+    if let Some(value) = cli.lenses_allow_unsigned {
+        settings.lenses.allow_unsigned =
+            tighten_off(settings.lenses.allow_unsigned, value, "lenses.allow_unsigned", rejections);
+    }
+    if let Some(value) = cli.suggestions_enabled {
+        settings.memory.suggestions_enabled = tighten_off(
+            settings.memory.suggestions_enabled,
+            value,
+            "memory.suggestions_enabled",
+            rejections,
+        );
+    }
+    if let Some(value) = cli.mcp_share_people {
+        settings.mcp.share_people =
+            tighten_off(settings.mcp.share_people, value, "mcp.share_people", rejections);
     }
 }
 

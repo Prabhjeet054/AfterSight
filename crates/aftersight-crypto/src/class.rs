@@ -1,6 +1,6 @@
 //! HKDF key classes. The label is mixed into the info string.
 
-use aftersight_core::SegmentId;
+use aftersight_core::{LensId, SegmentId};
 
 use crate::error::ReservedClass;
 
@@ -11,7 +11,7 @@ use crate::error::ReservedClass;
 /// `MediaRoot` or `AudioRoot` instead, so rotation can re-wrap that key without
 /// rewriting files.
 ///
-/// Labels of the Phase 0 classes are frozen: changing one changes every derived
+/// Labels of the Phase 0 and Phase 1 classes are frozen: changing one changes every derived
 /// key and makes existing data unreadable. A golden test pins them.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum KeyClass {
@@ -34,8 +34,16 @@ pub enum KeyClass {
     AudioSegment(SegmentId),
     /// Reserved for Phase 3 sync. Deriving it returns [`crate::CryptoError::Reserved`].
     SyncRoot,
-    /// Reserved for the Phase 2 lens runtime. Deriving it returns [`crate::CryptoError::Reserved`].
-    Lens,
+    /// Root that wraps per-lens storage keys (Phase 2).
+    LensRoot,
+    /// HKDF key bound to one lens id (Phase 2). Lens storage uses a random
+    /// [`crate::LensKey`] wrapped under [`KeyClass::LensRoot`], so uninstall can
+    /// crypto-shred it.
+    Lens(LensId),
+    /// HMAC key for stable outbound pseudonyms such as `[PERSON_7]` (Phase 2).
+    Pseudonym,
+    /// Reserved for Phase 3 enterprise policy. Deriving it returns [`crate::CryptoError::Reserved`].
+    PolicyRoot,
 }
 
 impl KeyClass {
@@ -50,13 +58,18 @@ impl KeyClass {
             Self::AudioRoot => "audio-root",
             Self::AudioSegment(_) => "audio-segment",
             Self::SyncRoot => "sync-root",
-            Self::Lens => "lens",
+            Self::LensRoot => "lens-root",
+            Self::Lens(_) => "lens",
+            Self::Pseudonym => "pseudonym",
+            Self::PolicyRoot => "policy-root",
         }
     }
 
-    pub(crate) fn segment(self) -> Option<SegmentId> {
+    /// The id bound into the info string, for classes that carry one.
+    pub(crate) fn bound_id(self) -> Option<i64> {
         match self {
-            Self::MediaSegment(id) | Self::AudioSegment(id) => Some(id),
+            Self::MediaSegment(id) | Self::AudioSegment(id) => Some(id.as_raw()),
+            Self::Lens(id) => Some(id.as_raw()),
             _ => None,
         }
     }
@@ -65,7 +78,7 @@ impl KeyClass {
     pub(crate) fn reserved(self) -> Option<ReservedClass> {
         match self {
             Self::SyncRoot => Some(ReservedClass::SyncRoot),
-            Self::Lens => Some(ReservedClass::Lens),
+            Self::PolicyRoot => Some(ReservedClass::PolicyRoot),
             _ => None,
         }
     }

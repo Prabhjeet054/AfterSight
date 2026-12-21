@@ -15,6 +15,12 @@
 //!   while the menu bar indicator is hidden, or in `always` mode without its
 //!   confirmation. The meeting notice can be made stricter, never looser.
 //! - `llm.ollama_url` is loopback only.
+//! - Phase 2: Offline mode is on, no cloud provider is set, the cloud budget
+//!   is zero, unsigned lenses are refused, suggestions are off, and MCP does
+//!   not share people. Environment and CLI can turn Offline mode on but never
+//!   off, can never set a cloud provider, and cannot turn on unsigned lenses,
+//!   suggestions, or `mcp.share_people`. The proxy and per-OS key storage are
+//!   file-only. Proxy environment variables (`HTTPS_PROXY`) are never read.
 //! - There is no setting that turns off API authentication.
 //! - `settings.toml` is written by a temporary file and rename, mode `0600`.
 //!
@@ -31,6 +37,7 @@ mod jurisdiction;
 mod load;
 mod migrate;
 mod phase1;
+mod phase2;
 mod save;
 mod settings;
 mod validate;
@@ -48,6 +55,14 @@ pub use phase1::{
     SearchSettings, SttEngine, ALWAYS_MODE_NOTICE_VERSION, AUDIO_NOTICE_VERSION,
     BIOMETRIC_NOTICE_VERSION, DEFAULT_MAX_VECTORS, DEFAULT_OLLAMA_URL, DEFAULT_STT_MODEL,
     JURISDICTION_UNSET, MAX_AUDIO_EXCLUDED_BUNDLE_IDS, MAX_VECTORS_RANGE, MEETING_NOTICE_VERSION,
+};
+pub use phase2::{
+    valid_clock_time, valid_host_pattern, valid_proxy_url, CloudApproval, CloudLlmProvider,
+    CloudSettings, CloudSttProvider, EgressSettings, EpisodeSummaries, ExplicitProxy, LensSettings,
+    LinuxCaptureBackend, LinuxKeystore, LinuxPlatformSettings, MemorySettings, OsNotifications,
+    PlatformSettings, ProxyOff, ProxySetting, QuietHours, VisionSettings, WindowsCaptureMode,
+    WindowsPlatformSettings, DEFAULT_LENS_FUEL, DEFAULT_LENS_MEMORY_MB,
+    DEFAULT_LOCAL_ONLY_BUNDLE_IDS, DEFAULT_LOCAL_ONLY_HOSTS, MAX_LOCAL_ONLY_ENTRIES,
 };
 pub use settings::{
     valid_shortcut, ApiSettings, CaptureSettings, McpSettings, Monitors, PrivacySettings,

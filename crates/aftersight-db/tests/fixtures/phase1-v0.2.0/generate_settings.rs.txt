@@ -1,0 +1,13 @@
+fn generate_fixture_v020_settings() {
+    let out = std::path::PathBuf::from(std::env::var("FIXTURE_OUT").expect("FIXTURE_OUT"));
+    let mut settings = Settings::defaults();
+    settings.audio.enabled = true;
+    settings.audio.mode = AudioMode::MeetingsOnly;
+    settings.consent.jurisdiction = "US-NY".to_owned();
+    settings.consent.notice_text_version = 1;
+    settings.llm.enabled = false;
+    settings.mcp.share_speaker_names = true;
+    settings.capture.jpeg_quality = 60;
+    assert!(settings.validate().is_empty(), "{:?}", settings.validate());
+    fs::write(out.join("settings.toml"), settings.to_toml().unwrap()).unwrap();
+}

@@ -9,6 +9,10 @@
 //! - `control` implies `read` (Phase 0), and nothing from Phase 1.
 //! - `read_audio` and `chat` are granted only by name. Neither implies `read`,
 //!   and `read` does not imply them.
+//! - Phase 2 adds `read_memory` (entities, episodes, suggestions) and
+//!   `chat_cloud` (chat that may use a cloud provider). Both are granted only by
+//!   name: no Phase 0 or Phase 1 scope implies them, they imply nothing, and an
+//!   upgrade gives them to no existing token. Only `admin` holds them implicitly.
 
 use std::fmt;
 
@@ -32,8 +36,14 @@ pub enum Scope {
     Read,
     /// Transcripts, meetings, speaker labels, and audio playback (Phase 1).
     ReadAudio,
+    /// Entities, episodes, and suggestions (Phase 2). Person entities and
+    /// audio-sourced mentions also need [`Scope::ReadAudio`].
+    ReadMemory,
     /// The ask endpoints (Phase 1). Retrieval still uses the other scopes.
     Chat,
+    /// Chat that may send a preview-approved payload to a cloud provider
+    /// (Phase 2). [`Scope::Chat`] alone never reaches a cloud provider.
+    ChatCloud,
     /// Pause, resume, forget, mute, and meeting overrides, plus [`Scope::Read`].
     Control,
     /// Tokens, settings, and speakers, plus every other scope.
@@ -41,8 +51,15 @@ pub enum Scope {
 }
 
 /// Every scope, in canonical order.
-pub const ALL_SCOPES: [Scope; 5] =
-    [Scope::Read, Scope::ReadAudio, Scope::Chat, Scope::Control, Scope::Admin];
+pub const ALL_SCOPES: [Scope; 7] = [
+    Scope::Read,
+    Scope::ReadAudio,
+    Scope::ReadMemory,
+    Scope::Chat,
+    Scope::ChatCloud,
+    Scope::Control,
+    Scope::Admin,
+];
 
 impl Scope {
     /// The stored and wire spelling.
@@ -51,7 +68,9 @@ impl Scope {
         match self {
             Self::Read => "read",
             Self::ReadAudio => "read_audio",
+            Self::ReadMemory => "read_memory",
             Self::Chat => "chat",
+            Self::ChatCloud => "chat_cloud",
             Self::Control => "control",
             Self::Admin => "admin",
         }
@@ -63,6 +82,8 @@ impl Scope {
     pub const fn prefix(self) -> &'static str {
         match self {
             Self::ReadAudio => "audio",
+            Self::ReadMemory => "memory",
+            Self::ChatCloud => "cloud",
             other => other.as_str(),
         }
     }
@@ -83,9 +104,11 @@ impl Scope {
         match self {
             Self::Read => 1,
             Self::ReadAudio => 2,
-            Self::Chat => 4,
-            Self::Control => 8,
-            Self::Admin => 16,
+            Self::ReadMemory => 4,
+            Self::Chat => 8,
+            Self::ChatCloud => 16,
+            Self::Control => 32,
+            Self::Admin => 64,
         }
     }
 
@@ -210,10 +233,14 @@ impl utoipa::PartialSchema for Grant {
         utoipa::openapi::ObjectBuilder::new()
             .schema_type(utoipa::openapi::schema::Type::String)
             .description(Some(
-                "Scopes joined by `,` in the order read, read_audio, chat, control, admin. \
-                 `admin` stands alone and implies every scope; `control` implies `read`.",
+                "Scopes joined by `,` in the order read, read_audio, read_memory, chat, \
+                 chat_cloud, control, admin. `admin` stands alone and implies every scope; \
+                 `control` implies `read`.",
             ))
-            .pattern(Some("^(admin|(read|read_audio|chat|control)(,(read_audio|chat|control))*)$"))
+            .pattern(Some(
+                "^(admin|(read|read_audio|read_memory|chat|chat_cloud|control)\
+                 (,(read_audio|read_memory|chat|chat_cloud|control))*)$",
+            ))
             .max_length(Some(GRANT_MAX_CHARS))
             .into()
     }
@@ -239,6 +266,8 @@ mod tests {
             assert!(!grant.permits(Scope::ReadAudio), "{phase0} gained audio");
             assert!(!grant.permits(Scope::Chat), "{phase0} gained chat");
         }
+        let admin = Grant::parse("admin").expect("admin");
+        assert!(admin.permits(Scope::ReadMemory) && admin.permits(Scope::ChatCloud));
         let admin = Grant::parse("admin").expect("admin");
         assert!(ALL_SCOPES.iter().all(|scope| admin.permits(*scope)), "admin implies all");
         assert_eq!(Scope::parse("write"), None);
@@ -282,5 +311,52 @@ mod tests {
         assert_eq!(json, "\"read,read_audio\"");
         assert_eq!(serde_json::from_str::<Grant>(&json).expect("back"), both);
         assert!(serde_json::from_str::<Grant>("\"admin,chat\"").is_err());
+    }
+
+    /// Every grant a v0.2.0 token can hold (each valid stored value) keeps
+    /// exactly its scopes: none gains `read_memory` or `chat_cloud`.
+    #[test]
+    fn phase_1_grants_never_gain_phase_2_scopes() {
+        let phase1 = [Scope::Read, Scope::ReadAudio, Scope::Chat, Scope::Control, Scope::Admin];
+        let mut checked = 0;
+        for mask in 1_u32..(1 << phase1.len()) {
+            let text: Vec<&str> = phase1
+                .iter()
+                .enumerate()
+                .filter(|(bit, _)| mask & (1 << bit) != 0)
+                .map(|(_, scope)| scope.as_str())
+                .collect();
+            let text = text.join(",");
+            let Some(grant) = Grant::parse(&text) else { continue };
+            checked += 1;
+            assert_eq!(grant.as_string(), text, "stored value unchanged");
+            let admin = text == "admin";
+            assert_eq!(grant.permits(Scope::ReadMemory), admin, "{text} and read_memory");
+            assert_eq!(grant.permits(Scope::ChatCloud), admin, "{text} and chat_cloud");
+        }
+        // `admin` alone, plus the 11 non-empty subsets of read, read_audio,
+        // chat, control that do not pair read with control.
+        assert_eq!(checked, 12, "phase 1 grant shapes");
+    }
+
+    #[test]
+    fn phase_2_scopes_are_granted_only_by_name() {
+        let memory = Grant::parse("read_memory").expect("memory");
+        assert!(memory.permits(Scope::ReadMemory));
+        assert!(!memory.permits(Scope::Read) && !memory.permits(Scope::ReadAudio));
+        assert!(memory.is_read_only());
+        let cloud = Grant::parse("chat,chat_cloud").expect("cloud");
+        assert!(cloud.permits(Scope::Chat) && cloud.permits(Scope::ChatCloud));
+        assert!(!Grant::of(Scope::Chat).permits(Scope::ChatCloud), "chat implies chat_cloud");
+        assert!(!Grant::of(Scope::ChatCloud).permits(Scope::Chat), "chat_cloud implies chat");
+        assert!(!Grant::of(Scope::Control).permits(Scope::ReadMemory));
+        let all = Grant::parse("read,read_audio,read_memory,chat,chat_cloud").expect("all reads");
+        assert_eq!(all.as_string(), "read,read_audio,read_memory,chat,chat_cloud");
+        assert_eq!(all.primary(), Scope::ChatCloud);
+        for bad in ["read_memory,read", "chat_cloud,chat", "admin,read_memory"] {
+            assert_eq!(Grant::parse(bad), None, "{bad:?}");
+        }
+        assert_eq!(Scope::from_prefix("memory"), Some(Scope::ReadMemory));
+        assert_eq!(Scope::from_prefix("cloud"), Some(Scope::ChatCloud));
     }
 }

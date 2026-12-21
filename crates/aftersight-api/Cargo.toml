@@ -39,6 +39,8 @@ utoipa = "6"
 zeroize = { workspace = true }
 
 [dev-dependencies]
+# The v0.2.0 upgrade fixture is encrypted with a fixed test master key.
+aftersight-crypto = { path = "../aftersight-crypto", features = ["test-keystore"] }
 jsonschema = { version = "0.65", default-features = false }
 tempfile = "3"
 

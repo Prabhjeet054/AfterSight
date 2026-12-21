@@ -52,9 +52,11 @@ impl WrappedSegmentKey {
 
 /// Which root a wrapped key belongs to. It selects the associated data.
 #[derive(Clone, Copy)]
-enum Domain {
+pub(crate) enum Domain {
     Media,
     Audio,
+    /// Per-lens storage keys under the lens root (Phase 2).
+    Lens,
 }
 
 /// Creates a random segment key and seals it under `media_root`.
@@ -71,7 +73,7 @@ pub fn unwrap_segment_key(
     segment: SegmentId,
     wrapped: &WrappedSegmentKey,
 ) -> Result<SegmentKey, CoreError> {
-    let plain = open(Domain::Media, media_root, segment, wrapped)?;
+    let plain = open(Domain::Media, media_root, segment.as_raw(), &wrapped.bytes)?;
     Ok(SegmentKey::from_bytes(plain))
 }
 
@@ -103,7 +105,7 @@ pub fn unwrap_audio_segment_key(
     segment: SegmentId,
     wrapped: &WrappedSegmentKey,
 ) -> Result<SegmentKey, CoreError> {
-    let plain = open(Domain::Audio, audio_root, segment, wrapped)?;
+    let plain = open(Domain::Audio, audio_root, segment.as_raw(), &wrapped.bytes)?;
     Ok(SegmentKey::from_bytes(plain))
 }
 
@@ -123,8 +125,8 @@ fn wrap_in(
     segment: SegmentId,
 ) -> Result<(SegmentKey, WrappedSegmentKey), CoreError> {
     let segment_key = SegmentKey::from_bytes(random_bytes()?);
-    let wrapped = seal(domain, root, segment, &segment_key)?;
-    Ok((segment_key, wrapped))
+    let bytes = segment_key.with_key(|plain| seal(domain, root, segment.as_raw(), plain))?;
+    Ok((segment_key, WrappedSegmentKey { bytes }))
 }
 
 fn rewrap_in(
@@ -134,37 +136,39 @@ fn rewrap_in(
     segment: SegmentId,
     wrapped: &WrappedSegmentKey,
 ) -> Result<WrappedSegmentKey, CoreError> {
-    let plain = open(domain, old_root, segment, wrapped)?;
-    let segment_key = SegmentKey::from_bytes(plain);
-    seal(domain, new_root, segment, &segment_key)
+    let plain = zeroize::Zeroizing::new(open(domain, old_root, segment.as_raw(), &wrapped.bytes)?);
+    let bytes = seal(domain, new_root, segment.as_raw(), &plain)?;
+    Ok(WrappedSegmentKey { bytes })
 }
 
-fn seal(
+/// Seals a 32-byte key under `root` with the domain's associated data for `id`.
+pub(crate) fn seal(
     domain: Domain,
-    media_root: &DerivedKey,
-    segment: SegmentId,
-    segment_key: &SegmentKey,
-) -> Result<WrappedSegmentKey, CoreError> {
+    root: &DerivedKey,
+    id: i64,
+    plain: &[u8; 32],
+) -> Result<[u8; WRAPPED_SEGMENT_KEY_LEN], CoreError> {
     let nonce: [u8; NONCE_LEN] = random_bytes()?;
-    let aad = aad(domain, segment);
-    let ciphertext = segment_key.with_key(|plain| encrypt(media_root, &nonce, &aad, plain))?;
+    let aad = aad(domain, id);
+    let ciphertext = encrypt(root, &nonce, &aad, plain)?;
     let mut bytes = [0u8; WRAPPED_SEGMENT_KEY_LEN];
     bytes[0] = VERSION;
     bytes[1..1 + NONCE_LEN].copy_from_slice(&nonce);
     bytes[1 + NONCE_LEN..].copy_from_slice(&ciphertext);
-    Ok(WrappedSegmentKey { bytes })
+    Ok(bytes)
 }
 
-fn open(
+/// Opens a blob from [`seal`]. A wrong root, domain, id, or a tampered blob fails.
+pub(crate) fn open(
     domain: Domain,
     media_root: &DerivedKey,
-    segment: SegmentId,
-    wrapped: &WrappedSegmentKey,
+    id: i64,
+    wrapped: &[u8; WRAPPED_SEGMENT_KEY_LEN],
 ) -> Result<[u8; 32], CoreError> {
     let mut nonce = [0u8; NONCE_LEN];
-    nonce.copy_from_slice(&wrapped.bytes[1..1 + NONCE_LEN]);
-    let ciphertext = &wrapped.bytes[1 + NONCE_LEN..];
-    let aad = aad(domain, segment);
+    nonce.copy_from_slice(&wrapped[1..1 + NONCE_LEN]);
+    let ciphertext = &wrapped[1 + NONCE_LEN..];
+    let aad = aad(domain, id);
     let mut plain = encrypt_or_open(media_root, &nonce, &aad, ciphertext, false)?;
     if plain.len() != 32 {
         plain.zeroize();
@@ -209,13 +213,14 @@ fn encrypt_or_open(
     })
 }
 
-fn aad(domain: Domain, segment: SegmentId) -> Vec<u8> {
+fn aad(domain: Domain, id: i64) -> Vec<u8> {
     let prefix: &[u8] = match domain {
         // Phase 0 bytes. Changing this makes every stored media key unreadable.
         Domain::Media => b"aftersight/v1/wrapped-segment/",
         Domain::Audio => b"aftersight/v1/wrapped-audio-segment/",
+        Domain::Lens => b"aftersight/v1/wrapped-lens/",
     };
     let mut out = prefix.to_vec();
-    out.extend_from_slice(&segment.as_raw().to_be_bytes());
+    out.extend_from_slice(&id.to_be_bytes());
     out
 }

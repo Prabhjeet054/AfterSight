@@ -21,7 +21,7 @@ pub const fn session_secret_name(scope: Scope) -> Option<&'static str> {
         Scope::Read => Some("cli.read"),
         Scope::Control => Some("cli.control"),
         Scope::Admin => Some("cli.admin"),
-        Scope::ReadAudio | Scope::Chat => None,
+        Scope::ReadAudio | Scope::ReadMemory | Scope::Chat | Scope::ChatCloud => None,
     }
 }
 
@@ -33,7 +33,7 @@ pub const fn session_token_name(scope: Scope) -> Option<&'static str> {
         Scope::Read => Some("cli-session-read"),
         Scope::Control => Some("cli-session-control"),
         Scope::Admin => Some("cli-session-admin"),
-        Scope::ReadAudio | Scope::Chat => None,
+        Scope::ReadAudio | Scope::ReadMemory | Scope::Chat | Scope::ChatCloud => None,
     }
 }
 

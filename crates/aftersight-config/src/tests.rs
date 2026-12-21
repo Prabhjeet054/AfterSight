@@ -5,8 +5,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use proptest::prelude::*;
 
 use crate::{
-    AudioDevices, AudioMode, ConfigError, Env, Monitors, Overrides, Rejection, ScrubLevel,
-    Settings, DEFAULT_EXCLUDED_BUNDLE_IDS, DEFAULT_OCR_PREFERRED_BUNDLE_IDS,
+    valid_clock_time, valid_host_pattern, valid_proxy_url, AudioDevices, AudioMode, CloudApproval,
+    CloudLlmProvider, CloudSttProvider, ConfigError, Env, EpisodeSummaries, ExplicitProxy,
+    LinuxCaptureBackend, LinuxKeystore, Monitors, OsNotifications, Overrides, ProxyOff,
+    ProxySetting, Rejection, ScrubLevel, Settings, WindowsCaptureMode, DEFAULT_EXCLUDED_BUNDLE_IDS,
+    DEFAULT_LENS_FUEL, DEFAULT_OCR_PREFERRED_BUNDLE_IDS,
 };
 
 #[test]
@@ -478,22 +481,20 @@ fn weakened(result: Result<Settings, ConfigError>, field: &str) -> bool {
 }
 
 #[test]
-fn phase_0_settings_file_migrates_to_v2_with_audio_off() {
+fn phase_0_settings_file_migrates_to_v3_with_audio_off() {
     assert!(V1_DEFAULT_FILE.contains("schema_version = 1"));
     let migrated = Settings::from_toml(V1_DEFAULT_FILE).unwrap();
-    assert_eq!(migrated.schema_version, 2);
+    assert_eq!(migrated.schema_version, 3);
     assert!(!migrated.audio.enabled);
     assert!(!migrated.llm.enabled);
     assert_eq!(migrated.consent.jurisdiction, "unset");
     assert!(migrated.validate().is_empty());
-    // Every Phase 0 field is unchanged.
-    let mut expected = Settings::defaults();
-    expected.schema_version = 2;
-    assert_eq!(migrated, expected);
-    // Saving and loading again is stable at v2.
+    // Every Phase 0 field is unchanged, and Phase 1 and 2 sections are the defaults.
+    assert_eq!(migrated, Settings::defaults());
+    // Saving and loading again is stable at v3.
     let again = Settings::from_toml(&migrated.to_toml().unwrap()).unwrap();
     assert_eq!(again, migrated);
-    assert!(migrated.to_toml().unwrap().contains("schema_version = 2"));
+    assert!(migrated.to_toml().unwrap().contains("schema_version = 3"));
 }
 
 #[test]
@@ -867,4 +868,333 @@ fn the_vector_cap_is_bounded_and_env_can_only_lower_it() {
         load_with_env(Some(file), &[("AFTERSIGHT_SEARCH_MAX_VECTORS", "6000")]),
         "search.max_vectors"
     ));
+}
+
+// ---- Phase 2 (P2-03) ----
+
+/// The settings file written by the v0.2.0 code for the committed upgrade
+/// fixture: audio on, US-NY acknowledged, speaker names shared over MCP.
+const V2_CUSTOM_FILE: &str =
+    include_str!("../../aftersight-db/tests/fixtures/phase1-v0.2.0/settings.toml");
+
+#[test]
+fn phase_2_defaults_are_private() {
+    let settings = Settings::defaults();
+    assert_eq!(settings.schema_version, 3);
+    assert!(settings.egress.offline_mode);
+    assert_eq!(settings.egress.proxy, ProxySetting::Off(ProxyOff::None));
+    assert!(!settings.egress.update_checks);
+    assert_eq!(settings.cloud.llm_provider, CloudLlmProvider::None);
+    assert_eq!(settings.cloud.stt_provider, CloudSttProvider::None);
+    assert_eq!(settings.cloud.approval, CloudApproval::Preview);
+    assert!(settings.cloud.pseudonymize);
+    assert!(!settings.cloud.send_audio_transcripts);
+    assert_eq!(settings.cloud.monthly_budget_usd, 0);
+    assert!(settings.cloud.removed_default_local_only_bundle_ids().is_empty());
+    assert!(settings.cloud.local_only_hosts.iter().any(|host| host == "*.gov"));
+    assert!(settings.lenses.enabled);
+    assert!(!settings.lenses.allow_unsigned);
+    assert_eq!(settings.lenses.default_memory_mb, 64);
+    assert_eq!(settings.lenses.default_fuel, DEFAULT_LENS_FUEL);
+    assert_eq!(settings.lenses.max_runs_per_hour, 60);
+    assert!(settings.memory.entities_enabled);
+    assert!(settings.memory.people_entities);
+    assert!(settings.memory.episodes_enabled);
+    assert_eq!(settings.memory.episode_summaries, EpisodeSummaries::Off);
+    assert!(!settings.memory.suggestions_enabled);
+    assert_eq!(settings.memory.os_notifications, OsNotifications::Generic);
+    assert!(settings.vision.enabled);
+    assert!(!settings.vision.index_on_battery);
+    assert!(!settings.mcp.share_people);
+    assert!(settings.mcp.share_entities);
+    assert!(settings.mcp.visual_search);
+    assert_eq!(settings.platform.linux.capture_backend, LinuxCaptureBackend::Auto);
+    assert_eq!(settings.platform.linux.keystore, LinuxKeystore::SecretService);
+    assert_eq!(settings.platform.windows.capture_mode, WindowsCaptureMode::Window);
+}
+
+#[test]
+fn a_v0_2_0_settings_file_upgrades_keeping_every_choice() {
+    let migrated = Settings::from_toml(V2_CUSTOM_FILE).unwrap();
+    assert_eq!(migrated.schema_version, 3);
+    assert_eq!(migrated.capture.jpeg_quality, 60);
+    assert!(migrated.mcp.share_speaker_names);
+    assert!(migrated.audio.enabled);
+    assert_eq!(migrated.consent.jurisdiction, "US-NY");
+    // Phase 2 sections are the private defaults.
+    let defaults = Settings::defaults();
+    assert_eq!(migrated.egress, defaults.egress);
+    assert_eq!(migrated.cloud, defaults.cloud);
+    assert_eq!(migrated.lenses, defaults.lenses);
+    assert_eq!(migrated.memory, defaults.memory);
+    assert_eq!(migrated.vision, defaults.vision);
+    assert_eq!(migrated.platform, defaults.platform);
+    assert!(!migrated.mcp.share_people);
+    let saved = migrated.to_toml().unwrap();
+    assert!(saved.contains("schema_version = 3"));
+    assert_eq!(Settings::from_toml(&saved).unwrap(), migrated);
+}
+
+fn load_v3(file: &str, pairs: &[(&str, &str)], cli: &Overrides) -> Result<Settings, ConfigError> {
+    let dir = temp_dir();
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("settings.toml"), file).unwrap();
+    let result = Settings::load(&dir, &Env::from_pairs(pairs.iter().copied()), cli);
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+
+/// A file that has opted into everything Phase 2 can turn on.
+const V3_OPEN_FILE: &str = r#"schema_version = 3
+
+[egress]
+offline_mode = false
+update_checks = true
+proxy = { url = "http://proxy.corp.example:3128", no_proxy = ["*.corp.example"] }
+
+[cloud]
+llm_provider = "anthropic"
+approval = "grant"
+monthly_budget_usd = 20
+
+[lenses]
+allow_unsigned = true
+
+[memory]
+suggestions_enabled = true
+episode_summaries = "local"
+
+[mcp]
+share_people = true
+
+[platform.windows]
+capture_mode = "monitor"
+"#;
+
+#[test]
+fn env_can_never_weaken_phase_2_settings() {
+    let weakenings: [(&str, &str, &str); 17] = [
+        ("AFTERSIGHT_EGRESS_OFFLINE_MODE", "false", "egress.offline_mode"),
+        ("AFTERSIGHT_EGRESS_UPDATE_CHECKS", "true", "egress.update_checks"),
+        ("AFTERSIGHT_EGRESS_PROXY", "http://evil.example:8080", "egress.proxy"),
+        ("AFTERSIGHT_CLOUD_LLM_PROVIDER", "openai", "cloud.llm_provider"),
+        ("AFTERSIGHT_CLOUD_LLM_PROVIDER", "anthropic", "cloud.llm_provider"),
+        ("AFTERSIGHT_CLOUD_STT_PROVIDER", "anything", "cloud.stt_provider"),
+        ("AFTERSIGHT_CLOUD_APPROVAL", "grant", "cloud.approval"),
+        ("AFTERSIGHT_CLOUD_PSEUDONYMIZE", "false", "cloud.pseudonymize"),
+        ("AFTERSIGHT_CLOUD_SEND_AUDIO_TRANSCRIPTS", "true", "cloud.send_audio_transcripts"),
+        ("AFTERSIGHT_CLOUD_MONTHLY_BUDGET_USD", "1", "cloud.monthly_budget_usd"),
+        ("AFTERSIGHT_LENSES_ALLOW_UNSIGNED", "true", "lenses.allow_unsigned"),
+        ("AFTERSIGHT_LENSES_DEFAULT_MEMORY_MB", "128", "lenses.default_memory_mb"),
+        ("AFTERSIGHT_MEMORY_SUGGESTIONS_ENABLED", "1", "memory.suggestions_enabled"),
+        ("AFTERSIGHT_MEMORY_EPISODE_SUMMARIES", "local", "memory.episode_summaries"),
+        ("AFTERSIGHT_MCP_SHARE_PEOPLE", "true", "mcp.share_people"),
+        ("AFTERSIGHT_PLATFORM_WINDOWS_CAPTURE_MODE", "monitor", "platform.windows.capture_mode"),
+        ("AFTERSIGHT_PLATFORM_LINUX_KEYSTORE", "secret_service", "platform.linux.keystore"),
+    ];
+    for (key, value, field) in weakenings {
+        let result = load_v3("schema_version = 3\n", &[(key, value)], &Overrides::default());
+        assert!(weakened(result, field), "{key}={value} was not refused");
+    }
+    let cli = [
+        Overrides { offline_mode: Some(false), ..Overrides::default() },
+        Overrides { lenses_allow_unsigned: Some(true), ..Overrides::default() },
+        Overrides { suggestions_enabled: Some(true), ..Overrides::default() },
+        Overrides { mcp_share_people: Some(true), ..Overrides::default() },
+    ];
+    let fields = [
+        "egress.offline_mode",
+        "lenses.allow_unsigned",
+        "memory.suggestions_enabled",
+        "mcp.share_people",
+    ];
+    for (overrides, field) in cli.iter().zip(fields) {
+        assert!(weakened(load_v3("schema_version = 3\n", &[], overrides), field), "{field}");
+    }
+}
+
+#[test]
+fn env_and_cli_can_tighten_phase_2_settings() {
+    let loaded = load_v3(
+        V3_OPEN_FILE,
+        &[
+            ("AFTERSIGHT_EGRESS_OFFLINE_MODE", "true"),
+            ("AFTERSIGHT_CLOUD_LLM_PROVIDER", "none"),
+            ("AFTERSIGHT_CLOUD_APPROVAL", "preview"),
+            ("AFTERSIGHT_CLOUD_MONTHLY_BUDGET_USD", "5"),
+            ("AFTERSIGHT_CLOUD_LOCAL_ONLY_HOSTS", "*.mybank.example"),
+            ("AFTERSIGHT_MEMORY_EPISODE_SUMMARIES", "off"),
+            ("AFTERSIGHT_PLATFORM_WINDOWS_CAPTURE_MODE", "window"),
+        ],
+        &Overrides {
+            lenses_allow_unsigned: Some(false),
+            suggestions_enabled: Some(false),
+            mcp_share_people: Some(false),
+            ..Overrides::default()
+        },
+    )
+    .unwrap();
+    // Offline mode on also turns background update checks off.
+    assert!(loaded.egress.offline_mode);
+    assert!(!loaded.egress.update_checks);
+    // The explicit proxy from the file is kept.
+    assert!(matches!(loaded.egress.proxy, ProxySetting::Explicit(_)));
+    assert_eq!(loaded.cloud.llm_provider, CloudLlmProvider::None);
+    assert_eq!(loaded.cloud.approval, CloudApproval::Preview);
+    assert_eq!(loaded.cloud.monthly_budget_usd, 5);
+    assert!(loaded.cloud.local_only_hosts.iter().any(|host| host == "*.mybank.example"));
+    assert!(loaded.cloud.local_only_hosts.iter().any(|host| host == "*.gov"));
+    assert_eq!(loaded.memory.episode_summaries, EpisodeSummaries::Off);
+    assert_eq!(loaded.platform.windows.capture_mode, WindowsCaptureMode::Window);
+    assert!(!loaded.lenses.allow_unsigned);
+    assert!(!loaded.memory.suggestions_enabled);
+    assert!(!loaded.mcp.share_people);
+}
+
+#[test]
+fn the_file_can_open_phase_2_settings_explicitly() {
+    let loaded = load_v3(V3_OPEN_FILE, &[], &Overrides::default()).unwrap();
+    assert!(!loaded.egress.offline_mode);
+    assert_eq!(loaded.cloud.llm_provider, CloudLlmProvider::Anthropic);
+    assert!(loaded.lenses.allow_unsigned);
+    assert!(loaded.mcp.share_people);
+    // Round trip keeps the proxy table shape.
+    let again = Settings::from_toml(&loaded.to_toml().unwrap()).unwrap();
+    assert_eq!(again, loaded);
+}
+
+#[test]
+fn phase_2_validation_rejects_unsafe_combinations() {
+    let mut settings = Settings::defaults();
+    settings.egress.update_checks = true;
+    settings.egress.proxy = ProxySetting::Explicit(ExplicitProxy {
+        url: "http://user:secret@proxy.example:3128".to_owned(),
+        no_proxy: vec!["bad host".to_owned()],
+    });
+    settings.cloud.local_only_hosts.push("https://not-a-host/".to_owned());
+    settings.lenses.default_memory_mb = 4_096;
+    settings.lenses.default_fuel = 1;
+    settings.lenses.max_runs_per_hour = 0;
+    settings.memory.max_suggestions_per_day = 0;
+    settings.memory.quiet_hours.start = "25:00".to_owned();
+    settings.mcp.share_people = true;
+    settings.mcp.share_entities = false;
+    let codes: Vec<&str> = settings.validate().iter().map(|violation| violation.code).collect();
+    for code in [
+        "AS-CONFIG-057",
+        "AS-CONFIG-058",
+        "AS-CONFIG-059",
+        "AS-CONFIG-061",
+        "AS-CONFIG-063",
+        "AS-CONFIG-064",
+        "AS-CONFIG-065",
+        "AS-CONFIG-066",
+        "AS-CONFIG-067",
+        "AS-CONFIG-068",
+    ] {
+        assert!(codes.contains(&code), "{code} missing from {codes:?}");
+    }
+    // No violation message repeats the rejected proxy credentials.
+    for violation in settings.validate() {
+        assert!(!violation.message.contains("secret"));
+    }
+}
+
+#[test]
+fn clock_times_and_host_patterns() {
+    assert!(valid_clock_time("00:00") && valid_clock_time("23:59"));
+    assert!(!valid_clock_time("24:00") && !valid_clock_time("7:00") && !valid_clock_time("07:60"));
+    assert!(valid_host_pattern("*.gov") && valid_host_pattern("bank.example.com"));
+    assert!(!valid_host_pattern("*.") && !valid_host_pattern("a b") && !valid_host_pattern("x/y"));
+    assert!(valid_proxy_url("http://proxy:3128") && valid_proxy_url("https://[::1]:8443"));
+    assert!(!valid_proxy_url("socks5://proxy:1080"));
+    assert!(!valid_proxy_url("http://u:p@proxy:3128"));
+    assert!(!valid_proxy_url("http://proxy:3128/path"));
+}
+
+// ---- Testing prompt P2-03 ----
+
+fn rejected_for(result: Result<Settings, ConfigError>) -> Vec<Rejection> {
+    match result {
+        Err(ConfigError::Rejected { reasons }) => reasons,
+        other => panic!("expected a rejection, got {:?}", other.map(|s| s.schema_version)),
+    }
+}
+
+#[test]
+fn tp2_03_v2_file_migrates_offline_with_no_cloud_provider() {
+    let loaded = load_v3(V2_CUSTOM_FILE, &[], &Overrides::default()).unwrap();
+    assert_eq!(loaded.schema_version, 3);
+    assert!(loaded.egress.offline_mode);
+    assert_eq!(loaded.cloud.llm_provider, CloudLlmProvider::None);
+    assert_eq!(loaded.cloud.stt_provider, CloudSttProvider::None);
+    assert_eq!(loaded.cloud.monthly_budget_usd, 0);
+}
+
+#[test]
+fn tp2_03_env_cannot_turn_offline_mode_off_even_when_the_file_did() {
+    // Default file: offline on; env asks for off.
+    let reasons = rejected_for(load_v3(
+        "schema_version = 3\n",
+        &[("AFTERSIGHT_EGRESS_OFFLINE_MODE", "false")],
+        &Overrides::default(),
+    ));
+    assert!(reasons.contains(&Rejection::Weakening { field: "egress.offline_mode" }));
+    // The v2 upgrade path gets the same answer.
+    let reasons = rejected_for(load_v3(
+        V2_CUSTOM_FILE,
+        &[("AFTERSIGHT_EGRESS_OFFLINE_MODE", "0")],
+        &Overrides::default(),
+    ));
+    assert!(reasons.contains(&Rejection::Weakening { field: "egress.offline_mode" }));
+}
+
+#[test]
+fn tp2_03_env_can_never_set_a_cloud_llm_provider() {
+    for provider in ["anthropic", "openai", "openai_compat", "ANTHROPIC", "something-else"] {
+        let reasons = rejected_for(load_v3(
+            "schema_version = 3\n",
+            &[("AFTERSIGHT_CLOUD_LLM_PROVIDER", provider)],
+            &Overrides::default(),
+        ));
+        assert!(
+            reasons.contains(&Rejection::Weakening { field: "cloud.llm_provider" }),
+            "{provider} was not refused"
+        );
+    }
+}
+
+#[test]
+fn tp2_03_env_cannot_allow_unsigned_lenses() {
+    let reasons = rejected_for(load_v3(
+        "schema_version = 3\n",
+        &[("AFTERSIGHT_LENSES_ALLOW_UNSIGNED", "true")],
+        &Overrides::default(),
+    ));
+    assert!(reasons.contains(&Rejection::Weakening { field: "lenses.allow_unsigned" }));
+}
+
+#[test]
+fn tp2_03_a_proxy_url_with_credentials_is_rejected_without_echoing_them() {
+    for url in [
+        "http://alice:hunter2secret@proxy.corp.example:3128",
+        "https://alice@proxy.corp.example:3128",
+        "http://:hunter2secret@proxy.corp.example:3128",
+    ] {
+        let file = ["schema_version = 3\n[egress.proxy]\nurl = \"", url, "\"\n"].concat();
+        let reasons = rejected_for(load_v3(&file, &[], &Overrides::default()));
+        let codes: Vec<&str> = reasons
+            .iter()
+            .filter_map(|reason| match reason {
+                Rejection::Invalid { violation } => Some(violation.code),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(codes, ["AS-CONFIG-058"], "{url}");
+        let shown = ConfigError::Rejected { reasons }.to_string();
+        assert!(!shown.contains("hunter2secret") && !shown.contains("alice"), "{shown}");
+    }
+    // The same proxy without credentials loads.
+    let ok = "schema_version = 3\n[egress.proxy]\nurl = \"http://proxy.corp.example:3128\"\n";
+    assert!(load_v3(ok, &[], &Overrides::default()).is_ok());
 }

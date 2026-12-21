@@ -1787,6 +1787,100 @@ export interface components {
          * @enum {string}
          */
         readonly CheckStatus: "ok" | "warn" | "fail";
+        /**
+         * @description How a cloud request is approved.
+         * @enum {string}
+         */
+        readonly CloudApproval: "preview" | "grant";
+        /**
+         * @description Cloud chat providers (`docs/adr/0047-redact-first-cloud.md`).
+         * @enum {string}
+         */
+        readonly CloudLlmProvider: "none" | "anthropic" | "openai" | "openai_compat";
+        /** @description Opt-in cloud providers. None is configured and the budget is zero. */
+        readonly CloudSettings: {
+            /**
+             * @description How a request is approved by default: an exact preview each time, or a
+             *     standing grant the user created in the app.
+             * @default preview
+             */
+            readonly approval: components["schemas"]["CloudApproval"];
+            /**
+             * @description Cloud chat provider. Environment and CLI can never set one.
+             * @default none
+             */
+            readonly llm_provider: components["schemas"]["CloudLlmProvider"];
+            /**
+             * @description Apps whose content is never sent to a provider.
+             * @default [
+             *       "com.1password.1password",
+             *       "com.agilebits.onepassword7",
+             *       "com.bitwarden.desktop",
+             *       "com.lastpass.LastPass",
+             *       "com.dashlane.Dashlane",
+             *       "org.keepassxc.keepassxc",
+             *       "com.apple.Passwords",
+             *       "com.apple.keychainaccess",
+             *       "com.apple.Health",
+             *       "com.apple.Wallet"
+             *     ]
+             */
+            readonly local_only_bundle_ids: readonly string[];
+            /**
+             * @description Websites whose content is never sent to a provider. `*.example.com`
+             *     matches the domain and its subdomains.
+             * @default [
+             *       "*.gov",
+             *       "*.mil",
+             *       "*.gov.uk",
+             *       "*.gov.au",
+             *       "*.gc.ca",
+             *       "*.gov.in",
+             *       "*.europa.eu",
+             *       "*.1password.com",
+             *       "*.bitwarden.com",
+             *       "*.lastpass.com",
+             *       "*.dashlane.com",
+             *       "*.paypal.com",
+             *       "*.stripe.com",
+             *       "*.chase.com",
+             *       "*.bankofamerica.com",
+             *       "*.wellsfargo.com",
+             *       "*.citi.com",
+             *       "*.hsbc.com",
+             *       "*.mychart.com",
+             *       "*.nhs.uk"
+             *     ]
+             */
+            readonly local_only_hosts: readonly string[];
+            /**
+             * Format: int32
+             * @description Monthly spend cap in whole US dollars. 0 refuses every cloud request.
+             * @default 0
+             */
+            readonly monthly_budget_usd: number;
+            /**
+             * @description Replace names, emails and phone numbers with stable placeholders before sending.
+             * @default true
+             */
+            readonly pseudonymize: boolean;
+            /**
+             * @description Allow meeting transcripts in cloud chat payloads.
+             * @default false
+             */
+            readonly send_audio_transcripts: boolean;
+            /**
+             * @description Cloud speech-to-text provider, used only for meetings the user opts in
+             *     one at a time. Environment and CLI can never set one.
+             * @default none
+             */
+            readonly stt_provider: components["schemas"]["CloudSttProvider"];
+        };
+        /**
+         * @description Cloud speech-to-text providers. P2-14 adds the chosen providers (at most two).
+         * @enum {string}
+         */
+        readonly CloudSttProvider: "none";
         /** @description `AS-API-409` error body. */
         readonly ConflictError: components["schemas"]["ErrorBody"] & {
             /** @constant */
@@ -1942,6 +2036,34 @@ export interface components {
             /** @description Every check, in a fixed order. */
             readonly checks: readonly components["schemas"]["DoctorCheck"][];
         };
+        /** @description Network policy. Offline mode is on until the user turns it off in the app. */
+        readonly EgressSettings: {
+            /**
+             * @description When true, the broker refuses every request except a model download or
+             *     an update check the user started. Environment and CLI can turn it on,
+             *     never off.
+             * @default true
+             */
+            readonly offline_mode: boolean;
+            /**
+             * @description An explicit proxy, or `"none"`. Proxy environment variables
+             *     (`HTTPS_PROXY` and the rest) are always ignored. A proxy password lives
+             *     in the credential store, never in this file.
+             * @default none
+             */
+            readonly proxy: components["schemas"]["ProxySetting"];
+            /**
+             * @description Background update checks. Must be false while `offline_mode` is true;
+             *     the manual "Check for updates" button is not affected.
+             * @default false
+             */
+            readonly update_checks: boolean;
+        };
+        /**
+         * @description Who writes episode summaries.
+         * @enum {string}
+         */
+        readonly EpisodeSummaries: "off" | "local";
         /** @description Body of every error response. */
         readonly ErrorBody: {
             /** @description Stable code such as `AS-API-401`. */
@@ -1961,6 +2083,13 @@ export interface components {
          * @enum {string}
          */
         readonly ErrorHint: "enable_chat" | "choose_model";
+        /** @description An explicit HTTP(S) proxy. */
+        readonly ExplicitProxy: {
+            /** @description Hosts reached directly, without the proxy. */
+            readonly no_proxy?: readonly string[];
+            /** @description `http://host:port` or `https://host:port`. No user name or password. */
+            readonly url: string;
+        };
         /** @description `POST /v1/export`. Records the start of a decrypted export in the audit log. */
         readonly ExportRequest: {
             /**
@@ -2133,7 +2262,7 @@ export interface components {
              */
             readonly thermal_backoff: boolean;
         };
-        /** @description Scopes joined by `,` in the order read, read_audio, chat, control, admin. `admin` stands alone and implies every scope; `control` implies `read`. */
+        /** @description Scopes joined by `,` in the order read, read_audio, read_memory, chat, chat_cloud, control, admin. `admin` stands alone and implies every scope; `control` implies `read`. */
         readonly Grant: string;
         /** @description `GET /v1/health`. */
         readonly Health: {
@@ -2509,6 +2638,61 @@ export interface components {
             readonly text_version: number;
             /** @description Must be true: the user read that place's responsibilities. */
             readonly understood: boolean;
+        };
+        /** @description The lens runtime. */
+        readonly LensSettings: {
+            /**
+             * @description Allow lenses not signed by Aftersight or a trusted publisher. Even then,
+             *     unsigned lenses never get egress, `read:audio` or `read:people`.
+             * @default false
+             */
+            readonly allow_unsigned: boolean;
+            /**
+             * Format: int64
+             * @description Fuel per invocation. See [`DEFAULT_LENS_FUEL`].
+             * @default 1000000000
+             */
+            readonly default_fuel: number;
+            /**
+             * Format: int32
+             * @description Memory cap per lens instance, MiB.
+             * @default 64
+             */
+            readonly default_memory_mb: number;
+            /**
+             * @description When false, no lens runs.
+             * @default true
+             */
+            readonly enabled: boolean;
+            /**
+             * Format: int32
+             * @description Most invocations of one lens per hour.
+             * @default 60
+             */
+            readonly max_runs_per_hour: number;
+        };
+        /**
+         * @description Linux screen capture backend (`docs/adr/0045-linux-capture-wayland-x11.md`).
+         * @enum {string}
+         */
+        readonly LinuxCaptureBackend: "auto" | "portal" | "x11";
+        /**
+         * @description Linux master-key storage (`docs/adr/0043-linux-keystore-and-passphrase-mode.md`).
+         * @enum {string}
+         */
+        readonly LinuxKeystore: "secret_service" | "passphrase";
+        /** @description Linux capture backend and key storage. */
+        readonly LinuxPlatformSettings: {
+            /**
+             * @description `auto` picks the portal on Wayland and X11 on X11.
+             * @default auto
+             */
+            readonly capture_backend: components["schemas"]["LinuxCaptureBackend"];
+            /**
+             * @description Where the master key is kept. Changing it re-wraps the key (P2-08).
+             * @default secret_service
+             */
+            readonly keystore: components["schemas"]["LinuxKeystore"];
         };
         /** @description A pipeline or health event safe to send on `/v1/events`. */
         readonly LiveEvent: {
@@ -3026,11 +3210,27 @@ export interface components {
              */
             readonly excluded_bundle_ids: readonly string[];
             /**
+             * @description Return non-person entities (projects, repos, tickets, documents).
+             * @default true
+             */
+            readonly share_entities: boolean;
+            /**
+             * @description When false (the default), MCP never returns person entities.
+             *     Environment and CLI cannot turn it on.
+             * @default false
+             */
+            readonly share_people: boolean;
+            /**
              * @description When false (the default), MCP shows "Speaker N" instead of a name the
              *     user gave a speaker. Turning it on tells the connected agent those names.
              * @default false
              */
             readonly share_speaker_names: boolean;
+            /**
+             * @description Offer visual search over MCP (text results only, never images or vectors).
+             * @default true
+             */
+            readonly visual_search: boolean;
         };
         /** @description A window title and the latest frame that carried it. */
         readonly McpTitle: {
@@ -3230,6 +3430,55 @@ export interface components {
              */
             readonly meeting: number;
         };
+        /** @description Entities, episodes and suggestions. All extraction is on the device. */
+        readonly MemorySettings: {
+            /**
+             * @description Extract projects, repos, tickets, documents, sites, organizations.
+             * @default true
+             */
+            readonly entities_enabled: boolean;
+            /**
+             * @description Episode summaries: off, or written by the local model.
+             * @default off
+             */
+            readonly episode_summaries: components["schemas"]["EpisodeSummaries"];
+            /**
+             * @description Group activity into episodes.
+             * @default true
+             */
+            readonly episodes_enabled: boolean;
+            /**
+             * Format: int32
+             * @description Most suggestions shown per day.
+             * @default 5
+             */
+            readonly max_suggestions_per_day: number;
+            /**
+             * @description OS notifications for suggestions: a generic count, or none. They never
+             *     carry names or text.
+             * @default generic
+             */
+            readonly os_notifications: components["schemas"]["OsNotifications"];
+            /**
+             * @description Also extract people. Turning it off deletes person entities.
+             * @default true
+             */
+            readonly people_entities: boolean;
+            /**
+             * @description No suggestions or notifications in this window, local time.
+             * @default {
+             *       "enabled": true,
+             *       "end": "08:00",
+             *       "start": "22:00"
+             *     }
+             */
+            readonly quiet_hours: components["schemas"]["QuietHours"];
+            /**
+             * @description Show suggestions. Off by default; environment and CLI cannot turn it on.
+             * @default false
+             */
+            readonly suggestions_enabled: boolean;
+        };
         /**
          * @description The microphone permission as macOS reports it.
          * @enum {string}
@@ -3353,6 +3602,11 @@ export interface components {
             /** @constant */
             readonly code?: "AS-API-501";
         };
+        /**
+         * @description What an OS notification may say.
+         * @enum {string}
+         */
+        readonly OsNotifications: "generic" | "off";
         /** @description `POST /v1/capture/pause`. An empty body pauses until resume. */
         readonly PauseRequest: {
             /**
@@ -3494,6 +3748,24 @@ export interface components {
              */
             readonly unchanged: number;
         };
+        /** @description Per-OS choices. Each OS reads only its own table. */
+        readonly PlatformSettings: {
+            /**
+             * @description Linux.
+             * @default {
+             *       "capture_backend": "auto",
+             *       "keystore": "secret_service"
+             *     }
+             */
+            readonly linux: components["schemas"]["LinuxPlatformSettings"];
+            /**
+             * @description Windows.
+             * @default {
+             *       "capture_mode": "window"
+             *     }
+             */
+            readonly windows: components["schemas"]["WindowsPlatformSettings"];
+        };
         /**
          * @description Power source.
          * @enum {string}
@@ -3573,6 +3845,31 @@ export interface components {
              */
             readonly skip_private_browsing: boolean;
         };
+        /**
+         * @description The literal `"none"`.
+         * @enum {string}
+         */
+        readonly ProxyOff: "none";
+        /** @description `proxy = "none"`, or a table with `url` and `no_proxy`. */
+        readonly ProxySetting: components["schemas"]["ProxyOff"] | components["schemas"]["ExplicitProxy"];
+        /** @description A daily quiet window, `HH:MM` local time. `start` after `end` wraps midnight. */
+        readonly QuietHours: {
+            /**
+             * @description When false, there is no quiet window.
+             * @default true
+             */
+            readonly enabled: boolean;
+            /**
+             * @description End, `HH:MM`.
+             * @default 08:00
+             */
+            readonly end: string;
+            /**
+             * @description Start, `HH:MM`.
+             * @default 22:00
+             */
+            readonly start: string;
+        };
         /** @description `AS-API-429` error body. */
         readonly RateLimitedError: components["schemas"]["ErrorBody"] & {
             /** @constant */
@@ -3638,7 +3935,7 @@ export interface components {
          * @description What a route asks for.
          * @enum {string}
          */
-        readonly Scope: "read" | "read_audio" | "chat" | "control" | "admin";
+        readonly Scope: "read" | "read_audio" | "read_memory" | "chat" | "chat_cloud" | "control" | "admin";
         /**
          * @description Scrubber strictness. `strict` is the default and the stronger choice.
          * @enum {string}
@@ -3803,6 +4100,52 @@ export interface components {
              */
             readonly capture: components["schemas"]["CaptureSettings"];
             /**
+             * @description Opt-in cloud providers (Phase 2). None by default.
+             * @default {
+             *       "approval": "preview",
+             *       "llm_provider": "none",
+             *       "local_only_bundle_ids": [
+             *         "com.1password.1password",
+             *         "com.agilebits.onepassword7",
+             *         "com.bitwarden.desktop",
+             *         "com.lastpass.LastPass",
+             *         "com.dashlane.Dashlane",
+             *         "org.keepassxc.keepassxc",
+             *         "com.apple.Passwords",
+             *         "com.apple.keychainaccess",
+             *         "com.apple.Health",
+             *         "com.apple.Wallet"
+             *       ],
+             *       "local_only_hosts": [
+             *         "*.gov",
+             *         "*.mil",
+             *         "*.gov.uk",
+             *         "*.gov.au",
+             *         "*.gc.ca",
+             *         "*.gov.in",
+             *         "*.europa.eu",
+             *         "*.1password.com",
+             *         "*.bitwarden.com",
+             *         "*.lastpass.com",
+             *         "*.dashlane.com",
+             *         "*.paypal.com",
+             *         "*.stripe.com",
+             *         "*.chase.com",
+             *         "*.bankofamerica.com",
+             *         "*.wellsfargo.com",
+             *         "*.citi.com",
+             *         "*.hsbc.com",
+             *         "*.mychart.com",
+             *         "*.nhs.uk"
+             *       ],
+             *       "monthly_budget_usd": 0,
+             *       "pseudonymize": true,
+             *       "send_audio_transcripts": false,
+             *       "stt_provider": "none"
+             *     }
+             */
+            readonly cloud: components["schemas"]["CloudSettings"];
+            /**
              * @description The jurisdiction and notice the user acknowledged for audio.
              * @default {
              *       "always_mode_version": 0,
@@ -3814,6 +4157,15 @@ export interface components {
              */
             readonly consent: components["schemas"]["ConsentSettings"];
             /**
+             * @description Network policy (Phase 2). Offline mode is on by default.
+             * @default {
+             *       "offline_mode": true,
+             *       "proxy": "none",
+             *       "update_checks": false
+             *     }
+             */
+            readonly egress: components["schemas"]["EgressSettings"];
+            /**
              * @description Background ML budgets.
              * @default {
              *       "max_ml_cores": 2,
@@ -3822,6 +4174,17 @@ export interface components {
              *     }
              */
             readonly governor: components["schemas"]["GovernorSettings"];
+            /**
+             * @description The lens runtime (Phase 2).
+             * @default {
+             *       "allow_unsigned": false,
+             *       "default_fuel": 1000000000,
+             *       "default_memory_mb": 64,
+             *       "enabled": true,
+             *       "max_runs_per_hour": 60
+             *     }
+             */
+            readonly lenses: components["schemas"]["LensSettings"];
             /**
              * @description Local chat through Ollama on loopback. Off by default.
              * @default {
@@ -3844,10 +4207,44 @@ export interface components {
              *         "com.hnc.Discord",
              *         "com.facebook.archon"
              *       ],
-             *       "share_speaker_names": false
+             *       "share_entities": true,
+             *       "share_people": false,
+             *       "share_speaker_names": false,
+             *       "visual_search": true
              *     }
              */
             readonly mcp: components["schemas"]["McpSettings"];
+            /**
+             * @description Entities, episodes and suggestions (Phase 2).
+             * @default {
+             *       "entities_enabled": true,
+             *       "episode_summaries": "off",
+             *       "episodes_enabled": true,
+             *       "max_suggestions_per_day": 5,
+             *       "os_notifications": "generic",
+             *       "people_entities": true,
+             *       "quiet_hours": {
+             *         "enabled": true,
+             *         "end": "08:00",
+             *         "start": "22:00"
+             *       },
+             *       "suggestions_enabled": false
+             *     }
+             */
+            readonly memory: components["schemas"]["MemorySettings"];
+            /**
+             * @description Per-OS choices (Phase 2).
+             * @default {
+             *       "linux": {
+             *         "capture_backend": "auto",
+             *         "keystore": "secret_service"
+             *       },
+             *       "windows": {
+             *         "capture_mode": "window"
+             *       }
+             *     }
+             */
+            readonly platform: components["schemas"]["PlatformSettings"];
             /**
              * @description What is never captured, and how text is scrubbed.
              * @default {
@@ -3892,8 +4289,8 @@ export interface components {
             readonly retention: components["schemas"]["RetentionSettings"];
             /**
              * Format: int32
-             * @description File shape this build writes. Version 1 files are migrated to 2 on load.
-             * @default 2
+             * @description File shape this build writes. Older files are migrated to 3 on load.
+             * @default 3
              */
             readonly schema_version: number;
             /**
@@ -3916,6 +4313,14 @@ export interface components {
              *     }
              */
             readonly ui: components["schemas"]["UiSettings"];
+            /**
+             * @description Visual search (Phase 2).
+             * @default {
+             *       "enabled": true,
+             *       "index_on_battery": false
+             *     }
+             */
+            readonly vision: components["schemas"]["VisionSettings"];
         };
         /**
          * @description `PATCH /v1/settings`. Omitted fields keep their value.
@@ -4288,6 +4693,32 @@ export interface components {
             readonly message: string;
             /** @description The files match the signed manifest. */
             readonly ok: boolean;
+        };
+        /** @description Visual search over stored screenshots. */
+        readonly VisionSettings: {
+            /**
+             * @description On, but nothing is indexed until the user installs the image model.
+             * @default true
+             */
+            readonly enabled: boolean;
+            /**
+             * @description Index while on battery (still paused below the governor's threshold).
+             * @default false
+             */
+            readonly index_on_battery: boolean;
+        };
+        /**
+         * @description Windows capture scope (`docs/adr/0044-windows-capture-api.md`).
+         * @enum {string}
+         */
+        readonly WindowsCaptureMode: "window" | "monitor";
+        /** @description Windows capture scope. */
+        readonly WindowsPlatformSettings: {
+            /**
+             * @description `window` captures only the foreground window.
+             * @default window
+             */
+            readonly capture_mode: components["schemas"]["WindowsCaptureMode"];
         };
     };
     responses: never;
@@ -12119,13 +12550,19 @@ export const chatStreamEventOneOf3EventValues: ReadonlyArray<Extract<FlattenedDe
     event: unknown;
 }>["event"]> = ["error"];
 export const checkStatusValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["CheckStatus"]> = ["ok", "warn", "fail"];
+export const cloudApprovalValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["CloudApproval"]> = ["preview", "grant"];
+export const cloudLlmProviderValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["CloudLlmProvider"]> = ["none", "anthropic", "openai", "openai_compat"];
+export const cloudSttProviderValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["CloudSttProvider"]> = ["none"];
 export const consentRuleValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ConsentRule"]> = ["one_party", "all_party"];
 export const doctorCheckIdValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["DoctorCheckId"]> = ["database", "audit_chain", "settings", "keychain", "disk", "screen_recording", "accessibility", "capture", "microphone", "system_audio", "consent_ack", "model_hashes", "ollama", "index_lag", "governor"];
+export const episodeSummariesValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["EpisodeSummaries"]> = ["off", "local"];
 export const errorCodeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ErrorCode"]> = ["AS-API-400", "AS-API-401", "AS-API-403", "AS-API-404", "AS-API-408", "AS-API-409", "AS-API-413", "AS-API-415", "AS-API-421", "AS-API-429", "AS-API-500", "AS-API-501", "AS-API-503"];
 export const errorHintValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ErrorHint"]> = ["enable_chat", "choose_model"];
 export const governorReasonNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["GovernorReasonName"]> = ["battery_low", "low_power_mode", "thermal", "capture_latency", "process_cpu"];
 export const healthReasonNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthReasonName"]> = ["stalled", "disk_low", "disk_full", "db_fault", "crash_loop", "permission_revoked", "no_ax", "capture_wedge", "key_unavailable", "stt_fallback"];
 export const healthStateNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthStateName"]> = ["stopped", "starting", "running", "paused", "degraded", "faulted"];
+export const linuxCaptureBackendValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["LinuxCaptureBackend"]> = ["auto", "portal", "x11"];
+export const linuxKeystoreValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["LinuxKeystore"]> = ["secret_service", "passphrase"];
 export const liveEventOneOf0KindValues: ReadonlyArray<Extract<FlattenedDeepRequired<components>["schemas"]["LiveEvent"], {
     kind: unknown;
 }>["kind"]> = ["persisted"];
@@ -12175,9 +12612,11 @@ export const micGrantValues: ReadonlyArray<FlattenedDeepRequired<components>["sc
 export const modelErrorCodeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ModelErrorCode"]> = ["AS-MODEL-001", "AS-MODEL-002", "AS-MODEL-003", "AS-MODEL-004", "AS-MODEL-005", "AS-MODEL-006", "AS-MODEL-007", "AS-MODEL-008", "AS-MODEL-009", "AS-MODEL-010", "AS-MODEL-011"];
 export const modelsStateValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ModelsState"]> = ["missing", "installing", "ready", "failed"];
 export const monitorsOneOf0Values: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Monitors"]> = ["all"];
+export const osNotificationsValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["OsNotifications"]> = ["generic", "off"];
 export const permissionKindValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["PermissionKind"]> = ["screen_recording", "accessibility"];
 export const powerNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["PowerName"]> = ["ac", "battery", "unknown"];
-export const scopeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Scope"]> = ["read", "read_audio", "chat", "control", "admin"];
+export const proxyOffValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ProxyOff"]> = ["none"];
+export const scopeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Scope"]> = ["read", "read_audio", "read_memory", "chat", "chat_cloud", "control", "admin"];
 export const scrubLevelValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ScrubLevel"]> = ["strict", "standard"];
 export const sessionClientValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["SessionClient"]> = ["cli", "desktop"];
 export const sttEngineValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["SttEngine"]> = ["whisper", "parakeet"];
@@ -12187,3 +12626,4 @@ export const systemAudioGrantValues: ReadonlyArray<FlattenedDeepRequired<compone
 export const testCaptureOutcomeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["TestCaptureOutcome"]> = ["stored", "skipped", "failed"];
 export const testCaptureReasonValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["TestCaptureReason"]> = ["no_screen_recording", "paused", "locked", "excluded", "private_window", "secure_field", "protected", "secret", "disk", "busy", "timeout", "error"];
 export const thermalNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ThermalName"]> = ["unknown", "nominal", "fair", "serious", "critical"];
+export const windowsCaptureModeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["WindowsCaptureMode"]> = ["window", "monitor"];
