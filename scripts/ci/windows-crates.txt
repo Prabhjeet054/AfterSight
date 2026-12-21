@@ -7,6 +7,10 @@
 # implementations (keystore, DACLs, named pipe). Add each crate here as it
 # compiles on Windows; when all do, the Windows leg switches to --workspace and
 # this file goes away. Never remove a crate from this list.
+#
+# P2-04 moved the keystore, socket, permission, session, power and process code
+# into aftersight-platform (Windows: fail-closed stand-ins). The other crates
+# still use aftersight-fs and std::os::unix directly, so they join with P2-05.
 aftersight-platform
 aftersight-egress
 aftersight-capture-windows

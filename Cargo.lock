@@ -32,6 +32,7 @@ dependencies = [
  "aftersight-db",
  "aftersight-fs",
  "aftersight-llm",
+ "aftersight-platform",
  "aftersight-scrub",
  "axum",
  "base64 0.22.1",
@@ -62,6 +63,7 @@ dependencies = [
 name = "aftersight-audio"
 version = "0.2.0"
 dependencies = [
+ "aftersight-audio",
  "aftersight-config",
  "aftersight-core",
  "aftersight-crypto",
@@ -96,6 +98,7 @@ version = "0.2.0"
 dependencies = [
  "aftersight-audio",
  "aftersight-core",
+ "aftersight-platform",
  "block2",
  "objc2",
  "objc2-app-kit",
@@ -119,6 +122,7 @@ version = "0.2.0"
 name = "aftersight-capture"
 version = "0.2.0"
 dependencies = [
+ "aftersight-capture",
  "aftersight-config",
  "aftersight-core",
  "aftersight-crypto",
@@ -149,9 +153,9 @@ dependencies = [
  "aftersight-crypto",
  "aftersight-db",
  "aftersight-governor",
+ "aftersight-platform",
  "aftersight-scrub",
  "block2",
- "core-foundation",
  "futures-core",
  "libc",
  "objc2",
@@ -163,7 +167,6 @@ dependencies = [
  "objc2-screen-capture-kit",
  "objc2-vision",
  "png",
- "security-framework-sys",
  "tempfile",
  "tokio",
 ]
@@ -219,14 +222,13 @@ dependencies = [
  "aead",
  "aftersight-core",
  "aftersight-fs",
+ "aftersight-platform",
  "chacha20poly1305",
- "core-foundation",
  "criterion",
  "hkdf",
  "hmac",
  "proptest",
  "rand 0.9.5",
- "security-framework-sys",
  "sha2 0.10.9",
  "tempfile",
  "zeroize",
@@ -251,6 +253,7 @@ dependencies = [
  "aftersight-llm",
  "aftersight-models",
  "aftersight-models-testkit",
+ "aftersight-platform",
  "aftersight-secrets",
  "assert_cmd",
  "futures-core",
@@ -275,6 +278,7 @@ dependencies = [
  "aftersight-config",
  "aftersight-core",
  "aftersight-crypto",
+ "aftersight-platform",
  "aftersight-scrub",
  "hmac",
  "rusqlite",
@@ -330,6 +334,7 @@ version = "0.2.0"
 dependencies = [
  "aftersight-config",
  "aftersight-core",
+ "aftersight-platform",
  "thiserror",
  "tokio",
  "tracing",
@@ -349,6 +354,7 @@ dependencies = [
  "aftersight-db",
  "aftersight-embed",
  "aftersight-governor",
+ "aftersight-platform",
  "aftersight-scrub",
  "axum",
  "bytes",
@@ -416,6 +422,24 @@ dependencies = [
 [[package]]
 name = "aftersight-platform"
 version = "0.2.0"
+dependencies = [
+ "aftersight-fs",
+ "aftersight-platform",
+ "core-foundation",
+ "futures-core",
+ "libc",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "rand 0.9.5",
+ "rustix",
+ "secrecy",
+ "security-framework-sys",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "zeroize",
+]
 
 [[package]]
 name = "aftersight-scrub"
@@ -437,6 +461,7 @@ version = "0.2.0"
 dependencies = [
  "aftersight-core",
  "aftersight-crypto",
+ "aftersight-platform",
  "chacha20poly1305",
  "rand 0.9.5",
  "rusqlite",

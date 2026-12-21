@@ -496,4 +496,38 @@ mod tests {
         assert_ne!(replaced.get(aftersight_api::Scope::Read), Some(read.as_str()));
         assert!(!format!("{replaced:?}").contains("as_read_"));
     }
+
+    /// The audio side of the lock wiring: the screen lock and the user pause
+    /// reach the audio gate and the microphone supervisor through
+    /// `UserPause` -> `AudioPause` (`boot_mac` wraps the trigger source, which
+    /// reads `aftersight_platform::MacSessionProbe`).
+    #[test]
+    fn audio_sees_the_screen_lock_and_the_user_pause() {
+        use aftersight_api::{CaptureControl, PauseGate};
+        use aftersight_audio::AudioSystemState;
+        use aftersight_capture::{MockSystem, SystemState};
+
+        use super::{AudioPause, UserPause};
+
+        let platform = Arc::new(MockSystem::new());
+        let gate = Arc::new(PauseGate::new());
+        let system: Arc<dyn SystemState> = Arc::new(UserPause::new(platform.clone(), gate.clone()));
+        let audio = AudioPause(system);
+        assert!(!audio.is_screen_locked() && !audio.is_paused());
+
+        platform.set_locked(true);
+        assert!(audio.is_screen_locked());
+        platform.set_locked(false);
+        assert!(!audio.is_screen_locked());
+
+        gate.pause(None, SystemClock.now_ms());
+        assert!(audio.is_paused(), "the user pause stops audio too");
+        gate.resume();
+        platform.set_paused(true);
+        assert!(audio.is_paused());
+        assert!(
+            !audio.mic_in_use_by_others(),
+            "a busy microphone is a meeting signal, not a pause"
+        );
+    }
 }

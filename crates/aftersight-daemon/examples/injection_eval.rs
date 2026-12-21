@@ -37,7 +37,6 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 #[cfg(target_os = "macos")]
-use aftersight_capture_macos::MacPortOwnerProbe;
 use aftersight_core::PortOwnerProbe;
 use aftersight_llm::{
     AskConfig, BoxFuture, CancellationToken, GenerateRequest, LlmError, LlmProvider, ModelInfo,
@@ -49,7 +48,7 @@ use aftersight_llm::{
 /// and reports no listener, so a run there refuses Ollama.
 fn ollama_probe() -> Arc<dyn PortOwnerProbe> {
     #[cfg(target_os = "macos")]
-    let probe = Arc::new(MacPortOwnerProbe) as Arc<dyn PortOwnerProbe>;
+    let probe = Arc::new(aftersight_llm::PlatformProbe::system()) as Arc<dyn PortOwnerProbe>;
     #[cfg(not(target_os = "macos"))]
     let probe = Arc::new(NoListener) as Arc<dyn PortOwnerProbe>;
     probe

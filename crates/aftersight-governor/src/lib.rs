@@ -34,7 +34,8 @@
 //! - Decisions are pure functions of sampled inputs ([`Policy::decide`]).
 //! - The state ([`aftersight_core::GovernorHealth`]) holds machine readings
 //!   and decisions only.
-//! - No `unsafe`: platform readers are injected from the `-macos` crates.
+//! - No `unsafe`: power and thermal come from `aftersight-platform`, CPU and
+//!   `QoS` readers from the `-macos` crates; the daemon injects them.
 //!
 //! # Must never
 //!
@@ -59,7 +60,8 @@ pub use aftersight_core::{
 };
 pub use governor::{Governor, GovernorSources, Poller};
 pub use inputs::{
-    CpuSource, FixedInputs, PowerSnapshot, PowerSource, QosClass, ThermalSource, ThreadQos,
+    thermal_level, CpuSource, FixedInputs, PowerSnapshot, PowerSource, QosClass, ThermalState,
+    ThreadQos,
 };
 pub use permit::{Cost, Permit, WorkClass};
 pub use policy::{Decision, GovernorConfig, Inputs, Policy, MAX_SHED_LEVEL};

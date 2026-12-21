@@ -23,7 +23,8 @@
 //!   (`--no-default-features --features local-only`) has no cloud provider
 //!   code; enabling both features is a compile error.
 //! - No `unsafe`: the process lookup behind [`OllamaProcessCheck`] is the
-//!   injected `aftersight_core::PortOwnerProbe` (macOS: `aftersight-capture-macos`).
+//!   injected `aftersight_core::PortOwnerProbe` ([`PlatformProbe`] over
+//!   `aftersight_platform::ProcessIdentity`).
 //!
 //! # Must never
 //!
@@ -60,7 +61,9 @@ pub use endpoint::Endpoint;
 pub use error::{LlmError, TimeoutKind};
 pub use governed::Governed;
 pub use http::reachable;
-pub use listener::{ListenerCheck, NoProbe, OllamaProcessCheck, OLLAMA_SIGNING_ID, OLLAMA_TEAM_ID};
+pub use listener::{
+    ListenerCheck, NoProbe, OllamaProcessCheck, PlatformProbe, OLLAMA_SIGNING_ID, OLLAMA_TEAM_ID,
+};
 pub use ollama::{OllamaConfig, OllamaProvider, PinnedModel, Timeouts, DIGEST_CHECK_TTL};
 pub use provider::{BoxFuture, LlmProvider, TokenStream};
 pub use tokio_util::sync::CancellationToken;

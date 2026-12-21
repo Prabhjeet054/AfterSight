@@ -1,5 +1,6 @@
-//! `PortOwnerProbe` for macOS (ADR 0027): which process listens on a local
-//! port, its executable, and its Developer ID signer.
+//! `ProcessIdentity` for macOS (ADR 0027): which process listens on a local
+//! port, its executable, and its Developer ID signer. Moved from
+//! `aftersight-capture-macos` (`MacPortOwnerProbe`) in P2-04.
 //!
 //! libproc lists the processes and their sockets; Security.framework checks
 //! the running process's signature (`SecCodeCopyGuestWithAttributes` by pid,
@@ -23,7 +24,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::ptr;
 
-use aftersight_core::{CodeSigner, PortOwnerProbe, ProbeError, ProcessIdentity};
+use crate::process::{ProcessError, ProcessIdentity, SignerId};
 use core_foundation::base::{CFRelease, CFType, CFTypeRef, TCFType};
 use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
 use core_foundation::number::CFNumber;
@@ -50,25 +51,27 @@ const SEC_CS_SIGNING_INFORMATION: u32 = 1 << 1;
 
 /// Apple's Developer ID chain: an Apple anchor, the Developer ID
 /// intermediate, and a Developer ID Application leaf.
-pub(crate) const DEVELOPER_ID_REQUIREMENT: &str = "anchor apple generic \
+pub const DEVELOPER_ID_REQUIREMENT: &str = "anchor apple generic \
     and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
     and certificate leaf[field.1.2.840.113635.100.6.1.13] exists";
 
-/// The macOS [`PortOwnerProbe`].
+/// The macOS [`ProcessIdentity`]: libproc and Security.framework.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct MacPortOwnerProbe;
+pub struct MacProcess;
 
-impl PortOwnerProbe for MacPortOwnerProbe {
-    fn owners(&self, addr: SocketAddr) -> Result<Vec<ProcessIdentity>, ProbeError> {
-        let pids = listening_pids(addr).map_err(|()| ProbeError)?;
-        Ok(pids
-            .into_iter()
-            .map(|pid| ProcessIdentity {
-                pid,
-                path: pid_path(pid),
-                signer: developer_id_signer(pid),
-            })
-            .collect())
+impl ProcessIdentity for MacProcess {
+    fn exe_path(&self, pid: u32) -> Result<PathBuf, ProcessError> {
+        let pid = i32::try_from(pid).map_err(|_| ProcessError::NotFound)?;
+        pid_path(pid).ok_or(ProcessError::NotFound)
+    }
+
+    fn code_signer(&self, pid: u32) -> Option<SignerId> {
+        developer_id_signer(i32::try_from(pid).ok()?)
+    }
+
+    fn tcp_listeners(&self, addr: SocketAddr) -> Result<Vec<u32>, ProcessError> {
+        let pids = listening_pids(addr).map_err(|()| ProcessError::Unreadable)?;
+        Ok(pids.into_iter().filter_map(|pid| u32::try_from(pid).ok()).collect())
     }
 }
 
@@ -284,7 +287,7 @@ fn tcp_listener(pid: i32, fd: i32) -> Option<(IpAddr, u16)> {
 }
 
 /// The executable of `pid`.
-fn pid_path(pid: i32) -> Option<PathBuf> {
+pub(super) fn pid_path(pid: i32) -> Option<PathBuf> {
     let mut buffer = vec![0_u8; usize::try_from(libc::PROC_PIDPATHINFO_MAXSIZE).ok()?];
     let size = u32::try_from(buffer.len()).ok()?;
     // SAFETY: `buffer` is a live, writable buffer of exactly `size` bytes.
@@ -313,7 +316,7 @@ fn pid_satisfies(pid: i32, requirement: &str) -> bool {
 
 /// The Developer ID signer of the running process `pid`, when its signature
 /// is valid and chains to Apple's Developer ID authority.
-fn developer_id_signer(pid: i32) -> Option<CodeSigner> {
+fn developer_id_signer(pid: i32) -> Option<SignerId> {
     let code = guest(pid)?;
     if !satisfies(&code, DEVELOPER_ID_REQUIREMENT) {
         return None;
@@ -344,7 +347,7 @@ fn developer_id_signer(pid: i32) -> Option<CodeSigner> {
     };
     // SAFETY: reading the addresses of two framework-exported statics.
     let (team_key, id_key) = unsafe { (kSecCodeInfoTeamIdentifier, kSecCodeInfoIdentifier) };
-    Some(CodeSigner { team_id: text(team_key)?, identifier: text(id_key)? })
+    Some(SignerId { team_id: text(team_key)?, identifier: text(id_key)? })
 }
 
 /// The running process `pid` as a `SecCode`.
@@ -502,18 +505,18 @@ mod tests {
 }
 
 #[cfg(test)]
-mod probe_tests {
+mod trait_tests {
     use std::net::TcpListener;
 
     use super::*;
 
     #[test]
-    fn the_probe_reports_this_process_with_its_path_and_no_signer() {
+    fn the_trait_reports_this_process_with_its_path_and_no_signer() {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let owners = MacPortOwnerProbe.owners(listener.local_addr().expect("addr")).expect("probe");
-        assert_eq!(owners.len(), 1);
-        assert_eq!(owners[0].pid, i32::try_from(std::process::id()).expect("pid"));
-        assert!(owners[0].path.is_some());
-        assert_eq!(owners[0].signer, None);
+        let pids = MacProcess.tcp_listeners(listener.local_addr().expect("addr")).expect("probe");
+        assert_eq!(pids, vec![std::process::id()]);
+        assert!(MacProcess.exe_path(pids[0]).is_ok());
+        assert_eq!(MacProcess.code_signer(pids[0]), None);
+        assert_eq!(MacProcess.exe_path(u32::MAX).err(), Some(ProcessError::NotFound));
     }
 }

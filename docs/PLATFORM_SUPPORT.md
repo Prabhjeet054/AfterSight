@@ -78,6 +78,8 @@ These are not missing features. They are limits of running as the user, of third
 
 - FileVault is not enforced; a powered-off Mac without it is protected only by the login password around the Keychain ([T08](THREAT_MODEL.md#t08-lost-laptop-powered-off)).
 - A screenshot can show a secret the text pass did not see (for example in a background window); detected secrets are painted over, undetected ones are not ([T12](THREAT_MODEL.md#t12-screenshot-keeps-a-secret-the-text-scrubber-removed)).
+- Remote sessions (Screen Sharing, ARD) are not detected; `is_remote_session` is always false on macOS, so capture does not pause for them.
+- The permission check does not inspect ACLs on the data folder; it checks owner, mode bits, writable parents and local mounts.
 - Ollama has no authentication; any local process can use it ([T39](THREAT_MODEL.md#t39-a-fake-ollama-listening-on-port-11434), [T40](THREAT_MODEL.md#t40-a-local-process-talks-to-ollama-and-reads-prompts-or-outputs)).
 
 ### Windows

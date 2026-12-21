@@ -109,6 +109,12 @@ impl BufferPool {
         PooledBuffer { buffer: Some(buffer), pool: Arc::clone(self) }
     }
 
+    /// Buffers in the pool now (not checked out).
+    #[must_use]
+    pub fn available(&self) -> usize {
+        lock(&self.free).len()
+    }
+
     fn recycle(&self, buffer: RgbaBuffer) {
         let mut free = lock(&self.free);
         if free.len() < free.capacity() {

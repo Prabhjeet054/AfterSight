@@ -3,38 +3,61 @@
 //! # Purpose
 //!
 //! One home for the operating-system services every other crate needs but
-//! must not name directly: the keystore that holds the master key, owner-only
-//! file permissions, the local IPC transport (Unix socket or named pipe),
-//! session state (lock, logout, fast user switch), the power source, and the
-//! identity of a peer process. Later prompts define the traits here
-//! (`KeyStore`, `SecurePerms`, `IpcTransport`, `SessionState`, `PowerSource`,
-//! `ProcessIdentity`) and a conformance suite under `tests/` that every OS
-//! backend passes.
+//! must not name directly ([ADR 0041]): the keystore that holds the master key
+//! ([`KeyStore`]), owner-only file permissions ([`SecurePerms`]), the local IPC
+//! transport ([`IpcTransport`]: Unix socket or named pipe), session state
+//! ([`SessionState`]: lock, remote session, fast user switch), the power
+//! source ([`PowerSource`]), the identity of a process ([`ProcessIdentity`]),
+//! and the login item ([`Autostart`]). `tests/conformance.rs` is the contract
+//! every OS backend passes.
 //!
-//! Phase 2 scaffold (P2-01): no traits and no behaviour yet.
+//! The free functions ([`keystore`], [`secure_perms`], [`ipc`], ...) return
+//! this OS's implementation, chosen at compile time inside this crate only.
+//! Traits an OS does not implement yet return a fail-closed stand-in
+//! ([`Unsupported`]): no keystore means no key, an unknown session is locked.
+//!
+//! [ADR 0041]: ../../../docs/adr/0041-platform-abstraction-and-conformance.md
 //!
 //! # Invariants
 //!
 //! - OS code lives only in the `macos`, `windows` and `linux` modules, each
-//!   compiled only on its own OS. The crate root and every other module are
-//!   portable and contain no `unsafe`.
-//! - `unsafe` is denied at the root and allowed only on those three modules,
+//!   compiled only on its own OS, and in `posix` (shared by macOS and Linux,
+//!   no `unsafe`). Every other module is portable and has no `unsafe`.
+//! - `unsafe` is denied at the root and allowed only on the three OS modules,
 //!   which deny `unsafe_op_in_unsafe_fn`; each block carries a `// SAFETY:`
 //!   comment and a test.
-//! - Every OS call that can hang is wrapped in a timeout.
-//! - A locked or missing keystore is reported as "key unavailable", never
-//!   replaced by a weaker store.
+//! - Every OS call that can hang (a keystore prompt) runs under a deadline.
+//! - A locked or missing keystore is reported as such, never replaced by a
+//!   new key or a weaker store.
+//! - No OS type appears in a trait signature.
 //!
 //! # Must never
 //!
 //! - Fall back to a plaintext key file, or to any store weaker than the one
-//!   the user configured.
+//!   the user configured. The plaintext and in-memory stores exist only
+//!   behind the `testing` feature.
 //! - Open a network connection.
 //! - Read or log captured content.
 //! - Depend on any other Aftersight crate above `aftersight-fs`.
 
 #![deny(unsafe_code)]
 #![deny(clippy::undocumented_unsafe_blocks)]
+
+mod autostart;
+mod deadline;
+mod ipc;
+mod keystore;
+mod perms;
+mod power;
+mod process;
+mod session;
+mod unsupported;
+
+#[cfg(unix)]
+mod posix;
+
+#[cfg(feature = "testing")]
+pub mod testing;
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
@@ -47,3 +70,90 @@ mod windows;
 #[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
 mod linux;
+
+#[cfg(target_os = "linux")]
+use linux as sys;
+#[cfg(target_os = "macos")]
+use macos as sys;
+#[cfg(target_os = "windows")]
+use windows as sys;
+
+use std::path::Path;
+use std::sync::Arc;
+
+pub use autostart::{Autostart, AutostartError};
+pub use ipc::{BoxFuture, IpcError, IpcListener, IpcStream, IpcTransport, PeerIdentity, UserId};
+pub use keystore::{
+    generate_master, keystore_call, Availability, KeyStore, KeyStoreError, KeyStoreKind,
+    MasterSecret, RotationKeys,
+};
+pub use perms::{PermError, PermReport, SecurePerms, MAX_LISTED};
+pub use power::{PowerSnapshot, PowerSource, ThermalState};
+pub use process::{ProcessError, ProcessIdentity, SignerId};
+pub use secrecy::{ExposeSecret, SecretBox};
+pub use session::{
+    PolledSession, SessionEvent, SessionEvents, SessionProbe, SessionState, SESSION_POLL_INTERVAL,
+};
+pub use unsupported::Unsupported;
+
+#[cfg(target_os = "linux")]
+pub use linux::LinuxProcess;
+#[cfg(target_os = "macos")]
+pub use macos::{
+    LaunchAgent, MacKeychain, MacPower, MacProcess, MacSessionProbe, MASTER_KEY_SERVICE,
+};
+#[cfg(unix)]
+pub use posix::{PosixPerms, UnixIpc};
+
+/// This OS's master-key store.
+#[must_use]
+pub fn keystore() -> Arc<dyn KeyStore> {
+    sys::keystore()
+}
+
+/// This OS's owner-only permissions.
+#[must_use]
+pub fn secure_perms() -> Arc<dyn SecurePerms> {
+    sys::secure_perms()
+}
+
+/// This OS's IPC transport, with endpoints under `dir` (POSIX: the runtime
+/// directory that holds the socket; Windows: unused, pipes are global).
+#[must_use]
+pub fn ipc(dir: &Path) -> Arc<dyn IpcTransport> {
+    sys::ipc(dir)
+}
+
+/// This OS's session state.
+#[must_use]
+pub fn session_state() -> Arc<dyn SessionState> {
+    sys::session_state()
+}
+
+/// This OS's power and thermal readings.
+#[must_use]
+pub fn power_source() -> Arc<dyn PowerSource> {
+    sys::power_source()
+}
+
+/// This OS's process identity.
+#[must_use]
+pub fn process_identity() -> Arc<dyn ProcessIdentity> {
+    sys::process_identity()
+}
+
+/// This OS's login item for `program`, named `label` (reverse DNS, such as
+/// `com.aftersight.daemon`).
+///
+/// # Errors
+///
+/// The label or program path is not acceptable.
+pub fn autostart(label: &str, program: &Path) -> Result<Arc<dyn Autostart>, AutostartError> {
+    sys::autostart(label, program)
+}
+
+/// The account this process runs as, when this OS reports it.
+#[must_use]
+pub fn current_user() -> Option<UserId> {
+    sys::current_user()
+}

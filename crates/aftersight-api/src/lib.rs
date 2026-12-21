@@ -95,7 +95,7 @@ pub use data::{
 };
 pub use error::{ErrorBody, ErrorCode, ErrorHint};
 pub use events::LiveEvent;
-pub use listen::{current_uid, peer_uid_allowed, serve, ApiConfig, RunningApi, SOCKET_NAME};
+pub use listen::{current_uid, serve, ApiConfig, RunningApi, SOCKET_NAME};
 pub use mcp_routes::audit_action as mcp_audit_action;
 pub use mcp_wire::{
     McpActivity, McpActivityRequest, McpAppActivity, McpAppEntry, McpApps, McpAppsRequest,

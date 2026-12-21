@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "SQLCipher storage, migrations, the single writer, FTS5, and retention."
 
 [dependencies]
+aftersight-platform = { path = "../aftersight-platform" }
 aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-config = { path = "../aftersight-config" }

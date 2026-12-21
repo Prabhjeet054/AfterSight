@@ -1,5 +1,5 @@
 //! The fake-Ollama defence with the real macOS port-owner probe (Prompt 19,
-//! ADR 0027, T39). The daemon is where the probe (`aftersight-capture-macos`)
+//! ADR 0027, T39). The daemon is where the probe (`aftersight-platform`)
 //! meets the check (`aftersight-llm`).
 #![cfg(target_os = "macos")]
 
@@ -7,7 +7,6 @@ use std::net::{SocketAddr, TcpListener};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use aftersight_capture_macos::MacPortOwnerProbe;
 use aftersight_llm::{
     CancellationToken, GenerateRequest, ListenerCheck, LlmError, LlmProvider, Message,
     OllamaConfig, OllamaProcessCheck, OllamaProvider, PinnedModel, Timeouts, Token,
@@ -15,7 +14,7 @@ use aftersight_llm::{
 };
 
 fn check() -> OllamaProcessCheck {
-    OllamaProcessCheck::new(Arc::new(MacPortOwnerProbe))
+    OllamaProcessCheck::new(Arc::new(aftersight_llm::PlatformProbe::system()))
 }
 
 /// A program that is not Ollama listening on a loopback port (this test

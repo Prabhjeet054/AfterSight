@@ -39,3 +39,42 @@ Phase 0 and Phase 1 were macOS-only ([ADR 0007](0007-macos-first.md)). OS specif
 - Per-crate `cfg(target_os)` blocks. Rejected: OS knowledge spreads everywhere and each crate re-proves the same properties.
 - A cross-platform keyring crate for all three keystores. Rejected for the master key: we need TPM wrapping on Windows, explicit `Locked`/`Missing` states, and fail-closed behaviour that generic crates do not guarantee. Such a crate may still be used inside one OS module if it meets the conformance suite.
 - Separate platform crates per OS (`aftersight-platform-windows`, ...). Rejected: the traits and the conformance suite belong together, and three crates triple the dependency-rule surface for small modules.
+
+## As built (P2-04)
+
+- **Traits** (`crates/aftersight-platform/src/{keystore,perms,ipc,session,power,process,autostart}.rs`):
+  - `KeyStore` adds `load_master(deadline)`, which never creates. The daemon uses it when the data directory already holds keyed files. It also adds defaulted `begin_rotation` / `commit_rotation` / `abort_rotation` so the Phase 0 two-slot rotation (current + pending item) moved without change.
+  - `KeyStoreError` separates `Locked`, `Missing`, `RotationPending`, `NoRotation`, `Corrupt`, `TimedOut`, `Unsupported` and `Backend`. Keystore calls run on a helper thread and return `TimedOut` at the deadline (`keystore_call`).
+  - `PowerSource::on_battery()` returns `Option<bool>`, because "no battery information" is a real answer. `ProcessIdentity` adds `tcp_listeners(addr)` for the Ollama port-owner check.
+  - `Autostart::install/uninstall/is_installed` take no arguments: the label and the program are given to the constructor (`aftersight_platform::autostart(label, program)`).
+  - `IpcTransport::connect` is async (`BoxFuture`). `IpcListener::accept` drops a peer whose uid differs before the API sees it. `peer_identity` defaults to the identity captured at accept or connect.
+  - `ThermalState` and `SignerId` are defined in this crate, not in `aftersight-core`, because the Windows leg builds platform without core.
+- **Constructors.** There is no `current() -> Platform`. Each trait has a free constructor (`keystore()`, `secure_perms()`, `ipc(dir)`, `session_state()`, `power_source()`, `process_identity()`, `autostart(..)`) returning `Arc<dyn Trait>` for this OS.
+  - Windows and Linux return `Unsupported` stand-ins until P2-05 / P2-08. The stand-ins fail closed: `KeyStore` reports `Unsupported`, `SessionState` reports locked and switched away, so capture stays off.
+- **POSIX sharing.** `posix::{PosixPerms, UnixIpc}` serves macOS and Linux. It is built on the Phase 0 `aftersight-fs` primitives (`ensure_private_dir`), O_NOFOLLOW + fstat + fchmod, and the Phase 0 socket rules: stale-socket check, umask 0177, mode check, and removal on drop only if dev/ino still match.
+  - `PermReport::inherited_entries` is `None` on POSIX. macOS ACLs are not inspected yet.
+- **macOS moves**, with no behaviour change:
+  - Keychain: from `aftersight-crypto/src/keychain.rs` to `macos/keychain.rs`.
+  - Screen-lock notify check: from `capture-macos/trigger_mac.rs` to `macos/session.rs`.
+  - IOKit power and NSProcessInfo thermal: from `capture-macos/governor_mac.rs` to `macos/power.rs`.
+  - libproc port owner and code signer: from `capture-macos/port_owner.rs` to `macos/process.rs`.
+  - Unix socket listener: from `api/listen.rs` to `posix/ipc.rs`.
+  - LaunchAgent: new; it writes the same plist as the bundled agent.
+  - `db`, `secrets` and the DB lock file tighten files through `secure_perms().secure_file()`.
+  - `aftersight-llm::PlatformProbe` adapts `ProcessIdentity` to the Phase 1 `PortOwnerProbe`.
+  - Golden key and upgrade tests pass unchanged.
+- **Not moved, and why:**
+  - `aftersight-config` save permissions: config is ranked below platform.
+  - Read-only model files (0444/0500) in `aftersight-models`: these are not owner-only secrets, so the trait does not cover them.
+  - The CLI's doctor/export permission checks: clients may depend only on core and api.
+  - `aftersight-fs` primitives: they are the POSIX implementation underneath `PosixPerms`.
+- **Conformance suites:**
+  - `aftersight-platform/tests/conformance.rs` holds generic contract functions. They run against the `testing` doubles (`MemoryKeyStore`, `FileKeyStore`, `ScriptedProbe`, `FixedPower`), the `Unsupported` stand-ins and this OS's real perms, IPC, session, power and process.
+  - Restart is proven by re-executing the test binary as a child process.
+  - The real-Keychain contract is `#[ignore]` (it writes a login-keychain item under a per-pid service and deletes it): `cargo test -p aftersight-platform --test conformance -- --ignored`.
+  - The capture and audio suites are library modules behind a `conformance` feature (`aftersight_capture::conformance`, `aftersight_audio::conformance`), so OS backend crates call the same checks from their own tests. Each crate's `tests/conformance.rs` runs them against the mocks, plus should-panic cases proving the checks catch a backend that overruns a deadline, reads a password field, hides a secure field, or keeps the device after stop.
+  - macOS backends (Testing 04): `aftersight-capture-macos/tests/conformance.rs` runs Vision OCR and the trigger observers in every pass. Accessibility and ScreenCaptureKit (on the main thread, through the `sck_live` binary's `conformance` phase) are `#[ignore]`.
+    `aftersight-audio-macos/tests/conformance.rs` runs the microphone the way the daemon wires it: `MacMicrophone` behind `SplitSource`, feeding an `AudioPipeline` started by `MicSupervisor`. It checks the source contract, that a locked session keeps nothing, and that lock, pause and disable stop the stream. When the input started idle, it also checks that Core Audio reports the input no longer running, so the mic indicator is off. These need Microphone permission and are `#[ignore]`; nothing is played.
+    The audio contract counts callbacks only after `stop` returns, waits up to 3 s for a device's first buffer, and uses a VAD that keeps every frame, so results never depend on room sound. `local_api::tests::audio_sees_the_screen_lock_and_the_user_pause` covers the daemon's lock path into audio.
+  - The crates enable their own test feature through a self dev-dependency. `scripts/check_deps.py` ignores a self edge only when it is a dev-dependency.
+- **Missing key:** with `capture.db` or the secrets file present, `boot::master_key` uses `load_master`. `Missing` stops boot with `StartFailureKind::KeyMissing`, whose fix text says nothing was deleted and how to restore the key item or move the data aside. No key is created.

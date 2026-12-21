@@ -2,7 +2,6 @@
 //! set covers a second open in this process, because BSD `flock` is per process.
 
 use std::fs::{self, File, OpenOptions};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
@@ -62,9 +61,7 @@ fn lock_file(data_dir: &Path) -> Result<File, DbError> {
         .truncate(false)
         .open(&path)
         .map_err(|_| DbError::Io)?;
-    let mut permissions = file.metadata().map_err(|_| DbError::Io)?.permissions();
-    permissions.set_mode(0o600);
-    fs::set_permissions(&path, permissions).map_err(|_| DbError::Io)?;
+    aftersight_platform::secure_perms().secure_file(&path).map_err(|_| DbError::Io)?;
     match flock(&file, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => Ok(file),
         Err(Errno::WOULDBLOCK) => Err(DbError::AlreadyRunning),

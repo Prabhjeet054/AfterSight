@@ -23,6 +23,7 @@ local-only = []
 [dependencies]
 aftersight-config = { path = "../aftersight-config" }
 aftersight-core = { path = "../aftersight-core" }
+aftersight-platform = { path = "../aftersight-platform" }
 # Ask your history (Prompt 20): hybrid search, meetings and frame text read
 # from the capture database; the scrubber's second pass.
 aftersight-db = { path = "../aftersight-db" }

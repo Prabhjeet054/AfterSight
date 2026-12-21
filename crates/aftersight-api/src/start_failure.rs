@@ -23,6 +23,9 @@ pub enum StartFailureKind {
     Keychain,
     /// Neither `secrets.db` nor the capture database opens with the master key.
     KeyMismatch,
+    /// The keystore holds no master key but the data directory holds
+    /// encrypted data. No new key was created (P2-04).
+    KeyMissing,
     /// `secrets.db` opens but the capture database does not: another key, or damage.
     DatabaseKey,
     /// The capture database is in use, from a newer build, or otherwise refused.
@@ -75,6 +78,10 @@ impl StartFailure {
                 "The last start failed: the master key in the keychain opens neither secrets.db \
                  nor the capture database, so the keychain item was replaced"
             }
+            StartFailureKind::KeyMissing => {
+                "The last start failed: the master key is missing from the keystore and the data \
+                 directory already holds encrypted data, so no new key was created"
+            }
             StartFailureKind::DatabaseKey => {
                 "The last start failed: the capture database does not open with the key in the \
                  keychain. It was encrypted with a different key, or it is damaged"
@@ -107,6 +114,12 @@ impl StartFailure {
                 "Restore the original com.aftersight.master item to the login keychain from a \
                  backup, then run `aftersight start`. Nothing was deleted; do not delete the data \
                  directory, it cannot be read without that key."
+            }
+            StartFailureKind::KeyMissing => {
+                "Nothing was deleted. Restore the master key item (on macOS, com.aftersight.master \
+                 in the login keychain, from a keychain or Time Machine backup), then run \
+                 `aftersight start`. A new key cannot read the existing data. To start over \
+                 instead, move the data directory aside (keep it) and run `aftersight start`."
             }
             StartFailureKind::DatabaseKey => {
                 "Nothing was deleted. If capture.db came from another Mac or a backup, restore the \
@@ -165,6 +178,7 @@ mod tests {
             StartFailureKind::Settings,
             StartFailureKind::Keychain,
             StartFailureKind::KeyMismatch,
+            StartFailureKind::KeyMissing,
             StartFailureKind::DatabaseKey,
             StartFailureKind::Database,
             StartFailureKind::Secrets,

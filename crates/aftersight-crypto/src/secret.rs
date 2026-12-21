@@ -37,7 +37,7 @@ macro_rules! secret_key {
 }
 
 secret_key! {
-    /// The 32-byte root key. It is stored in the Keychain, not in the data directory.
+    /// The 32-byte root key. It is stored in the platform keystore, not in the data directory.
     MasterKey
 }
 
@@ -63,12 +63,6 @@ impl SegmentKey {
 }
 
 impl MasterKey {
-    /// Copies the key so the store can keep one and return another.
-    #[cfg(any(test, feature = "test-keystore"))]
-    pub(crate) fn duplicate(&self) -> Self {
-        self.with_key(|bytes| Self::from_bytes(*bytes))
-    }
-
     /// Builds a key from `bytes` for tests. Release builds cannot call this.
     ///
     /// `test-keystore` does not compile in a release daemon, so this constructor
@@ -81,7 +75,8 @@ impl MasterKey {
 
     /// Draws a new master key from the operating-system RNG.
     ///
-    /// The key is not written to the Keychain until a [`crate::KeyStore`] stores it.
+    /// The key is not stored anywhere: production keys come from the platform
+    /// keystore through [`crate::load_or_create_master`].
     pub fn generate() -> Result<Self, aftersight_core::CoreError> {
         Ok(Self::from_bytes(random_bytes()?))
     }

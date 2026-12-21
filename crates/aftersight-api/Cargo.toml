@@ -13,6 +13,7 @@ aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-db = { path = "../aftersight-db" }
 aftersight-fs = { path = "../aftersight-fs" }
+aftersight-platform = { path = "../aftersight-platform" }
 # No cloud features here: the daemon chooses the build flavor (S21).
 aftersight-llm = { path = "../aftersight-llm", default-features = false }
 aftersight-scrub = { path = "../aftersight-scrub" }

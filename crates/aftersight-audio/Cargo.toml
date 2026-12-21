@@ -44,7 +44,15 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["coreml"
 # whisper.cpp's Metal backend (the shader library is embedded in the binary).
 whisper-rs = { version = "=0.16.0", default-features = false, features = ["metal"] }
 
+[features]
+# The conformance suite (`aftersight_audio::conformance`) for backend tests.
+# Only ever enabled from [dev-dependencies].
+conformance = []
+
 [dev-dependencies]
+# Enables `conformance` for this crate's own integration tests (a self edge;
+# scripts/check_deps.py ignores it).
+aftersight-audio = { path = ".", features = ["conformance"] }
 aftersight-models-testkit = { path = "../aftersight-models-testkit" }
 # Watches data_dir during the storage tests (FSEvents on macOS): any file but
 # a sealed .asm (or its atomic-write temporary) fails the test.

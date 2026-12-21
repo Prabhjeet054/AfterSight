@@ -12,6 +12,9 @@ and fails when a workspace crate depends on another workspace crate it may not:
   {aftersight-core, aftersight-api};
 - a workspace crate that has no rank (add it to RANKS and the doc together).
 
+A crate's dev-dependency on itself (how its integration tests turn on its own
+test-only feature, such as `aftersight-platform/testing`) is not an edge.
+
 Normal, dev, and build dependencies all count.
 """
 
@@ -131,6 +134,10 @@ def violations(names: list[str], deps: list[tuple[str, str, str]]) -> list[str]:
             problems.append(f"{name}: no rank; add it to RANKS in scripts/check_deps.py and to docs/ARCHITECTURE.md")
     for crate, dep, kind in deps:
         where = f"{crate} -> {dep} ({kind})"
+        if crate == dep:
+            if kind != "dev":
+                problems.append(f"{where}: a crate may depend on itself only as a dev-dependency")
+            continue
         if crate in CLIENTS:
             if dep not in CLIENT_ALLOWED:
                 problems.append(f"{where}: clients may depend only on aftersight-core and aftersight-api")

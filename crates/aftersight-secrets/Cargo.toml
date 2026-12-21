@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "Encrypted store for API credentials and other long-lived secrets."
 
 [dependencies]
+aftersight-platform = { path = "../aftersight-platform" }
 aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
 chacha20poly1305 = "0.10"

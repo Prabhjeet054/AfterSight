@@ -39,7 +39,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
-use aftersight_capture_macos::MacPortOwnerProbe;
 use aftersight_core::{PortOwnerProbe, SystemClock, TestClock};
 use aftersight_db::HitSource;
 use aftersight_embed::{
@@ -58,7 +57,7 @@ use serde_json::json;
 /// and reports no listener, so a run there refuses Ollama.
 fn ollama_probe() -> Arc<dyn PortOwnerProbe> {
     #[cfg(target_os = "macos")]
-    let probe = Arc::new(MacPortOwnerProbe) as Arc<dyn PortOwnerProbe>;
+    let probe = Arc::new(aftersight_llm::PlatformProbe::system()) as Arc<dyn PortOwnerProbe>;
     #[cfg(not(target_os = "macos"))]
     let probe = Arc::new(NoListener) as Arc<dyn PortOwnerProbe>;
     probe

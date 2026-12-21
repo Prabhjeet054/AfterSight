@@ -7,11 +7,12 @@ use proptest::prelude::*;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
+use crate::{begin_rotation, load_master, load_or_create_master};
 use crate::{
     derive_key as try_derive_key, key_check_value, rewrap_audio_segment_key, rewrap_segment_key,
     unwrap_audio_segment_key, unwrap_segment_key, verify_key_check, wrap_audio_segment_key,
-    wrap_segment_key, CryptoError, DerivedKey, InMemoryStore, KeyCheckFailure, KeyClass, KeyStore,
-    LensKey, MasterKey, ReservedClass, SegmentKey,
+    wrap_segment_key, CryptoError, DerivedKey, KeyCheckFailure, KeyClass, LensKey, MasterKey,
+    ReservedClass, SegmentKey,
 };
 use crate::{rewrap_lens_key, unwrap_lens_key, wrap_lens_key, WrappedLensKey};
 
@@ -461,17 +462,24 @@ fn key_check_detects_a_wrong_master_key() {
     assert_eq!(corrupt.error().message(), "stored key check is corrupt");
 }
 
+fn soon() -> std::time::Instant {
+    std::time::Instant::now() + std::time::Duration::from_secs(30)
+}
+
 #[test]
-fn memory_store_rotates_without_replacing_the_current_key_early() {
-    let store = InMemoryStore::new();
-    let first = must(store.load_or_create_master());
-    let loaded = must(store.load_or_create_master());
+fn a_platform_store_rotates_without_replacing_the_current_key_early() {
+    use aftersight_platform::testing::MemoryKeyStore;
+    use aftersight_platform::KeyStore;
+
+    let store = MemoryKeyStore::new();
+    let first = must(load_or_create_master(&store, soon()));
+    let loaded = must(load_or_create_master(&store, soon()));
     assert_eq!(master_bytes(&first), master_bytes(&loaded));
 
-    let rotation = must(store.rotate_master());
+    let rotation = must(begin_rotation(&store, soon()));
     assert_eq!(master_bytes(rotation.previous()), master_bytes(&first));
     assert_ne!(master_bytes(rotation.next()), master_bytes(&first));
-    let Err(blocked) = store.load_or_create_master() else {
+    let Err(blocked) = load_or_create_master(&store, soon()) else {
         panic!("load created or returned a key during rotation");
     };
     assert_eq!(blocked.message(), "key rotation is incomplete");
@@ -480,12 +488,29 @@ fn memory_store_rotates_without_replacing_the_current_key_early() {
         key_check_value(rotation.next()).as_bytes()
     );
 
-    must(store.commit_rotation());
-    let current = must(store.load_or_create_master());
+    store.commit_rotation(soon()).expect("commit");
+    let current = must(load_or_create_master(&store, soon()));
     assert_eq!(master_bytes(&current), master_bytes(rotation.next()));
-    must(store.destroy_master());
-    let created = must(store.load_or_create_master());
+    store.delete_master().expect("delete");
+    let Err(missing) = load_master(&store, soon()) else {
+        panic!("load_master created a key");
+    };
+    assert_eq!(missing.message(), "master key is missing");
+    let created = must(load_or_create_master(&store, soon()));
     assert_ne!(master_bytes(&created), master_bytes(&current));
+}
+
+#[test]
+fn a_locked_platform_store_is_an_error_and_creates_nothing() {
+    use aftersight_platform::testing::MemoryKeyStore;
+
+    let store = MemoryKeyStore::new();
+    store.set_locked(true);
+    let Err(locked) = load_or_create_master(&store, soon()) else {
+        panic!("a locked store returned a key");
+    };
+    assert_eq!(locked.message(), "the keystore is locked or refused access");
+    assert_eq!(store.created(), 0, "no key was created while locked");
 }
 
 #[test]
@@ -501,66 +526,5 @@ fn dropping_a_master_key_zeroes_its_bytes() {
         let bytes = std::slice::from_raw_parts(raw.cast::<u8>(), 32);
         assert_eq!(bytes, &[0u8; 32]);
         std::alloc::dealloc(raw.cast::<u8>(), std::alloc::Layout::new::<MasterKey>());
-    }
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "creates and deletes the login-keychain item com.aftersight.master"]
-fn keychain_item_is_created_loaded_and_not_synchronizable() {
-    use std::process::Command;
-
-    use crate::{MacKeychainStore, MASTER_KEY_SERVICE};
-
-    let store = MacKeychainStore::new();
-    let probe = Command::new("/usr/bin/security")
-        .args(["find-generic-password", "-s", MASTER_KEY_SERVICE])
-        .output()
-        .unwrap();
-    assert!(!probe.status.success(), "refusing to replace an existing master key item");
-
-    let created = must(store.load_or_create_master());
-    let loaded = must(store.load_or_create_master());
-    let cleanup = scopeguard_destroy(&store);
-    assert_eq!(master_bytes(&created), master_bytes(&loaded));
-
-    let found = Command::new("/usr/bin/security")
-        .args(["find-generic-password", "-s", MASTER_KEY_SERVICE])
-        .output()
-        .unwrap();
-    assert!(found.status.success());
-    let listing = format!(
-        "{}{}",
-        String::from_utf8_lossy(&found.stdout),
-        String::from_utf8_lossy(&found.stderr)
-    );
-    assert!(listing.contains(MASTER_KEY_SERVICE));
-    // The login keychain is the file keychain. iCloud Keychain items live in a
-    // different store, and `find-generic-password` does not print a sync flag
-    // for a file-keychain item. The item is written with synchronizable false
-    // and WhenUnlockedThisDeviceOnly.
-    assert!(listing.contains("login.keychain"), "keychain listing was {listing}");
-    assert!(!listing.to_ascii_lowercase().contains("icloud"), "keychain listing was {listing}");
-    drop(cleanup);
-    let after = Command::new("/usr/bin/security")
-        .args(["find-generic-password", "-s", MASTER_KEY_SERVICE])
-        .output()
-        .unwrap();
-    assert!(!after.status.success());
-}
-
-#[cfg(target_os = "macos")]
-fn scopeguard_destroy(store: &crate::MacKeychainStore) -> impl Drop {
-    let _ = store;
-    KeychainCleanup
-}
-
-#[cfg(target_os = "macos")]
-struct KeychainCleanup;
-
-#[cfg(target_os = "macos")]
-impl Drop for KeychainCleanup {
-    fn drop(&mut self) {
-        let _ = crate::MacKeychainStore::new().destroy_master();
     }
 }

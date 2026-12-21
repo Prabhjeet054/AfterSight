@@ -138,6 +138,62 @@ pub(crate) fn load_settings(paths: &AppPaths) -> Result<Settings, CoreError> {
     })
 }
 
+/// How long the keystore may take to answer at start. A locked login
+/// keychain can show an unlock prompt; the user needs time to answer it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) const KEYSTORE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Files whose presence means the data directory already holds data that
+/// only the existing master key can read.
+const KEYED_FILES: [&str; 2] = ["capture.db", aftersight_secrets::SECRETS_FILE_NAME];
+
+/// True when `data_dir` holds encrypted data (the capture database or
+/// `secrets.db`), so a new master key would orphan it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn has_keyed_data(data_dir: &Path) -> bool {
+    KEYED_FILES.iter().any(|name| std::fs::symlink_metadata(data_dir.join(name)).is_ok())
+}
+
+/// The master key for this data directory (Phase 0 fail-closed, P2-04).
+///
+/// A fresh data directory gets a new key when the store has none. A data
+/// directory that already holds encrypted data never does: a missing key is
+/// [`StartFailureKind::KeyMissing`](aftersight_api::StartFailureKind::KeyMissing)
+/// with recovery steps, because a new key would make every byte unreadable.
+/// A locked, refused, slow or broken store is
+/// [`StartFailureKind::Keychain`](aftersight_api::StartFailureKind::Keychain).
+/// Neither case creates a key.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn master_key(
+    data_dir: &Path,
+    store: &dyn aftersight_platform::KeyStore,
+    deadline: std::time::Instant,
+) -> Result<aftersight_crypto::MasterKey, (aftersight_api::StartFailureKind, CoreError)> {
+    use aftersight_api::StartFailureKind;
+    use aftersight_platform::{Availability, KeyStoreError};
+
+    let missing = || {
+        (
+            StartFailureKind::KeyMissing,
+            CoreError::crypto(
+                "the master key is missing and the data directory holds encrypted data; \
+                 no new key was created",
+            ),
+        )
+    };
+    let keyed = has_keyed_data(data_dir);
+    if keyed && store.is_available() == Availability::Missing {
+        return Err(missing());
+    }
+    let loaded =
+        if keyed { store.load_master(deadline) } else { store.load_or_create_master(deadline) };
+    match loaded {
+        Ok(secret) => Ok(aftersight_crypto::MasterKey::from_secret(&secret)),
+        Err(KeyStoreError::Missing) => Err(missing()),
+        Err(err) => Err((StartFailureKind::Keychain, aftersight_crypto::keystore_error(&err))),
+    }
+}
+
 /// Opens the capture database, then `secrets.db`, with keys derived from `master`.
 ///
 /// A failure is recorded with its kind. When the capture database refuses the
@@ -237,5 +293,85 @@ mod tests {
         std::fs::write(&file, &edited).expect("write");
         write_first_run_settings(&paths).expect("second run");
         assert_eq!(std::fs::read_to_string(&file).expect("read"), edited, "left unchanged");
+    }
+
+    mod master_key {
+        use std::time::{Duration, Instant};
+
+        use aftersight_api::{StartFailure, StartFailureKind};
+        use aftersight_platform::testing::MemoryKeyStore;
+        use aftersight_platform::{Availability, KeyStore};
+
+        use super::super::{has_keyed_data, master_key};
+
+        fn soon() -> Instant {
+            Instant::now() + Duration::from_secs(30)
+        }
+
+        fn bytes(key: &aftersight_crypto::MasterKey) -> [u8; 32] {
+            key.with_key(|bytes| *bytes)
+        }
+
+        #[test]
+        fn a_fresh_data_dir_gets_a_new_key_and_keeps_it() {
+            let dir = tempfile::tempdir().expect("temp");
+            let store = MemoryKeyStore::new();
+            let first = master_key(dir.path(), &store, soon()).expect("created");
+            assert_eq!(store.created(), 1);
+            let again = master_key(dir.path(), &store, soon()).expect("loaded");
+            assert_eq!(bytes(&first), bytes(&again));
+            assert_eq!(store.created(), 1, "the second start loads, never creates");
+        }
+
+        #[test]
+        fn a_missing_key_on_existing_data_refuses_to_start_and_creates_nothing() {
+            for name in ["capture.db", aftersight_secrets::SECRETS_FILE_NAME] {
+                let dir = tempfile::tempdir().expect("temp");
+                std::fs::write(dir.path().join(name), b"encrypted").expect("data");
+                assert!(has_keyed_data(dir.path()));
+                let store = MemoryKeyStore::new();
+                let Err((kind, err)) = master_key(dir.path(), &store, soon()) else {
+                    panic!("started without the key next to {name}");
+                };
+                assert_eq!(kind, StartFailureKind::KeyMissing);
+                assert!(err.message().contains("no new key was created"), "{}", err.message());
+                assert_eq!(store.created(), 0, "no new key next to {name}");
+                assert_eq!(store.is_available(), Availability::Missing, "still missing");
+                let fix = StartFailure::new(kind, 0, None).fix();
+                assert!(fix.contains("Restore") && fix.contains("aside"), "{fix}");
+                assert!(
+                    !fix.to_lowercase().contains("rm ") && !fix.contains("delete the"),
+                    "{fix}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_locked_store_is_a_keychain_failure_and_creates_nothing() {
+            for keyed in [false, true] {
+                let dir = tempfile::tempdir().expect("temp");
+                if keyed {
+                    std::fs::write(dir.path().join("capture.db"), b"encrypted").expect("data");
+                }
+                let store = MemoryKeyStore::new();
+                store.set_locked(true);
+                let Err((kind, _)) = master_key(dir.path(), &store, soon()) else {
+                    panic!("a locked store started the daemon");
+                };
+                assert_eq!(kind, StartFailureKind::Keychain);
+                assert_eq!(store.created(), 0, "locked never means create");
+            }
+        }
+
+        #[test]
+        fn existing_data_with_its_key_starts() {
+            let dir = tempfile::tempdir().expect("temp");
+            let store = MemoryKeyStore::new();
+            let first = master_key(dir.path(), &store, soon()).expect("created");
+            std::fs::write(dir.path().join("capture.db"), b"encrypted").expect("data");
+            let again = master_key(dir.path(), &store, soon()).expect("loaded");
+            assert_eq!(bytes(&first), bytes(&again));
+            assert_eq!(store.created(), 1);
+        }
     }
 }

@@ -4,9 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 
-use aftersight_api::{
-    current_uid, issue_token, peer_uid_allowed, serve, ApiConfig, ApiDeps, Scope, SOCKET_NAME,
-};
+use aftersight_api::{current_uid, issue_token, serve, ApiConfig, ApiDeps, Scope, SOCKET_NAME};
 use aftersight_core::{
     HealthObservation, HealthReport, HealthState, Metrics, Permissions, SystemClock,
 };
@@ -77,9 +75,17 @@ async fn listeners_enforce_auth_host_and_the_audit_chain() {
     assert_eq!(dir_mode, 0o700);
     assert_eq!(socket.file_name().and_then(|name| name.to_str()), Some(SOCKET_NAME));
 
-    let client = UnixStream::connect(&socket).await.expect("connect");
-    assert!(peer_uid_allowed(&client, current_uid()));
-    assert!(!peer_uid_allowed(&client, current_uid().wrapping_add(1)));
+    let transport = aftersight_platform::ipc(socket.parent().expect("runtime dir"));
+    let client = transport.connect(SOCKET_NAME).await.expect("connect");
+    let server = transport.peer_identity(&client).expect("peer");
+    assert!(server.is_current_user());
+    assert_eq!(server.user, aftersight_platform::UserId::Uid(current_uid()));
+    assert_eq!(server.pid, Some(std::process::id()), "the server is this test process");
+    let stranger = aftersight_platform::PeerIdentity {
+        user: aftersight_platform::UserId::Uid(current_uid().wrapping_add(1)),
+        ..server
+    };
+    assert!(!stranger.is_current_user());
     drop(client);
 
     let mut bodies = Vec::new();

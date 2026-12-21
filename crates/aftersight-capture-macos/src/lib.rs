@@ -36,12 +36,9 @@
 //!   capped at 2560 before Vision sees the pixels. A call that exceeds 3
 //!   seconds returns while at most two Vision calls are still in flight.
 //! - `unsafe` is paired with a `// SAFETY:` comment and a test.
-//! - The governor's readers (power sources, Low Power Mode, thermal state,
-//!   process CPU time, thread `QoS`) cannot prompt and read no content.
-//! - `MacPortOwnerProbe` lists this user's processes listening on a port
-//!   (libproc) and reports a team id only for running code whose signature
-//!   is valid and chains to Apple's Developer ID (ADR 0027). It cannot
-//!   prompt and reads no content.
+//! - The governor's readers here (process CPU time, thread `QoS`) cannot
+//!   prompt and read no content. Power, thermal, the lock query and the
+//!   port-owner probe moved to `aftersight-platform` in P2-04.
 //!
 //! # Must never
 //!
@@ -70,9 +67,6 @@ mod source;
 mod text;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod trigger;
-
-#[cfg(target_os = "macos")]
-mod port_owner;
 
 #[cfg(target_os = "macos")]
 mod sck;
@@ -107,9 +101,6 @@ pub use trigger::{
 };
 
 #[cfg(target_os = "macos")]
-pub use port_owner::MacPortOwnerProbe;
-
-#[cfg(target_os = "macos")]
 pub use sck::MacScreenSource;
 
 #[cfg(target_os = "macos")]
@@ -119,7 +110,7 @@ pub use text_mac::MacTextSource;
 pub use trigger_mac::MacTriggerSource;
 
 #[cfg(target_os = "macos")]
-pub use governor_mac::{governor_sources, MacCpu, MacPower, MacQos, MacThermal};
+pub use governor_mac::{governor_sources, MacCpu, MacQos};
 
 #[cfg(target_os = "macos")]
 pub use jpeg_mac::{decode_jpeg, DECODE_MAX_EDGE};

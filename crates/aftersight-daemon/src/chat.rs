@@ -15,7 +15,6 @@
 use std::sync::{Arc, Mutex};
 
 use aftersight_api::ChatBackend;
-use aftersight_capture_macos::MacPortOwnerProbe;
 use aftersight_config::Settings;
 use aftersight_core::{Clock, LlmHealth, LlmReason, LlmState};
 use aftersight_db::DbReader;
@@ -99,7 +98,8 @@ impl DaemonChat {
         if let Some(mock) = &self.mock {
             return Some(Arc::clone(mock));
         }
-        let check = Arc::new(OllamaProcessCheck::new(Arc::new(MacPortOwnerProbe)));
+        let check =
+            Arc::new(OllamaProcessCheck::new(Arc::new(aftersight_llm::PlatformProbe::system())));
         let provider = OllamaProvider::new(
             OllamaConfig {
                 url: key.url.clone(),
@@ -200,7 +200,8 @@ impl DaemonChat {
         if let Some(mock) = &self.mock {
             return Some(Arc::clone(mock));
         }
-        let check = Arc::new(OllamaProcessCheck::new(Arc::new(MacPortOwnerProbe)));
+        let check =
+            Arc::new(OllamaProcessCheck::new(Arc::new(aftersight_llm::PlatformProbe::system())));
         OllamaProvider::new(
             OllamaConfig {
                 url: settings.llm.ollama_url.clone(),

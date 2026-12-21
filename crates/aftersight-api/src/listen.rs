@@ -1,21 +1,21 @@
-//! Unix socket and loopback TCP accept loops.
+//! Local IPC and loopback TCP accept loops.
 //!
-//! A second macOS user is rejected by the socket mode and by the peer uid.
-//! Switching users is a manual check: `sudo -u otheruser nc -U aftersight.sock`
-//! must fail before any HTTP response. Automated tests cover the mode and the
-//! uid predicate in this process.
+//! The local endpoint comes from `aftersight_platform::ipc` (P2-04): on macOS
+//! and Linux a Unix socket created mode `0600` in a `0700` directory, whose
+//! accept drops a peer of another uid before any byte is read, and which
+//! refuses to bind over a socket another process still serves. Switching
+//! users is a manual check: `sudo -u otheruser nc -U aftersight.sock` must
+//! fail before any HTTP response. `aftersight-platform/tests/conformance.rs`
+//! covers the rest.
 
-use std::fs;
-use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use aftersight_config::ApiSettings;
 use aftersight_core::CoreError;
-use aftersight_fs::ensure_private_dir;
+use aftersight_platform::{IpcError, IpcListener, UserId};
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::Method;
@@ -28,9 +28,7 @@ use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
-use rustix::fs::Mode;
-use rustix::process::{umask, Uid};
-use tokio::net::{TcpListener, UnixListener, UnixStream};
+use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tower::ServiceExt;
@@ -185,17 +183,16 @@ fn methods(specs: &[&RouteSpec]) -> MethodRouter<AppState> {
 
 async fn run(
     app: Router,
-    unix_listener: Option<UnixListener>,
+    unix_listener: Option<IpcListener>,
     tcp_listener: Option<TcpListener>,
     tcp_port: Option<u16>,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<(), CoreError> {
-    let uid = current_uid();
     let mut tasks = tokio::task::JoinSet::new();
     if let Some(listener) = unix_listener {
         let app = app.clone();
         let stop = shutdown.clone();
-        tasks.spawn(async move { accept_unix(Some(listener), app, uid, stop).await });
+        tasks.spawn(async move { accept_unix(Some(listener), app, stop).await });
     }
     if let Some(listener) = tcp_listener {
         let app = app.clone();
@@ -214,9 +211,8 @@ async fn run(
 }
 
 async fn accept_unix(
-    listener: Option<UnixListener>,
+    listener: Option<IpcListener>,
     app: Router,
-    uid: u32,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<(), CoreError> {
     let Some(listener) = listener else {
@@ -226,11 +222,8 @@ async fn accept_unix(
         tokio::select! {
             _ = shutdown.changed() => return Ok(()),
             accepted = listener.accept() => {
-                let (stream, _addr) = accepted.map_err(|err| CoreError::from_io(&err))?;
-                if !peer_uid_allowed(&stream, uid) {
-                    drop(stream);
-                    continue;
-                }
+                // Only same-user peers come back from `accept`.
+                let stream = accepted.map_err(|err| ipc_error(&err))?;
                 spawn_http(stream, app.clone(), Transport::Unix);
             }
         }
@@ -289,53 +282,29 @@ async fn serve_request(
     app.oneshot(request).await.unwrap_or_else(|err| match err {})
 }
 
-/// True when the socket peer's effective uid is `uid`.
-///
-/// A credential lookup failure is a rejection.
-#[must_use]
-pub fn peer_uid_allowed(stream: &UnixStream, uid: u32) -> bool {
-    match stream.peer_cred() {
-        Ok(cred) => cred.uid() == uid,
-        Err(_err) => false,
-    }
-}
-
-/// Effective uid of this process.
+/// Effective uid of this process (`u32::MAX` where the OS has no uid).
 #[must_use]
 pub fn current_uid() -> u32 {
-    Uid::as_raw(rustix::process::geteuid())
+    match aftersight_platform::current_user() {
+        Some(UserId::Uid(uid)) => uid,
+        _ => u32::MAX,
+    }
 }
 
-fn bind_unix(runtime_dir: &Path) -> Result<(UnixListener, PathBuf), CoreError> {
-    // `umask` applies to the whole process. Overlapping binds would restore it
-    // before the other `bind` and create a socket that is not mode `0600`.
-    static UMASK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _umask_guard = UMASK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    ensure_private_dir(runtime_dir)?;
-    let path = runtime_dir.join(SOCKET_NAME);
-    match fs::symlink_metadata(&path) {
-        Ok(meta) if meta.file_type().is_symlink() => {
-            return Err(CoreError::io("the api socket is a symlink"));
-        }
-        Ok(meta) if meta.file_type().is_socket() => {
-            fs::remove_file(&path).map_err(|err| CoreError::from_io(&err))?;
-        }
-        Ok(_) => return Err(CoreError::io("the api socket path is not a socket")),
-        Err(err) if err.kind() == ErrorKind::NotFound => {}
-        Err(err) => return Err(CoreError::from_io(&err)),
+fn ipc_error(err: &IpcError) -> CoreError {
+    match err {
+        IpcError::Io(io) => CoreError::from_io(io),
+        IpcError::InUse => CoreError::io("another process is serving the api socket"),
+        IpcError::BadName => CoreError::io("the api socket path is too long"),
+        IpcError::Unsafe(what) | IpcError::Unsupported(what) => CoreError::io(what),
+        IpcError::NotListening => CoreError::io("the api socket is not listening"),
     }
-    let previous = umask(Mode::from_raw_mode(0o177));
-    let bound = UnixListener::bind(&path);
-    let _ = umask(previous);
-    let listener = bound.map_err(|err| CoreError::from_io(&err))?;
-    let mode =
-        fs::symlink_metadata(&path).map_err(|err| CoreError::from_io(&err))?.permissions().mode()
-            & 0o777;
-    if mode != 0o600 {
-        let _ = fs::remove_file(&path);
-        return Err(CoreError::io("the api socket was not created mode 0600"));
-    }
-    Ok((listener, path))
+}
+
+fn bind_unix(runtime_dir: &Path) -> Result<(IpcListener, PathBuf), CoreError> {
+    let listener =
+        aftersight_platform::ipc(runtime_dir).bind(SOCKET_NAME).map_err(|err| ipc_error(&err))?;
+    Ok((listener, runtime_dir.join(SOCKET_NAME)))
 }
 
 async fn bind_tcp(port: u16) -> Result<TcpListener, CoreError> {

@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
-description = "Key hierarchy, OS keychain access, and the AEAD file format."
+description = "Key hierarchy, the master key from the platform keystore, and the AEAD file format."
 
 [features]
 # In-memory keys for tests. A release build that enables this feature fails
@@ -16,6 +16,7 @@ test-keystore = []
 aead = { version = "0.5", features = ["alloc", "stream"] }
 aftersight-core = { path = "../aftersight-core" }
 aftersight-fs = { path = "../aftersight-fs" }
+aftersight-platform = { path = "../aftersight-platform" }
 chacha20poly1305 = "0.10"
 hkdf = "0.12"
 hmac = "0.12"
@@ -23,11 +24,8 @@ rand = "0.9"
 sha2 = "0.10"
 zeroize = "1"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-core-foundation = "0.10"
-security-framework-sys = "2"
-
 [dev-dependencies]
+aftersight-platform = { path = "../aftersight-platform", features = ["testing"] }
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 proptest = { workspace = true }
 tempfile = "3"

@@ -31,6 +31,8 @@
 #![warn(clippy::pedantic)]
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
+#[cfg(feature = "conformance")]
+pub mod conformance;
 mod diff;
 mod encode;
 mod error;

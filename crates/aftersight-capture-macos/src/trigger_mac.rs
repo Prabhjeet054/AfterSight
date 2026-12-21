@@ -11,7 +11,7 @@
 //!
 //! Keystrokes are out of scope. See `docs/adr/0012-no-keystroke-logging.md`.
 
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{c_void, CStr};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -66,12 +66,6 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(3);
 
 const LOCKED_NOTE: &str = "com.apple.screenIsLocked";
 const UNLOCKED_NOTE: &str = "com.apple.screenIsUnlocked";
-
-unsafe extern "C" {
-    fn notify_register_check(name: *const c_char, out_token: *mut i32) -> u32;
-    fn notify_get_state(token: i32, state: *mut u64) -> u32;
-    fn notify_cancel(token: i32) -> u32;
-}
 
 struct Holds {
     locked: AtomicBool,
@@ -901,24 +895,11 @@ fn input_age_ms() -> i64 {
     age_from_seconds(seconds)
 }
 
+/// The lock query lives in `aftersight-platform` (P2-04). A failed read
+/// reports locked, so a broken probe does not capture.
 fn screen_is_locked() -> bool {
-    let mut token = 0;
-    let mut state = 0_u64;
-    let name = c"com.apple.screenIsLocked";
-    // SAFETY: `name` is a NUL-terminated literal. `token` and `state` are
-    // writable outputs. A non-zero status is reported as locked so a failed
-    // read does not capture.
-    let registered = unsafe { notify_register_check(name.as_ptr(), &raw mut token) };
-    if registered != 0 {
-        return true;
-    }
-    // SAFETY: `token` was returned by the successful register above; `state` is a writable u64.
-    let read = unsafe { notify_get_state(token, &raw mut state) };
-    // SAFETY: `token` is the value just returned by a successful register.
-    unsafe {
-        notify_cancel(token);
-    }
-    read != 0 || state != 0
+    use aftersight_platform::SessionProbe;
+    aftersight_platform::MacSessionProbe.locked()
 }
 
 fn main_display_asleep() -> bool {

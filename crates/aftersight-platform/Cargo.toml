@@ -5,10 +5,42 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
-description = "OS-neutral platform traits (keystore, secure permissions, IPC, session, power, process identity); OS code only in per-OS modules."
+description = "OS-neutral platform traits (keystore, secure permissions, IPC, session, power, process identity, autostart); OS code only in per-OS modules."
 
 [lints]
 workspace = true
 
-# Phase 2 scaffold (P2-01): no dependencies until the crate gains behaviour.
+[features]
+# Test doubles: an in-memory and a plaintext-file keystore, a scripted session
+# probe, fixed power readings. Only ever enabled from [dev-dependencies]; a
+# release daemon never links them.
+testing = []
+
+# Portable dependencies only: this crate is on the Windows CI leg, where
+# aftersight-core and aftersight-fs do not build yet.
 [dependencies]
+futures-core = "0.3"
+rand = "0.9"
+secrecy = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+zeroize = "1"
+
+[target.'cfg(unix)'.dependencies]
+aftersight-fs = { path = "../aftersight-fs" }
+rustix = { version = "1.1", features = ["fs", "process", "std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+libc = "0.2"
+objc2-core-foundation = { version = "0.3.2", features = ["CFArray", "CFDictionary", "CFString", "CFNumber"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGSession"] }
+objc2-foundation = { version = "0.3.2", features = ["NSProcessInfo"] }
+security-framework-sys = "2"
+
+[dev-dependencies]
+# Enables `testing` for this crate's own integration tests (a self edge;
+# scripts/check_deps.py ignores it).
+aftersight-platform = { path = ".", features = ["testing"] }
+tempfile = "3"
+tokio = { workspace = true }

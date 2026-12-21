@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -340,9 +339,14 @@ fn tighten(path: &Path) -> Result<(), CoreError> {
     if !meta.is_file() {
         return Ok(());
     }
-    let mut permissions = meta.permissions();
-    permissions.set_mode(0o600);
-    fs::set_permissions(path, permissions).map_err(|err| CoreError::from_io(&err))
+    // Owner-only through the platform trait (P2-04): `0600` on POSIX.
+    aftersight_platform::secure_perms().secure_file(path).map_err(|err| match err {
+        aftersight_platform::PermError::NotPlain(_) => CoreError::io("refusing to open a symlink"),
+        aftersight_platform::PermError::NotOwner => {
+            CoreError::io("secrets.db is owned by another user")
+        }
+        _ => CoreError::io("secrets.db permissions could not be set"),
+    })
 }
 
 fn remove_private_file(path: &Path) -> Result<(), CoreError> {

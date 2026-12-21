@@ -41,10 +41,13 @@ fn live() -> Result<(), String> {
         return Err("screen recording is not granted; live checks do not prompt".to_owned());
     }
     let phase = std::env::var("AFTERSIGHT_SCK_PHASE").unwrap_or_else(|_| "all".to_owned());
+    if phase == "conformance" {
+        return conformance();
+    }
     let checks = phase == "all" || phase == "checks";
     let soak = phase == "all" || phase == "soak";
     if !checks && !soak {
-        return Err("AFTERSIGHT_SCK_PHASE must be checks, soak, or all".to_owned());
+        return Err("AFTERSIGHT_SCK_PHASE must be checks, soak, conformance, or all".to_owned());
     }
     println!("sck_live phase={phase}");
     let _ = std::io::stdout().flush();
@@ -532,4 +535,26 @@ impl Drop for OwnWindow {
     fn drop(&mut self) {
         self.0.orderOut(None);
     }
+}
+
+/// The capture conformance suite (ADR 0041) over `MacScreenSource`, run by
+/// `tests/conformance.rs` with `AFTERSIGHT_SCK_PHASE=conformance`. On the main
+/// thread like the other phases.
+#[cfg(target_os = "macos")]
+fn conformance() -> Result<(), String> {
+    use std::sync::Arc;
+
+    use aftersight_capture::conformance::{privacy_gate, screen_source};
+
+    let screen = source(Vec::new(), true);
+    screen_source(&screen);
+    println!("conformance screen_source=pass");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| err.to_string())?;
+    runtime.block_on(privacy_gate(Arc::new(source(Vec::new(), true)) as Arc<dyn ScreenSource>));
+    println!("conformance privacy_gate=pass");
+    let _ = std::io::stdout().flush();
+    Ok(())
 }

@@ -3,7 +3,7 @@
 //! A second macOS user is not created here. CI has one uid. The manual check is:
 //! `sudo -u otheruser nc -U <runtime-dir>/aftersight.sock`. Mode `0600` denies
 //! the open. A connection that still arrived would be dropped before HTTP,
-//! which [`aftersight_api::peer_uid_allowed`] covers for a uid that is not ours.
+//! by the platform listener (`aftersight-platform`, `UnixIpc` accept).
 
 use std::fs;
 use std::net::SocketAddr;
@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aftersight_api::{
-    current_uid, issue_token, peer_uid_allowed, require_loopback, serve, ApiConfig, ApiDeps,
-    IssuedToken, Scope, BODY_LIMIT, RATE_BURST, RATE_PER_SECOND, SOCKET_NAME,
+    current_uid, issue_token, require_loopback, serve, ApiConfig, ApiDeps, IssuedToken, Scope,
+    BODY_LIMIT, RATE_BURST, RATE_PER_SECOND, SOCKET_NAME,
 };
 use aftersight_config::Settings;
 use aftersight_core::{
@@ -208,9 +208,17 @@ async fn the_socket_is_0600_and_another_uid_is_rejected() {
     assert_eq!(mode, 0o600);
     assert_eq!(parent, 0o700);
     assert_eq!(lab.socket.file_name().and_then(|name| name.to_str()), Some(SOCKET_NAME));
-    let client = UnixStream::connect(&lab.socket).await.expect("connect");
-    assert!(peer_uid_allowed(&client, current_uid()));
-    assert!(!peer_uid_allowed(&client, current_uid().wrapping_add(1)));
+    let transport = aftersight_platform::ipc(lab.socket.parent().expect("runtime dir"));
+    let client = transport.connect(SOCKET_NAME).await.expect("connect");
+    let server = transport.peer_identity(&client).expect("peer");
+    assert!(server.is_current_user());
+    assert_eq!(server.user, aftersight_platform::UserId::Uid(current_uid()));
+    assert_eq!(server.pid, Some(std::process::id()), "the server is this test process");
+    let stranger = aftersight_platform::PeerIdentity {
+        user: aftersight_platform::UserId::Uid(current_uid().wrapping_add(1)),
+        ..server
+    };
+    assert!(!stranger.is_current_user());
     drop(client);
     lab.shutdown().await;
 }

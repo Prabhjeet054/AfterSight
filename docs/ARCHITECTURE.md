@@ -1054,23 +1054,30 @@ CI runs a matrix of macos-14, windows-2022 and ubuntu-24.04: format, clippy, uni
 Responsibility: OS-neutral traits for every OS service the daemon needs, their macOS, Windows and Linux implementations, and the platform conformance suite ([ADR 0041](adr/0041-platform-abstraction-and-conformance.md)). Built by P2-04 (traits, macOS move), P2-05 (Windows), P2-08 (Linux). The per-OS APIs are in [Platform traits per OS](#platform-traits-per-os).
 
 ```rust
+// As built (P2-04); see ADR 0041 "As built" for the differences from the plan.
 trait KeyStore: Send + Sync {
-    fn load_or_create_master(&self, deadline: Instant) -> Result<SecretBox<[u8; 32]>, KeyStoreError>;
+    fn kind(&self) -> KeyStoreKind;                 // Keychain | Tpm | Dpapi | SecretService | Passphrase | Unsupported | Test
+    fn is_available(&self) -> Availability;         // Ready | Locked | Missing | Unsupported { reason }; never prompts
+    fn load_master(&self, deadline: Instant) -> Result<MasterSecret, KeyStoreError>;            // never creates
+    fn load_or_create_master(&self, deadline: Instant) -> Result<MasterSecret, KeyStoreError>;  // creates only when Missing
     fn delete_master(&self) -> Result<(), KeyStoreError>;
-    fn kind(&self) -> KeyStoreKind;                 // Keychain | Tpm | Dpapi | SecretService | Passphrase
-    fn is_available(&self) -> Availability;         // Ready | Locked | Missing | Unsupported { reason }
+    // begin_rotation / commit_rotation / abort_rotation: the Phase 0 two-slot rotation
 }
-trait SecurePerms   { fn secure_dir(&self, p: &Path) -> Result<()>; fn secure_file(&self, p: &Path) -> Result<()>;
-                      fn verify(&self, p: &Path) -> PermReport; }  // owner-only, inherited ACEs, world-writable parent, network/synced mount
-trait IpcTransport  { fn bind(&self, name: &str) -> Result<Listener>; fn connect(&self, name: &str) -> Result<Stream>;
-                      fn peer_identity(&self, s: &Stream) -> Result<PeerIdentity>; }  // uid/sid, pid, exe; audit only
+trait SecurePerms   { fn secure_dir(&self, p: &Path) -> Result<(), PermError>; fn secure_file(&self, p: &Path) -> Result<(), PermError>;
+                      fn verify(&self, p: &Path) -> PermReport; }  // owner, owner-only, loose entries, inherited ACEs, writable ancestor, network mount
+trait IpcTransport  { fn bind(&self, name: &str) -> Result<IpcListener, IpcError>;             // InUse when another listener holds the name
+                      fn connect(&self, name: &str) -> BoxFuture<Result<IpcStream, IpcError>>;
+                      fn peer_identity(&self, s: &IpcStream) -> PeerIdentity; }               // uid/sid, pid, exe; audit only
 trait SessionState  { fn is_locked(&self) -> bool; fn is_remote_session(&self) -> bool;
-                      fn is_fast_user_switched_away(&self) -> bool; fn events(&self) -> BoxStream<'static, SessionEvent>; }
-trait PowerSource   { fn on_battery(&self) -> bool; fn battery_pct(&self) -> Option<u8>;
+                      fn is_fast_user_switched_away(&self) -> bool; fn events(&self) -> SessionEvents; }
+trait PowerSource   { fn on_battery(&self) -> Option<bool>; fn battery_pct(&self) -> Option<u8>;
                       fn low_power_mode(&self) -> bool; fn thermal(&self) -> ThermalState; }
-trait ProcessIdentity { fn exe_path(&self, pid: u32) -> Result<PathBuf>; fn code_signer(&self, pid: u32) -> Option<SignerId>; }
-trait Autostart     { fn install(&self) -> Result<()>; fn uninstall(&self) -> Result<()>; }
-fn current() -> Platform;   // the implementations for this OS, chosen at compile time inside this crate only
+trait ProcessIdentity { fn exe_path(&self, pid: u32) -> Result<PathBuf, ProcessError>; fn code_signer(&self, pid: u32) -> Option<SignerId>;
+                        fn tcp_listeners(&self, addr: SocketAddr) -> Result<Vec<u32>, ProcessError>; }
+trait Autostart     { fn install(&self) -> Result<(), AutostartError>; fn uninstall(&self) -> Result<(), AutostartError>;
+                      fn is_installed(&self) -> bool; }
+// Constructors for this OS: keystore(), secure_perms(), ipc(dir), session_state(), power_source(),
+// process_identity(), autostart(label, program). Windows and Linux return fail-closed Unsupported stand-ins until P2-05 / P2-08.
 ```
 
 Invariants: `Locked` and `Missing` are reported, never replaced with a new key; unsafe only in the `macos`, `windows` and `linux` modules; every OS call that can hang has a timeout.
@@ -1251,7 +1258,7 @@ Dependencies forbidden: `aftersight-capture`, `aftersight-audio`, `aftersight-pl
 
 - **aftersight-llm** (P2-01, P2-13, P2-22): features `cloud-providers` (default; holds the `cloud` module, empty until P2-13) and `local-only`; both together is `compile_error!("local-only and cloud-providers are mutually exclusive")`. `aftersight-api` depends on it without default features; the daemon's `cloud-providers`/`local-only` features pick the flavor ([ADR 0055](adr/0055-local-only-build-flavor.md)). P2-13 adds `AnthropicProvider`, `OpenAiProvider`, `OpenAiCompatProvider` whose only input is an approved `OutboundPayload` (no DB access, no tools). P2-22 implements `aftersight_memory::Summarizer` with the local engine. It may then depend on `aftersight-memory` (types) and `aftersight-egress` (through a trait wired by the daemon); the ban on `aftersight-secrets` is lifted only for provider keys in P2-13.
 - **aftersight-scrub** (P2-12): `OutboundPayloadBuilder`, `OutboundScrubber`, `Pseudonymizer`.
-- **aftersight-crypto** (P2-03): `KeyClass::LensRoot`, `Lens(LensId)`, `Pseudonym`; `PolicyRoot` reserved; keystore access moves to `aftersight-platform` (P2-04).
+- **aftersight-crypto** (P2-03): `KeyClass::LensRoot`, `Lens(LensId)`, `Pseudonym`; `PolicyRoot` reserved; keystore access moved to `aftersight-platform` (P2-04): `load_master`, `load_or_create_master`, `begin_rotation` and `keystore_error` wrap a `&dyn KeyStore`; the Keychain code and `InMemoryStore` left this crate (tests use `aftersight_platform::testing`).
 - **aftersight-config** (P2-03): schema 3 sections; stricter-only overrides for the new privacy settings.
 - **aftersight-db** (P2-03, P2-23, P2-24, P2-29): migrations 0004/0005, read queries, lifecycle for every new table.
 - **aftersight-models** (P2-11, P2-21, P2-23, P2-09): downloads through the broker; model kinds `ner`, `image_embed`, `ocr`.

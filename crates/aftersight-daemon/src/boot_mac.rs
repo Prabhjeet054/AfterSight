@@ -44,6 +44,25 @@ use crate::supervisor::{Adjustments, Effect, Sample, Supervisor};
 /// or stopped at any time.
 const LLM_EVERY: u32 = 60;
 
+/// Keychain service override for the planted-fixture test
+/// (`tests/key_missing.rs`). Only in `test-keystore` builds, which a release
+/// build refuses to compile; the shipped daemon always uses
+/// `com.aftersight.master`. Not an `AFTERSIGHT_*` name: the settings loader
+/// refuses unknown ones.
+#[cfg(feature = "test-keystore")]
+const TEST_KEYCHAIN_SERVICE_ENV: &str = "AFTERSIGHTD_TEST_KEYCHAIN_SERVICE";
+
+fn keystore() -> Arc<dyn aftersight_platform::KeyStore> {
+    #[cfg(feature = "test-keystore")]
+    if let Some(service) = std::env::var(TEST_KEYCHAIN_SERVICE_ENV)
+        .ok()
+        .filter(|service| service.starts_with("com.aftersight.test."))
+    {
+        return Arc::new(aftersight_platform::MacKeychain::with_service(&service));
+    }
+    aftersight_platform::keystore()
+}
+
 /// Runs the daemon until SIGTERM or SIGINT.
 ///
 /// One function on purpose: the phases read top to bottom in start order.
@@ -52,23 +71,18 @@ pub(crate) async fn run(paths: &AppPaths, settings: &Settings) -> Result<(), Cor
     let clock = SystemClock;
     let mut boot = Boot::new();
 
-    // 1. Keys.
-    let master = {
-        use aftersight_crypto::{KeyStore, MacKeychainStore};
-        match MacKeychainStore::new().load_or_create_master() {
-            Ok(master) => {
-                boot.record(StartPhase::Keys, PhaseOutcome::Started);
-                master
-            }
-            Err(err) => {
-                record_start_failure(
-                    paths.runtime_dir(),
-                    aftersight_api::StartFailureKind::Keychain,
-                    None,
-                );
-                boot.record(StartPhase::Keys, PhaseOutcome::Failed);
-                return Err(err);
-            }
+    // 1. Keys. An existing data directory never gets a new key (P2-04).
+    let keystore = keystore();
+    let deadline = std::time::Instant::now() + crate::boot::KEYSTORE_DEADLINE;
+    let master = match crate::boot::master_key(paths.data_dir(), &*keystore, deadline) {
+        Ok(master) => {
+            boot.record(StartPhase::Keys, PhaseOutcome::Started);
+            master
+        }
+        Err((kind, err)) => {
+            record_start_failure(paths.runtime_dir(), kind, None);
+            boot.record(StartPhase::Keys, PhaseOutcome::Failed);
+            return Err(err);
         }
     };
 
@@ -241,9 +255,8 @@ pub(crate) async fn run(paths: &AppPaths, settings: &Settings) -> Result<(), Cor
             eraser: Some(Arc::new(crate::erase::Eraser::new(
                 paths.clone(),
                 Arc::clone(&gate),
-                Box::new(|| {
-                    use aftersight_crypto::{KeyStore, MacKeychainStore};
-                    MacKeychainStore::new().destroy_master()
+                Box::new(move || {
+                    keystore.delete_master().map_err(|err| aftersight_crypto::keystore_error(&err))
                 }),
             ))),
             index_wake: Some(indexer.waker()),

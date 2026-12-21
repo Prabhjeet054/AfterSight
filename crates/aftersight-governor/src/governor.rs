@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use aftersight_core::{GovernorHealth, LatencyHistogram, Metrics};
 use tokio::sync::watch;
 
-use crate::inputs::{lock, CpuSource, FixedInputs, PowerSource, ThermalSource, ThreadQos};
+use crate::inputs::{lock, thermal_level, CpuSource, FixedInputs, PowerSource, ThreadQos};
 use crate::permit::{Admission, Cost, Permit, WorkClass};
 use crate::policy::{power_kind, Decision, GovernorConfig, Inputs, Policy};
 use crate::pool::{JobHandle, MlPool, Pools};
@@ -18,10 +18,8 @@ use crate::GovernorError;
 /// The platform readers.
 #[derive(Clone)]
 pub struct GovernorSources {
-    /// Power source and Low Power Mode.
+    /// Power source, Low Power Mode and thermal state.
     pub power: Arc<dyn PowerSource>,
-    /// Thermal state.
-    pub thermal: Arc<dyn ThermalSource>,
     /// Process CPU time.
     pub cpu: Arc<dyn CpuSource>,
     /// Thread `QoS`.
@@ -29,12 +27,11 @@ pub struct GovernorSources {
 }
 
 impl GovernorSources {
-    /// All four from one [`FixedInputs`].
+    /// All three from one [`FixedInputs`].
     #[must_use]
     pub fn fixed(inputs: &Arc<FixedInputs>) -> Self {
         Self {
             power: Arc::clone(inputs) as Arc<dyn PowerSource>,
-            thermal: Arc::clone(inputs) as Arc<dyn ThermalSource>,
             cpu: Arc::clone(inputs) as Arc<dyn CpuSource>,
             qos: Arc::clone(inputs) as Arc<dyn ThreadQos>,
         }
@@ -210,7 +207,7 @@ impl Governor {
         let mut readings = lock(&self.readings);
         if slow {
             readings.inputs.power = self.sources.power.snapshot();
-            readings.inputs.thermal = self.sources.thermal.state();
+            readings.inputs.thermal = thermal_level(self.sources.power.thermal());
             let cpu = self.sources.cpu.cpu_time();
             readings.inputs.process_cpu_percent = match (readings.cpu, cpu) {
                 (Some((then, before)), Some(after)) => {

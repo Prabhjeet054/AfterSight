@@ -38,6 +38,9 @@ mod chunker;
 #[forbid(unsafe_code)]
 pub mod codec;
 #[forbid(unsafe_code)]
+#[cfg(feature = "conformance")]
+pub mod conformance;
+#[forbid(unsafe_code)]
 mod diarize;
 #[forbid(unsafe_code)]
 mod error;

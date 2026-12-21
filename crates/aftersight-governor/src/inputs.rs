@@ -1,46 +1,34 @@
-//! What the governor reads, behind traits so the policy runs anywhere. The
-//! macOS implementations live in `aftersight-capture-macos` (all `unsafe`
-//! stays in the `-macos` crates); the daemon injects them.
+//! What the governor reads, behind traits so the policy runs anywhere. Power
+//! and thermal readings are `aftersight_platform::PowerSource` (moved there
+//! in P2-04); CPU time and thread `QoS` stay here, with their macOS
+//! implementations in `aftersight-capture-macos`. The daemon injects them.
 
 use std::time::Duration;
 
 use aftersight_core::ThermalLevel;
 
-/// Power source and charge.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct PowerSnapshot {
-    /// True on battery, false on mains, `None` when not known.
-    pub on_battery: Option<bool>,
-    /// Charge, 0 to 100, when there is a battery.
-    pub battery_percent: Option<u8>,
-    /// macOS Low Power Mode.
-    pub low_power_mode: bool,
-}
+pub use aftersight_platform::{PowerSnapshot, PowerSource, ThermalState};
 
-impl PowerSnapshot {
-    /// On mains power.
-    #[must_use]
-    pub const fn ac() -> Self {
-        Self { on_battery: Some(false), battery_percent: None, low_power_mode: false }
-    }
-
-    /// On battery at `percent`.
-    #[must_use]
-    pub const fn battery(percent: u8) -> Self {
-        Self { on_battery: Some(true), battery_percent: Some(percent), low_power_mode: false }
+/// The platform thermal state as the governor's [`ThermalLevel`].
+#[must_use]
+pub const fn thermal_level(state: ThermalState) -> ThermalLevel {
+    match state {
+        ThermalState::Nominal => ThermalLevel::Nominal,
+        ThermalState::Fair => ThermalLevel::Fair,
+        ThermalState::Serious => ThermalLevel::Serious,
+        ThermalState::Critical => ThermalLevel::Critical,
+        ThermalState::Unknown => ThermalLevel::Unknown,
     }
 }
 
-/// Power source (`IOKit` power sources, `ProcessInfo.isLowPowerModeEnabled`).
-pub trait PowerSource: Send + Sync {
-    /// A reading. Must not block for long: it runs on the governor's poller.
-    fn snapshot(&self) -> PowerSnapshot;
-}
-
-/// Thermal state (`ProcessInfo.thermalState`).
-pub trait ThermalSource: Send + Sync {
-    /// A reading.
-    fn state(&self) -> ThermalLevel;
+const fn thermal_state(level: ThermalLevel) -> ThermalState {
+    match level {
+        ThermalLevel::Nominal => ThermalState::Nominal,
+        ThermalLevel::Fair => ThermalState::Fair,
+        ThermalLevel::Serious => ThermalState::Serious,
+        ThermalLevel::Critical => ThermalState::Critical,
+        ThermalLevel::Unknown => ThermalState::Unknown,
+    }
 }
 
 /// CPU time used by this process so far (user plus system).
@@ -109,14 +97,24 @@ impl FixedInputs {
 }
 
 impl PowerSource for FixedInputs {
+    fn on_battery(&self) -> Option<bool> {
+        lock(&self.power).on_battery
+    }
+
+    fn battery_pct(&self) -> Option<u8> {
+        lock(&self.power).battery_percent
+    }
+
+    fn low_power_mode(&self) -> bool {
+        lock(&self.power).low_power_mode
+    }
+
+    fn thermal(&self) -> ThermalState {
+        thermal_state(*lock(&self.thermal))
+    }
+
     fn snapshot(&self) -> PowerSnapshot {
         *lock(&self.power)
-    }
-}
-
-impl ThermalSource for FixedInputs {
-    fn state(&self) -> ThermalLevel {
-        *lock(&self.thermal)
     }
 }
 

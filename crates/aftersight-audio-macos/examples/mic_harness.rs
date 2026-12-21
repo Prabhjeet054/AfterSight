@@ -222,7 +222,6 @@ fn mock_soak(minutes: u64) {
 
 #[cfg(target_os = "macos")]
 mod real {
-    use std::ffi::c_char;
     use std::path::PathBuf;
 
     use aftersight_audio_macos::{device_is_running_somewhere, MacMicrophone, MicReason};
@@ -230,26 +229,9 @@ mod real {
 
     use super::*;
 
-    unsafe extern "C" {
-        fn notify_register_check(name: *const c_char, out_token: *mut i32) -> u32;
-        fn notify_get_state(token: i32, state: *mut u64) -> u32;
-        fn notify_cancel(token: i32) -> u32;
-    }
-
     fn screen_is_locked() -> bool {
-        let (mut token, mut state) = (0_i32, 0_u64);
-        // SAFETY: a NUL-terminated literal and writable outputs; a failed read
-        // counts as locked so the harness never captures by mistake.
-        if unsafe { notify_register_check(c"com.apple.screenIsLocked".as_ptr(), &raw mut token) }
-            != 0
-        {
-            return true;
-        }
-        // SAFETY: `token` came from the successful register above.
-        let read = unsafe { notify_get_state(token, &raw mut state) };
-        // SAFETY: as above.
-        unsafe { notify_cancel(token) };
-        read != 0 || state != 0
+        use aftersight_platform::SessionProbe;
+        aftersight_platform::MacSessionProbe.locked()
     }
 
     pub fn pause_file() -> PathBuf {

@@ -27,6 +27,7 @@ aftersight-governor = { path = "../aftersight-governor" }
 # The chat answer engine behind the API's chat routes (Prompt 21).
 aftersight-llm = { path = "../aftersight-llm", default-features = false }
 aftersight-models = { path = "../aftersight-models" }
+aftersight-platform = { path = "../aftersight-platform" }
 aftersight-secrets = { path = "../aftersight-secrets" }
 secrecy = { workspace = true }
 serde_json = { workspace = true }
@@ -38,6 +39,7 @@ zeroize = { workspace = true, optional = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+aftersight-platform = { path = "../aftersight-platform", features = ["testing"] }
 sha2 = "0.10"
 # The local HTTPS model host for the install test. Test-only crate.
 aftersight-models-testkit = { path = "../aftersight-models-testkit" }

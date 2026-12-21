@@ -1,4 +1,4 @@
-//! Key hierarchy, OS keychain access, and the ASM1 media file format.
+//! Key hierarchy, the master key from the platform keystore, and the ASM1 media file format.
 //!
 //! # Purpose
 //!
@@ -9,15 +9,18 @@
 //! # Invariants
 //!
 //! - The master key is 32 bytes from the operating-system RNG.
-//! - Production storage is the macOS Keychain item `com.aftersight.master`,
-//!   accessible only while this device is unlocked, and not iCloud-synchronizable.
+//! - The master key is stored by an `aftersight_platform::KeyStore` (on macOS
+//!   the Keychain item `com.aftersight.master`, accessible only while this
+//!   device is unlocked, and not iCloud-synchronizable). This crate never
+//!   names an OS store; [`load_master`] never creates a key.
 //! - Callers outside this crate see key bytes only inside [`MasterKey::with_key`]
 //!   (and the same method on derived and segment keys). Key types cannot be
 //!   formatted or encoded.
 //! - Derived keys use HKDF-SHA256. A wrapped segment key is a random key sealed
 //!   under the media root, so master rotation re-wraps it and does not rewrite media.
-//! - The in-memory store exists for tests. A release build that enables the
-//!   `test-keystore` feature does not compile, so `aftersightd` cannot ship with it.
+//! - Test keys ([`MasterKey::from_test_bytes`]) exist for tests. A release build
+//!   that enables the `test-keystore` feature does not compile, so `aftersightd`
+//!   cannot ship with it.
 //! - Screenshot and audio bytes are ASM1: XChaCha20-Poly1305 STREAM, a random
 //!   19-byte nonce base, 64 KiB chunks, and associated data of the header (with
 //!   its content-type byte in version 2) plus the frame or audio chunk id.
@@ -38,7 +41,7 @@
 //! - Disable encryption in any build, including a build that persists real data.
 
 #![deny(unsafe_op_in_unsafe_fn)]
-// Unsafe code is allowed only in the Keychain bindings and one zeroization test.
+// Unsafe code is allowed only in one zeroization test.
 #![deny(unsafe_code)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
@@ -56,10 +59,6 @@ mod secret;
 mod store;
 mod wrap;
 
-#[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
-mod keychain;
-
 pub use asm1::{
     decrypt_media_stream, decrypt_stream, encrypt_media_to_file, encrypt_to_file, parse_header,
     AsmHeader, AsmReader, ContentType, MediaKeyId, MediaObject, ASM1_CHUNK_SIZE, ASM1_HEADER_LEN,
@@ -74,20 +73,12 @@ pub use lens::{
     rewrap_lens_key, unwrap_lens_key, wrap_lens_key, WrappedLensKey, WRAPPED_LENS_KEY_LEN,
 };
 pub use secret::{DerivedKey, LensKey, MasterKey, SegmentKey};
-pub use store::{KeyRotation, KeyStore};
+pub use store::{begin_rotation, keystore_error, load_master, load_or_create_master, KeyRotation};
 
-#[cfg(any(test, feature = "test-keystore"))]
-pub use store::InMemoryStore;
 pub use wrap::{
     rewrap_audio_segment_key, rewrap_segment_key, unwrap_audio_segment_key, unwrap_segment_key,
     wrap_audio_segment_key, wrap_segment_key, WrappedSegmentKey, WRAPPED_SEGMENT_KEY_LEN,
 };
-
-#[cfg(target_os = "macos")]
-pub use keychain::MacKeychainStore;
-
-/// Keychain service name for the master key. The account is an internal detail.
-pub const MASTER_KEY_SERVICE: &str = "com.aftersight.master";
 
 #[cfg(test)]
 #[allow(unsafe_code)]

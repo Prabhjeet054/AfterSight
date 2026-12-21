@@ -2,8 +2,8 @@
 //!
 //! Ollama's API has no authentication, and any program can listen on its
 //! port when Ollama is not running. Before each request the provider asks a
-//! [`PortOwnerProbe`] (on macOS, `aftersight-capture-macos`'s libproc and
-//! code-signing probe, injected by the daemon) who listens on the pinned
+//! [`PortOwnerProbe`] (the daemon injects [`PlatformProbe`]: on macOS,
+//! `aftersight-platform`'s libproc and code-signing reads) who listens on the pinned
 //! address, requires the executable to be the one inside `Ollama.app`, and
 //! requires the running process to carry a valid Developer ID signature from
 //! team [`OLLAMA_TEAM_ID`] with identifier [`OLLAMA_SIGNING_ID`].
@@ -120,6 +120,58 @@ impl ListenerCheck for OllamaProcessCheck {
             [owner] => self.judge(owner),
             _ => refuse("more than one program is listening on the Ollama port"),
         }
+    }
+}
+
+/// A [`PortOwnerProbe`] over the platform's [`aftersight_platform::ProcessIdentity`]
+/// (P2-04): the same probe on every OS that implements the trait. Where the
+/// OS cannot list listeners, every listener is refused.
+#[derive(Clone)]
+pub struct PlatformProbe {
+    identity: Arc<dyn aftersight_platform::ProcessIdentity>,
+}
+
+impl PlatformProbe {
+    /// A probe reading `identity`.
+    #[must_use]
+    pub fn new(identity: Arc<dyn aftersight_platform::ProcessIdentity>) -> Self {
+        Self { identity }
+    }
+
+    /// This OS's probe.
+    #[must_use]
+    pub fn system() -> Self {
+        Self::new(aftersight_platform::process_identity())
+    }
+}
+
+impl std::fmt::Debug for PlatformProbe {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("PlatformProbe").finish_non_exhaustive()
+    }
+}
+
+impl PortOwnerProbe for PlatformProbe {
+    fn owners(
+        &self,
+        addr: SocketAddr,
+    ) -> Result<Vec<ProcessIdentity>, aftersight_core::ProbeError> {
+        let pids = self.identity.tcp_listeners(addr).map_err(|_| aftersight_core::ProbeError)?;
+        Ok(pids
+            .into_iter()
+            .filter_map(|pid| {
+                Some(ProcessIdentity {
+                    pid: i32::try_from(pid).ok()?,
+                    path: self.identity.exe_path(pid).ok(),
+                    signer: self.identity.code_signer(pid).map(|signer| {
+                        aftersight_core::CodeSigner {
+                            team_id: signer.team_id,
+                            identifier: signer.identifier,
+                        }
+                    }),
+                })
+            })
+            .collect())
     }
 }
 

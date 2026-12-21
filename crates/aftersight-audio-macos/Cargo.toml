@@ -28,5 +28,7 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSProcessInfo", "NSString", "NSValue"] }
 
 [dev-dependencies]
+aftersight-platform = { path = "../aftersight-platform" }
+aftersight-audio = { path = "../aftersight-audio", features = ["conformance"] }
 tokio.workspace = true
 tracing-subscriber = "0.3"

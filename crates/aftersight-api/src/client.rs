@@ -646,13 +646,7 @@ impl LocalClient {
         body: Body,
         auth: bool,
     ) -> Result<(http::HeaderMap, Vec<u8>), ClientError> {
-        let stream = tokio::net::UnixStream::connect(&self.socket).await.map_err(|err| {
-            if err.kind() == std::io::ErrorKind::PermissionDenied {
-                ClientError::Denied
-            } else {
-                ClientError::Unavailable("the daemon socket is not available")
-            }
-        })?;
+        let stream = connect(&self.socket).await?;
         let (mut sender, connection) =
             hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
                 .await
@@ -711,13 +705,7 @@ impl LocalClient {
     where
         F: FnMut(&[u8]) -> Result<(), ClientError>,
     {
-        let stream = tokio::net::UnixStream::connect(&self.socket).await.map_err(|err| {
-            if err.kind() == std::io::ErrorKind::PermissionDenied {
-                ClientError::Denied
-            } else {
-                ClientError::Unavailable("the daemon socket is not available")
-            }
-        })?;
+        let stream = connect(&self.socket).await?;
         let (mut sender, connection) =
             hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
                 .await
@@ -865,6 +853,23 @@ pub(crate) fn percent_encode(value: &str) -> String {
         }
     }
     out
+}
+
+/// Connects to the daemon's local endpoint through the platform transport.
+async fn connect(socket: &std::path::Path) -> Result<aftersight_platform::IpcStream, ClientError> {
+    let (Some(dir), Some(name)) =
+        (socket.parent(), socket.file_name().and_then(std::ffi::OsStr::to_str))
+    else {
+        return Err(ClientError::Unavailable("the daemon socket is not available"));
+    };
+    aftersight_platform::ipc(dir).connect(name).await.map_err(|err| match err {
+        aftersight_platform::IpcError::Io(io)
+            if io.kind() == std::io::ErrorKind::PermissionDenied =>
+        {
+            ClientError::Denied
+        }
+        _ => ClientError::Unavailable("the daemon socket is not available"),
+    })
 }
 
 #[cfg(test)]
