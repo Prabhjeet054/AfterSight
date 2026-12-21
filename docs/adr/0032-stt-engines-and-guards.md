@@ -2,11 +2,11 @@
 
 ## Status
 
-Accepted (Phase 1, Prompt 09). Implements [ADR 0022](0022-on-device-stt.md).
+Accepted (Phase 1, Prompt 09). Implements [ADR 0022](0022-stt-engine-choice.md).
 
 ## Context
 
-[ADR 0022](0022-on-device-stt.md) chose whisper.cpp as the default engine and Parakeet as an optional one, both on the device. Prompt 09 had to settle:
+[ADR 0022](0022-stt-engine-choice.md) chose whisper.cpp as the default engine and Parakeet as an optional one, both on the device. Prompt 09 had to settle:
 - how each engine is built and run;
 - how a missing Parakeet model falls back;
 - how hallucinations and the 500 ms chunk overlap are handled;

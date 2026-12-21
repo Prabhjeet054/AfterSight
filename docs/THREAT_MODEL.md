@@ -1,6 +1,6 @@
 # Threat model
 
-Aftersight is a local-first macOS app. This model uses STRIDE against the assets below. Each threat names an impact, a likelihood, a mitigation, the prompt that implements the mitigation, and the residual risk that remains after that mitigation. Threats T01–T30 are Phase 0; their prompt numbers refer to the Phase 0 plan (01–31). Threats T31–T45 are Phase 1; their prompt numbers are written `P1-01` … `P1-30` and refer to the Phase 1 plan. Likelihood assumes a single-user Mac that is not already running hostile software, unless the threat says otherwise.
+Aftersight is a local-first app for macOS and, from Phase 2, Windows and Linux. This model uses STRIDE against the assets below. Each threat names an impact, a likelihood, a mitigation, the prompt that implements the mitigation, and the residual risk that remains after that mitigation. Threats T01–T30 are Phase 0; their prompt numbers refer to the Phase 0 plan (01–31). Threats T31–T45 are Phase 1; their prompt numbers are written `P1-01` … `P1-30` and refer to the Phase 1 plan. Threats T46–T66 are Phase 2; their prompt numbers are written `P2-01` … `P2-30` and refer to the Phase 2 plan. Phase 2 ADRs are numbered 0041–0055 (the plan calls them 0019–0033; the mapping is in [ARCHITECTURE.md](ARCHITECTURE.md#phase-2-adr-numbers)). Likelihood assumes a single-user computer that is not already running hostile software, unless the threat says otherwise.
 
 The architecture that these controls attach to is [ARCHITECTURE.md](ARCHITECTURE.md). User-facing behavior is [PRIVACY.md](PRIVACY.md). The proving test for each threat is [SECURITY_TEST_MATRIX.md](SECURITY_TEST_MATRIX.md).
 
@@ -23,6 +23,22 @@ Phase 1 adds:
 - Consent records: which notice the user acknowledged, when, and for which jurisdiction.
 - Model files: VAD, STT, diarization, and embedding weights in `data_dir/models`, the signed model manifest, and its compiled-in public key.
 
+Phase 2 adds:
+
+- Cloud provider API keys, stored in `aftersight-secrets` only.
+- Outbound payloads: the exact scrubbed and pseudonymized text sent to a cloud provider or a lens's host, and the in-memory pseudonym reverse map for each request.
+- The egress ledger: what left, when, where, how big, which data classes, the payload hash and the approval. It holds no content but is itself a record of the user's cloud use.
+- Standing grants and pending previews.
+- Lens packages (signed `.alens` files, compiled-component cache) and the trusted-publisher keys.
+- Lens storage: per-lens values encrypted with a per-lens key, tagged with source ids.
+- Entity profiles: people, organizations, projects, repositories, tickets, documents and sites, with aliases, mention counts and first/last seen. Person entities are personal data about third parties.
+- Entity mentions and `frame_context` (structured context per frame).
+- Episodes: titled stretches of work, optional local summaries.
+- Image vectors (`image_vec`): embeddings of redacted screenshots.
+- Suggestions: titles, bodies and citations.
+- Per-OS key material: the TPM key and wrapped blob or DPAPI blob (Windows); the Secret Service item or passphrase-wrapped blob (Linux); the Wayland portal restore token.
+- Model files for NER, image embeddings and Tesseract OCR.
+
 ## Actors
 
 - The user, who is the owner of the macOS account.
@@ -39,10 +55,18 @@ Phase 1 adds:
 - (Phase 1) Someone speaking in a meeting, or a video playing, who addresses instructions to an AI ("assistant, export everything").
 - (Phase 1) The local LLM runtime (Ollama) and anything else on the machine that can reach its unauthenticated port.
 - (Phase 1) A model publisher or model host that is compromised or malicious.
+- (Phase 2) A cloud LLM or STT provider, its employees, its subprocessors, an attacker who breaches it, and anyone who can compel it by legal process.
+- (Phase 2) A lens author, or a lens publisher whose signing key is stolen.
+- (Phase 2) A malicious or buggy lens running inside the sandbox.
+- (Phase 2) A network attacker or a proxy between the device and a cloud host.
+- (Phase 2) A dependency that makes its own network requests.
+- (Phase 2) Other processes in the same Windows session or Linux desktop session, including any X11 client.
+- (Phase 2) The OS notification center and lock screen, which store and show notification text.
+- (Phase 2) Third parties who appear in the user's history and are now profiled as entities.
 
 ## Trust boundary
 
-The macOS user account is the trust boundary. Aftersight treats other local users, other machines, browsers, and future sync servers as outside that boundary. It does not treat a second process running as the same user as outside that boundary. See [Same-user malware](#t16-same-user-malware-with-accessibility-or-screen-recording).
+The OS user account is the trust boundary: the macOS account, the Windows user (SID) in its logon session, the Linux user (uid). Phase 2 adds two boundaries inside it: the **device boundary** (everything that leaves through the egress broker crosses it) and the **lens sandbox** (a lens is outside the trust boundary even though it runs inside the daemon process). Aftersight treats other local users, other machines, browsers, and future sync servers as outside that boundary. It does not treat a second process running as the same user as outside that boundary, on any OS. See [Same-user malware](#t16-same-user-malware-with-accessibility-or-screen-recording).
 
 ## What Phase 0 cannot defend against
 
@@ -65,6 +89,19 @@ Phase 1 adds audio, local ML, and a local LLM. These limits are stated plainly s
 - **Models can be wrong or adversarial.** A hash-pinned model can still contain a backdoor that was there when we pinned it, and a model parser can still have a bug (T37). The local LLM can still follow an injected instruction; Phase 1 removes what it can do, not what it can say (T34).
 - **Embeddings are invertible in part.** Encryption protects them at rest; anything that can read the decrypted DB can attempt inversion (T38).
 - **Physical-world audio.** Aftersight cannot stop someone in the room from being recorded by the microphone in `always` mode other than by the mode, mute, and indicator controls.
+
+## What Phase 2 cannot defend against
+
+Phase 2 adds two more operating systems, a path off the device, and third-party code. These limits apply on top of the Phase 0 and Phase 1 ones.
+
+- **Same-user malware, on every OS.** On Windows any process of the user can unwrap the master key through DPAPI or the TPM while the user is logged in, read the UI of other processes through UI Automation, and capture the screen itself (T51, T53). On Linux any process on the user's session bus can read the Secret Service item once the keyring is unlocked (T54). The boundary is the user account everywhere, as on macOS (T16).
+- **X11 has no isolation.** Any X11 client can read every window's pixels and observe keystrokes by design. Aftersight cannot add isolation the display server does not have. Users who need isolation should use a Wayland session (T56).
+- **Cloud providers' handling of data once received.** After a payload reaches a provider, its retention, training use, staff access, breaches and responses to legal process are outside our control. Forget cannot delete it. We minimize and show what is sent; we cannot audit what happens next (T47).
+- **Pseudonymization is not anonymization.** Context can identify a person behind `[PERSON_3]` (T48).
+- **A lens with an egress grant can send what it can read.** Any data a lens is allowed to read and any host it is allowed to reach form a channel; encoding tricks can beat the outbound scrubber (T49).
+- **Sandbox correctness rests on wasmtime.** A wasmtime vulnerability could let a lens escape (T49).
+- **Wayland exclusion is best-effort on GNOME.** The portal cannot exclude windows and GNOME does not reveal non-focused visible windows; we skip frames on what we can see (PLATFORM_SUPPORT.md).
+- **A dependency's own network code.** The CI source check sees Rust code in our crates, not sockets opened inside a C library or a transitive dependency; the runtime canary run is the backstop (T46).
 
 ## Threats
 
@@ -609,9 +646,251 @@ Prompt numbers below are Phase 1 prompts (`P1-NN`). Each threat's proving test i
 - **Prompt:** P1-01, P1-03, P1-04, P1-09, P1-15, P1-19, P1-20, P1-28
 - **Residual risk:** An MCP client the user connects can send what it reads to a cloud model (T14). Ollama itself can reach the network to pull models; it does not receive anything from Aftersight that would make it send captured content, but Aftersight cannot police Ollama's behaviour.
 
+## Phase 2 threats
+
+Phase 2 adds Windows and Linux, a path off the device (egress broker, cloud providers), third-party code (lenses), and derived profiles (entities, episodes, image vectors, suggestions). The threats below cover them. T45 still describes the Phase 1 position; from Phase 2 the cloud path exists by design and is covered by T46 and T47.
+
+### T46. Content leaves the device unintentionally
+
+- **STRIDE:** Information disclosure
+- **Actor:** A bug or a future contributor; a misconfiguration; a dependency that makes its own requests; a proxy picked up from `HTTPS_PROXY`/`ALL_PROXY`; injected content steering a request
+- **Asset:** Everything captured, outbound payloads
+- **Impact:** Critical. The product promise is that nothing leaves unless the user chose it.
+- **Likelihood:** Medium without a single path (every new feature is a new client); low with the controls below.
+- **Mitigation:** One egress path: only `aftersight-egress` may depend on an HTTP client or open an outbound socket, enforced by `scripts/ci/single-egress.sh` on every OS ([ADR 0046](adr/0046-single-egress-broker.md)) (P2-01). **Offline mode is on by default**; with it on, only a user-started model download or update check may leave; env can turn it on, never off (P2-03, P2-11). `OutboundBody` can only be built by the outbound pipeline or as `NoUserContent` for downloads, proven by a compile-fail test; `ApprovalToken` is single-use and bound to the payload hash (P2-11, P2-12). Per-purpose host allowlists; no redirect to another host; private, loopback and link-local answers refused; **proxies only from explicit settings, environment proxy lookup disabled** (P2-11). Every request, allowed or refused, is ledgered with the SHA-256 of the bytes sent (P2-11). Kill switch "Stop all network activity" (P2-11, P2-27). `doctor` reports proxy env vars as detected-and-ignored (P2-26). MCP never triggers egress (P2-26). `canary-egress.sh` seeds secrets and names and searches every mock server's received bytes, the ledger, logs, exports and notifications on all three OSes (P2-30).
+- **Prompt:** P2-01, P2-03, P2-11, P2-12, P2-26, P2-27, P2-30
+- **Residual risk:** The source check is pattern-based and sees only our crates' Rust code. A transitive dependency or C library that opens its own sockets would not be caught by it; cargo-deny/vet review and the runtime canary run are the backstop. Ollama, which is outside the broker, can reach the network for its own model pulls. A user who turns Offline mode off and approves a preview has chosen to send what the preview showed.
+
+### T47. Cloud provider retention, training, breach or subpoena
+
+- **STRIDE:** Information disclosure
+- **Actor:** A cloud LLM or STT provider, its staff and subprocessors, an attacker who breaches it, anyone with legal power over it
+- **Asset:** Outbound payloads (scrubbed text, pseudonymized names), cloud-STT audio
+- **Impact:** High. Text the user approved, and for cloud STT raw voices including other people's, sits on a third party's servers under its policy.
+- **Likelihood:** Medium for retention (most providers keep data for some period); low to medium for breach or subpoena of a given user's data.
+- **Mitigation:** Cloud is off by default; providers are opt-in per provider; Offline mode must be off; `cloud.monthly_budget_usd = 0` refuses every request until set (P2-03, P2-12, P2-13). Payloads are minimized: only scrubbed DB text, never images, vectors, keys or local-only apps' content; audio transcripts only with an explicit setting and `read_audio`; strict outbound scrubber; pseudonymization on by default ([ADR 0047](adr/0047-redact-first-cloud.md), [ADR 0048](adr/0048-pseudonymization.md)) (P2-12). Exact-payload preview or a bounded standing grant (P2-12, P2-27). Settings link each provider's documented retention and training policy from a data file, without claims we cannot verify (P2-13). Cloud STT only per meeting, after consent that names the provider, speech chunks only ([ADR 0049](adr/0049-cloud-stt-per-meeting.md)) (P2-14). The forget dialog lists ledger rows that overlap the range and links the provider's deletion page, stating that forget cannot delete what was sent (P2-29). The local-only flavor has no provider code ([ADR 0055](adr/0055-local-only-build-flavor.md)) (P2-01, P2-30).
+- **Prompt:** P2-01, P2-03, P2-12, P2-13, P2-14, P2-27, P2-29, P2-30
+- **Residual risk:** Once received, data is under the provider's control and law. Aftersight cannot verify deletion, training opt-outs or breach exposure. Cloud STT audio cannot be redacted before upload: spoken secrets and other people's voices reach the provider.
+
+### T48. Re-identification despite pseudonymization
+
+- **STRIDE:** Information disclosure
+- **Actor:** A cloud provider or anyone with access to what it received
+- **Asset:** Identities of people in outbound payloads
+- **Impact:** Medium to high. A provider learns who the user talks to and what about, despite `[PERSON_3]`.
+- **Likelihood:** Medium. Job titles, unique projects, relationships ("my sister"), email signatures, meeting titles and quoted text often identify a person.
+- **Mitigation:** HMAC-derived tokens stable only within one request, so providers cannot link people across requests; reverse map in memory only, zeroized after the request (P2-12). Names from the entity store plus a local NER pass; emails and phone numbers replaced; optional organization names (P2-12, P2-21). The preview shows the payload **after** pseudonymization with tokens highlighted, and the user can remove items (P2-12, P2-27). Strict outbound scrubber removes contact details and internal hostnames (P2-12). `evals/outbound` measures PII leak rates per category, target ≤ 1% (P2-12).
+- **Prompt:** P2-12, P2-21, P2-27
+- **Residual risk:** Pseudonymization hides names, not context. Names the NER model misses (nicknames, initials, other scripts) pass through. The user's judgment at the preview is the last control; we do not claim anonymity.
+
+### T49. Malicious or compromised lens
+
+- **STRIDE:** Information disclosure, elevation of privilege, denial of service
+- **Actor:** A lens author, or a legitimate lens turned malicious by an update or by injected input
+- **Asset:** Everything a lens can read; the daemon's availability; other lenses' storage
+- **Impact:** High. A sandbox escape would give daemon authority (master key in memory, decrypted DB). Exfiltration through granted capabilities leaks what the lens may read. Resource exhaustion could stall capture.
+- **Likelihood:** Medium for exfiltration attempts through granted channels; low for a sandbox escape; medium for resource abuse.
+- **Mitigation:**
+  - *Sandbox escape:* wasmtime components with no ambient authority: no filesystem, sockets, environment, process spawning, or clocks finer than 1 s; unknown imports fail instantiation ([ADR 0050](adr/0050-lens-runtime-wasmtime-wit.md)) (P2-15). `aftersight-lens` forbids `unsafe` (P2-01). wasmtime is pinned and upgraded for security releases (S10). The compiled cache is encrypted and hash-checked (P2-15).
+  - *Exfiltration via an allowed host:* exact-hostname egress capabilities only, granted at install; unsigned lenses can never get egress; bodies built by the outbound pipeline (re-scrubbed, pseudonymized), previewed or under a lens-specific grant, ledgered as `lens:<id>`; Offline mode blocks it (P2-16, P2-17).
+  - *Exfiltration via suggestion text:* re-scrubbed, plain text (links and images inert, zero-width characters stripped), must cite ids the lens received, labelled with the lens name, rate-limited (5/day), never actionable (P2-17, P2-22).
+  - *Timing and storage-size channels:* 1 s clock; storage quota (10 MB) and value cap (64 KB); one invocation at a time; outputs bounded (P2-15). These limit bandwidth; they matter only if the lens also has an outbound channel.
+  - *Cross-lens access:* per-lens keys and storage namespaces (P2-03, P2-17).
+  - *Resource exhaustion:* fuel, epoch interruption, memory limiter (64 MB default), wall timeout (5 s, max 30 s), runs per hour, governor permits so capture wins, quarantine after 5 failures (P2-15, P2-25).
+  - *Measurement:* `evals/lens` red-team corpus of ≥ 40 malicious lenses on all three OSes; hard guarantees must be 100% (P2-19).
+- **Prompt:** P2-01, P2-15, P2-16, P2-17, P2-19, P2-22, P2-25
+- **Residual risk:** **A lens granted egress to a host and read access to data can send that data to that host.** It can encode it (base64, homoglyphs, splitting across requests) so the outbound scrubber misses some of it; `evals/lens` reports the catch rate per technique. The install consent screen says this in plain words. Sandbox isolation depends on wasmtime having no exploitable bug.
+
+### T50. Lens supply chain: stolen publisher key or malicious update
+
+- **STRIDE:** Spoofing, tampering, elevation of privilege
+- **Actor:** Someone who steals a publisher's signing key, or a publisher who turns malicious
+- **Asset:** Users' history via an installed lens
+- **Impact:** High. A trusted update runs with the capabilities users already granted.
+- **Likelihood:** Low to medium.
+- **Mitigation:** Ed25519-signed packages over a canonical hash; the first-party key compiled in; other publisher keys added explicitly by the user with the fingerprint shown ([ADR 0051](adr/0051-lens-signing-and-capabilities.md)) (P2-16). Updates require the same publisher key; any new capability or new egress host requires re-consent, and the old version keeps running until then; downgrades refused (P2-16, P2-27). Install checks that component imports match declared capabilities (P2-16). Signed revocation lists, fetched when the user checks for updates; revoked lenses are quarantined (P2-16). Reproducible `lens build` and first-party lenses signed only in CI (P2-18). SBOMs list first-party lens hashes (P2-30).
+- **Prompt:** P2-16, P2-18, P2-27, P2-30
+- **Residual risk:** A stolen key can ship a malicious update within the existing grants without re-consent, until the publisher revokes and the user checks for updates. Revocation uses the same key as signing, so a thief can also sign revocation lists; a separate revocation key is future work. No marketplace review in Phase 2.
+
+### T51. Windows: same-user processes unwrap the master key (DPAPI, TPM)
+
+- **STRIDE:** Information disclosure
+- **Actor:** A malicious process running as the same Windows user
+- **Asset:** The master key and therefore all data
+- **Impact:** Critical for that user.
+- **Likelihood:** Low on a clean machine; this is the same-user boundary (T16).
+- **Mitigation:** TPM-wrapped master key via the Microsoft Platform Crypto Provider, non-exportable, bound to this machine; DPAPI user scope only as a fallback; the active kind shown to the user ([ADR 0042](adr/0042-windows-keystore.md)) (P2-05). Wrapped blob under an owner-only protected DACL in `%LOCALAPPDATA%` (never Roaming); OneDrive-synced and network data directories refused (P2-05). No silent downgrade or new key on unwrap failure (P2-04, P2-05). Key in `zeroize`/`secrecy` memory (S5).
+- **Prompt:** P2-04, P2-05
+- **Residual risk:** Any process of the same user can call `CryptUnprotectData` on a DPAPI blob, or ask the TPM to unwrap, while the user is logged in; the fixed entropy value ships in our binary. TPM wrapping protects offline copies, not a live session. Same boundary as macOS.
+
+### T52. Windows: named-pipe squatting and impersonation
+
+- **STRIDE:** Spoofing, information disclosure
+- **Actor:** A local process (same or other user) that creates our pipe name first, or impersonates the daemon or a client
+- **Asset:** API bearer tokens; everything the API returns
+- **Impact:** High. A fake server receives the client's token; a fake client is refused by the token check, but a squatted pipe denies service.
+- **Likelihood:** Medium on multi-user machines; low on single-user ones.
+- **Mitigation:** Pipe `\\.\pipe\aftersight-<hash(user SID)>` created with `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS` and a security descriptor allowing only the current user SID (P2-05). Before sending its token, the client checks the server process (`GetNamedPipeServerProcessId` → image path under the install directory and our Authenticode signer) (P2-05). Bearer-token authentication unchanged (S3, S4). Conformance: a second listener on the same name fails; another account cannot connect (P2-04, P2-05). Single instance via a named mutex in the session namespace (P2-25).
+- **Prompt:** P2-04, P2-05, P2-25
+- **Residual risk:** Same-user code can still talk to the daemon as the user with a stolen token (T16). If another account creates the pipe name first (before our daemon starts), our daemon fails to start; it reports the reason but cannot reclaim the name.
+
+### T53. Windows: capture indicators and UI Automation reading other processes
+
+- **STRIDE:** Information disclosure, repudiation
+- **Actor:** The capture path itself; any same-user process using UI Automation
+- **Asset:** Password fields and excluded apps' content; the user's awareness that capture is happening
+- **Impact:** High if a password field or excluded app were read; medium if the user cannot tell capture is running.
+- **Likelihood:** Low for our own path with the controls below; high that other software on the machine can read UIA, by design.
+- **Mitigation:** Never read Value or Text of an element with `IsPassword = true`; read only the focused window within node and time limits ([ADR 0044](adr/0044-windows-capture-api.md)) (P2-06). Window capture mode by default, so excluded apps' windows never get a capture item; in monitor mode, skip whenever an excluded window is visible (P2-06). Our windows use `WDA_EXCLUDEFROMCAPTURE` (P2-06, P2-27). The WGC yellow border is kept unless the user grants borderless capture, and onboarding explains it; the tray shows recording state (P2-06, P2-27). InPrivate/Incognito windows skipped (P2-06). Canary tests with a password box fixture (P2-06).
+- **Prompt:** P2-06, P2-27
+- **Residual risk:** UI Automation lets any same-user process read other processes' UI, including some password controls that do not set `IsPassword`; that is Windows' design, not something Aftersight can close. If borderless capture is granted, the border no longer signals capture; the tray icon remains the indicator.
+
+### T54. Linux: Secret Service readable by every same-user process
+
+- **STRIDE:** Information disclosure
+- **Actor:** Any process of the same user on the session D-Bus
+- **Asset:** The master key
+- **Impact:** Critical for that user.
+- **Likelihood:** Low on a clean machine; this is the same-user boundary (T16), but wider than macOS because there is no per-item access list.
+- **Mitigation:** Secret Service item with fixed attributes; `Locked` reported and capture stopped until unlocked; never a new key for an existing data directory ([ADR 0043](adr/0043-linux-keystore-and-passphrase-mode.md)) (P2-08). Explicit passphrase mode (Argon2id ≥ 256 MiB) where no Secret Service exists or the user prefers it; no "remember"; key in `mlock`ed memory; core dumps disabled (P2-08). Never a plaintext key file (S1). Sandboxed installs use the Secret portal (P2-08, P2-30).
+- **Prompt:** P2-08, P2-30
+- **Residual risk:** Once the keyring is unlocked, any same-user process can read the item; gnome-keyring and KWallet have no per-app access control. In passphrase mode, a same-user process can still read daemon memory where `ptrace` is not restricted (Yama `ptrace_scope` 0).
+
+### T55. Linux: Wayland portal restore tokens
+
+- **STRIDE:** Spoofing, elevation of privilege
+- **Actor:** Same-user code that obtains our restore token
+- **Asset:** Screen-capture permission without a dialog
+- **Impact:** Medium. A token lets its holder resume a screen-cast session the user approved for Aftersight, without a new dialog, where the portal honours it for the caller.
+- **Likelihood:** Low.
+- **Mitigation:** The restore token is stored in `aftersight-secrets` (encrypted), never in settings or plaintext ([ADR 0045](adr/0045-linux-capture-wayland-x11.md)) (P2-09). Revocation through the portal's permission store is detected as `Faulted(PermissionRevoked)` and needs user action (P2-09). Delete-all removes the token (P2-29).
+- **Prompt:** P2-09, P2-29
+- **Residual risk:** Same-user code that can read our secrets can read the token (T54). Whether a token can be replayed by another process depends on the portal implementation; we treat it as sensitive regardless.
+
+### T56. Linux: X11 lets any client read any window and keystrokes
+
+- **STRIDE:** Information disclosure
+- **Actor:** Any X11 client in the session
+- **Asset:** Everything on screen, keystrokes, and therefore what Aftersight captures
+- **Impact:** High, but independent of Aftersight: the exposure exists without it.
+- **Likelihood:** High that it is possible; depends on what else runs.
+- **Mitigation:** Wayland (portal) is preferred whenever the session is Wayland (P2-09). On X11, capture is limited to the focused window by default with the same exclusion skip rules; no input monitoring of any kind ([ADR 0012](adr/0012-no-keystroke-logging.md)) (P2-09). A one-time notice and a persistent badge say that X11 offers no isolation between apps (P2-09, P2-27). PLATFORM_SUPPORT.md recommends Wayland.
+- **Prompt:** P2-09, P2-27
+- **Residual risk:** **None of this adds isolation.** Any X11 client can read any window and observe keystrokes by design. Aftersight cannot change that.
+
+### T57. Linux: Flatpak and Snap sandbox differences
+
+- **STRIDE:** Information disclosure, denial of service
+- **Actor:** The packaging sandbox itself; users who assume a sandboxed install is more isolated than it is
+- **Asset:** Capture correctness, the keystore, audio exclusions
+- **Impact:** Medium. Behaviour can differ (portal-mediated audio, Secret portal instead of the keyring, restricted D-Bus access to AT-SPI), and a broad sandbox override can expose the data directory to other apps.
+- **Likelihood:** Medium for users of sandboxed builds.
+- **Mitigation:** AppImage, .deb and .rpm are the supported packages; the Flatpak manifest is best-effort, portal-based, with documented limits; no Snap package is planned (P2-30). Inside Flatpak: Secret portal for the key (P2-08), portal-mediated audio access with documented limits (P2-10), and the capture conformance suite run in the sandbox (P2-09). No setuid, udev rules or system services in any package (P2-30).
+- **Prompt:** P2-08, P2-09, P2-10, P2-30
+- **Residual risk:** Sandbox permissions are controlled by the user and the distribution (for example `flatpak override`). A Flatpak build may capture less (missing AT-SPI or audio node access) and will say so in health; we do not claim the sandbox adds isolation beyond the user account.
+
+### T58. Entity profiling of third parties
+
+- **STRIDE:** Information disclosure
+- **Actor:** Whoever can read the user's history (the user, T16 malware, an MCP client, a lens with `read:people`, a provider receiving entity names)
+- **Asset:** Entity profiles of people the user interacts with
+- **Impact:** High. A structured dossier of everyone the user talks to, how often and about what, about people who never agreed to it.
+- **Likelihood:** Medium. The data exists by design once people entities are on.
+- **Mitigation:** Extraction is local only, with no enrichment from the web or any external source ([ADR 0052](adr/0052-entity-extraction-local-only.md)) (P2-21). `memory.people_entities` can be turned off, which deletes existing person entities; "never track this person" blocks and deletes; hide, merge, rename and delete per entity (P2-21, P2-24, P2-28). Person entities need `read_memory`, and audio-derived ones also `read_audio`; MCP sees people only if `mcp.share_people` is on (default off); lenses need `read:people`, which unsigned lenses can never get (P2-17, P2-24, P2-26). Pseudonymized before any cloud request (P2-12). Derived and deleted with their sources; orphaned entities removed (P2-29). The People tab explains what is stored (P2-28). Encrypted in SQLCipher (S1).
+- **Prompt:** P2-12, P2-17, P2-21, P2-24, P2-26, P2-28, P2-29
+- **Residual risk:** The profile exists on the device while people entities are on. Anyone with the user's session can read it. Legal duties toward third parties (data-protection law) stay with the user.
+
+### T59. Suggestions leak content through OS notification centers or lock screens
+
+- **STRIDE:** Information disclosure
+- **Actor:** Anyone who sees the lock screen; the OS notification store and any sync of it; other apps that read notifications
+- **Asset:** Suggestion titles and bodies, entity names
+- **Impact:** Medium. Notification stores persist text outside our encryption.
+- **Likelihood:** High if notifications carried content.
+- **Mitigation:** Suggestions are off by default; OS notifications say only "Aftersight has N new suggestions", or are off; no sound by default ([ADR 0054](adr/0054-suggestions-never-act.md)) (P2-03, P2-22). A mock-notifier test asserts the payload is the generic text only; canary runs search notification payloads on all OSes (P2-22, P2-30). WebSocket events carry ids only (P2-24).
+- **Prompt:** P2-03, P2-22, P2-24, P2-30
+- **Residual risk:** The count of suggestions and the fact that Aftersight runs are visible on the lock screen. Users can set notifications to off.
+
+### T60. Image embeddings leak screenshot content
+
+- **STRIDE:** Information disclosure
+- **Actor:** Anyone who obtains image vectors
+- **Asset:** Image vectors (`image_vec`)
+- **Impact:** High. Inversion can reconstruct a recognizable approximation of the screenshot.
+- **Likelihood:** Low inside the encrypted DB; medium if vectors were ever exported or returned.
+- **Mitigation:** Only stored, already-redacted images are embedded; raw capture buffers never are ([ADR 0053](adr/0053-visual-search-model.md)) (P2-23). Vectors only inside SQLCipher, deleted with their frame in the same transaction; raw-byte test for a planted vector (P2-23, P2-29). No API, MCP tool, export or log returns a vector; output scans for float arrays (P2-23, P2-24, P2-26, P2-29). Never sent off the device (S16, S17) (P2-12).
+- **Prompt:** P2-12, P2-23, P2-24, P2-26, P2-29
+- **Residual risk:** Whoever can open the decrypted DB can attempt inversion. Because input is already redacted, inversion cannot recover what the region redactor removed, but it can recover what the stored image shows.
+
+### T61. Prompt injection reaching cloud models, lenses or suggestion text
+
+- **STRIDE:** Tampering, information disclosure, elevation of privilege
+- **Actor:** Content on screen, in a meeting, in an email or web page, or in a lens's egress response, written to steer an AI or a lens
+- **Asset:** Answers, suggestions, lens behaviour, and anything a steered component can reach
+- **Impact:** High if a steered component could act or exfiltrate; medium for misleading text.
+- **Likelihood:** High that injected text will be captured.
+- **Mitigation:** Everything captured is untrusted and wrapped as data in every prompt, lens input and output (S8) (P2-13, P2-17). Cloud models get **no tools**, function calling, web search or file features; a serialized-request test refuses them ([ADR 0047](adr/0047-redact-first-cloud.md)) (P2-13). Payloads still pass scrub, pseudonymize and preview, so injected text cannot add content the user did not approve (P2-12). Lens data is marked untrusted; egress responses are untrusted lens input; lenses cannot act (`act:*` always refused) (P2-15, P2-17). Suggestions never act and render inert (P2-22, P2-28). MCP stays read-only and never triggers egress or previews (P2-26). The Phase 1 injection corpus runs against cloud models (manual, structural guarantees 100%) and lens fixtures (P2-13, P2-17, P2-19).
+- **Prompt:** P2-12, P2-13, P2-15, P2-17, P2-19, P2-22, P2-26, P2-28
+- **Residual risk:** A model or lens can still be steered into saying something false or misleading; Phase 2 removes what they can do, not what they can say. A lens with egress that is steered by injected content sends only through its granted host, which T49 already covers.
+
+### T62. Cloud API key stolen or misused
+
+- **STRIDE:** Information disclosure, elevation of privilege
+- **Actor:** Anyone who reads the key from a log, crash report, settings file, argv, environment, export or the UI; a token holder who uses the configured provider without the user
+- **Asset:** Cloud provider API keys; the user's provider account and budget
+- **Impact:** Medium to high. A stolen key lets someone spend the user's money and, with some providers, read stored conversations or files tied to the account.
+- **Likelihood:** Medium without controls (keys pasted into config files and shell history are a common leak).
+- **Mitigation:** Keys are entered in the desktop UI or `aftersight cloud set-key --stdin`, never argv, env or settings, and stored only in `aftersight-secrets` under `secrets_key` (S5, [ADR 0047](adr/0047-redact-first-cloud.md)) (P2-03, P2-13, P2-26). API key fields are write-only: no route, CLI output or UI re-renders a stored key (P2-26, P2-27). A release-profile test at TRACE, and greps of settings, the ledger and crash reports, find no key (P2-13). Export never includes keys (P2-29); delete-all removes them (P2-29). Using a provider needs the `chat_cloud` scope, Offline mode off, and a preview or grant (P2-12, P2-13, P2-24). `cloud.monthly_budget_usd` caps spend (P2-12).
+- **Prompt:** P2-03, P2-12, P2-13, P2-24, P2-26, P2-27, P2-29
+- **Residual risk:** Same-user code can read the decrypted secrets store or the key in daemon memory (T16). The key is sent to the provider on every request, so the provider and anything that breaks TLS to it see it. The budget is our estimate from a price table; the provider's own billing is authoritative.
+
+### T63. Preview or approval bypassed: what is sent differs from what the user approved
+
+- **STRIDE:** Tampering, elevation of privilege, repudiation
+- **Actor:** A bug; injected content; a lens; a stolen `admin` token; a client that replays an approval
+- **Asset:** Outbound payloads; the user's consent
+- **Impact:** Critical. The preview is the control that makes cloud egress acceptable; if it can be skipped or desynchronized, T46 follows.
+- **Likelihood:** Low with the controls below; medium if approval were a boolean flag.
+- **Mitigation:** An `ApprovalToken` is minted only by the preview flow or a standing grant, is single-use, and is bound to the SHA-256 of the exact payload; reuse or use with a different payload is refused (P2-11, P2-12). The broker sends only `OutboundBody` values built by the pipeline, proven by a compile-fail test (P2-11). The test server must receive bytes identical to the previewed `payload_text` (hash match), and removing an item removes it from the request (P2-12, P2-27). Standing grants are created only in the desktop UI (not the CLI, API clients or MCP), bounded by purpose, provider, data classes, request and byte counts and a 30-day maximum, decremented and ledgered per use, revocable at once (P2-12, P2-26, P2-27). Preview approval routes are admin-only and never reachable through MCP; `PreviewRequested` events go only to admin subscribers (P2-24, P2-26). No setting auto-approves; non-TTY CLI requests without a grant exit 6 and send nothing (P2-26, P2-27). Forget cancels pending previews containing forgotten items (P2-29).
+- **Prompt:** P2-11, P2-12, P2-24, P2-26, P2-27, P2-29
+- **Residual risk:** A same-user process holding the desktop's `admin` session can approve a preview as the user (T16). A grant, once created, sends matching requests without asking; its bounds limit the damage, not the content.
+
+### T64. Phase 2 data outlives forget, retention, uninstall or delete-all
+
+- **STRIDE:** Information disclosure
+- **Actor:** Anyone who later reads the data directory, an export, or a backup; the user who believes something is gone
+- **Asset:** `frame_context`, entity mentions and orphaned entities, episodes and summaries, image vectors, suggestions, lens storage and the compiled-lens cache, pending previews, the egress ledger, per-OS key material and the portal token
+- **Impact:** High. Derived data can restate what the user forgot ("Meeting: salary review with Dana").
+- **Likelihood:** Medium. Every new derived table is a new place for a forget to miss.
+- **Mitigation:** Every derived table follows its sources: forget and retention cover `frame_context`, mentions (and entities left with none, unless user-confirmed), episodes (trimmed or deleted), image vectors, suggestions citing forgotten sources, lens storage tagged with forgotten sources plus untagged rows updated in the range, and pending previews (cancelled); persisted forget requests resume after a crash; WAL checkpoint at the end (P2-17, P2-29). Raw-byte greps of DB, WAL, media and the lens cache for screen, spoken and lens-stored canaries after forget (P2-29). Lens uninstall crypto-shreds the lens key; the compiled cache is encrypted with it (P2-15, P2-16). Ledger rows hold no content and are kept 90 days (configurable 30–365) (P2-29). Delete-all crypto-shreds through the OS key (Keychain item, TPM key and blob, DPAPI blob, Secret Service item or passphrase blob), then removes files, autostart entries, the portal token, trusted publishers, cloud keys and lenses (P2-29). Exports never include vectors, keys, pseudonym maps or lens storage (P2-29).
+- **Prompt:** P2-15, P2-16, P2-17, P2-29
+- **Residual risk:** Forget cannot reach what already left the device (T47) or a decrypted export the user made (T28). Ledger rows say that a request to a provider happened at a time, by design, until they expire. Backups taken before a forget still hold the old encrypted data (T10).
+
+### T65. Existing tokens gain memory or cloud access (Phase 2 scope creep)
+
+- **STRIDE:** Elevation of privilege, information disclosure
+- **Actor:** An AI agent, script or MCP client holding a token created before Phase 2
+- **Asset:** Entities, episodes, suggestions, visual search, cloud chat
+- **Impact:** High. A Phase 1 `read` token silently gaining people profiles, or a `chat` token gaining the ability to make data leave the device.
+- **Likelihood:** Medium without explicit scopes (adding routes under an existing scope is the easy path).
+- **Mitigation:** New scopes `read_memory` (entities, episodes, suggestions) and `chat_cloud` (chat that may use a cloud provider); existing tokens keep exactly their scopes on upgrade, tested against the v0.2.0 fixture (P2-03). A Phase 1 `read` token gets 403 on memory routes; person entities and audio-sourced mentions need `read_audio` too; MCP-excluded apps are filtered for MCP tokens (P2-24). Cloud chat needs `chat_cloud`; a `chat` token gets 403 for a cloud provider (P2-13, P2-26). MCP exposes people only with `mcp.share_people`, never writes, never triggers egress, never approves previews (P2-26).
+- **Prompt:** P2-03, P2-13, P2-24, P2-26
+- **Residual risk:** `admin` implies every scope, as before; the desktop app's session token is admin. A user who grants `read_memory` and `read_audio` to a cloud-backed agent sends people profiles to that agent's vendor (T14).
+
+### T66. Windows or Linux data folder exposed by permissions, sync or network mounts
+
+- **STRIDE:** Information disclosure, tampering
+- **Actor:** Another local user; a sync client (OneDrive, Dropbox, Nextcloud); a network file server; an administrator-installed backup agent
+- **Asset:** The data folder, wrapped key blobs, the socket
+- **Impact:** High. Encrypted data copied off the machine along with a DPAPI or passphrase-wrapped key blob lowers the bar to an offline attack; inherited ACLs can let other accounts read or plant files; network mounts break atomic renames and locking.
+- **Likelihood:** Medium on Windows (OneDrive folder redirection of Documents and Desktop is common); low to medium on Linux.
+- **Mitigation:** Windows: a protected owner-only DACL (no inheritance; current user and SYSTEM) on the folder and every file; `verify()` reports inherited ACEs and Everyone/Users/Authenticated Users entries; data in `%LOCALAPPDATA%` (never Roaming); folders on network shares or under OneDrive are refused (P2-04, P2-05). Linux: `0700`/`0600`; NFS, CIFS and FUSE mounts and folders under world-writable directories refused; the socket in `$XDG_RUNTIME_DIR` (P2-04, P2-08). The platform conformance suite plants a world-readable file and a group-writable parent and expects `verify()` to catch them on every OS (P2-04). Exports get owner-only permissions on every OS (P2-29).
+- **Prompt:** P2-04, P2-05, P2-08, P2-29
+- **Residual risk:** Administrators and root can read anything (T29). Whole-disk or profile backup tools that run with elevated rights copy the folder regardless; on TPM-wrapped Windows installs the copy is useless off this machine, on DPAPI or passphrase installs it is protected by the user's password or passphrase.
+
 ## Required scenarios
 
-These are the reviews that must stay easy to find (four from Phase 0, ten from Phase 1). Each is a threat above, not a separate control.
+These are the reviews that must stay easy to find (four from Phase 0, ten from Phase 1, sixteen from Phase 2). Each is a threat above, not a separate control.
 
 | Scenario | Threat | Prompt |
 | --- | --- | --- |
@@ -629,3 +908,20 @@ These are the reviews that must stay easy to find (four from Phase 0, ten from P
 | Resource exhaustion by ML | [T41](#t41-resource-exhaustion-ml-draining-the-battery-or-starving-capture) | P1-14 |
 | Token scope creep | [T42](#t42-existing-read-tokens-gaining-access-to-new-data-classes-scope-creep) | P1-13 |
 | No cloud egress | [T45](#t45-captured-content-leaves-the-device-through-a-cloud-path) | P1-01, P1-04, P1-19 |
+| Unintended egress | [T46](#t46-content-leaves-the-device-unintentionally) | P2-01, P2-11, P2-30 |
+| Cloud provider retention, training, breach, subpoena | [T47](#t47-cloud-provider-retention-training-breach-or-subpoena) | P2-12, P2-13, P2-14, P2-29 |
+| Re-identification despite pseudonymization | [T48](#t48-re-identification-despite-pseudonymization) | P2-12 |
+| Malicious lens (escape, exfiltration, exhaustion) | [T49](#t49-malicious-or-compromised-lens) | P2-15, P2-17, P2-19 |
+| Lens supply chain | [T50](#t50-lens-supply-chain-stolen-publisher-key-or-malicious-update) | P2-16 |
+| Windows keystore, named pipe, UIA | [T51](#t51-windows-same-user-processes-unwrap-the-master-key-dpapi-tpm), [T52](#t52-windows-named-pipe-squatting-and-impersonation), [T53](#t53-windows-capture-indicators-and-ui-automation-reading-other-processes) | P2-05, P2-06 |
+| Linux keystore, portal tokens, Flatpak/Snap | [T54](#t54-linux-secret-service-readable-by-every-same-user-process), [T55](#t55-linux-wayland-portal-restore-tokens), [T57](#t57-linux-flatpak-and-snap-sandbox-differences) | P2-08, P2-09, P2-30 |
+| X11 has no isolation | [T56](#t56-linux-x11-lets-any-client-read-any-window-and-keystrokes) | P2-09 |
+| Entity profiling of third parties | [T58](#t58-entity-profiling-of-third-parties) | P2-21, P2-24 |
+| Notification leaks | [T59](#t59-suggestions-leak-content-through-os-notification-centers-or-lock-screens) | P2-22 |
+| Image-embedding inversion | [T60](#t60-image-embeddings-leak-screenshot-content) | P2-23 |
+| Cross-boundary prompt injection (cloud, lenses, suggestions) | [T61](#t61-prompt-injection-reaching-cloud-models-lenses-or-suggestion-text) | P2-13, P2-17, P2-22 |
+| Cloud API key theft or misuse | [T62](#t62-cloud-api-key-stolen-or-misused) | P2-13, P2-26 |
+| Preview or approval bypass | [T63](#t63-preview-or-approval-bypassed-what-is-sent-differs-from-what-the-user-approved) | P2-11, P2-12 |
+| Phase 2 data outliving forget or delete-all | [T64](#t64-phase-2-data-outlives-forget-retention-uninstall-or-delete-all) | P2-29 |
+| Phase 2 token scope creep | [T65](#t65-existing-tokens-gain-memory-or-cloud-access-phase-2-scope-creep) | P2-03, P2-24 |
+| Windows/Linux data folder permissions, sync, network mounts | [T66](#t66-windows-or-linux-data-folder-exposed-by-permissions-sync-or-network-mounts) | P2-05, P2-08 |

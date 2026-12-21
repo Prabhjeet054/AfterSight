@@ -1,0 +1,106 @@
+# Platform support
+
+Which operating systems and desktops Aftersight supports, what each needs from you, and what each cannot protect. Windows and Linux support arrives in Phase 2 (version 0.3.0, in development); until then the product runs on macOS. The design is in [ARCHITECTURE.md](ARCHITECTURE.md#platform-traits-per-os), the threats in [THREAT_MODEL.md](THREAT_MODEL.md), and the plain-language version in [PRIVACY.md](PRIVACY.md).
+
+Minimum versions marked "verify" are the plan's targets; the prompt that builds that backend checks them against the vendor's documentation and updates this page.
+
+## Operating systems
+
+| OS | Supported | Notes |
+| --- | --- | --- |
+| macOS | 14.2 (Sonoma) or later, Apple silicon | 14.2 is needed for system-audio process taps ([ADR 0030](adr/0030-system-audio-via-process-taps.md)). Intel Macs are not supported. |
+| Windows 11 | 23H2 or later, x64 | Primary Windows target. ARM64 devices: best effort. |
+| Windows 10 | version 2004 or later, x64 | Our windows' exclusion from captures (`WDA_EXCLUDEFROMCAPTURE`) needs 2004. System audio needs process loopback, which needs a newer build (verify, P2-07); on older builds system audio is unavailable and the microphone still works. Borderless capture is Windows 11 only. |
+| Ubuntu | 24.04 LTS, x64 | Primary Linux target. CI runs here. |
+| Fedora | 40 or later, x64 | Supported. |
+| Other distributions | best effort | Need systemd, PipeWire with pipewire-pulse, D-Bus, and xdg-desktop-portal with a backend for your desktop. |
+
+## Linux desktop environments
+
+| Desktop | Status | Capture backend | Notes |
+| --- | --- | --- | --- |
+| GNOME on Wayland | Supported (primary) | Portal + PipeWire | The tray icon needs the AppIndicator extension; without it the app shows an in-app status window instead. |
+| KDE Plasma on Wayland | Supported | Portal + PipeWire | KDE exposes which windows are visible, so excluded-app detection is better than on GNOME. |
+| GNOME or KDE on X11 | Supported, with the X11 notice | X11 | See [X11](#x11-has-no-isolation). |
+| Sway, Hyprland, other wlroots | Best effort | Portal (xdg-desktop-portal-wlr) | Often no Secret Service: use passphrase mode. Focus tracking depends on AT-SPI. |
+| Others (Xfce, Cinnamon, MATE, …) | Best effort | Usually X11 | Same X11 limits. |
+
+PulseAudio-only systems (no PipeWire) get audio "unavailable" with guidance; screen capture still works.
+
+## What each OS asks of you
+
+| | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| Screen | Screen Recording permission (asked once, from onboarding) | No system prompt: capture runs as you. Where Windows shows "Graphics capture" privacy toggles, they must allow desktop apps. Optional: allow borderless capture (Windows 11) to hide the yellow border. | Wayland: the portal's "share your screen" dialog the first time; Aftersight keeps the approval (restore token) so it is not asked again. X11: nothing. |
+| Text from apps | Accessibility permission | Nothing (UI Automation) | Accessibility must be on (GNOME: `gsettings set org.gnome.desktop.interface toolkit-accessibility true`); otherwise text comes from OCR only. |
+| OCR | Built in | An OCR language pack for your language (Settings → Time & language) | Tesseract language data, installed from Aftersight's signed model list |
+| Microphone | Microphone permission | Settings → Privacy & security → Microphone → "Let desktop apps access your microphone" | Nothing beyond PipeWire; GNOME shows a microphone indicator |
+| System audio | The system-audio prompt (asked once, from the consent flow) | Nothing (process loopback) | Nothing (per-app PipeWire links) |
+| Key storage | Login Keychain (automatic) | Automatic: TPM, or DPAPI when there is no TPM | Unlock your keyring at login; or set up a passphrase if your session has no keyring |
+| Start at login | Login item (from the app) | Startup entry in your user account (no admin rights) | systemd user service, plus an autostart entry for the tray app |
+
+No OS needs administrator rights, a system service, a driver, a kernel module, udev rules or membership of the `input` group.
+
+## Where data lives
+
+| | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| Data | `~/Library/Application Support/Aftersight` | `%LOCALAPPDATA%\Aftersight` (never Roaming) | `$XDG_DATA_HOME/aftersight` (default `~/.local/share/aftersight`) |
+| Local API | Unix socket, `0600` | Named pipe, only your account | Unix socket in `$XDG_RUNTIME_DIR/aftersight/`, `0600` |
+| Master key | Keychain item, this device only | TPM-wrapped (or DPAPI) blob in the data folder | Secret Service item, or passphrase-wrapped blob in the data folder |
+| Refused locations | Documents, Desktop (iCloud Drive) | Network shares, OneDrive-synced folders | NFS, CIFS/SMB, FUSE mounts (e.g. sshfs); folders under a world-writable directory |
+
+## Known limitations
+
+### Every OS
+
+These are not missing features. They are limits of running as the user, of third parties, and of pattern matching.
+
+- **Programs you run are you.** Any program running under your account can use your session the way Aftersight does: read the unlocked key store, call the local API with a token it stole, capture the screen itself where the OS allows. See [T16](THREAT_MODEL.md#t16-same-user-malware-with-accessibility-or-screen-recording), [T51](THREAT_MODEL.md#t51-windows-same-user-processes-unwrap-the-master-key-dpapi-tpm), [T54](THREAT_MODEL.md#t54-linux-secret-service-readable-by-every-same-user-process).
+- **Cloud providers keep what they receive under their own rules.** Retention, training, staff access, breaches and legal requests are outside Aftersight's control, and forget cannot delete what was sent. Cloud speech-to-text sends raw voices, including spoken secrets and other people ([T47](THREAT_MODEL.md#t47-cloud-provider-retention-training-breach-or-subpoena)).
+- **Pseudonyms hide names, not context.** Job titles, projects and relationships can identify a person; names the local model misses pass through ([T48](THREAT_MODEL.md#t48-re-identification-despite-pseudonymization)).
+- **A lens with network access can send what it can read** to the website it was allowed, possibly disguised past the outbound scrubber. Lens isolation relies on wasmtime having no exploitable bug ([T49](THREAT_MODEL.md#t49-malicious-or-compromised-lens)).
+- **A stolen lens publisher key** can ship a malicious update within permissions you already granted, until revoked and until you check for updates; revocation lists are signed with the same key ([T50](THREAT_MODEL.md#t50-lens-supply-chain-stolen-publisher-key-or-malicious-update)).
+- **The single-egress check reads our Rust code.** A dependency or C library opening its own connection is caught only by review and the release canary runs. Ollama, which is not ours, can reach the network for its own model downloads ([T46](THREAT_MODEL.md#t46-content-leaves-the-device-unintentionally)).
+- **People in your memory.** While people tracking is on, your computer holds a record of who you interact with; legal duties toward those people stay with you ([T58](THREAT_MODEL.md#t58-entity-profiling-of-third-parties)).
+- **Lock screens show that you have suggestions** (a count), never their content ([T59](THREAT_MODEL.md#t59-suggestions-leak-content-through-os-notification-centers-or-lock-screens)).
+- **Vectors can be partly inverted** by anyone who can open the decrypted database: text vectors back to scrubbed text, image vectors to an approximation of the stored (already redacted) screenshot ([T38](THREAT_MODEL.md#t38-embedding-inversion-vectors-leak-the-text-they-came-from), [T60](THREAT_MODEL.md#t60-image-embeddings-leak-screenshot-content)).
+- **Models can be steered into saying false things** by injected content; they cannot act ([T61](THREAT_MODEL.md#t61-prompt-injection-reaching-cloud-models-lenses-or-suggestion-text)).
+- **Your cloud API key is only as safe as your session.** It is stored encrypted and never shown again, but a program running as you can read it from Aftersight's memory or credential store, and the provider sees it on every request. The monthly budget is Aftersight's estimate; the provider's bill is what counts ([T62](THREAT_MODEL.md#t62-cloud-api-key-stolen-or-misused)).
+- **An approval is yours to give, and a program running as you can give it too.** Anything holding the desktop app's admin session can approve a preview. A standing grant sends matching requests without asking until it runs out, expires or is revoked ([T63](THREAT_MODEL.md#t63-preview-or-approval-bypassed-what-is-sent-differs-from-what-the-user-approved)).
+- **Forget has limits.** It cannot reach what was already sent to a cloud provider or a lens's website, a decrypted export you made, or a backup taken before you forgot. The network ledger keeps a record that a request happened (never its content) until the row expires ([T64](THREAT_MODEL.md#t64-phase-2-data-outlives-forget-retention-uninstall-or-delete-all)).
+- **Admin tokens see everything.** The desktop app's session and any `admin` token imply every permission. If you give an AI assistant people and audio access and that assistant is a cloud service, the profiles reach its vendor ([T65](THREAT_MODEL.md#t65-existing-tokens-gain-memory-or-cloud-access-phase-2-scope-creep)).
+- **Administrators and elevated backup tools can copy the data folder.** On Windows with a TPM the copy is useless elsewhere; with DPAPI or a Linux passphrase it is protected by your password or passphrase ([T66](THREAT_MODEL.md#t66-windows-or-linux-data-folder-exposed-by-permissions-sync-or-network-mounts), [T29](THREAT_MODEL.md#t29-root-reads-memory-or-copies-the-files)).
+- **The scrubber is pattern matching**: unusual secrets, mis-transcribed numbers and other languages can slip through ([T33](THREAT_MODEL.md#t33-spoken-secrets-persisted-in-transcripts)).
+- **Consent cannot be verified by software** ([T31](THREAT_MODEL.md#t31-recording-third-parties-without-consent)).
+
+### macOS
+
+- FileVault is not enforced; a powered-off Mac without it is protected only by the login password around the Keychain ([T08](THREAT_MODEL.md#t08-lost-laptop-powered-off)).
+- A screenshot can show a secret the text pass did not see (for example in a background window); detected secrets are painted over, undetected ones are not ([T12](THREAT_MODEL.md#t12-screenshot-keeps-a-secret-the-text-scrubber-removed)).
+- Ollama has no authentication; any local process can use it ([T39](THREAT_MODEL.md#t39-a-fake-ollama-listening-on-port-11434), [T40](THREAT_MODEL.md#t40-a-local-process-talks-to-ollama-and-reads-prompts-or-outputs)).
+
+### Windows
+
+- **Key protection is per session, not per app.** Any program running as you can ask DPAPI or the TPM to unwrap the master key while you are logged in. The TPM protects a copied disk, not a live session. Machines without TPM 2.0 (and many VMs) use DPAPI only, which has no hardware binding; the app shows which one you have ([T51](THREAT_MODEL.md#t51-windows-same-user-processes-unwrap-the-master-key-dpapi-tpm)).
+- **TPM-protected data cannot move.** Restoring the data folder on another PC, or after the TPM is cleared or the motherboard replaced, does not work; start over with delete-all ([ADR 0042](adr/0042-windows-keystore.md)).
+- **Pipe name squatting.** If another account creates Aftersight's pipe name before the service starts, the service refuses to start and says why; it cannot reclaim the name ([T52](THREAT_MODEL.md#t52-windows-named-pipe-squatting-and-impersonation)).
+- **UI Automation is open to every program.** Aftersight never reads password fields, but other software on the PC can read other apps' UI, including password controls that do not mark themselves as passwords ([T53](THREAT_MODEL.md#t53-windows-capture-indicators-and-ui-automation-reading-other-processes)).
+- **The yellow capture border** appears around captured windows unless you allow borderless capture on Windows 11. If you allow it, the tray icon is the only recording indicator ([T53](THREAT_MODEL.md#t53-windows-capture-indicators-and-ui-automation-reading-other-processes)).
+- **Window mode by default.** Only the foreground window is captured. Monitor mode captures more, but skips every capture while an excluded app's window is visible.
+- **System-audio exclusion is coarse.** Windows can exclude only one process tree from system-audio capture, so while any excluded app is playing sound, **all** system-audio capture pauses (`audio_dropped_excluded_app_active`). Builds without process loopback have no system audio at all; Aftersight never falls back to capturing everything.
+- **Remote Desktop.** Capture pauses in an RDP session by default.
+- Thermal state is unknown on most PCs; the governor treats it as normal.
+
+### Linux
+
+- **The keyring is open to every program once unlocked.** gnome-keyring and KWallet have no per-app access control, so any program running as you can read Aftersight's key while your session is unlocked. Passphrase mode avoids a stored readable key, but a program allowed to `ptrace` (Yama `ptrace_scope` 0) can still read the daemon's memory, and a forgotten passphrase means the data is gone ([T54](THREAT_MODEL.md#t54-linux-secret-service-readable-by-every-same-user-process)).
+- **Passphrase mode** means capture starts only after you type the passphrase after each login. There is no "remember" option.
+- **Portal restore token.** The approval that skips the screen-share dialog is stored encrypted; a program that can read your keyring can read it too ([T55](THREAT_MODEL.md#t55-linux-wayland-portal-restore-tokens)).
+- **Wayland exclusion is best effort.** The portal cannot leave windows out of a screen stream, and GNOME does not tell apps which other windows are visible. Aftersight skips a capture when the focused app is excluded, and (default) whenever an excluded app is running with a visible window that accessibility can see. An excluded app that accessibility cannot see may appear behind the focused window.
+- **Wayland focus tracking** relies on accessibility events. Apps without accessibility support (some Electron, Java and game windows) trigger fewer captures, and their titles may be missing.
+- **Accessibility off** means OCR-only text, and password fields cannot be recognized as such; Aftersight shows a degraded status and how to turn it on.
+- **X11 has no isolation.** <a id="x11-has-no-isolation"></a>Every X11 program can read every window and watch your keystrokes, with or without Aftersight. Aftersight captures only the focused window by default and never monitors input, but it cannot add protection X11 does not have. Use a Wayland session if you can ([T56](THREAT_MODEL.md#t56-linux-x11-lets-any-client-read-any-window-and-keystrokes)).
+- **Flatpak is best effort, and there is no Snap package.** Inside Flatpak, Aftersight uses portals for the key and audio, may lose accessibility text or per-app audio, and reports what it cannot do in its status. Sandbox permissions are controlled by you and your distribution (`flatpak override`) and add no isolation beyond your user account ([T57](THREAT_MODEL.md#t57-linux-flatpak-and-snap-sandbox-differences)).
+- **No code signatures for processes.** The Ollama check uses the executable path and package ownership instead.
+- **Thermal state** comes from `/sys/class/thermal` where available; best effort.

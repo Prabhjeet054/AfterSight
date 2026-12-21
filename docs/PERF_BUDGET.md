@@ -182,3 +182,46 @@ Measured by `evals/diarization` ([README](../evals/diarization/README.md)) on 20
   - no stored voiceprint's bytes appear in any file under the data directory;
   - no log line at TRACE, and no `Debug` output, holds a float array longer than 32 values;
   - the scope's voiceprints are gone once it ends.
+
+## Phase 2
+
+Phase 2 targets, release build, default Phase 2 settings (Offline mode on, entities and episodes on, suggestions off, visual search on once its model is installed, the three first-party lenses installed). Reference machines: the Phase 1 Mac for macOS; for Windows and Linux, an Intel Core i5 or AMD Ryzen 5 laptop of the current or previous generation with 16 GB of RAM, on power unless a row says otherwise. The Measured column is filled by the prompt that owns the row and by `scripts/bench/phase2.sh` / `scripts/bench/phase2.ps1` (P2-30), which run the Phase 1 workload plus live adapters, entities and episodes, a vision backfill, the first-party lenses on their triggers, and 10 cloud chat requests against a mock provider. P2-30 fails a miss, or a regression of more than 15% against the recorded baseline. Nothing has been measured yet.
+
+Every Phase 0 and Phase 1 budget above still applies on macOS, and must still be met while Phase 2 background work runs. Capture always wins: InsertFrame p99 stays under 50 ms during retention, lens runs and the red-team harness (P2-19, P2-29).
+
+### Top line per OS
+
+| Budget | Target | Owner | Measured |
+| --- | --- | --- | --- |
+| Windows 11: screen capture overhead | under 3% CPU average for `aftersightd` (Phase 0 workload) | P2-06, P2-25, P2-30 | — |
+| Windows 11: resident memory, models unloaded | under 450 MB for `aftersightd` | P2-25, P2-30 | — |
+| Windows 11: capture to searchable | p95 under 5 s, trigger accepted to search hit | P2-06, P2-30 | — |
+| Linux, GNOME on Wayland: the same three rows | same targets as Windows (3% CPU, 450 MB, p95 5 s) | P2-09, P2-25, P2-30 | — |
+| Linux on X11 | within 20% of the Wayland targets (CPU ≤ 3.6%, RSS ≤ 540 MB, p95 ≤ 6 s) | P2-09, P2-30 | — |
+| macOS | the Phase 0 and Phase 1 rows above, unchanged, with Phase 2 work running | P2-25, P2-30 | — |
+
+The Windows and Linux memory figure is higher than macOS's 300 MB (Phase 0) and 350 MB (Phase 1, models unloaded) because the capture stacks (Direct3D for WGC; PipeWire, D-Bus and Tesseract on Linux) are heavier in-process. Like Phase 1, it excludes Ollama and the desktop app.
+
+### Phase 2 components
+
+| Budget | Target | Owner | Measured |
+| --- | --- | --- | --- |
+| Egress broker overhead | under 5 ms per request, excluding network time (allowlist, ledger row, hashing) | P2-11 | — |
+| Lens cold start | under 150 ms from invocation to `handle` running, compiled-component cache warm on disk | P2-15 | — |
+| Lens warm invocation | under 10 ms host overhead per invocation | P2-15 | — |
+| Lens memory cap | 64 MB per lens by default (`lenses.default_memory_mb`) | P2-03, P2-15 | — |
+| Entity extraction | at most 0.5 core average in the background | P2-21 | — |
+| Episode availability | within 2 minutes of an episode ending | P2-22 | — |
+| Image embedding backfill | at most 1 core average; paused on battery below 30% (unless `vision.index_on_battery`) | P2-23 | — |
+| Visual search | p95 under 400 ms over 500,000 image vectors | P2-23 | — |
+| Cloud chat first token | p95 under 2.5 s when a standing grant skips the preview, network permitting (mock provider in the bench; real providers recorded, not gated) | P2-13 | — |
+| Preview render | under 200 ms from request to the preview dialog showing the payload | P2-12, P2-27 | — |
+| Adapters | p99 under 2 ms per frame; overruns skip adaptation and are counted | P2-20 | — |
+
+Notes:
+
+- **Same class of hardware.** "Same class" for Linux means the Windows reference laptop, dual-booted or an equivalent model, so the OS is the only variable that matters.
+- **X11 headroom.** X11 capture copies whole windows through XShm and has no compositor-provided downscale, hence the 20% allowance.
+- **Lens numbers** are host overhead only; the lens's own work counts against its fuel and wall-clock limits (5 s default, 30 s max).
+- **Cloud first token** depends on the provider and the network; the gate is the mock-provider number, which measures our own pipeline (payload build, scrub, pseudonymize, broker, ledger).
+- **Windows and Linux STT/embedding backends** (Vulkan/CUDA/DirectML/CPU) record their real-time factor here when P2-07 and P2-10 measure them.

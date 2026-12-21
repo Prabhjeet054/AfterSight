@@ -4,6 +4,8 @@
 
 Accepted (Phase 1). Plan number: "ADR 0013". The `cloud-providers` feature of `aftersight-llm` points here.
 
+Superseded for Phase 2 by [ADR 0047](0047-redact-first-cloud.md) (opt-in, redact-first cloud providers) and [ADR 0055](0055-local-only-build-flavor.md) (the local-only flavor keeps this decision at compile time). Since Phase 2 Prompt 01 the `cloud-providers` feature is the default and holds an empty `cloud` module; the `compile_error!` described below is now `local-only` + `cloud-providers` together.
+
 ## Context
 
 Phase 1 adds three things that cloud services do well: transcription, embeddings, and chat. Each would send captured content (screen text, other people's speech, questions about both) to a third party whose retention and training policies Aftersight cannot audit. The product promise is that captured data never leaves the device. Phase 2 may add opt-in cloud providers, but only with redact-first processing and a preview of exactly what leaves the machine. Building the cloud path now, even disabled, would create code that one config change could switch on.

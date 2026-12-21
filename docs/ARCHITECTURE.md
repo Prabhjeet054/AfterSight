@@ -227,6 +227,162 @@ The Phase 1 plan names its ADRs 0011–0018, but those numbers were already used
 
 New ADRs written during Phase 1 take the next free number from 0029: [0029](adr/0029-microphone-capture-via-auhal.md) is the microphone capture choice (P1-06); [0030](adr/0030-system-audio-via-process-taps.md) is system audio through process taps (P1-07); [0034](adr/0034-meeting-detection.md) is meeting detection (P1-11); [0035](adr/0035-consent-flow-and-audio-controls.md) is the consent flow and audio controls (P1-12); [0036](adr/0036-embedding-engine.md) is the embedding engine (P1-15); [0037](adr/0037-ask-your-history-engine.md) is the "ask your history" engine (P1-20); [0038](adr/0038-phase1-daemon-wiring-and-audio-supervision.md) is the Phase 1 start order, audio supervision and health v2 (P1-23).
 
+## Phase 2
+
+Phase 2 ("Everywhere & Extensible") runs the Phase 0/1 product on macOS, Windows and Linux, and adds an egress firewall, opt-in redact-first cloud providers, lenses (WebAssembly plugins), structured memory, per-app adapters, visual search and suggestions. Everything below is the plan; each crate section says which prompt builds it. Phase 2 rules are marked [P2] in the master context (`.cursor/rules/aftersight.mdc`).
+
+### Phase 2 pipeline
+
+```
+┌──────────────────────────────── aftersightd (daemon) ─────────────────────────────────┐
+│                                                                                        │
+│  PLATFORM LAYER [P2]: KeyStore · SecurePerms · IpcTransport · SessionState · Power     │
+│     macOS: Keychain, UDS     Windows: CNG/TPM+DPAPI, named pipe   Linux: Secret        │
+│                                                                   Service, UDS        │
+│                                                                                        │
+│  SCREEN: Triggers ─► PrivacyGate ─► Grab ─► Diff ─► Text (AX | UIA | AT-SPI) / OCR     │
+│          (SCK | WGC | portal+PipeWire / X11)       (Vision | Windows.Media.Ocr |       │
+│                                                     Tesseract)                         │
+│  AUDIO:  AudioGate ─► (CoreAudio | WASAPI | PipeWire) ─► ring ─► VAD ─► STT ─► diarize │
+│                │                                                                       │
+│                ▼                                                                       │
+│  Scrubber + RegionRedactor ─► ASM1 media ─► DbWriter (single writer, SQLCipher)        │
+│                                               ▲                                        │
+│  Background (via Governor):                   │                                        │
+│   AppAdapters [P2] ─► frame_context ─────────►│                                        │
+│   EntityExtractor [P2] ─► entities, mentions ►│                                        │
+│   EpisodeBuilder [P2] ─► episodes ───────────►│                                        │
+│   EmbedIndexer (text) · VisionIndexer [P2] (redacted images ─► image_vec)              │
+│   SuggestionEngine [P2] (rules + optional local LLM) ─► suggestions (in-app only)      │
+│   LensHost [P2]: wasmtime components ─► capability broker ─► host fns                  │
+│        (query · storage(lens_key) · suggest · egress via broker)                       │
+│                                                                                        │
+│  RAG engine ─► LlmProvider: Ollama (loopback) │ Cloud [P2] (Anthropic, OpenAI, compat) │
+│                                     │                                                  │
+│  OUTBOUND PIPELINE [P2]:            ▼                                                  │
+│   payload builder (scrubbed only) ─► OutboundScrubber ─► Pseudonymizer ─► Preview /    │
+│   standing grant ─► EGRESS BROKER (allowlist, Offline mode, TLS policy) ─► Ledger      │
+│        ▲ also used by: ModelStore downloads, updater, cloud STT, lens egress           │
+│                                                                                        │
+│  API (axum): UDS 0600 | named pipe (owner SID) + optional 127.0.0.1 TCP               │
+│  scopes: read, read_audio, read_memory, chat, chat_cloud, control, admin · audit       │
+└──────────────┬──────────────────────────┬──────────────────────────┬───────────────────┘
+               ▼                          ▼                          ▼
+        aftersight CLI             aftersight mcp (stdio)      Tauri desktop app
+        (+ lens, memory,           (+ entities, episodes,      (macOS / Windows / Linux;
+         egress, cloud)             visual search; read-only)   memory, lenses, egress
+                                                                ledger, cloud preview)
+```
+
+Rules the diagram encodes:
+
+- Adapters run inline in the capture pipeline after scrub and before persist (≤ 2 ms per frame); everything else in "Background" yields to capture through the governor.
+- The only way captured content becomes an outbound request is payload builder → outbound scrubber → pseudonymizer → preview or grant → broker → ledger. Ollama is loopback and outside the broker.
+- Lenses see only what host functions return; their egress goes through the same outbound pipeline.
+
+### Phase 2 key hierarchy
+
+```
+Master Key (256-bit, random)
+   │  stored by OS keystore [P2]:
+   │    macOS   Keychain (kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
+   │    Windows non-exportable TPM key (Microsoft Platform Crypto Provider) wraps it;
+   │            fallback DPAPI (user scope, CRYPTPROTECT_UI_FORBIDDEN, app entropy)
+   │    Linux   Secret Service item (attributes: app=aftersight, v=1);
+   │            opt-in passphrase mode: Argon2id(passphrase) wraps it
+   │  HKDF-SHA256(info = "aftersight/v1/<class>")
+   ├── db_key             → SQLCipher (vectors, chat, [P2] entities, episodes, image_vec)
+   ├── media_root_key     → wrapped per-segment screen media keys
+   ├── audio_root_key     → wrapped per-segment audio keys
+   ├── secrets_key        → credential store ([P2] cloud provider API keys, portal token)
+   ├── token_hmac_key     → hashing API tokens
+   ├── audit_key          → HMAC chain over audit log ([P2] and egress ledger)
+   ├── lens_root_key      → [P2] activated: wrapped per-lens keys (KeyClass::Lens(LensId));
+   │                         uninstall = crypto-shred that lens's key
+   ├── pseudonym_key      → [P2] HMAC key for stable outbound pseudonyms ([PERSON_7])
+   ├── model_manifest_pk  → Ed25519 PUBLIC key compiled in (models)
+   ├── lens_publisher_pk  → [P2] Ed25519 PUBLIC key compiled in (first-party lenses);
+   │                         user-trusted publisher keys stored in SQLCipher
+   └── (reserved)         → sync_root_key (Phase 3), policy_pk (Phase 3)
+```
+
+P2-03 activates `KeyClass::LensRoot` and `KeyClass::Lens(LensId)`, adds `KeyClass::Pseudonym`, keeps `SyncRoot` reserved and adds `PolicyRoot` as reserved. Every Phase 0/1 derived key stays byte-identical (golden test). Keystore choices: [ADR 0042](adr/0042-windows-keystore.md) (Windows), [ADR 0043](adr/0043-linux-keystore-and-passphrase-mode.md) (Linux).
+
+### Phase 2 data model
+
+Migration 0004 (P2-03) creates every table below except `image_vec`, which is migration 0005 (P2-23). All are inside SQLCipher. Derived tables (marked †) are rebuildable from source data and deleted when their sources are forgotten or expire (P2-29).
+
+| Table | Purpose |
+|---|---|
+| `platform_info` | os, os_version, capture_backend (`sck` / `wgc` / `portal` / `x11`), keystore_kind, recorded_at |
+| `frame_context` † | frame_id, adapter_id, kind (`browser` / `editor` / `chat` / `email` / `issue` / `doc` / `terminal` / `meeting`), fields (JSON, scrubbed), confidence |
+| `entities` † | id, kind (`person` / `org` / `project` / `repo` / `ticket` / `doc` / `site` / `product`), canonical_name (scrubbed), aliases (JSON), first_seen, last_seen, mention_count, user_confirmed, hidden, source_classes (`screen` / `audio` bitmask) |
+| `entity_mentions` † | id, entity_id, source (`frame` / `transcript`), source_id, ts, span_start, span_end, extractor, confidence |
+| `entity_fts` † | FTS5 over entity canonical_name + aliases |
+| `episodes` † | id, started_at, ended_at, title (template, scrubbed), summary (nullable, local LLM, scrubbed), primary_app, project_entity_id, meeting_id, frame_count, boundary_reason |
+| `episode_entities` † | episode_id, entity_id, weight |
+| `image_vec` † | sqlite-vec virtual table (frame_id INTEGER PRIMARY KEY, embedding float[dim]) |
+| `image_index_state` † | frame_id, model_id, embedded_at, skipped_reason |
+| `suggestions` † | id, kind, created_at, expires_at, title (scrubbed), body (scrubbed), citations (JSON ids), source (`engine` / `lens:<id>`), state (`new` / `seen` / `dismissed` / `snoozed`), feedback |
+| `egress_ledger` | id, ts, purpose (`model_download` / `update_check` / `cloud_llm` / `cloud_stt` / `lens:<id>`), host, bytes_out, bytes_in, data_classes (bitmask), redaction_count, pseudonym_count, payload_sha256, approval (`preview` / `grant:<id>` / `system`), outcome, hmac_chain. Never the payload. |
+| `egress_grants` | id, purpose, provider, data_classes, max_requests, max_bytes, expires_at, created_at, revoked_at |
+| `cloud_providers` | id, kind (`anthropic` / `openai` / `openai_compat` / `stt_*`), base_url, model, secret_ref, enabled, created_at. The key itself is in `aftersight-secrets`. |
+| `lenses` | id, publisher_key_id, version, manifest (JSON), wasm_sha256, granted_caps (JSON), state (`enabled` / `disabled` / `quarantined`), installed_at, wrapped_key |
+| `lens_storage` † | lens_id, key, value (encrypted with the per-lens key), source_refs (JSON), updated_at |
+| `lens_runs` | id, lens_id, trigger, started_at, duration_ms, fuel_used, mem_peak, outcome, error_code |
+| `trusted_publishers` | key_id, public_key, display_name, added_at, added_by |
+
+Indexes (P2-03): `entity_mentions(entity_id)`, `entity_mentions(source, source_id)`, `episodes(started_at)`, `frame_context(frame_id)`, `suggestions(state, created_at)`, `egress_ledger(ts)`, `lens_runs(lens_id, started_at)`.
+
+Settings schema 3 (P2-03) adds the sections `egress`, `cloud`, `lenses`, `memory`, `vision`, `mcp` and `platform`. Env and CLI overrides stay stricter-only: they can turn Offline mode on, never off, and can never enable a cloud provider, unsigned lenses, suggestions or `mcp.share_people`. Token scopes add `read_memory` and `chat_cloud`; no existing token gains a scope.
+
+### Phase 2 ADR numbers
+
+The Phase 2 plan names its ADRs 0019–0033, but those numbers were already used by Phases 0 and 1. The Phase 2 ADRs are numbered 0041–0055. When a Phase 2 prompt says "ADR 00NN", use this table. New ADRs written during Phase 2 take the next free number from 0056.
+
+| Plan says | File | Built by |
+| --- | --- | --- |
+| ADR 0019 | [0041-platform-abstraction-and-conformance.md](adr/0041-platform-abstraction-and-conformance.md) | P2-04, P2-05, P2-08 |
+| ADR 0020 | [0042-windows-keystore.md](adr/0042-windows-keystore.md) | P2-05 |
+| ADR 0021 | [0043-linux-keystore-and-passphrase-mode.md](adr/0043-linux-keystore-and-passphrase-mode.md) | P2-08 |
+| ADR 0022 | [0044-windows-capture-api.md](adr/0044-windows-capture-api.md) | P2-06, P2-07 |
+| ADR 0023 | [0045-linux-capture-wayland-x11.md](adr/0045-linux-capture-wayland-x11.md) | P2-09, P2-10 |
+| ADR 0024 | [0046-single-egress-broker.md](adr/0046-single-egress-broker.md) | P2-01, P2-11 |
+| ADR 0025 | [0047-redact-first-cloud.md](adr/0047-redact-first-cloud.md) | P2-12, P2-13 |
+| ADR 0026 | [0048-pseudonymization.md](adr/0048-pseudonymization.md) | P2-12 |
+| ADR 0027 | [0049-cloud-stt-per-meeting.md](adr/0049-cloud-stt-per-meeting.md) | P2-14 |
+| ADR 0028 | [0050-lens-runtime-wasmtime-wit.md](adr/0050-lens-runtime-wasmtime-wit.md) | P2-15 |
+| ADR 0029 | [0051-lens-signing-and-capabilities.md](adr/0051-lens-signing-and-capabilities.md) | P2-16, P2-17 |
+| ADR 0030 | [0052-entity-extraction-local-only.md](adr/0052-entity-extraction-local-only.md) | P2-21 |
+| ADR 0031 | [0053-visual-search-model.md](adr/0053-visual-search-model.md) | P2-23 |
+| ADR 0032 | [0054-suggestions-never-act.md](adr/0054-suggestions-never-act.md) | P2-22 |
+| ADR 0033 | [0055-local-only-build-flavor.md](adr/0055-local-only-build-flavor.md) | P2-01, P2-13, P2-30 |
+
+Careful: the Phase 2 plan's "ADR 0023" (Linux capture) is file 0045. File [0023](adr/0023-no-cloud-in-phase1.md) is the Phase 1 "no cloud" decision, superseded for Phase 2 by 0047.
+
+### Platform traits per OS
+
+Which OS API backs each `aftersight-platform` trait and each capture/audio trait. These are the planned APIs; each implementing prompt verifies names and minimum versions against the vendor's current documentation and records them in its ADR's "As built" section. See [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for OS versions and limits.
+
+| Trait | macOS (moved in P2-04) | Windows (P2-05 – P2-07) | Linux (P2-08 – P2-10) |
+| --- | --- | --- | --- |
+| `KeyStore` | Keychain, `WhenUnlockedThisDeviceOnly` | Microsoft Platform Crypto Provider (TPM, CNG) wraps the key; DPAPI user scope fallback | Secret Service (D-Bus; Secret portal in Flatpak); opt-in Argon2id passphrase mode |
+| `SecurePerms` | POSIX `0700`/`0600`, symlink and owner checks | Protected owner-only DACL (+ SYSTEM); refuses network shares and OneDrive-synced folders | POSIX `0700`/`0600`; refuses NFS/CIFS/FUSE (statfs) and world-writable parents |
+| `IpcTransport` | Unix socket `0600`, peer uid via `peer_cred` | Named pipe `\\.\pipe\aftersight-<hash(SID)>`, `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS`, owner-SID DACL; client checks server image and signer | Unix socket in `$XDG_RUNTIME_DIR/aftersight/`, `SO_PEERCRED` |
+| `SessionState` | `NSWorkspace` / distributed notifications (lock, sleep, display sleep) | `WTSRegisterSessionNotification` (lock, unlock, remote connect, console disconnect) | logind `LockedHint`, `Lock`/`Unlock`, `PrepareForSleep`; `org.freedesktop.ScreenSaver` / `org.gnome.ScreenSaver` fallback |
+| `PowerSource` | IOKit power sources, Low Power Mode, thermal state | `GetSystemPowerStatus`, suspend/resume notification, battery saver; thermal usually unknown | UPower over D-Bus; `/sys/class/thermal` best effort |
+| `ProcessIdentity` | libproc + code signature (team id) | `QueryFullProcessImageNameW` + `WinVerifyTrust` signer | `/proc/<pid>/exe`; no code signer (package ownership instead) |
+| `Autostart` | `SMAppService` login item (plist in the app bundle) | HKCU `Run` key (default) or Task Scheduler logon task; never a service | systemd `--user` unit (hardened) + XDG autostart for the tray app |
+| `ScreenSource` | ScreenCaptureKit (`SCScreenshotManager`), `SCContentFilter` exclusion | Windows.Graphics.Capture, per-window default; monitor mode skips when an excluded window is visible | xdg-desktop-portal ScreenCast + PipeWire (Wayland); x11rb XComposite + XShm (X11) |
+| `TextSource` | Accessibility (AX), secure fields never read | UI Automation, `IsPassword` never read | AT-SPI2, `ROLE_PASSWORD_TEXT` never read |
+| `OcrEngine` | Vision `VNRecognizeTextRequest` | `Windows.Media.Ocr` | Tesseract (traineddata in the signed manifest) |
+| `TriggerSource` | `NSWorkspace` notifications, AX observers, idle from event source | `SetWinEventHook` (foreground, name change, minimize end), `GetLastInputInfo` | X11 `PropertyNotify`; AT-SPI focus events (Wayland); ScreenSaver idle time / idle-notify |
+| `AudioSource` (mic) | CoreAudio AUHAL ([ADR 0029](adr/0029-microphone-capture-via-auhal.md)) | WASAPI shared mode, `IMMNotificationClient` | PipeWire capture stream on the default source |
+| `AudioSource` (system) | Core Audio process taps ([ADR 0030](adr/0030-system-audio-via-process-taps.md)) | WASAPI process loopback (include meeting app / exclude own tree); pause while an excluded app plays | PipeWire links to individual app output nodes (never the sink monitor) |
+| Meeting signals | Known apps, browser URL, mic-in-use by others | Known exes/AUMIDs, browser URL, other capture sessions on the endpoint | Known binaries/app ids, AT-SPI URL, other input streams on the default source |
+
+No implementation installs a keyboard hook, reads raw input, or opens `/dev/input` ([ADR 0012](adr/0012-no-keystroke-logging.md)).
+
 ## Dependency direction
 
 Ranks increase toward the composition root. A workspace crate may depend on a crate of strictly lower rank. An edge to the same rank or a higher rank is forbidden. Phase 2 (Prompt 01) inserted `aftersight-platform` and `aftersight-egress` and moved `aftersight-llm` above the new memory crates; every Phase 1 edge still points down.
@@ -887,26 +1043,220 @@ Dependencies forbidden (enforced by `scripts/check_deps.py`): `aftersight-audio`
 
 ### Phase 2 crates
 
-Added as skeletons in Phase 2 Prompt 01: a `//!` header (purpose, invariants, must never) and safety attributes, no behaviour and no dependencies. Later prompts fill them in.
+Added as skeletons in Phase 2 Prompt 01: a `//!` header (purpose, invariants, must never) and safety attributes, no behaviour and no dependencies yet. The sketches below are the plan each later prompt builds to. "Dependencies allowed" is the most a crate may take. In "Dependencies forbidden", edges that point up or sideways, and the named bans in [Dependency direction](#dependency-direction), fail `scripts/check_deps.py`; the rest are review rules, and a prompt that needs one adds it to `BANNED` in the same change.
 
-| Crate | Responsibility | `unsafe` rule |
-| --- | --- | --- |
-| `aftersight-platform` | OS-neutral traits (`KeyStore`, `SecurePerms`, `IpcTransport`, `SessionState`, `PowerSource`, `ProcessIdentity`) and the conformance suite. | `#![deny(unsafe_code)]` at the root; `#[allow(unsafe_code)]` only on the `macos`, `windows` and `linux` modules, each compiled only on its OS, each with `#![deny(unsafe_op_in_unsafe_fn)]`. |
-| `aftersight-egress` | The only outbound network path: broker, per-purpose allowlist, Offline mode (on by default), ledger, TLS policy. | `#![forbid(unsafe_code)]` |
-| `aftersight-capture-windows` | Windows.Graphics.Capture, UI Automation, Windows.Media.Ocr, WinEvent hooks, WTS session state. | `#![deny(unsafe_op_in_unsafe_fn)]`; `forbid(unsafe_code)` off Windows. |
-| `aftersight-capture-linux` | Portal ScreenCast + PipeWire, X11 fallback, AT-SPI2, Tesseract, logind / ScreenSaver. | `#![deny(unsafe_op_in_unsafe_fn)]`; `forbid(unsafe_code)` off Linux. |
-| `aftersight-audio-windows` | WASAPI microphone and process loopback. | as capture-windows |
-| `aftersight-audio-linux` | PipeWire microphone and per-app capture. | as capture-linux |
-| `aftersight-vision` | Image embeddings over already-redacted screenshots, image indexer. | `#![forbid(unsafe_code)]` |
-| `aftersight-adapters` | Per-app structured context extractors (pure functions). | `#![forbid(unsafe_code)]` |
-| `aftersight-memory` | Entities, mentions, episodes, suggestion engine; defines `Summarizer`. | `#![forbid(unsafe_code)]` |
-| `aftersight-lens` | wasmtime host, WIT interface, manifests, signing, capability broker, per-lens storage. | `#![forbid(unsafe_code)]` (wasmtime's `unsafe` is reviewed as a dependency) |
-
-Each `*-windows` crate compiles to an empty library off Windows, and each `*-linux` crate off Linux, with the same pattern as `aftersight-capture-macos`. `scripts/check-headers.sh` enforces the attributes above.
+Each `*-windows` crate compiles to an empty library off Windows, and each `*-linux` crate off Linux, with the same pattern as `aftersight-capture-macos`. `scripts/check-headers.sh` enforces the `unsafe` attributes.
 
 CI runs a matrix of macos-14, windows-2022 and ubuntu-24.04: format, clippy, unit tests, and the source checks (headers, dependency direction, `no-cfg-os.sh`, `single-egress.sh`). macOS and Linux build the whole workspace. Windows builds the crates in `scripts/ci/windows-crates.txt`: the Phase 0/1 crates (`fs`, `config`, `core`, `crypto`, `secrets`, `db`, `models`, `audio`, `api`, `cli`, `daemon`) use Unix-only APIs without a Windows path. Prompt 04 moves those behind `aftersight-platform` traits and Prompt 05 adds the Windows implementations, and the list grows until the Windows leg can build `--workspace`. Linux system packages come from one pinned script, `scripts/ci/install-linux-deps.sh`.
 
-`aftersight-llm` features (Phase 2 Prompt 01): `cloud-providers` is on by default and holds an empty `cloud` module until Prompt 13. `local-only` builds compile every cloud provider out (`cargo build -p aftersight-daemon --no-default-features --features local-only`, or `just local-only`). Enabling both is a compile error: "local-only and cloud-providers are mutually exclusive". `aftersight-api` depends on `aftersight-llm` without default features; the daemon's `cloud-providers` and `local-only` features choose the flavor.
+#### aftersight-platform
+
+Responsibility: OS-neutral traits for every OS service the daemon needs, their macOS, Windows and Linux implementations, and the platform conformance suite ([ADR 0041](adr/0041-platform-abstraction-and-conformance.md)). Built by P2-04 (traits, macOS move), P2-05 (Windows), P2-08 (Linux). The per-OS APIs are in [Platform traits per OS](#platform-traits-per-os).
+
+```rust
+trait KeyStore: Send + Sync {
+    fn load_or_create_master(&self, deadline: Instant) -> Result<SecretBox<[u8; 32]>, KeyStoreError>;
+    fn delete_master(&self) -> Result<(), KeyStoreError>;
+    fn kind(&self) -> KeyStoreKind;                 // Keychain | Tpm | Dpapi | SecretService | Passphrase
+    fn is_available(&self) -> Availability;         // Ready | Locked | Missing | Unsupported { reason }
+}
+trait SecurePerms   { fn secure_dir(&self, p: &Path) -> Result<()>; fn secure_file(&self, p: &Path) -> Result<()>;
+                      fn verify(&self, p: &Path) -> PermReport; }  // owner-only, inherited ACEs, world-writable parent, network/synced mount
+trait IpcTransport  { fn bind(&self, name: &str) -> Result<Listener>; fn connect(&self, name: &str) -> Result<Stream>;
+                      fn peer_identity(&self, s: &Stream) -> Result<PeerIdentity>; }  // uid/sid, pid, exe; audit only
+trait SessionState  { fn is_locked(&self) -> bool; fn is_remote_session(&self) -> bool;
+                      fn is_fast_user_switched_away(&self) -> bool; fn events(&self) -> BoxStream<'static, SessionEvent>; }
+trait PowerSource   { fn on_battery(&self) -> bool; fn battery_pct(&self) -> Option<u8>;
+                      fn low_power_mode(&self) -> bool; fn thermal(&self) -> ThermalState; }
+trait ProcessIdentity { fn exe_path(&self, pid: u32) -> Result<PathBuf>; fn code_signer(&self, pid: u32) -> Option<SignerId>; }
+trait Autostart     { fn install(&self) -> Result<()>; fn uninstall(&self) -> Result<()>; }
+fn current() -> Platform;   // the implementations for this OS, chosen at compile time inside this crate only
+```
+
+Invariants: `Locked` and `Missing` are reported, never replaced with a new key; unsafe only in the `macos`, `windows` and `linux` modules; every OS call that can hang has a timeout.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-fs`. External: OS bindings (`objc2`/`security-framework` on macOS, `windows` on Windows, `rustix`, `zbus` and a Secret Service client on Linux), `secrecy`, `zeroize`, `argon2` (Linux passphrase mode).
+
+Dependencies forbidden: every crate at rank 4 and above (`crypto`, `secrets`, `scrub`, `egress`, `db`, capture, audio, ...). `aftersight-lens` may not depend on it.
+
+#### aftersight-egress
+
+Responsibility: the only outbound network path; broker, per-purpose allowlists, Offline mode, TLS and proxy policy, ledger, kill switch ([ADR 0046](adr/0046-single-egress-broker.md)). Built by P2-11 (P2-12 adds payload and approval types; P2-25 wires it).
+
+```rust
+struct EgressBroker;
+impl EgressBroker {
+    async fn request(&self, req: EgressRequest) -> Result<EgressResponse, EgressError>;
+    fn set_offline(&self, on: bool, actor: AdminActor);   // audited; tray shows it
+    fn panic_stop(&self);                                  // cancel in flight, Offline on, admin to reverse
+    fn status(&self) -> EgressStatus;                      // offline, last_24h counts by purpose
+}
+struct EgressRequest { purpose: Purpose, method: Method, url: Url, headers: SafeHeaders,
+                       body: OutboundBody, data_classes: DataClasses, approval: ApprovalToken }
+enum Purpose { ModelDownload, UpdateCheck, CloudLlm { provider_id }, CloudStt { provider_id }, Lens { lens_id } }
+enum OutboundBody { NoUserContent(Bytes) /* crate-private ctor */, Approved(OutboundPayload) /* from the pipeline only */ }
+struct ApprovalToken;   // single-use, bound to the payload SHA-256; minted by preview or grant only
+enum EgressError { Offline, HostNotAllowed, PrivateAddress, Redirect, Timeout, TooLarge, RateLimited, Cancelled, Tls, NeedsApproval }
+```
+
+Invariants: Offline mode on by default; proxies only from settings, env proxies ignored; loopback, private and link-local answers refused; every request ledgered with the payload hash, never the payload.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-fs`, `aftersight-platform`, `aftersight-crypto` (ledger HMAC chain), `aftersight-secrets` (proxy credentials), `aftersight-scrub` (payload types). External: one HTTP client (reqwest or hyper) with rustls and `rustls-platform-verifier`. The ledger is written through a sink trait the daemon implements with the DB writer, since `aftersight-db` is above this crate.
+
+Dependencies forbidden: `aftersight-models` and everything above it. It is the only crate allowed an HTTP client (`scripts/ci/single-egress.sh`).
+
+#### aftersight-capture-windows
+
+Responsibility: `ScreenSource`, `TextSource`, `OcrEngine` and `TriggerSource` on Windows: Windows.Graphics.Capture (per-window default), UI Automation, Windows.Media.Ocr, WinEvent hooks ([ADR 0044](adr/0044-windows-capture-api.md)). Built by P2-06. Empty off Windows.
+
+```rust
+struct WgcScreenSource;        // impl ScreenSource; window | monitor mode; FrameSkipped { ExcludedVisible }
+struct UiaTextSource;          // impl TextSource; never reads IsPassword elements; browser URL from data file
+struct WinOcrEngine;           // impl OcrEngine; Degraded(NoOcrLanguage)
+struct WinEventTriggers;       // impl TriggerSource; no keyboard hook, no raw input
+fn set_exclude_from_capture(hwnd: Hwnd);   // WDA_EXCLUDEFROMCAPTURE for our own windows
+```
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-governor`, `aftersight-capture`, `aftersight-platform`. External: `windows`. Dev: as `aftersight-capture-macos`.
+
+Dependencies forbidden: `aftersight-db`, `aftersight-api`, `aftersight-llm`, `aftersight-egress`, other OS backends, `aftersight-secrets`.
+
+#### aftersight-capture-linux
+
+Responsibility: the same traits on Linux: portal ScreenCast + PipeWire (Wayland), x11rb (X11), AT-SPI2, Tesseract, logind/ScreenSaver triggers ([ADR 0045](adr/0045-linux-capture-wayland-x11.md)). Built by P2-09. Empty off Linux.
+
+```rust
+enum LinuxBackend { Portal, X11 }          // platform.linux.capture_backend = auto | portal | x11
+struct PortalScreenSource;                 // persistent restore token kept in aftersight-secrets via the daemon
+struct X11ScreenSource;                    // focused window by default
+struct AtspiTextSource;                    // never reads ROLE_PASSWORD_TEXT; Degraded(NoAx)
+struct TesseractOcr;                       // traineddata via VerifiedModelPath (kind `ocr`)
+struct LinuxTriggers;                      // PropertyNotify / AT-SPI focus; no /dev/input
+```
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-governor`, `aftersight-capture`, `aftersight-platform`, `aftersight-models` (verified OCR data paths). External: `ashpd`, `pipewire`, `x11rb`, `atspi`/`zbus`, a Tesseract binding.
+
+Dependencies forbidden: as `aftersight-capture-windows`. The restore token is handed in by the daemon; this crate never opens the secrets store.
+
+#### aftersight-audio-windows
+
+Responsibility: `AudioSource` and meeting signals on Windows: WASAPI microphone, process loopback for system audio, device-change notifications ([ADR 0044](adr/0044-windows-capture-api.md)). Built by P2-07. Empty off Windows.
+
+```rust
+struct WasapiMic;                 // impl AudioSource; RT callback copies into the SPSC ring only
+struct ProcessLoopback;           // include (meeting app tree) | exclude (own tree); pauses while an excluded app renders
+struct WinMeetingSignals;         // known exes/AUMIDs, mic in use by others
+```
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-governor`, `aftersight-audio`, `aftersight-platform`. External: `windows`.
+
+Dependencies forbidden: `aftersight-db`, `aftersight-api`, `aftersight-llm`, `aftersight-egress`, `aftersight-secrets`, other OS backends. Never endpoint loopback.
+
+#### aftersight-audio-linux
+
+Responsibility: `AudioSource` and meeting signals on PipeWire: default-source microphone, per-app output-node capture (never the sink monitor) ([ADR 0045](adr/0045-linux-capture-wayland-x11.md)). Built by P2-10. Empty off Linux.
+
+```rust
+struct PipeWireMic;               // default source; restart on default.audio.source change
+struct PerAppCapture;             // links app output nodes except excluded apps and our own; RT-safe mixer
+struct LinuxMeetingSignals;       // binaries/app ids, other input streams on the default source
+```
+
+Dependencies allowed and forbidden: as `aftersight-audio-windows`, with `pipewire` instead of `windows`.
+
+#### aftersight-vision
+
+Responsibility: image embeddings of stored, already-redacted screenshots; text-to-image queries; the background `VisionIndexer`; visual search and "find similar" ([ADR 0053](adr/0053-visual-search-model.md)). Built by P2-23.
+
+```rust
+trait ImageEmbedder: Send + Sync { fn embed(&self, img: &RgbImage) -> Result<Vec<f32>, VisionError>; fn model_id(&self) -> &str; fn dim(&self) -> usize; }
+trait TextToImageEmbedder: Send + Sync { fn embed_query(&self, text: &str) -> Result<Vec<f32>, VisionError>; }
+struct OnnxClip;                   // both towers; CoreML / DirectML EPs where available, CPU fallback
+struct VisionIndexer;              // WorkClass::Vision, recent first, paused on battery, dedupe by perceptual hash, 1M cap
+fn visual_search(q: VisualQuery) -> Result<Vec<FrameHit>, VisionError>;   // via aftersight-db's vector search
+```
+
+Invariants: never embeds raw capture buffers; vectors only in `image_vec` inside SQLCipher; no vector is returned by any API.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-crypto` (decrypt ASM1 in memory), `aftersight-models` (verified model paths), `aftersight-db`, `aftersight-governor`. External: `ort`, `image`.
+
+Dependencies forbidden: `aftersight-capture` and `aftersight-audio` (siblings; it reads stored images only), `aftersight-embed` (sibling), OS backends, `aftersight-egress`, `aftersight-secrets`, `aftersight-llm`, `aftersight-api`.
+
+#### aftersight-adapters
+
+Responsibility: pure per-app extractors that turn a scrubbed snapshot into `FrameContext` (browser, editor, chat, email, terminal, meeting, doc), identical on every OS through an app-identity mapping file. Built by P2-20.
+
+```rust
+trait AppAdapter: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn matches(&self, app: &AppIdentity, meta: &SnapshotMeta) -> bool;
+    fn extract(&self, snap: &ScrubbedSnapshot) -> Option<FrameContext>;   // ≤ 2 ms; overruns skipped and counted
+}
+struct AppIdentity;      // unifies macOS bundle ids, Windows exe/AUMID, Linux desktop ids (adapters/apps.toml)
+fn registry(settings: &AdapterSettings) -> Vec<Box<dyn AppAdapter>>;   // terminal_commands off by default
+```
+
+Invariants: no I/O, no clock, no network, no OS types; terminal command text is not extracted by default.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-scrub` (re-scrub fields), `aftersight-capture` (snapshot types). External: pure-Rust parsing only (`url`, `regex`, `serde`).
+
+Dependencies forbidden: OS backends, `aftersight-db`, `aftersight-egress`, `aftersight-llm`, `aftersight-memory`, any I/O crate.
+
+#### aftersight-memory
+
+Responsibility: entities and mentions (local extraction and resolution), episodes, and the suggestion engine; defines the `Summarizer` trait that `aftersight-llm` implements ([ADR 0052](adr/0052-entity-extraction-local-only.md), [ADR 0054](adr/0054-suggestions-never-act.md)). Built by P2-21 (entities), P2-22 (episodes, suggestions).
+
+```rust
+trait Summarizer: Send + Sync {                 // implemented in aftersight-llm (local only in Phase 2); wired by the daemon
+    fn summarize(&self, episode: &EpisodeInput, cancel: CancellationToken) -> BoxFuture<'_, Result<String, SummaryError>>;
+}
+struct EntityExtractor;      // deterministic + local NER (kind `ner`); never [REDACTED:*]; no enrichment
+struct Resolver;             // normalize, aliases, fuzzy within kind; user rules (merge, split, hide, never-track) win
+struct EpisodeBuilder;       // idle > 10 min, meetings, sustained project change; finalized within 2 min
+struct SuggestionEngine;     // off by default; rules with citations; caps, quiet hours, expiry
+enum SuggestionAction { Open, Dismiss, Snooze, NotUseful }   // nothing else, by type
+```
+
+Invariants: everything derived and rebuildable; person entities obey `memory.people_entities`, block rules and scopes; OS notifications generic only.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-scrub`, `aftersight-models` (NER model), `aftersight-db`, `aftersight-governor`, `aftersight-embed` (optional similarity), `aftersight-adapters`. External: `ort` (NER), `strsim`, `unicode-normalization`.
+
+Dependencies forbidden: `aftersight-llm` (summaries go through `Summarizer`; also forbidden by rank), OS backends, `aftersight-egress`, `aftersight-secrets`, `aftersight-lens`, `aftersight-api`.
+
+#### aftersight-lens
+
+Responsibility: the lens host: wasmtime engine and limits, the WIT world `aftersight:lens@0.1.0`, package verification, the capability broker, per-lens encrypted storage, run accounting ([ADR 0050](adr/0050-lens-runtime-wasmtime-wit.md), [ADR 0051](adr/0051-lens-signing-and-capabilities.md)). Built by P2-15 (host), P2-16 (packages), P2-17 (host API), P2-19 (red-team harness).
+
+```rust
+struct LensHost;            // Engine: pooling allocator, epoch 10 ms, fuel; ResourceLimiter 64 MB; 5 s / 30 s wall
+impl LensHost {
+    fn install(&self, pkg: &[u8], consent: CapabilityGrant) -> Result<LensId, LensError>;   // verify sig + imports vs caps
+    fn update(&self, pkg: &[u8]) -> Result<UpdateOutcome, LensError>;                       // NeedsReconsent { diff }
+    async fn invoke(&self, id: LensId, event: LensEvent) -> Result<RunSummary, LensError>;
+    fn uninstall(&self, id: LensId) -> Result<(), LensError>;                               // crypto-shred lens key
+}
+enum Capability { ReadScreen, ReadAudio, ReadMemory, ReadPeople, Storage, Suggest, Schedule(Cadence),
+                  Egress(Hostname), LlmLocal, /* reserved, always refused: */ Act(String) }
+trait LensData;             // host-side data access the daemon implements over the read pool, scope-checked
+trait LensEgress;           // implemented by the daemon over the outbound pipeline + broker
+```
+
+Invariants: no WASI filesystem, sockets, environment or fine clocks; data in and out is untrusted; `#![forbid(unsafe_code)]`.
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-crypto` (per-lens keys, encrypted cache), `aftersight-scrub` (re-scrub outputs, payload builder), `aftersight-db` (lens tables), `aftersight-governor`, `aftersight-memory` and `aftersight-llm` types (queries, `llm:local`). External: `wasmtime` (pinned), `wasmtime-wasi` with only the linked interfaces, `ed25519-dalek`, `tar` (hardened reader).
+
+Dependencies forbidden: `aftersight-capture`, `aftersight-audio`, `aftersight-platform`, every OS backend, `aftersight-egress` directly (egress through the `LensEgress` trait the daemon wires), `aftersight-secrets`, `aftersight-api`.
+
+#### Phase 2 changes to Phase 0/1 crates
+
+- **aftersight-llm** (P2-01, P2-13, P2-22): features `cloud-providers` (default; holds the `cloud` module, empty until P2-13) and `local-only`; both together is `compile_error!("local-only and cloud-providers are mutually exclusive")`. `aftersight-api` depends on it without default features; the daemon's `cloud-providers`/`local-only` features pick the flavor ([ADR 0055](adr/0055-local-only-build-flavor.md)). P2-13 adds `AnthropicProvider`, `OpenAiProvider`, `OpenAiCompatProvider` whose only input is an approved `OutboundPayload` (no DB access, no tools). P2-22 implements `aftersight_memory::Summarizer` with the local engine. It may then depend on `aftersight-memory` (types) and `aftersight-egress` (through a trait wired by the daemon); the ban on `aftersight-secrets` is lifted only for provider keys in P2-13.
+- **aftersight-scrub** (P2-12): `OutboundPayloadBuilder`, `OutboundScrubber`, `Pseudonymizer`.
+- **aftersight-crypto** (P2-03): `KeyClass::LensRoot`, `Lens(LensId)`, `Pseudonym`; `PolicyRoot` reserved; keystore access moves to `aftersight-platform` (P2-04).
+- **aftersight-config** (P2-03): schema 3 sections; stricter-only overrides for the new privacy settings.
+- **aftersight-db** (P2-03, P2-23, P2-24, P2-29): migrations 0004/0005, read queries, lifecycle for every new table.
+- **aftersight-models** (P2-11, P2-21, P2-23, P2-09): downloads through the broker; model kinds `ner`, `image_embed`, `ocr`.
+- **aftersight-api** (P2-05, P2-24, P2-26): named-pipe transport on Windows via `IpcTransport`; scopes `read_memory`, `chat_cloud`; memory, visual, egress, cloud, preview, grant and lens routes; MCP v3.
+- **aftersight-daemon** (P2-25): start order platform checks → keys → DB → egress → model verification → governor → screen → audio → adapters → indexers → memory → suggestions → lenses → LLM providers → API; a Phase 2 failure never stops screen capture.
 
 ## Desktop app and TypeScript client
 

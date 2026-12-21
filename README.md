@@ -71,6 +71,8 @@ For Cursor, add `{"mcpServers":{"aftersight":{"command":"aftersight","args":["mc
 
 ## Build
 
+Supported OS versions and per-OS limits are in [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md).
+
 Install the stable toolchain pinned in `rust-toolchain.toml` (Rust 1.100.0, with `rustfmt` and `clippy`). From the repository root:
 
 ```bash

@@ -2,7 +2,7 @@
 
 Aftersight keeps a history of what was on your Mac so you can search it later. It runs on this computer. It does not have an account, and it does not upload your screenshots or the text from them.
 
-This page is the plain-language version of what Aftersight does. The screen sections describe Phase 0. The [audio](#audio-is-off-until-you-turn-it-on), [speaker](#speaker-names), [meeting deletion](#how-to-delete-a-meeting), [search](#search-by-meaning), and [chat](#chat-runs-only-on-your-mac) sections describe Phase 1. The design detail is in the [architecture](ARCHITECTURE.md) and the [threat model](THREAT_MODEL.md).
+This page is the plain-language version of what Aftersight does. The screen sections describe Phase 0. The [audio](#audio-is-off-until-you-turn-it-on), [speaker](#speaker-names), [meeting deletion](#how-to-delete-a-meeting), [search](#search-by-meaning), and [chat](#chat-runs-only-on-your-mac) sections describe Phase 1. The [Phase 2](#phase-2-windows-linux-cloud-lenses-and-memory) sections describe Windows and Linux, Offline mode, optional cloud AI, lenses, people and projects in your memory, visual search and suggestions (version 0.3.0, in development). The design detail is in the [architecture](ARCHITECTURE.md) and the [threat model](THREAT_MODEL.md).
 
 ## When recording starts
 
@@ -194,3 +194,118 @@ No account. No sync to your other computers. No upload of screenshots, text, aud
 The background service sends nothing you captured over the network. It connects only when you ask: when you install a speech, voice, or search model (in the app or with `aftersight models install`), it downloads that file from the publisher's address listed in Aftersight's signed model list (Hugging Face or GitHub) and checks it against a fixed fingerprint before using it. The voice-activity model is downloaded as part of turning audio on; every other model waits until you choose it. These downloads contain nothing captured. Chat talks to Ollama on your own Mac, which is not a network connection to anyone else.
 
 The app itself connects only when you press **Check for updates** in Settings: it asks GitHub for the latest release's description and, if you then choose **Install and restart**, downloads that release. Those requests contain nothing captured and no identifier of yours beyond what any HTTPS request to GitHub carries (your IP address). Nothing checks for updates in the background.
+
+## Phase 2: Windows, Linux, cloud, lenses and memory
+
+These sections describe Phase 2 (version 0.3.0), which is in development. Until it ships, the sections above describe what Aftersight does: nothing captured leaves your computer. Everything in Phase 2 that could send data anywhere is **off until you turn it on**.
+
+### Offline mode
+
+Offline mode is **on** when you install Aftersight. While it is on, Aftersight sends nothing over the network except a model download or an update check that you start yourself. Cloud AI providers and lenses that want network access are blocked, with a clear message saying why.
+
+Turning Offline mode off is a deliberate step in **Privacy → Network**. It is recorded in the audit log and shown in the tray. Turning it off does not send anything by itself. It only allows the things you set up next: a cloud provider you add, or a lens you allowed to reach a named website. Each of those still needs your approval (below).
+
+**Stop all network activity** in the tray cancels anything in progress at once and turns Offline mode back on.
+
+Aftersight ignores proxy settings from environment variables such as `HTTPS_PROXY`. If you need a proxy, set it in Privacy → Network; its password is kept in Aftersight's encrypted credential store.
+
+### What a cloud AI provider receives
+
+You can add a cloud AI provider (Anthropic, OpenAI, or a compatible service you name) to get answers from a larger model than your computer can run. You enter the API key in the app. It is stored encrypted, never in a settings file, and never shown again.
+
+When you ask a question with a cloud provider, it receives:
+
+- your question;
+- the pieces of your history Aftersight found to answer it, as text, **after** secrets were removed a second time with stricter rules (email addresses, phone numbers, postal addresses, bank and ID numbers, internal server names and file paths with user names are removed too);
+- with **pseudonyms** on (the default), people's names, email addresses and phone numbers replaced by placeholders such as `[PERSON_7]`. The same person gets the same placeholder within one question. Aftersight puts the real names back only on your screen; the provider never sees the mapping, and it is thrown away after the answer.
+
+A cloud provider **never** receives:
+
+- screenshots or any image;
+- audio, unless you use cloud speech-to-text for one meeting (below);
+- transcripts of what people said, unless you turn on **Send audio transcripts** in the provider settings;
+- anything from apps or websites on your **local-only** list (banking, health, password managers and government sites are on it by default; you can add more);
+- search vectors of any kind, your keys, or your Aftersight settings.
+
+Placeholders hide names, not context. If the text says "my manager at the Lisbon office", the provider may still work out who that is. Check the preview.
+
+Once text reaches a provider, it is under that provider's rules: how long they keep it, whether they train on it, and how they answer legal requests. Aftersight cannot delete it from their servers. Settings link each provider's own policy page. Forgetting a time range in Aftersight tells you if any of it was sent to a cloud provider, and links the provider's deletion page.
+
+Cloud spending starts blocked: the monthly budget is $0 until you set one.
+
+### The preview and standing grants
+
+Before anything goes to a cloud provider, Aftersight shows you **exactly the text that will be sent**, after secrets were removed and names replaced. Placeholders are highlighted, and you can see the size and estimated cost. You can untick any item to leave it out, approve, or cancel. Nothing is sent until you approve, and what is sent is byte-for-byte what you saw.
+
+If previewing every question is too slow, you can create a **standing grant** in the app (never from the command line or an AI assistant). A grant is limited by provider, by what kinds of data it may include, by a maximum number of requests and bytes, and by an end date no more than 30 days away. Each use is counted and logged. You can revoke a grant at any time, and it stops at once. A grant never covers audio transcripts unless you say so when you create it.
+
+### The egress ledger
+
+Every network request Aftersight makes, or refuses to make, is listed in **Privacy → Network → Ledger**: when, why (model download, update check, cloud chat, cloud speech-to-text, or which lens), which website, how many bytes went out and came back, what kinds of data were included, how many secrets were removed and names replaced, whether you approved it by preview or a grant, and whether it succeeded.
+
+The ledger **never stores what was sent**. It stores a fingerprint (SHA-256) of the exact bytes, so you can match a request to a preview without keeping a copy. You can export the ledger as CSV. Ledger rows are kept for 90 days by default.
+
+### Cloud speech-to-text, one meeting at a time
+
+Speech recognition runs on your computer by default. If your computer is too slow, or a language is poorly supported, you can choose to transcribe **one meeting** with a cloud provider, from that meeting's banner. There is no setting that does this for every meeting or for audio outside meetings.
+
+Audio cannot have secrets removed before it is sent: if someone reads out a card number, the provider hears it. Aftersight warns you about this the first time. It sends only the speech parts of that meeting, and only after you confirmed the meeting consent notice, which then names the provider so you can tell the other participants. If the provider fails, your computer transcribes the meeting instead.
+
+### Lenses: what they can and cannot see
+
+Lenses are small add-ons that do something with your history, such as a daily digest or a list of action items after a meeting. They run in a sealed sandbox inside Aftersight. A lens cannot open files, connect to the network, read your settings or keys, or run programs. It can only ask Aftersight for the things you allowed when you installed it:
+
+- **Read screen text**: text and app context from your screen history, excluding local-only apps and apps you kept out of AI assistants.
+- **Read audio**: meeting transcripts, with speakers shown as "Speaker 1", "Speaker 2" unless it also has **read people**.
+- **Read memory**: projects, repositories, tickets, documents and work episodes (not people).
+- **Read people**: people Aftersight has noticed, and real speaker names.
+- **Storage**: a private, encrypted notebook only that lens can read.
+- **Suggest**: show you a suggestion, labelled with the lens's name, a few per day at most.
+- **Reach a website**: send text to one named website, through the same preview, grant and ledger as cloud providers, and only while Offline mode is off.
+
+The install screen lists each permission with the lens's own explanation. An update that asks for more needs your approval again; until then the old version keeps running. Lenses must be signed by Aftersight or by a publisher you chose to trust. Unsigned lenses are blocked unless you change a setting, and even then can never reach a website, read audio or read people.
+
+**A lens that can read something and reach a website can send what it reads to that website.** Aftersight removes secrets and replaces names again on the way out, and shows you a preview, but a determined lens can disguise data. Only give network access to lenses you trust.
+
+Removing a lens deletes its notebook and destroys its key, so what it stored can no longer be read.
+
+### People and other things in your memory
+
+Aftersight notices the people, organizations, projects, code repositories, tickets, documents and websites that appear in your history, and links each to the moments it appeared. That lets you ask for "everything about the billing project" or "the last time I talked with Priya". It also groups your time into **episodes**, such as "Editing billing-service in VS Code, 10:05–11:20".
+
+This happens entirely on your computer, from text that already had secrets removed. Aftersight never looks anyone up online and never adds photos or profiles from other sources.
+
+People appear in your memory because their names were on your screen (in an email, a chat, a document) or because you named a speaker in a meeting. Aftersight builds a record of who you interact with, about people who did not choose to be in it. That is why:
+
+- you can turn people off entirely in **Settings → Memory**, which also deletes the people already found;
+- AI assistants connected with `aftersight mcp` never see people unless you turn on **Share people with AI assistants**;
+- people found only in meeting audio are visible only to tools that also have audio access.
+
+### How to hide or delete an entity
+
+On any entity's page in **Memory**:
+
+- **Hide** removes it from lists and search results but keeps the link to its moments.
+- **Rename** or **Merge** fixes a wrong or duplicate name.
+- **Never track** deletes the entity and every link to it, and stops Aftersight from creating it again.
+- **Delete** removes the entity and its links; it may be found again if the name keeps appearing.
+
+From the command line: `aftersight entities hide <id>`, `aftersight entities never-track <id>`. Entities, episodes and their links are also deleted when the moments they came from are forgotten or expire.
+
+### Visual search
+
+Visual search lets you find a screen by what it looked like: "the slide with the architecture diagram", "the red error banner". It needs a model you install yourself in **Settings → Visual search**; until then it does nothing.
+
+It works only from screenshots Aftersight already stored, after secrets on them were painted over, so a hidden secret cannot be found this way. The model turns each screenshot into a list of numbers (a vector) stored in the encrypted database. These vectors are never shown, exported, sent to AI assistants or sent anywhere. Indexing runs in the background, pauses when your battery is low, and is deleted along with the screenshot.
+
+### Suggestions and notifications
+
+Suggestions are **off** until you turn them on. When on, Aftersight may suggest things like "You said you'd send the deck to Sam yesterday" or "Continue the billing refactor?", each with a "why am I seeing this" that shows the moments it came from.
+
+Suggestions never do anything on their own. Their only buttons are open the moment, dismiss, snooze, and "not useful". There is a daily limit (5 by default), and quiet hours.
+
+System notifications, if you allow them, say only **"Aftersight has 2 new suggestions"**. They never include names or text, because your computer keeps notifications outside Aftersight's encryption and can show them on the lock screen. You can turn notifications off.
+
+### Windows and Linux
+
+On Windows and Linux, Aftersight keeps the same rules: history encrypted, secrets removed before saving, password fields never read, excluded apps never captured. Where each system stores the key and what each system cannot protect is in [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md). In short: on Windows the key is protected by the computer's security chip when it has one; on Linux by your desktop's keyring, which any program you run can read once it is unlocked, or by a passphrase you type at login. On Linux with X11 (rather than Wayland), every program can already see every window and what you type; Aftersight cannot change that and shows a notice.
