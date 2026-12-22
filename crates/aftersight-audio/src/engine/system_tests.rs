@@ -1,13 +1,11 @@
 use std::sync::atomic::AtomicU64;
 
-use aftersight_audio::mock::{
-    CannedStt, EnergyVad, MockAudioSource, MockAudioStore, MockSystemState,
-};
-use aftersight_audio::{AudioParts, AudioSource, PipelineConfig, RingProducer, VadFactory};
+use crate::mock::{CannedStt, EnergyVad, MockAudioSource, MockAudioStore, MockSystemState};
+use crate::{AudioParts, AudioSource, PipelineConfig, RingProducer, VadFactory};
 use aftersight_core::TestClock;
 
 use super::*;
-use crate::supervisor::{
+use crate::engine::mic::{
     MicConfig, MicParts, MicPermission, MicPlatform, MicSnapshot, MicSupervisor,
 };
 
@@ -49,15 +47,6 @@ fn desktop() -> Vec<AudioProcess> {
 // ----------------------------------------------------------------------------
 // Pure rules
 // ----------------------------------------------------------------------------
-
-#[test]
-fn taps_need_macos_14_2_and_the_tap_api() {
-    assert_eq!(availability(14, 1, true), Err(Unavailable::OsTooOld { major: 14, minor: 1 }));
-    assert_eq!(availability(13, 6, true), Err(Unavailable::OsTooOld { major: 13, minor: 6 }));
-    assert_eq!(availability(14, 2, false), Err(Unavailable::TapApiMissing));
-    assert_eq!(availability(14, 2, true), Ok(()));
-    assert_eq!(availability(26, 0, true), Ok(()));
-}
 
 #[test]
 fn a_bundle_id_covers_its_helpers_and_nothing_else() {
@@ -105,6 +94,8 @@ struct FakePlatform {
     plans: Mutex<Vec<TapPlan>>,
     non_zero: AtomicU64,
     zero: AtomicU64,
+    /// Behaves like Windows process loopback: one tree only.
+    one_tree: std::sync::atomic::AtomicBool,
 }
 
 impl SystemPlatform for FakePlatform {
@@ -119,6 +110,36 @@ impl SystemPlatform for FakePlatform {
     }
     fn tap_callbacks(&self) -> (u64, u64) {
         (self.non_zero.load(Ordering::SeqCst), self.zero.load(Ordering::SeqCst))
+    }
+    fn plan(
+        &self,
+        scope: &SystemScope,
+        excluded: &[String],
+        snapshot: &SystemSnapshot,
+    ) -> Option<TapPlan> {
+        if !self.one_tree.load(Ordering::SeqCst) {
+            return plan(scope, excluded, snapshot);
+        }
+        match plan(scope, excluded, snapshot)? {
+            TapPlan::GlobalExcluding(_) => {
+                Some(TapPlan::GlobalExcluding(vec![u32::try_from(snapshot.own_pid).ok()?]))
+            }
+            TapPlan::Only(objects) => Some(TapPlan::Only(objects.into_iter().take(1).collect())),
+        }
+    }
+    fn must_pause(&self, plan: &TapPlan, excluded: &[String], snapshot: &SystemSnapshot) -> bool {
+        self.one_tree.load(Ordering::SeqCst)
+            && matches!(plan, TapPlan::GlobalExcluding(_))
+            && snapshot.processes.iter().any(|p| {
+                p.running_output
+                    && p.pid != snapshot.own_pid
+                    && p.bundle_id
+                        .as_deref()
+                        .is_some_and(|b| excluded.iter().any(|id| bundle_matches(b, id)))
+            })
+    }
+    fn detects_denial(&self) -> bool {
+        !self.one_tree.load(Ordering::SeqCst)
     }
 }
 
@@ -138,6 +159,7 @@ struct Rig {
     platform: Arc<FakePlatform>,
     state: Arc<MockSystemState>,
     clock: Arc<TestClock>,
+    gate: crate::AudioGate,
 }
 
 impl Rig {
@@ -160,7 +182,7 @@ impl Rig {
             vad,
             stt: Arc::new(CannedStt::new(&["x"])),
             diarizer: None,
-            gate: aftersight_audio::AudioGate::always(state.clone()),
+            gate: crate::AudioGate::always(state.clone()),
             store: Arc::new(MockAudioStore::default()),
             clock: clock.clone(),
             config: PipelineConfig::default(),
@@ -171,7 +193,9 @@ impl Rig {
             plans: Mutex::new(Vec::new()),
             non_zero: AtomicU64::new(0),
             zero: AtomicU64::new(0),
+            one_tree: std::sync::atomic::AtomicBool::new(false),
         });
+        let gate = pipeline.gate().clone();
         let sys = SystemSupervisor::new(SystemParts {
             pipeline: pipeline.clone(),
             platform: platform.clone(),
@@ -193,7 +217,7 @@ impl Rig {
             wake: Arc::new(Wake::default()),
             config: MicConfig::default(),
         });
-        Self { sys, mic, mic_device, source, platform, state, clock }
+        Self { sys, mic, mic_device, source, platform, state, clock, gate }
     }
 
     fn at_ms(&self, ms: i64) {
@@ -472,11 +496,11 @@ fn the_split_source_sends_each_stream_to_its_own_backend() {
     let split = SplitSource { mic: mic.clone(), system: system.clone() };
     assert_eq!(split.list_devices().len(), 2);
     let deadline = Instant::now() + Duration::from_secs(1);
-    let (producer, _consumer) = aftersight_audio::ring_for(48_000, 1);
+    let (producer, _consumer) = crate::ring_for(48_000, 1);
     split.start(&system_device.uid_hash, producer, deadline).unwrap();
     assert!(system.is_started(&system_device.uid_hash));
     assert!(!mic.is_started(&system_device.uid_hash));
-    let (producer, _consumer) = aftersight_audio::ring_for(48_000, 1);
+    let (producer, _consumer) = crate::ring_for(48_000, 1);
     split.start(&mic_device.uid_hash, producer, deadline).unwrap();
     assert!(mic.is_started(&mic_device.uid_hash));
     split.stop(&system_device.uid_hash, deadline).unwrap();
@@ -529,7 +553,7 @@ fn a_tap_rate_unlike_the_output_rate_is_retried_at_once_not_after_ten_seconds() 
         vad: Arc::new(|| Box::new(EnergyVad::default())),
         stt: Arc::new(CannedStt::new(&["x"])),
         diarizer: None,
-        gate: aftersight_audio::AudioGate::always(rig.state.clone()),
+        gate: crate::AudioGate::always(rig.state.clone()),
         store: Arc::new(MockAudioStore::default()),
         clock: rig.clock.clone(),
         config: PipelineConfig::default(),
@@ -584,7 +608,7 @@ fn an_unreadable_tap_format_is_still_retried_only_once_per_window() {
         vad: Arc::new(|| Box::new(EnergyVad::default())),
         stt: Arc::new(CannedStt::new(&["x"])),
         diarizer: None,
-        gate: aftersight_audio::AudioGate::always(rig.state.clone()),
+        gate: crate::AudioGate::always(rig.state.clone()),
         store: Arc::new(MockAudioStore::default()),
         clock: rig.clock.clone(),
         config: PipelineConfig::default(),
@@ -604,4 +628,106 @@ fn an_unreadable_tap_format_is_still_retried_only_once_per_window() {
     }
     // 20 s: the first try, then one per 10 s window.
     assert_eq!(source.opens.load(Ordering::SeqCst), 3);
+}
+
+// ----------------------------------------------------------------------------
+// One process tree (Windows process loopback)
+// ----------------------------------------------------------------------------
+
+fn one_tree() -> Rig {
+    let rig = Rig::new();
+    rig.platform.one_tree.store(true, Ordering::SeqCst);
+    rig.sys.set_excluded(vec!["com.spotify.client".to_owned()]);
+    rig.sys.set_enabled(true);
+    rig.mic.set_enabled(true);
+    rig
+}
+
+fn spotify(playing: bool) -> Vec<AudioProcess> {
+    let mut processes = desktop();
+    for process in &mut processes {
+        if process.bundle_id.as_deref() == Some("com.spotify.client") {
+            process.running_output = playing;
+        }
+    }
+    processes
+}
+
+#[test]
+fn an_excluded_app_playing_pauses_a_one_tree_tap_and_closes_the_gate() {
+    let rig = one_tree();
+    rig.processes(spotify(true));
+    rig.at(0);
+    assert_eq!(rig.state(), (HealthState::Paused, Some(SystemReason::ExcludedAppActive)));
+    assert!(!rig.tapping(), "the loopback would have heard the excluded app");
+    assert!(rig.mic_running(), "the microphone is not affected");
+    assert!(rig.gate.policy().excluded_app_audio);
+    assert!(rig.sys.health().guidance().unwrap().contains("excluded"));
+    rig.at(3);
+    let dropped = rig.gate.metrics().snapshot().audio_dropped_excluded_app_active;
+    assert_eq!(dropped, 3_000, "the paused time is counted under its reason");
+
+    // It stops playing: the tap comes back, excluding only our own tree.
+    rig.processes(spotify(false));
+    rig.at(4);
+    assert_eq!(rig.state(), (HealthState::Running, None));
+    assert!(rig.tapping());
+    assert!(!rig.gate.policy().excluded_app_audio);
+    let own = u32::try_from(OWN_PID).unwrap();
+    assert_eq!(rig.sys.running_plan(), Some(TapPlan::GlobalExcluding(vec![own])));
+}
+
+#[test]
+fn an_excluded_app_starting_to_play_releases_a_running_tap_at_once() {
+    let rig = one_tree();
+    rig.processes(spotify(false));
+    rig.at(0);
+    assert!(rig.tapping());
+    // Well inside the restart window: a pause is never held back.
+    rig.processes(spotify(true));
+    rig.at_ms(250);
+    assert!(!rig.tapping());
+    assert_eq!(rig.state(), (HealthState::Paused, Some(SystemReason::ExcludedAppActive)));
+}
+
+#[test]
+fn a_meeting_scope_is_not_paused_by_an_excluded_app_outside_it() {
+    let rig = one_tree();
+    rig.processes(spotify(true));
+    rig.sys.set_scope(SystemScope::Apps(vec!["com.google.Chrome".to_owned()]));
+    rig.at(0);
+    assert_eq!(rig.state(), (HealthState::Running, None));
+    assert_eq!(rig.sys.running_plan(), Some(TapPlan::Only(vec![30])));
+    assert!(!rig.gate.policy().excluded_app_audio);
+}
+
+#[test]
+fn a_one_tree_tap_hearing_only_zeros_is_not_called_denied() {
+    // Windows has no system-audio permission; silence is just silence.
+    let rig = one_tree();
+    rig.processes(spotify(false));
+    let mut processes = spotify(false);
+    processes[4].running_output = true; // Chrome helper plays, captured
+    rig.processes(processes);
+    for second in 0..120 {
+        rig.at(second);
+    }
+    assert_eq!(rig.state(), (HealthState::Running, None));
+}
+
+#[test]
+fn windows_too_old_for_process_loopback_is_unavailable_with_guidance() {
+    let rig = one_tree();
+    *lock(&rig.platform.available) = Err(Unavailable::WindowsBuildTooOld { build: 19_045 });
+    rig.at(0);
+    assert_eq!(
+        rig.state(),
+        (
+            HealthState::Stopped,
+            Some(SystemReason::Unavailable(Unavailable::WindowsBuildTooOld { build: 19_045 }))
+        )
+    );
+    assert!(!rig.tapping(), "never a capture that could include excluded apps");
+    assert!(rig.mic_running());
+    assert!(rig.sys.health().guidance().unwrap().contains("20348"));
 }

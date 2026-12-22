@@ -45,6 +45,9 @@ pub struct GatePolicy {
     pub muted: bool,
     /// An excluded state, such as an excluded app in front.
     pub excluded: bool,
+    /// An excluded app is playing sound that the system-audio capture
+    /// cannot leave out (Windows). Closes system audio only.
+    pub excluded_app_audio: bool,
 }
 
 impl Default for GatePolicy {
@@ -60,6 +63,7 @@ impl Default for GatePolicy {
             declined: None,
             muted: false,
             excluded: false,
+            excluded_app_audio: false,
         }
     }
 }
@@ -121,7 +125,8 @@ impl AudioGate {
     /// # Errors
     ///
     /// The first reason that applies, in this order: no consent, a declined
-    /// meeting, paused, locked, muted, excluded, `mic_only` for system audio, no meeting in
+    /// meeting, paused, locked, muted, excluded, an excluded app playing (system
+    /// audio only), `mic_only` for system audio, no meeting in
     /// `meetings_only`, system audio in a meeting whose notice is not
     /// acknowledged.
     pub fn check(&self, kind: DeviceKind) -> Result<(), AudioDropReason> {
@@ -169,6 +174,9 @@ impl AudioGate {
         }
         if policy.excluded {
             return Err(AudioDropReason::Excluded);
+        }
+        if policy.excluded_app_audio && kind == DeviceKind::System {
+            return Err(AudioDropReason::ExcludedAppActive);
         }
         match policy.mode {
             AudioMode::MicOnly if kind == DeviceKind::System => {

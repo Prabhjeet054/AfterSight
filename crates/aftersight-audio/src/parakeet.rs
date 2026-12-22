@@ -7,7 +7,8 @@
 //! greedy search: at each encoder frame the joiner scores the next token and
 //! how many frames to advance.
 //!
-//! - Runs on the CPU execution provider (the int8 graphs are built for it).
+//! - Runs on the CPU execution provider on every OS, `DirectML` builds
+//!   included (the int8 graphs are built for it; ADR 0044 (As built, P2-07)).
 //! - Loaded on first use, kept warm, unloaded after the idle limit, like
 //!   [`crate::WhisperEngine`]. No prompt or context exists to seed.
 //! - The deadline is checked before the encoder and at every decoding step.

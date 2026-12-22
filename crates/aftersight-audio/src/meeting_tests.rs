@@ -65,6 +65,49 @@ fn builtin_list_parses() {
 }
 
 #[test]
+fn windows_image_names_are_detected_like_bundle_ids() {
+    let apps = MeetingApps::builtin();
+    let meeting = |running: &[&str], mic: &[&str], url: Option<(&str, &str)>| {
+        let signals = MeetingSignals {
+            running: strings(running),
+            mic_in_use_by_others: true,
+            mic_users: strings(mic),
+            browser_urls: url
+                .map(|(bundle, url)| BrowserUrl { bundle: bundle.to_owned(), url: url.to_owned() })
+                .into_iter()
+                .collect(),
+            ..MeetingSignals::default()
+        };
+        classify(&apps, &signals).map(|context| (context.app, context.reason))
+    };
+    assert_eq!(
+        meeting(&["zoom.exe", "explorer.exe"], &["zoom.exe"], None),
+        Some((Some("zoom.exe".to_owned()), MeetingReason::App))
+    );
+    assert_eq!(
+        meeting(&["ms-teams.exe"], &["ms-teams.exe"], None),
+        Some((Some("ms-teams.exe".to_owned()), MeetingReason::App))
+    );
+    // Slack is open all day: running is not enough.
+    assert_eq!(meeting(&["slack.exe"], &["audiodg.exe"], None), None);
+    assert_eq!(
+        meeting(
+            &["chrome.exe"],
+            &["chrome.exe"],
+            Some(("chrome.exe", "https://meet.google.com/abc"))
+        ),
+        Some((Some("chrome.exe".to_owned()), MeetingReason::Browser))
+    );
+    // A browser on another site is not a meeting.
+    assert_eq!(
+        meeting(&["msedge.exe"], &["msedge.exe"], Some(("msedge.exe", "https://example.org/"))),
+        None
+    );
+    // `zoom.exe` is not a prefix family of anything else.
+    assert_eq!(meeting(&["zoomit.exe"], &["zoomit.exe"], None), None);
+}
+
+#[test]
 fn meeting_sites_match_by_scrubbed_host_and_path() {
     let apps = MeetingApps::builtin();
     let on = |url: &str| {

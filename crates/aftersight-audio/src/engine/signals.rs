@@ -12,11 +12,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use aftersight_audio::{
-    BrowserUrl, MeetingApps, MeetingSignalSource, MeetingSignals, WindowSignal,
-};
+use crate::{BrowserUrl, MeetingApps, MeetingSignalSource, MeetingSignals, WindowSignal};
 
-use crate::system::AudioProcess;
+use super::system::AudioProcess;
 
 /// How long a browser URL from screen capture counts. A meeting tab need
 /// not stay in front; the microphone decides whether the call goes on.
@@ -246,7 +244,7 @@ mod tests {
         assert_eq!(titles, ["Meet - abc-defg-hij", "Meeting with Dana"]);
         assert_eq!(signals.browser_urls.len(), 1, "only browsers are noted");
         assert_eq!(signals.mic_users, ["com.apple.WebKit.GPU"]);
-        let context = aftersight_audio::classify(&apps, &signals).expect("a Meet call");
+        let context = crate::classify(&apps, &signals).expect("a Meet call");
         assert_eq!(context.app.as_deref(), Some("com.apple.Safari"));
 
         let later = now + BROWSER_URL_TTL + Duration::from_secs(1);

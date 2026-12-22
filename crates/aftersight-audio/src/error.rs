@@ -24,6 +24,9 @@ pub enum AudioError {
     /// The audio gate is closed (paused, locked, no meeting, ...). The audio
     /// was dropped and counted in `Metrics`.
     Gated,
+    /// The OS refused the device: microphone access is off in the OS
+    /// privacy settings (Windows returns `E_ACCESSDENIED` on activation).
+    PermissionDenied,
 }
 
 impl AudioError {
@@ -38,6 +41,7 @@ impl AudioError {
             Self::Format(_) => "AS-AUDIO-005",
             Self::Stopped => "AS-AUDIO-006",
             Self::Gated => "AS-AUDIO-007",
+            Self::PermissionDenied => "AS-AUDIO-008",
         }
     }
 
@@ -52,6 +56,7 @@ impl AudioError {
             Self::Timeout => "the audio operation passed its deadline",
             Self::Stopped => "the audio pipeline is stopped",
             Self::Gated => "audio is not being kept now",
+            Self::PermissionDenied => "the operating system denied access to the microphone",
         }
     }
 }

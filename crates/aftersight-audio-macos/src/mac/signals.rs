@@ -22,9 +22,9 @@ use objc2_core_graphics::{
 
 use aftersight_audio::WindowSignal;
 
-use crate::meeting_signals::{AppUse, AudioUse, MeetingPlatform};
-use crate::supervisor::MicPlatform;
-use crate::system::SystemPlatform;
+use aftersight_audio::engine::mic::MicPlatform;
+use aftersight_audio::engine::signals::{AppUse, AudioUse, MeetingPlatform};
+use aftersight_audio::engine::system::SystemPlatform;
 
 /// Most windows read from one window list.
 const MAX_LISTED: usize = 512;

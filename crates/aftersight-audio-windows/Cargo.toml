@@ -5,10 +5,40 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
-description = "Windows audio backend: WASAPI microphone and process loopback. Empty off Windows."
+description = "Windows audio backend: WASAPI microphone and process loopback. The OS layer is empty off Windows; the adapters and rules build everywhere."
 
 [lints]
 workspace = true
 
-# Phase 2 scaffold (P2-01): no dependencies until the crate gains behaviour.
 [dependencies]
+aftersight-audio = { version = "0.2.0", path = "../aftersight-audio" }
+aftersight-core = { version = "0.2.0", path = "../aftersight-core" }
+tracing.workspace = true
+
+# API names and signatures (windows 0.101) are recorded in ADR 0044, "As built (P2-07)".
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = [
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.101"
+
+[dev-dependencies]
+aftersight-audio = { path = "../aftersight-audio", features = ["conformance"] }
+
+# The live tests (`tests/live_windows.rs`) read the real lock state the way
+# the daemon does.
+[target.'cfg(windows)'.dev-dependencies]
+aftersight-platform = { path = "../aftersight-platform" }

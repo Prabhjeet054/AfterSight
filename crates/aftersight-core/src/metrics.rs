@@ -30,11 +30,15 @@ pub enum AudioDropReason {
     NoMeetingConsent,
     /// Audio of a meeting the user chose not to record.
     MeetingDeclined,
+    /// System audio while an excluded app is playing and the OS capture
+    /// cannot leave it out (Windows process loopback excludes one process
+    /// tree): the capture is paused, and the paused time is counted here.
+    ExcludedAppActive,
 }
 
 impl AudioDropReason {
     /// Every reason, in counter order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::NoConsent,
         Self::Paused,
         Self::Locked,
@@ -44,6 +48,7 @@ impl AudioDropReason {
         Self::MicOnly,
         Self::NoMeetingConsent,
         Self::MeetingDeclined,
+        Self::ExcludedAppActive,
     ];
 
     const fn slot(self) -> usize {
@@ -57,6 +62,7 @@ impl AudioDropReason {
             Self::MicOnly => 6,
             Self::NoMeetingConsent => 7,
             Self::MeetingDeclined => 8,
+            Self::ExcludedAppActive => 9,
         }
     }
 }
@@ -75,7 +81,7 @@ pub struct Metrics {
     frames_image_redacted: AtomicU64,
     frames_image_dropped_unmapped: AtomicU64,
     gate_skips: [AtomicU64; GATE_SKIP_SLOTS],
-    audio_dropped_ms: [AtomicU64; 9],
+    audio_dropped_ms: [AtomicU64; 10],
     capture_latency: LatencyRecorder,
 }
 
@@ -120,6 +126,9 @@ pub struct MetricsSnapshot {
     pub audio_dropped_no_meeting_consent: u64,
     /// Audio of a meeting the user chose not to record, in milliseconds.
     pub audio_dropped_meeting_declined: u64,
+    /// System audio not captured while an excluded app was playing and the
+    /// OS capture could not leave it out, in milliseconds.
+    pub audio_dropped_excluded_app_active: u64,
 }
 
 impl Metrics {
@@ -135,7 +144,7 @@ impl Metrics {
             frames_image_redacted: AtomicU64::new(0),
             frames_image_dropped_unmapped: AtomicU64::new(0),
             gate_skips: [const { AtomicU64::new(0) }; GATE_SKIP_SLOTS],
-            audio_dropped_ms: [const { AtomicU64::new(0) }; 9],
+            audio_dropped_ms: [const { AtomicU64::new(0) }; 10],
             capture_latency: LatencyRecorder::new(),
         }
     }
@@ -230,6 +239,7 @@ impl Metrics {
             audio_dropped_mic_only: self.audio(AudioDropReason::MicOnly),
             audio_dropped_no_meeting_consent: self.audio(AudioDropReason::NoMeetingConsent),
             audio_dropped_meeting_declined: self.audio(AudioDropReason::MeetingDeclined),
+            audio_dropped_excluded_app_active: self.audio(AudioDropReason::ExcludedAppActive),
         }
     }
 

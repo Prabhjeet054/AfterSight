@@ -1,28 +1,37 @@
-//! System-audio supervisor: what the Mac plays (the other side of a call,
-//! videos), captured with a Core Audio process tap.
+//! System-audio supervisor: what the computer plays (the other side of a
+//! call, videos), captured with a Core Audio process tap on macOS or WASAPI
+//! process loopback on Windows. "Tap" below means either.
 //!
 //! Portable: the OS part is a [`SystemPlatform`], so these rules are tested
 //! with mocks on every platform. One tick, in order:
 //!
 //! 1. Disabled (including `mic_only` mode), or faulted until
 //!    [`SystemSupervisor::resume`]: the tap is released.
-//! 2. Unavailable (macOS older than 14.2, or the tap API missing): stopped
-//!    with the reason. The microphone is a separate supervisor and keeps going.
+//! 2. Unavailable (macOS older than 14.2 or the tap API missing; Windows
+//!    older than build 20348): stopped with the reason. The microphone is a
+//!    separate supervisor and keeps going. There is no fallback to a capture
+//!    that would include excluded apps.
 //! 3. Screen locked or capture paused: the tap is **destroyed** (not muted).
 //!    Reads no OS state.
 //! 4. Snapshot of the output device and the audio processes within 2 s; no
 //!    answer is `Degraded(Wedged)`.
-//! 5. Plan: a global tap that excludes our own processes and every process
-//!    of an excluded bundle id, or, when a meeting app is given
-//!    ([`SystemScope::Apps`]), a tap of that app's processes only. A bundle id
-//!    covers its helpers (`com.google.Chrome` covers `com.google.Chrome.helper`).
+//! 5. Plan ([`SystemPlatform::plan`]): a global tap that excludes our own
+//!    processes and every process of an excluded app, or, when a meeting app
+//!    is given ([`SystemScope::Apps`]), a tap of that app's processes only. A
+//!    bundle id covers its helpers (`com.google.Chrome` covers
+//!    `com.google.Chrome.helper`). When the OS cannot leave an excluded app
+//!    out of the plan (Windows loopback excludes one process tree, ours), and
+//!    that app is playing ([`SystemPlatform::must_pause`]), the tap is
+//!    **released** and system audio is `Paused(ExcludedAppActive)`; the gate
+//!    drops system audio under `audio_dropped_excluded_app_active` until the
+//!    app stops playing, and the paused time is counted there.
 //! 6. A plan that captures less than the running one (an excluded app started
 //!    audio, the scope narrowed) is applied at once, never held back. Other
 //!    changes (output device, format, a process quit) restart the tap at most
 //!    once per 10 s. One exception: when an open fails because the tap's rate
 //!    differs from the output device's (known only once a tap exists), the
 //!    retry at the tap's rate follows on the next tick.
-//! 7. Denial: macOS documents no way to read the system-audio permission, and
+//! 7. Denial (only where [`SystemPlatform::detects_denial`]): macOS documents no way to read the system-audio permission, and
 //!    a denied tap is not documented to fail. A tap that has delivered **no
 //!    non-zero sample since it started**, while a captured process was
 //!    playing output for 30 s, is treated as denied: released and
@@ -37,19 +46,23 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use aftersight_audio::{
+use crate::{
     AudioDeviceId, AudioDeviceInfo, AudioError, AudioPipeline, AudioSource, AudioSystemState,
     DeviceKind, RingProducer,
 };
-use aftersight_core::{Clock, HealthState};
+use aftersight_core::{AudioDropReason, Clock, HealthState};
 
-use crate::supervisor::Wake;
+use super::mic::Wake;
 
-/// The first macOS with Core Audio process taps.
-pub const SYSTEM_AUDIO_MIN_MACOS: (u32, u32) = (14, 2);
-
-/// Our own bundle ids: never captured.
-pub const OWN_BUNDLE_IDS: [&str; 2] = ["com.aftersight.app", "com.aftersight.daemon"];
+/// Our own app ids, never captured: the macOS bundle ids and the Windows
+/// image names (the Windows app id is the lowercase image name).
+pub const OWN_APP_IDS: [&str; 5] = [
+    "com.aftersight.app",
+    "com.aftersight.daemon",
+    "aftersight-desktop.exe",
+    "aftersightd.exe",
+    "aftersight.exe",
+];
 
 /// Output time with only zero samples before a tap counts as denied (ms).
 pub const DENIAL_AFTER_MS: i64 = 30_000;
@@ -68,7 +81,7 @@ pub fn system_audio_device() -> AudioDeviceId {
     AudioDeviceId::from_uid("aftersight:system-audio")
 }
 
-/// Why system audio cannot run on this Mac.
+/// Why system audio cannot run on this computer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unavailable {
     /// macOS is older than [`SYSTEM_AUDIO_MIN_MACOS`].
@@ -80,21 +93,12 @@ pub enum Unavailable {
     },
     /// The OS version is new enough but the tap functions are missing.
     TapApiMissing,
-}
-
-/// Whether taps can run, from the OS version and whether the tap symbols resolved.
-///
-/// # Errors
-///
-/// The [`Unavailable`] reason.
-pub fn availability(major: u32, minor: u32, tap_api: bool) -> Result<(), Unavailable> {
-    if (major, minor) < SYSTEM_AUDIO_MIN_MACOS {
-        return Err(Unavailable::OsTooOld { major, minor });
-    }
-    if !tap_api {
-        return Err(Unavailable::TapApiMissing);
-    }
-    Ok(())
+    /// Windows is older than the first build with process loopback
+    /// (`AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`, build 20348).
+    WindowsBuildTooOld {
+        /// Running build number.
+        build: u32,
+    },
 }
 
 /// A process the HAL knows as an audio client.
@@ -197,7 +201,7 @@ fn is_own(process: &AudioProcess, own_pid: i32) -> bool {
         || process
             .bundle_id
             .as_deref()
-            .is_some_and(|bundle| OWN_BUNDLE_IDS.iter().any(|id| bundle_matches(bundle, id)))
+            .is_some_and(|bundle| OWN_APP_IDS.iter().any(|id| bundle_matches(bundle, id)))
 }
 
 /// The tap for `scope`, or `None` when an app scope matches no process yet.
@@ -246,6 +250,33 @@ pub trait SystemPlatform: Send + Sync {
     fn set_plan(&self, plan: TapPlan);
     /// Tap callbacks so far: (with a non-zero sample, all zero).
     fn tap_callbacks(&self) -> (u64, u64);
+    /// The tap for `scope`, or `None` when an app scope matches nothing yet.
+    /// The default is [`plan`]: one entry per process, as Core Audio taps
+    /// take them. Windows plans whole process trees instead.
+    fn plan(
+        &self,
+        scope: &SystemScope,
+        excluded: &[String],
+        snapshot: &SystemSnapshot,
+    ) -> Option<TapPlan> {
+        plan(scope, excluded, snapshot)
+    }
+    /// An excluded app is playing and `plan` cannot leave it out: the tap
+    /// must not run. Never true where every plan excludes per process.
+    fn must_pause(
+        &self,
+        _plan: &TapPlan,
+        _excluded: &[String],
+        _snapshot: &SystemSnapshot,
+    ) -> bool {
+        false
+    }
+    /// Whether a tap that hears only zeros while something plays means the
+    /// permission was denied (macOS). Where no permission gates the tap,
+    /// the check is off.
+    fn detects_denial(&self) -> bool {
+        true
+    }
 }
 
 /// Why system audio is not plainly running.
@@ -253,8 +284,11 @@ pub trait SystemPlatform: Send + Sync {
 pub enum SystemReason {
     /// Off in settings, or `mic_only` mode.
     Disabled,
-    /// This Mac cannot run taps; the microphone still works.
+    /// This computer cannot run taps; the microphone still works.
     Unavailable(Unavailable),
+    /// An excluded app is playing audio that the tap cannot leave out
+    /// (Windows): the tap is released until it stops.
+    ExcludedAppActive,
     /// The user paused capture.
     Paused,
     /// The screen is locked.
@@ -296,6 +330,14 @@ impl SystemHealth {
             Some(SystemReason::Unavailable(Unavailable::OsTooOld { .. })) => {
                 Some("Recording system audio needs macOS 14.2 or later. Your microphone keeps recording.")
             }
+            Some(SystemReason::Unavailable(Unavailable::WindowsBuildTooOld { .. })) => Some(
+                "Recording system audio needs Windows 11, or Windows 10 build 20348 or later. \
+Your microphone keeps recording.",
+            ),
+            Some(SystemReason::ExcludedAppActive) => Some(
+                "An app you excluded is playing sound, so system audio is paused until it stops. \
+Your microphone keeps recording.",
+            ),
             _ => None,
         }
     }
@@ -514,10 +556,22 @@ impl SystemSupervisor {
             }
             return SystemHealth::new(HealthState::Degraded, Some(SystemReason::NoOutputDevice));
         };
-        let Some(plan) = plan(&wanted.scope, &wanted.excluded, &snapshot) else {
+        let Some(plan) = parts.platform.plan(&wanted.scope, &wanted.excluded, &snapshot) else {
+            self.set_excluded_active(false);
             self.release(state);
             return SystemHealth::new(HealthState::Paused, Some(SystemReason::NoMatchingProcess));
         };
+        if parts.platform.must_pause(&plan, &wanted.excluded, &snapshot) {
+            // Closed before the release, so nothing in flight is kept.
+            self.set_excluded_active(true);
+            self.release(state);
+            parts.pipeline.gate().metrics().record_audio_dropped(
+                AudioDropReason::ExcludedAppActive,
+                u64::try_from(elapsed).unwrap_or(0),
+            );
+            return SystemHealth::new(HealthState::Paused, Some(SystemReason::ExcludedAppActive));
+        }
+        self.set_excluded_active(false);
         let info = AudioDeviceInfo {
             uid_hash: system_audio_device(),
             kind: DeviceKind::System,
@@ -557,7 +611,7 @@ impl SystemSupervisor {
         elapsed: i64,
     ) -> SystemHealth {
         let parts = &self.inner.parts;
-        if state.armed {
+        if state.armed && parts.platform.detects_denial() {
             let (non_zero, _zero) = parts.platform.tap_callbacks();
             if non_zero > base.0 {
                 state.armed = false;
@@ -615,6 +669,14 @@ impl SystemSupervisor {
         state.silent_ms = 0;
         state.running = Some(Running { plan, info, output, base });
         SystemHealth::new(HealthState::Running, None)
+    }
+
+    /// Opens or closes the gate's excluded-app flag for system audio.
+    fn set_excluded_active(&self, active: bool) {
+        let gate = self.inner.parts.pipeline.gate();
+        if gate.policy().excluded_app_audio != active {
+            gate.set_policy(|policy| policy.excluded_app_audio = active);
+        }
     }
 
     /// Destroys the running tap, if any. Returns whether one was running.
@@ -713,4 +775,5 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
+#[path = "system_tests.rs"]
 mod tests;

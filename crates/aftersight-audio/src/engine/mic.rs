@@ -14,7 +14,13 @@
 //! 4. Permission: only `Authorized` may start a stream, because opening an
 //!    input while permission is undetermined makes macOS show the prompt, and
 //!    the prompt belongs to the consent button. Never granted: `Stopped(NeedsConsent)`.
-//!    Denied, restricted, or reset after a grant: stop and `Faulted(PermissionRevoked)`.
+//!    Denied or restricted before any grant this run: `Faulted(PermissionDenied)`.
+//!    Denied, restricted, or reset after a grant: stop and
+//!    `Faulted(MicPlatform::lost_permission())`: `PermissionRevoked` on
+//!    macOS, `PermissionDenied` on Windows.
+//!    A start the OS refuses ([`AudioError::PermissionDenied`]; Windows
+//!    returns `E_ACCESSDENIED` when "Let desktop apps access your
+//!    microphone" is off) is `Faulted(PermissionDenied)` too.
 //!    A revoked microphone keeps delivering silence, which counts as healthy
 //!    audio, so permission is polled every tick.
 //! 5. Device: the system default input, or a pinned device. None present:
@@ -34,9 +40,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use aftersight_audio::{
-    AudioDeviceId, AudioDeviceInfo, AudioError, AudioPipeline, AudioSystemState,
-};
+use crate::{AudioDeviceId, AudioDeviceInfo, AudioError, AudioPipeline, AudioSystemState};
 use aftersight_core::{Clock, HealthState};
 
 /// At most one device-change restart of the stream in this window (ms).
@@ -74,6 +78,15 @@ pub trait MicPlatform: Send + Sync {
     /// Permission, devices, and default input. Never prompts. `None` when the
     /// OS did not answer by `deadline`.
     fn snapshot(&self, deadline: Instant) -> Option<MicSnapshot>;
+
+    /// The fault when permission goes away after a grant this run. macOS:
+    /// `PermissionRevoked` (the user withdrew a grant in System Settings).
+    /// Windows overrides it with `PermissionDenied`: its privacy switch is
+    /// the same setting whether it was off at start or turned off now, and
+    /// its guidance (the `ms-settings:privacy-microphone` link) is the same.
+    fn lost_permission(&self) -> MicReason {
+        MicReason::PermissionRevoked
+    }
 }
 
 /// Which input to capture.
@@ -99,6 +112,9 @@ pub enum MicReason {
     Locked,
     /// Permission was withdrawn. Stays until [`MicSupervisor::resume`].
     PermissionRevoked,
+    /// The OS denies microphone access (never granted this run, or the
+    /// device refused to open). Stays until [`MicSupervisor::resume`].
+    PermissionDenied,
     /// The device to capture is not present.
     NoDevice,
     /// The device would not start; retried at most once per 10 s.
@@ -166,13 +182,30 @@ impl Wake {
         self.signal.notify_all();
     }
 
-    pub(crate) fn wait(&self, timeout: Duration) {
+    /// Asks for a tick without ever waiting on a lock: for OS callbacks
+    /// that must not block (Windows `IMMNotificationClient`). When the lock
+    /// is busy the supervisor is between ticks and its next timed tick (at
+    /// most [`MicConfig::tick`] away) sees the change anyway. Returns whether
+    /// the wake was posted.
+    pub fn try_notify(&self) -> bool {
+        let Ok(mut pending) = self.pending.try_lock() else {
+            return false;
+        };
+        *pending = true;
+        drop(pending);
+        self.signal.notify_all();
+        true
+    }
+
+    /// Waits for a wake or `timeout`, and clears it. True when woken (the
+    /// supervisors' tick; also how the live tests see an OS callback land).
+    pub fn wait(&self, timeout: Duration) -> bool {
         let pending = lock(&self.pending);
         let (mut pending, _) = self
             .signal
             .wait_timeout_while(pending, timeout, |pending| !*pending)
             .unwrap_or_else(PoisonError::into_inner);
-        *pending = false;
+        std::mem::replace(&mut *pending, false)
     }
 }
 
@@ -344,14 +377,20 @@ impl MicSupervisor {
                 self.release(state);
                 return MicHealth::new(HealthState::Stopped, Some(MicReason::NeedsConsent), None);
             }
-            MicPermission::NotDetermined | MicPermission::Denied | MicPermission::Restricted => {
+            MicPermission::Denied | MicPermission::Restricted if !state.ever_authorized => {
                 self.release(state);
-                state.faulted = Some(MicReason::PermissionRevoked);
+                state.faulted = Some(MicReason::PermissionDenied);
                 return MicHealth::new(
                     HealthState::Faulted,
-                    Some(MicReason::PermissionRevoked),
+                    Some(MicReason::PermissionDenied),
                     None,
                 );
+            }
+            MicPermission::NotDetermined | MicPermission::Denied | MicPermission::Restricted => {
+                self.release(state);
+                let reason = parts.platform.lost_permission();
+                state.faulted = Some(reason);
+                return MicHealth::new(HealthState::Faulted, Some(reason), None);
             }
         }
         let find =
@@ -410,7 +449,12 @@ impl MicSupervisor {
             state.last_restart = Some(now);
         }
         let id = device.uid_hash;
-        if self.inner.parts.pipeline.start_device(&device).is_err() {
+        let started = self.inner.parts.pipeline.start_device(&device);
+        if started == Err(AudioError::PermissionDenied) {
+            state.faulted = Some(MicReason::PermissionDenied);
+            return MicHealth::new(HealthState::Faulted, Some(MicReason::PermissionDenied), None);
+        }
+        if started.is_err() {
             state.last_restart = Some(now);
             state.after_loss = true;
             return MicHealth::new(HealthState::Degraded, Some(MicReason::StartFailed), Some(id));
@@ -481,12 +525,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
-    use aftersight_audio::mock::{
-        CannedStt, EnergyVad, MockAudioSource, MockAudioStore, MockSystemState,
-    };
-    use aftersight_audio::{
-        AudioEvent, AudioParts, DeviceChange, DeviceKind, PipelineConfig, VadFactory,
-    };
+    use crate::mock::{CannedStt, EnergyVad, MockAudioSource, MockAudioStore, MockSystemState};
+    use crate::{AudioEvent, AudioParts, DeviceChange, DeviceKind, PipelineConfig, VadFactory};
     use aftersight_core::TestClock;
 
     use super::*;
@@ -536,7 +576,7 @@ mod tests {
                 vad,
                 stt: Arc::new(CannedStt::new(&["x"])),
                 diarizer: None,
-                gate: aftersight_audio::AudioGate::always(system.clone()),
+                gate: crate::AudioGate::always(system.clone()),
                 store: Arc::new(MockAudioStore::default()),
                 clock: clock.clone(),
                 config: PipelineConfig::default(),
@@ -873,6 +913,54 @@ mod tests {
         assert_eq!(rig.started().len(), 0);
         rig.mic.resume();
         rig.at(3);
+        assert_eq!(rig.state(), (HealthState::Running, None));
+    }
+
+    #[test]
+    fn try_notify_wakes_a_waiter_without_blocking() {
+        let wake = Arc::new(Wake::default());
+        let waiter = Arc::clone(&wake);
+        let started = Instant::now();
+        let thread = std::thread::spawn(move || waiter.wait(Duration::from_secs(10)));
+        std::thread::sleep(Duration::from_millis(50));
+        while !wake.try_notify() {}
+        assert!(thread.join().unwrap(), "the waiter timed out instead of waking");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn permission_denied_before_any_grant_faults_as_denied() {
+        let rig = Rig::new();
+        rig.permission(MicPermission::Denied);
+        rig.mic.set_enabled(true);
+        rig.at(0);
+        assert_eq!(rig.state(), (HealthState::Faulted, Some(MicReason::PermissionDenied)));
+        assert_eq!(rig.started().len(), 0);
+        rig.permission(MicPermission::Authorized);
+        rig.at(1);
+        assert_eq!(rig.state(), (HealthState::Faulted, Some(MicReason::PermissionDenied)));
+        rig.mic.resume();
+        rig.at(2);
+        assert_eq!(rig.state(), (HealthState::Running, None));
+    }
+
+    #[test]
+    fn a_start_the_os_refuses_faults_as_denied_and_is_not_retried() {
+        // Windows: "Let desktop apps access your microphone" off makes the
+        // activation fail with E_ACCESSDENIED although no permission API
+        // said so.
+        let rig = Rig::new();
+        rig.mic.set_enabled(true);
+        rig.source.deny_next_start();
+        rig.at(0);
+        assert_eq!(rig.state(), (HealthState::Faulted, Some(MicReason::PermissionDenied)));
+        for second in 1..30 {
+            rig.at(second);
+        }
+        assert_eq!(rig.state(), (HealthState::Faulted, Some(MicReason::PermissionDenied)));
+        assert_eq!(rig.started().len(), 0, "a denied device is not retried until resume");
+        rig.mic.resume();
+        rig.at(31);
         assert_eq!(rig.state(), (HealthState::Running, None));
     }
 

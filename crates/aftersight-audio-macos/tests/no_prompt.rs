@@ -134,7 +134,7 @@ fn only_the_daemon_consent_flow_links_the_audio_backend() {
         "no capture here"
     );
     // Startup reads the microphone permission; it never asks.
-    for start in ["boot.rs", "boot_mac.rs", "audio_runtime.rs", "audio_boot.rs"] {
+    for start in ["boot.rs", "desktop.rs", "os_mac.rs", "audio_runtime.rs", "audio_boot.rs"] {
         let text =
             std::fs::read_to_string(root.join("crates/aftersight-daemon/src").join(start)).unwrap();
         assert!(

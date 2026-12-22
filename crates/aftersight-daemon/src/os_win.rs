@@ -308,32 +308,77 @@ pub(crate) fn decode_jpeg(jpeg: &[u8]) -> Result<(Vec<u8>, u32, u32), CoreError>
     aftersight_capture_windows::win::decode_jpeg(jpeg).map_err(CoreError::capture)
 }
 
-/// No Windows audio yet.
+/// The Windows audio backend (`aftersight-audio-windows`): WASAPI
+/// microphone, process loopback, audio-session meeting signals.
 pub(crate) fn audio_backend() -> Arc<dyn crate::phase1::AudioBackend> {
-    Arc::new(NoAudio)
+    Arc::new(WindowsAudio)
 }
 
-struct NoAudio;
+/// The device-change listener of the running audio stack. Replaced when the
+/// devices are rebuilt; dropping it unregisters.
+static NOTIFIER: std::sync::Mutex<Option<aftersight_audio_windows::win::DeviceNotifier>> =
+    std::sync::Mutex::new(None);
 
-impl crate::phase1::AudioBackend for NoAudio {
+struct WindowsAudio;
+
+impl crate::phase1::AudioBackend for WindowsAudio {
     fn microphone_authorized(&self) -> bool {
-        false
+        crate::audio_consent::microphone_authorized()
     }
 
     fn engines(
         &self,
-        _models: Option<&ModelStore>,
-        _settings: &Settings,
+        models: Option<&ModelStore>,
+        settings: &Settings,
     ) -> Result<AudioEngines, StartBlock> {
-        Err(StartBlock::StartFailed)
+        let models = models.ok_or(StartBlock::ModelsUnavailable)?;
+        crate::audio_boot::load_engines(models, settings)
     }
 
     fn devices(
         &self,
-        _data_dir: &Path,
-        _settings: &Settings,
-        _urls: BrowserUrls,
+        data_dir: &Path,
+        settings: &Settings,
+        urls: BrowserUrls,
     ) -> Option<BootDevices> {
-        None
+        use aftersight_audio::engine::mic::Wake;
+        use aftersight_audio::engine::signals::PlatformSignals;
+        use aftersight_audio_windows::win::{DeviceNotifier, WinAudioOs};
+        use aftersight_audio_windows::{
+            WindowsMeetingPlatform, WindowsMicrophone, WindowsSystemAudio,
+        };
+
+        let os = Arc::new(WinAudioOs);
+        let mic_wake = Arc::new(Wake::default());
+        let system_wake = Arc::new(Wake::default());
+        let mic = WindowsMicrophone::new(Arc::clone(&os)).ok()?;
+        let loopback = WindowsSystemAudio::new(Arc::clone(&os)).ok()?;
+        match DeviceNotifier::register(Arc::clone(&mic_wake), Some(Arc::clone(&system_wake))) {
+            Ok(notifier) => {
+                *NOTIFIER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    Some(notifier);
+            }
+            // The supervisors still poll every 250 ms; device changes are
+            // just noticed a little later.
+            Err(_) => tracing::warn!("audio device changes are polled, not notified"),
+        }
+        let with_system = crate::audio_consent::system_audio_wanted(data_dir, settings);
+        let apps = aftersight_audio::MeetingApps::builtin();
+        let signals =
+            PlatformSignals::new(WindowsMeetingPlatform::new(os, apps.clone()), apps, urls);
+        let system = with_system.then(|| crate::audio_runtime::SystemAudio {
+            source: Arc::new(loopback.clone()),
+            platform: Arc::new(loopback),
+            wake: system_wake,
+        });
+        Some(BootDevices {
+            platform: crate::audio_runtime::AudioPlatform {
+                mic_source: Arc::new(mic.clone()),
+                mic_platform: Arc::new(mic),
+                mic_wake,
+                system,
+            },
+            signals: Box::new(signals),
+        })
     }
 }

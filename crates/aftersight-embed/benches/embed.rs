@@ -61,6 +61,8 @@ fn bench(c: &mut Criterion) {
         ("cpu_2_threads", 2, Provider::Cpu, 32),
         ("cpu_4_threads", 4, Provider::Cpu, 32),
         ("coreml", 2, Provider::CoreMl, 256),
+        // The CPU unless built for Windows with `--features directml`.
+        ("directml", 2, Provider::DirectMl, 256),
     ] {
         let embedder = GovernedEmbedder::onnx(
             &model,

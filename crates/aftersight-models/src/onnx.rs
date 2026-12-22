@@ -9,12 +9,56 @@ use ort::environment::Environment;
 /// another even after the first is dropped. Every model shares this one.
 static ENVIRONMENT: OnceLock<Option<Environment>> = OnceLock::new();
 
-/// `CoreML` first on macOS for sessions that name no provider of their own;
-/// ONNX Runtime falls back to the CPU when a provider cannot take the graph.
-fn execution_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
+/// The GPU provider for sessions that name no provider of their own:
+/// `CoreML` on macOS, `DirectML` on Windows when built with the `directml`
+/// feature, none elsewhere. ONNX Runtime falls back to the CPU when a
+/// provider cannot register (no `DirectX` 12 device) or take the graph.
+#[must_use]
+pub fn gpu_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
     #[cfg(target_os = "macos")]
     {
         vec![ort::ep::coreml::CoreML::default().build()]
+    }
+    #[cfg(all(windows, feature = "directml"))]
+    {
+        vec![ort::ep::directml::DirectML::default().build()]
+    }
+    #[cfg(not(any(target_os = "macos", all(windows, feature = "directml"))))]
+    {
+        Vec::new()
+    }
+}
+
+/// Whether this build has a `DirectML` provider (Windows, `directml` feature).
+#[must_use]
+pub const fn has_directml() -> bool {
+    cfg!(all(windows, feature = "directml"))
+}
+
+/// `DirectML` when this build has it, then the CPU: for a session that opts
+/// in (diarization, embeddings). `DirectML` that cannot register (no `DirectX` 12
+/// device) is skipped by ONNX Runtime and the CPU runs the graph.
+#[must_use]
+pub fn directml_then_cpu() -> Vec<ort::ep::ExecutionProviderDispatch> {
+    let cpu = ort::ep::cpu::CPU::default().build();
+    #[cfg(all(windows, feature = "directml"))]
+    {
+        vec![ort::ep::directml::DirectML::default().build(), cpu]
+    }
+    #[cfg(not(all(windows, feature = "directml")))]
+    {
+        vec![cpu]
+    }
+}
+
+/// The environment's default, for sessions that name no provider: `CoreML`
+/// on macOS, the CPU elsewhere. `DirectML` is never a default: the tiny
+/// streaming VAD runs faster on the CPU than through a GPU round trip, so
+/// only sessions that opt in ([`directml_then_cpu`]) use it.
+fn execution_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
+    #[cfg(target_os = "macos")]
+    {
+        gpu_providers()
     }
     #[cfg(not(target_os = "macos"))]
     {

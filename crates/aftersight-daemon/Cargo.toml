@@ -42,6 +42,7 @@ aftersight-capture-macos = { path = "../aftersight-capture-macos" }
 
 # The Windows capture adapters (P2-06) and the governor's Windows sources.
 [target.'cfg(windows)'.dependencies]
+aftersight-audio-windows = { path = "../aftersight-audio-windows" }
 aftersight-capture-windows = { path = "../aftersight-capture-windows", features = ["capture"] }
 
 [dev-dependencies]
@@ -63,6 +64,15 @@ tempfile = "3"
 default = ["cloud-providers"]
 cloud-providers = ["aftersight-llm/cloud-providers"]
 local-only = ["aftersight-llm/local-only"]
+# GPU inference for the Windows (and Linux) release builds, all opt-in and
+# each falling back to the CPU at run time when no device is present
+# (ADR 0044 (As built, P2-07), PERF_BUDGET.md "Windows inference backends"):
+#   vulkan / cuda: whisper.cpp's GPU backends (need the Vulkan SDK or the
+#   CUDA toolkit at build time); directml: ONNX Runtime's DirectML provider
+#   for the VAD, diarization, Parakeet and embedding models.
+vulkan = ["aftersight-audio/vulkan"]
+cuda = ["aftersight-audio/cuda"]
+directml = ["aftersight-audio/directml", "aftersight-embed/directml"]
 # Forwards to aftersight-crypto. A release build with this feature does not compile.
 # rusqlite is only linked for the mock load-test process, which cannot ship in release.
 test-keystore = ["aftersight-crypto/test-keystore", "dep:rusqlite", "dep:zeroize"]

@@ -25,8 +25,8 @@ use objc2_core_audio::{
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList};
 use objc2_core_foundation::{CFRetained, CFString};
 
-use crate::supervisor::Wake;
-use crate::system::AudioProcess;
+use aftersight_audio::engine::mic::Wake;
+use aftersight_audio::engine::system::AudioProcess;
 
 /// The HAL's system object.
 const SYSTEM: AudioObjectID = 1;

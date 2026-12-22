@@ -224,4 +224,47 @@ Notes:
 - **X11 headroom.** X11 capture copies whole windows through XShm and has no compositor-provided downscale, hence the 20% allowance.
 - **Lens numbers** are host overhead only; the lens's own work counts against its fuel and wall-clock limits (5 s default, 30 s max).
 - **Cloud first token** depends on the provider and the network; the gate is the mock-provider number, which measures our own pipeline (payload build, scrub, pseudonymize, broker, ledger).
-- **Windows and Linux STT/embedding backends** (Vulkan/CUDA/DirectML/CPU) record their real-time factor here when P2-07 and P2-10 measure them.
+- **Windows and Linux STT/embedding backends** (Vulkan/CUDA/DirectML/CPU) record their real-time factor in the table below (Windows, P2-07) and when P2-10 measures Linux.
+
+### Windows inference backends
+
+Real-time factor is processing time ÷ audio duration; lower is better. It is measured after one warm-up clip, over the Phase 1 STT eval sets: the LibriSpeech test-clean subset (100 utterances, 14.9 min) and the synthetic meetings (20 dialogues, 4.4 min), each clip one chunk ([evals/stt](../evals/stt/README.md)). The reference machine is the Windows laptop (Core i5 or Ryzen 5, current or previous generation, 16 GB), on power, with the `eval` profile.
+
+**Rule (P2-07 testing, item 9):** the default model, `whisper-small`, must run at RTF under 0.5 on the CPU on that class of hardware. A miss is recorded, with the measured number and the decision taken, in [ADR 0044, "As built (P2-07)"](adr/0044-windows-capture-api.md#as-built-p2-07). Possible decisions: a smaller default on Windows, or a GPU build required.
+
+Each GPU build falls back to the CPU at run time without its hardware.
+
+**Nothing has been measured: no Windows machine has run these builds.** P2-07 was written and type-checked on macOS. The DirectML build type-checks for Windows; the Vulkan and CUDA builds have not been compiled, because their SDKs are not on the build Mac.
+
+| Stage | Backend | Daemon feature | Target RTF | Measured RTF |
+| --- | --- | --- | --- | --- |
+| STT, `whisper-small` (default) | CPU | none (default) | under 0.5 (the rule above) | Not measured |
+| STT, `whisper-small` (default) | Vulkan (integrated or discrete GPU) | `vulkan` | under 0.5 | Not measured |
+| STT, `whisper-small` (default) | CUDA (NVIDIA) | `cuda` | under 0.5 | Not measured |
+| STT, `parakeet-tdt-0.6b-v3` (int8) | CPU | none (DirectML builds also use the CPU) | under 0.5 | Not measured |
+| Diarization (segmentation + CAM++) | CPU | none | under 0.2 | Not measured |
+| Diarization (segmentation + CAM++) | DirectML, then CPU | `directml` | under 0.2 | Not measured |
+| VAD, Silero | CPU (every build) | none | under 0.02 | Not measured |
+| Embeddings (`embed_128_token_passages`) | CPU (2 threads) | none | chunks/s recorded, not gated | Not measured |
+| Embeddings (`embed_128_token_passages`) | DirectML, then CPU | `directml` | chunks/s recorded, not gated | Not measured |
+
+**Measure.** The STT rows come from one script, which builds `stt_eval` per backend and prints the rows:
+
+```powershell
+python -I evals/stt/fetch_models.py whisper-small parakeet-tdt-0.6b-v3
+# copy evals/stt/.cache/fixtures/ from a Mac (fixtures.py needs macOS)
+pwsh scripts/bench/windows-stt-rtf.ps1                                   # whisper-small: cpu, vulkan, cuda
+pwsh scripts/bench/windows-stt-rtf.ps1 -Model parakeet-tdt-0.6b-v3 -Backends cpu
+```
+
+The other rows come from these commands:
+
+```powershell
+# Diarization RTF, without and with directml
+cargo run --profile eval -p aftersight-audio --example diarize_eval -- --out out clip.wav ...
+cargo run --profile eval -p aftersight-audio --features directml --example diarize_eval -- --out out clip.wav ...
+# Embeddings: the bench's cpu and directml rows
+cargo bench -p aftersight-embed --features directml
+```
+
+Record the CPU, the GPU model, the driver version and the Windows build next to each number; the script prints them.

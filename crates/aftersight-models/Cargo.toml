@@ -38,6 +38,10 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["coreml"
 # that open ONNX models: audio (VAD, Parakeet, diarization) and embeddings.
 # ONNX Runtime allows one environment per process.
 onnx = ["dep:ort"]
+# DirectML (DirectX 12 GPUs) for ONNX sessions on Windows: pyke's DirectML
+# build of ONNX Runtime. Opt-in, for the Windows release build; ONNX Runtime
+# falls back to the CPU on a machine without a DirectX 12 device. ADR 0044 (As built, P2-07).
+directml = ["onnx", "ort/directml"]
 # Lets tests outside this crate verify manifests signed with a throwaway key.
 # Never enabled by the daemon or the CLI.
 test-manifest-key = []

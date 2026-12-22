@@ -10,7 +10,7 @@ use block2::RcBlock;
 use objc2::runtime::Bool;
 use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
 
-use crate::supervisor::MicPermission;
+use aftersight_audio::engine::mic::MicPermission;
 
 /// The microphone permission, without prompting. An unknown status is treated
 /// as `Denied`, which never opens the microphone.

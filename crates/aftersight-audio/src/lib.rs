@@ -6,7 +6,8 @@
 //! a real-time ring buffer per device, resampling to 16 kHz mono, voice
 //! activity detection, chunking, a bounded speech-to-text queue with backfill,
 //! diarization, scrubbing, per-device health, and events. Platform capture
-//! stays in `aftersight-audio-macos`; storage is behind [`AudioStore`].
+//! stays in the OS backends (`aftersight-audio-macos`, `aftersight-audio-windows`);
+//! their OS-neutral rules are in [`engine`]. Storage is behind [`AudioStore`].
 //!
 //! # Invariants
 //!
@@ -42,6 +43,8 @@ pub mod codec;
 pub mod conformance;
 #[forbid(unsafe_code)]
 mod diarize;
+#[forbid(unsafe_code)]
+pub mod engine;
 #[forbid(unsafe_code)]
 mod error;
 #[forbid(unsafe_code)]

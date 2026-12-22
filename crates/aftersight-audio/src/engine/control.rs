@@ -17,7 +17,7 @@ use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::Arc;
 use std::time::Instant;
 
-use aftersight_audio::{AudioDeviceId, AudioError, RingProducer};
+use crate::{AudioDeviceId, AudioError, RingProducer};
 
 /// Opens and closes streams. Lives on the control thread only, so neither it
 /// nor its streams need to be `Send`.
@@ -255,7 +255,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize};
     use std::time::Duration;
 
-    use aftersight_audio::ring_for;
+    use crate::ring_for;
 
     use super::*;
 

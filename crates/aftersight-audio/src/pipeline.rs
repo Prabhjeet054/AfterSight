@@ -306,6 +306,13 @@ impl AudioPipeline {
         &self.inner.stats
     }
 
+    /// The gate this pipeline asks (the system-audio supervisor closes it
+    /// for an excluded app it cannot leave out).
+    #[must_use]
+    pub fn gate(&self) -> &AudioGate {
+        &self.inner.parts.gate
+    }
+
     /// Chunks in the STT queue now.
     #[must_use]
     pub fn queued(&self) -> usize {

@@ -41,7 +41,7 @@ use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFStrin
 use objc2_foundation::{ns_string, NSArray, NSNumber, NSProcessInfo};
 
 use super::hal;
-use crate::system::TapPlan;
+use aftersight_audio::engine::system::TapPlan;
 
 /// Frames per `IOProc` call we provision for.
 const MAX_FRAMES: usize = 16_384;

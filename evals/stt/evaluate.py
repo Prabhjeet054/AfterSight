@@ -6,6 +6,11 @@
     python3 -I evals/stt/evaluate.py whisper-small parakeet-tdt-0.6b-v3
     python3 -I evals/stt/evaluate.py --cpu whisper-small      # Whisper without Metal
 
+On Windows, scripts/bench/windows-stt-rtf.ps1 runs it once per backend build:
+AFTERSIGHT_STT_EVAL names that build's stt_eval binary and
+AFTERSIGHT_STT_BACKEND labels the rows (CPU, Vulkan, CUDA); results go to
+.cache/results-<backend>.json.
+
 Needs fetch_models.py and fixtures.py first. For each model and fixture set
 (LibriSpeech subset, synthetic meetings) it runs the stt_eval example, which
 installs the model through the real model store and transcribes each clip as
@@ -26,7 +31,11 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HERE = os.path.join(ROOT, "evals", "stt")
 CACHE = os.path.join(HERE, ".cache")
-BINARY = os.path.join(ROOT, "target", "eval", "examples", "stt_eval")
+BINARY = os.environ.get("AFTERSIGHT_STT_EVAL") or os.path.join(
+    ROOT, "target", "eval", "examples", "stt_eval" + (".exe" if os.name == "nt" else "")
+)
+# The GPU backend the binary was built with, for the table (Metal on macOS).
+BACKEND = os.environ.get("AFTERSIGHT_STT_BACKEND", "Metal")
 
 ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
@@ -131,15 +140,17 @@ def main(argv):
             row["load_ms"] = report["load_ms"]
             row["gpu"] = report["gpu"]
         row["rtf"] = busy / audio
+        row["backend"] = BACKEND if row["gpu"] else "CPU"
         results.append(row)
         print(
-            f"{model:28} {'Metal' if row['gpu'] else 'CPU':5}  "
+            f"{model:28} {BACKEND if row['gpu'] else 'CPU':6}  "
             f"LibriSpeech WER {row['librispeech_wer'] * 100:5.2f}%  "
             f"meetings WER {row['meetings_wer'] * 100:5.2f}%  RTF {row['rtf']:.3f}  load {row['load_ms']} ms"
             f"  failed {row['librispeech_failed'] + row['meetings_failed']}",
             flush=True,
         )
-    with open(os.path.join(CACHE, "results.json"), "w", encoding="utf-8") as handle:
+    suffix = "" if "AFTERSIGHT_STT_BACKEND" not in os.environ else "-" + BACKEND.lower()
+    with open(os.path.join(CACHE, f"results{suffix}.json"), "w", encoding="utf-8") as handle:
         json.dump(results, handle, indent=1)
 
 

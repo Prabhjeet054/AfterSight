@@ -1,7 +1,8 @@
 //! Local speaker diarization for one chunk (Prompt 10, ADR 0033).
 //!
 //! Two ONNX models, both opened from a [`VerifiedModelPath`] on the shared
-//! ONNX Runtime environment, CPU provider:
+//! ONNX Runtime environment, CPU provider (`DirectML` first on Windows builds
+//! with the `directml` feature, falling back to the CPU; ADR 0044 (As built, P2-07)):
 //!
 //! - **Segmentation**: pyannote segmentation-3.0 (sherpa-onnx export). Raw
 //!   16 kHz audio in 10 s windows; per frame (every 270 samples, 991-sample
@@ -189,8 +190,11 @@ impl LocalDiarizer {
         let threads = usize::from(self.config.threads);
         Session::builder(&environment)
             .and_then(|builder| {
-                Ok(builder.with_execution_providers([ort::ep::cpu::CPU::default().build()])?)
+                Ok(builder.with_execution_providers(aftersight_models::directml_then_cpu())?)
             })
+            // DirectML takes neither memory patterns nor parallel execution.
+            .and_then(|builder| Ok(builder.with_memory_pattern(!aftersight_models::has_directml())?))
+            .and_then(|builder| Ok(builder.with_parallel_execution(false)?))
             .and_then(|builder| Ok(builder.with_intra_threads(threads)?))
             .and_then(
                 |builder| Ok(builder.with_optimization_level(GraphOptimizationLevel::Level3)?),

@@ -93,7 +93,21 @@ fn every_reason_closes_the_gate_in_order_and_is_counted() {
     assert_eq!(notice.audio_dropped_no_meeting_consent, 40);
     let declined = counted(AudioDropReason::MeetingDeclined);
     assert_eq!(declined.audio_dropped_meeting_declined, 40);
+    let playing = counted(AudioDropReason::ExcludedAppActive);
+    assert_eq!(playing.audio_dropped_excluded_app_active, 40);
     assert_eq!(metrics.snapshot().audio_dropped_mic_only, 100);
+}
+
+#[test]
+fn an_excluded_app_playing_closes_system_audio_only() {
+    let (gate, _system, _) = gate(GatePolicy::recording(AudioMode::Always));
+    gate.set_policy(|policy| policy.excluded_app_audio = true);
+    assert_eq!(gate.check(DeviceKind::Mic), Ok(()));
+    assert_eq!(gate.check(DeviceKind::System), Err(AudioDropReason::ExcludedAppActive));
+    // A finished system chunk is not written while the app plays.
+    assert_eq!(gate.check_chunk(DeviceKind::System, None), Err(AudioDropReason::ExcludedAppActive));
+    gate.set_policy(|policy| policy.excluded_app_audio = false);
+    assert_eq!(gate.check(DeviceKind::System), Ok(()));
 }
 
 #[test]
@@ -140,6 +154,9 @@ fn gate_for(reason: AudioDropReason) -> (AudioGate, Arc<MockSystemState>, Arc<Me
         AudioDropReason::NoConsent => gate.set_policy(|policy| policy.consent = false),
         AudioDropReason::NoMeetingConsent => gate.set_policy(|policy| policy.in_meeting = true),
         AudioDropReason::MeetingDeclined => gate.set_policy(|policy| policy.dont_record = true),
+        AudioDropReason::ExcludedAppActive => {
+            gate.set_policy(|policy| policy.excluded_app_audio = true);
+        }
     }
     (gate, system, metrics)
 }

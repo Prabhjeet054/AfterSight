@@ -13,11 +13,11 @@ use std::time::{Duration, Instant};
 
 use aftersight_audio::{AudioDeviceId, AudioDeviceInfo, AudioError, AudioSource, RingProducer};
 
-use crate::control::{ControlHandle, ControlStats, StreamBackend};
-use crate::supervisor::{MicPlatform, MicSnapshot, Wake};
-use crate::system::{
-    availability, system_audio_device, OutputDevice, SystemPlatform, SystemSnapshot, TapPlan,
-    Unavailable,
+use crate::system_os::availability;
+use aftersight_audio::engine::control::{ControlHandle, ControlStats, StreamBackend};
+use aftersight_audio::engine::mic::{MicPlatform, MicSnapshot, Wake};
+use aftersight_audio::engine::system::{
+    system_audio_device, OutputDevice, SystemPlatform, SystemSnapshot, TapPlan, Unavailable,
 };
 
 pub use auhal::StreamCounters;

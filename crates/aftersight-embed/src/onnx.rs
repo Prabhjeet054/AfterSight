@@ -44,13 +44,21 @@ pub enum Provider {
     /// tokens, the CPU for longer ones. Falls back to the CPU when `CoreML`
     /// cannot open the model.
     CoreMl,
+    /// `DirectML` (`DirectX` 12 GPUs, Windows builds with the `directml`
+    /// feature) with the same fixed shapes as `CoreML`, the CPU for longer
+    /// texts. Falls back to the CPU when `DirectML` cannot open the model (no
+    /// `DirectX` 12 device), and is the CPU in builds without the feature.
+    DirectMl,
 }
 
 impl Default for Provider {
-    /// `CoreML` on Apple silicon, the CPU elsewhere.
+    /// `CoreML` on Apple silicon, `DirectML` on Windows builds with the
+    /// `directml` feature, the CPU elsewhere.
     fn default() -> Self {
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             Self::CoreMl
+        } else if aftersight_models::has_directml() {
+            Self::DirectMl
         } else {
             Self::Cpu
         }
@@ -195,15 +203,15 @@ impl OnnxEngine {
             .ok_or(EmbedError::Engine("ONNX Runtime could not start"))?;
         let threads = config.threads.clamp(1, 8);
         let primary = model.primary().to_path_buf();
-        let cpu = open(&environment, &primary, threads, None)?;
+        let cpu = open(&environment, &primary, threads, None, Provider::Cpu)?;
         let token_types = check_io(&cpu)?;
         let coreml = match config.provider {
             Provider::Cpu => None,
-            Provider::CoreMl => {
-                let opened =
-                    open(&environment, &primary, threads, Some((COREML_ROWS, COREML_TOKENS)));
+            Provider::CoreMl | Provider::DirectMl => {
+                let fixed = Some((COREML_ROWS, COREML_TOKENS));
+                let opened = open(&environment, &primary, threads, fixed, config.provider);
                 if opened.is_err() {
-                    tracing::warn!("CoreML could not open the embedding model; using the CPU");
+                    tracing::warn!(provider = ?config.provider, "the GPU provider could not open the embedding model; using the CPU");
                 }
                 opened.ok()
             }
@@ -228,7 +236,7 @@ impl OnnxEngine {
     fn run_cpu(&self, ids: &[&[u32]]) -> Result<Vec<Vec<f32>>, EmbedError> {
         let mut cpu = self.cpu.lock().unwrap_or_else(PoisonError::into_inner);
         if cpu.is_none() {
-            *cpu = Some(open(&self.environment, &self.primary, self.threads, None)?);
+            *cpu = Some(open(&self.environment, &self.primary, self.threads, None, Provider::Cpu)?);
         }
         let runner = cpu.as_ref().ok_or(EmbedError::Engine("no CPU session"))?;
         // One text per run: with dynamic shapes the kernels' blocking, and so
@@ -286,14 +294,22 @@ impl OnnxEngine {
 }
 
 /// Opens the model: dynamic shapes on the CPU, or `fixed` (rows, tokens) on
-/// `CoreML` as an `MLProgram`.
+/// `provider` (`CoreML` as an `MLProgram`, or `DirectML`).
 fn open(
     environment: &Environment,
     path: &PathBuf,
     threads: u16,
     fixed: Option<(usize, usize)>,
+    provider: Provider,
 ) -> Result<Runner, EmbedError> {
-    let providers = if fixed.is_some() { coreml_providers() } else { cpu_providers() };
+    let providers = match (fixed, provider) {
+        (None, _) | (Some(_), Provider::Cpu) => cpu_providers(),
+        (Some(_), Provider::CoreMl) => coreml_providers(),
+        (Some(_), Provider::DirectMl) => directml_providers(),
+    };
+    // DirectML supports neither memory patterns nor parallel execution
+    // (ONNX Runtime's DirectML provider documentation).
+    let directml = fixed.is_some() && provider == Provider::DirectMl;
     let mut builder = Session::builder(environment)
         .and_then(|builder| Ok(builder.with_no_environment_execution_providers()?))
         .and_then(|builder| Ok(builder.with_execution_providers(providers)?))
@@ -302,6 +318,8 @@ fn open(
         .and_then(|builder| Ok(builder.with_intra_op_spinning(false)?))
         .and_then(|builder| Ok(builder.with_deterministic_compute(true)?))
         .and_then(|builder| Ok(builder.with_optimization_level(GraphOptimizationLevel::Level3)?))
+        .and_then(|builder| Ok(builder.with_memory_pattern(!directml)?))
+        .and_then(|builder| Ok(builder.with_parallel_execution(false)?))
         .map_err(|_| EmbedError::Engine("ONNX Runtime session options failed"))?;
     if let Some((rows, tokens)) = fixed {
         let as_dim = |value: usize| i64::try_from(value).unwrap_or(i64::MAX);
@@ -355,6 +373,12 @@ fn coreml_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
     {
         cpu_providers()
     }
+}
+
+/// `DirectML` on every `DirectX` 12 adapter it picks (device 0), the CPU for any
+/// node it does not take. The CPU alone in builds without the feature.
+fn directml_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
+    aftersight_models::directml_then_cpu()
 }
 
 fn engine_error(_: ort::Error) -> EmbedError {

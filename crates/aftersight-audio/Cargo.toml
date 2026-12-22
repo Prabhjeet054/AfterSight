@@ -48,6 +48,15 @@ whisper-rs = { version = "=0.16.0", default-features = false, features = ["metal
 # The conformance suite (`aftersight_audio::conformance`) for backend tests.
 # Only ever enabled from [dev-dependencies].
 conformance = []
+# GPU builds of whisper.cpp for Windows (and Linux). Opt-in: each needs its
+# SDK at build time (Vulkan: the Vulkan SDK with glslc; CUDA: the CUDA
+# toolkit). whisper.cpp uses the GPU when a device is present and the CPU
+# otherwise (`WhisperConfig::use_gpu`). The Windows release build turns on
+# `vulkan`. ADR 0044 (As built, P2-07), PERF_BUDGET.md.
+vulkan = ["whisper-rs/vulkan"]
+cuda = ["whisper-rs/cuda"]
+# DirectML for the ONNX models (VAD, diarization, Parakeet) on Windows.
+directml = ["aftersight-models/directml"]
 
 [dev-dependencies]
 # Enables `conformance` for this crate's own integration tests (a self edge;

@@ -41,6 +41,19 @@ pub fn system_audio_requested(data_dir: &std::path::Path) -> bool {
     data_dir.join(SYSTEM_AUDIO_REQUESTED).is_file()
 }
 
+/// System audio runs: the setting is on, the mode is not `mic_only`, this
+/// computer can capture it, and the user asked for it in the consent flow.
+#[must_use]
+pub fn system_audio_wanted(
+    data_dir: &std::path::Path,
+    settings: &aftersight_config::Settings,
+) -> bool {
+    settings.audio.system_audio
+        && settings.audio.mode != aftersight_config::AudioMode::MicOnly
+        && system_supported()
+        && system_audio_requested(data_dir)
+}
+
 /// The daemon's [`AudioPlatform`].
 pub struct DaemonAudio {
     data_dir: std::path::PathBuf,
@@ -182,7 +195,19 @@ fn mic_grant() -> MicGrant {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Windows never prompts a desktop app for the microphone: the privacy
+/// switches decide, and a refused activation is caught by the supervisor
+/// (`Faulted(PermissionDenied)`).
+#[cfg(windows)]
+fn mic_grant() -> MicGrant {
+    use aftersight_audio_windows::model::AudioOs;
+    match aftersight_audio_windows::win::WinAudioOs.mic_privacy() {
+        aftersight_audio_windows::MicPrivacy::Allowed => MicGrant::Authorized,
+        aftersight_audio_windows::MicPrivacy::Denied => MicGrant::Denied,
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 const fn mic_grant() -> MicGrant {
     MicGrant::Denied
 }
@@ -192,7 +217,17 @@ fn system_supported() -> bool {
     aftersight_audio_macos::system_audio_availability().is_ok()
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Process loopback exists (Windows 10 build 20348 and later).
+#[cfg(windows)]
+fn system_supported() -> bool {
+    use aftersight_audio_windows::model::AudioOs;
+    aftersight_audio_windows::rules::loopback_availability(
+        aftersight_audio_windows::win::WinAudioOs.build(),
+    )
+    .is_ok()
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 const fn system_supported() -> bool {
     false
 }
@@ -250,7 +285,13 @@ fn ask_system_audio(wait: std::time::Duration) -> bool {
     started
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Process loopback asks nothing: the user's choice is just recorded.
+#[cfg(windows)]
+const fn ask_system_audio(_wait: std::time::Duration) -> bool {
+    true
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn ask_system_audio(_wait: std::time::Duration) -> bool {
     false
 }
@@ -277,10 +318,7 @@ where
     use aftersight_audio_macos::{MacMeetingPlatform, MacSystemAudio, PlatformSignals, Wake};
     let wake = Arc::new(Wake::default());
     let tap = MacSystemAudio::new(Arc::clone(&wake)).ok()?;
-    let with_system = settings.audio.system_audio
-        && settings.audio.mode != aftersight_config::AudioMode::MicOnly
-        && system_supported()
-        && system_audio_requested(data_dir);
+    let with_system = system_audio_wanted(data_dir, settings);
     if settings.audio.system_audio && !with_system {
         tracing::info!("system audio stays off until its prompt is answered in the audio settings");
     }

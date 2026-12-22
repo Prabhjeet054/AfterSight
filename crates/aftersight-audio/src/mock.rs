@@ -32,6 +32,7 @@ pub struct MockAudioSource {
     devices: Mutex<Vec<AudioDeviceInfo>>,
     producers: Mutex<HashMap<AudioDeviceId, RingProducer>>,
     fail_start: AtomicBool,
+    deny_start: AtomicBool,
 }
 
 impl MockAudioSource {
@@ -42,6 +43,7 @@ impl MockAudioSource {
             devices: Mutex::new(devices),
             producers: Mutex::new(HashMap::new()),
             fail_start: AtomicBool::new(false),
+            deny_start: AtomicBool::new(false),
         }
     }
 
@@ -67,6 +69,12 @@ impl MockAudioSource {
     /// Makes the next `start` fail.
     pub fn fail_next_start(&self) {
         self.fail_start.store(true, Ordering::SeqCst);
+    }
+
+    /// Makes the next `start` fail as an OS privacy denial would
+    /// ([`AudioError::PermissionDenied`]).
+    pub fn deny_next_start(&self) {
+        self.deny_start.store(true, Ordering::SeqCst);
     }
 
     /// True while `device` is started.
@@ -146,6 +154,9 @@ impl AudioSource for MockAudioSource {
         sink: RingProducer,
         _deadline: Instant,
     ) -> Result<(), AudioError> {
+        if self.deny_start.swap(false, Ordering::SeqCst) {
+            return Err(AudioError::PermissionDenied);
+        }
         if self.fail_start.swap(false, Ordering::SeqCst) {
             return Err(AudioError::Device("the mock device refused to start"));
         }

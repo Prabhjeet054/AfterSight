@@ -485,7 +485,9 @@ fn attach(
 const fn mic_reason(health: MicHealth) -> Option<AudioReason> {
     match health.reason {
         Some(MicReason::PermissionRevoked) => Some(AudioReason::PermissionRevoked),
-        Some(MicReason::NeedsConsent) => Some(AudioReason::NoPermission),
+        Some(MicReason::NeedsConsent | MicReason::PermissionDenied) => {
+            Some(AudioReason::NoPermission)
+        }
         Some(MicReason::NoDevice) => Some(AudioReason::NoDevice),
         Some(MicReason::StartFailed) => Some(AudioReason::StartFailed),
         Some(MicReason::Wedged) => Some(AudioReason::Wedged),
@@ -516,6 +518,7 @@ const fn system_reason(health: SystemHealth) -> Option<AudioReason> {
             | SystemReason::Paused
             | SystemReason::Locked
             | SystemReason::NoMatchingProcess
+            | SystemReason::ExcludedAppActive
             | SystemReason::RestartDeferred,
         )
         | None => None,

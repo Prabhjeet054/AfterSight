@@ -16,6 +16,13 @@
 #   title    any window whose title contains this text (case ignored), when
 #            its app uses the microphone.
 #
+# Windows ids are lowercase image names (`zoom.exe`), the app id screen
+# capture and the Windows audio backend use (P2-06, P2-07). Packaged apps
+# (new Teams is MSIX, AUMID MSTeams_8wekyb3d8bbwe!MSTeams) are matched by
+# their image name too: the audio session reports a process id, and the
+# image name is what both backends can read for every process. Always the
+# full name with `.exe`, so that no prefix matches another app.
+#
 # host patterns: `example.com` matches it and its subdomains;
 # `*.example.com/path` matches it and its subdomains under that path.
 
@@ -28,6 +35,16 @@ app      com.apple.FaceTime           FaceTime
 app      com.tinyspeck.slackmacgap    strict Slack
 app      com.hnc.Discord              strict Discord
 
+# Windows
+app      zoom.exe                     Zoom
+app      ms-teams.exe                 Microsoft Teams
+app      teams.exe                    Microsoft Teams (classic)
+app      webex.exe                    Webex
+app      ciscocollabhost.exe          Webex (media host)
+app      atmgr.exe                    Webex Meetings
+app      slack.exe                    strict Slack
+app      discord.exe                  strict Discord
+
 browser  com.apple.Safari             mic=com.apple.WebKit
 browser  com.apple.SafariTechnologyPreview mic=com.apple.WebKit
 browser  com.google.Chrome
@@ -38,6 +55,14 @@ browser  company.thebrowser.Browser
 browser  com.brave.Browser
 browser  com.operasoftware.Opera
 browser  com.vivaldi.Vivaldi
+# Windows: Chromium records in a utility process with the same image name.
+browser  msedge.exe
+browser  chrome.exe
+browser  firefox.exe
+browser  brave.exe
+browser  opera.exe
+browser  vivaldi.exe
+browser  arc.exe
 
 host     meet.google.com
 host     teams.microsoft.com

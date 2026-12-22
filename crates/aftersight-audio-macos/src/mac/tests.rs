@@ -12,8 +12,8 @@ use aftersight_audio::{ring_for, AudioDeviceId, AudioSource};
 use super::{
     hal, microphone_permission, system_audio_availability, tap, MacMicrophone, MacSystemAudio,
 };
-use crate::supervisor::{MicPermission, MicPlatform, Wake};
-use crate::system::{system_audio_device, SystemPlatform, Unavailable};
+use aftersight_audio::engine::mic::{MicPermission, MicPlatform, Wake};
+use aftersight_audio::engine::system::{system_audio_device, SystemPlatform, Unavailable};
 
 #[test]
 fn the_permission_check_never_prompts() {

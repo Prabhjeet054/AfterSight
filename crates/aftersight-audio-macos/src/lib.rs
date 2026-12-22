@@ -12,6 +12,9 @@
 //!
 //! # Invariants
 //!
+//! - The supervisors, control thread and meeting-signal rules are OS-neutral
+//!   and live in `aftersight_audio::engine`; this crate adds the Core Audio
+//!   side and re-exports them.
 //! - Every unsafe block has a `SAFETY` comment (`undocumented_unsafe_blocks`).
 //! - On non-macOS targets only the portable modules compile, and unsafe code
 //!   is forbidden.
@@ -61,37 +64,34 @@
 #![cfg_attr(not(target_os = "macos"), forbid(unsafe_code))]
 #![warn(clippy::pedantic)]
 
-// Used only by the macOS adapters; portable so its tests run everywhere.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-#[forbid(unsafe_code)]
-mod control;
-#[forbid(unsafe_code)]
-mod meeting_signals;
-#[forbid(unsafe_code)]
-mod supervisor;
-#[forbid(unsafe_code)]
-mod system;
-
 // The macOS adapters. Nothing is compiled on other targets, so the Linux CI
 // job builds the portable modules only (the aftersight-capture-macos pattern).
 #[cfg(target_os = "macos")]
 mod mac;
 
-pub use control::ControlStats;
-pub use meeting_signals::{
-    mic_users, AppUse, AudioUse, BrowserUrls, MeetingPlatform, PlatformSignals, BROWSER_URL_TTL,
-};
-pub use supervisor::{
+// The OS-neutral rules live in `aftersight_audio::engine` (shared with the
+// Windows backend); re-exported here so callers keep their paths.
+pub use aftersight_audio::engine::control::ControlStats;
+pub use aftersight_audio::engine::mic::{
     MicConfig, MicHealth, MicParts, MicPermission, MicPlatform, MicReason, MicSnapshot,
     MicSupervisor, MicTarget, MicWorker, Wake, RESTART_GUARD_MS,
 };
-pub use system::{
-    availability, bundle_matches, plan, system_audio_device, AudioProcess, OutputDevice,
-    SplitSource, SystemConfig, SystemHealth, SystemParts, SystemPlatform, SystemReason,
-    SystemScope, SystemSnapshot, SystemSupervisor, SystemWorker, TapPlan, Unavailable,
-    DENIAL_AFTER_MS, OWN_BUNDLE_IDS, PERMISSION_GUIDANCE, SYSTEM_AUDIO_MIN_MACOS,
-    SYSTEM_RESTART_GUARD_MS,
+pub use aftersight_audio::engine::signals::{
+    mic_users, AppUse, AudioUse, BrowserUrls, MeetingPlatform, PlatformSignals, BROWSER_URL_TTL,
 };
+/// Kept for callers of the macOS name: the shared list also holds the
+/// Windows image names.
+pub use aftersight_audio::engine::system::OWN_APP_IDS as OWN_BUNDLE_IDS;
+pub use aftersight_audio::engine::system::{
+    bundle_matches, plan, system_audio_device, AudioProcess, OutputDevice, SplitSource,
+    SystemConfig, SystemHealth, SystemParts, SystemPlatform, SystemReason, SystemScope,
+    SystemSnapshot, SystemSupervisor, SystemWorker, TapPlan, Unavailable, DENIAL_AFTER_MS,
+    OWN_APP_IDS, PERMISSION_GUIDANCE, SYSTEM_RESTART_GUARD_MS,
+};
+pub use system_os::{availability, SYSTEM_AUDIO_MIN_MACOS};
+
+#[forbid(unsafe_code)]
+mod system_os;
 
 #[cfg(target_os = "macos")]
 pub use mac::{
