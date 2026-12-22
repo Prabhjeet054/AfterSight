@@ -72,6 +72,9 @@ impl SecurePerms for PosixPerms {
         report.inherited_entries = None;
         report.writable_ancestor = writable_ancestor(path);
         report.network_mount = crate::sys::network_mount(path);
+        // No cloud-sync detection on POSIX yet: iCloud Drive and Dropbox are
+        // ordinary local folders to the file system.
+        report.synced_folder = None;
         if meta.is_dir() {
             report.loose_entries = loose_entries(path);
         }

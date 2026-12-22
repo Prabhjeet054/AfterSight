@@ -60,8 +60,8 @@ pub use phase2::{
     valid_clock_time, valid_host_pattern, valid_proxy_url, CloudApproval, CloudLlmProvider,
     CloudSettings, CloudSttProvider, EgressSettings, EpisodeSummaries, ExplicitProxy, LensSettings,
     LinuxCaptureBackend, LinuxKeystore, LinuxPlatformSettings, MemorySettings, OsNotifications,
-    PlatformSettings, ProxyOff, ProxySetting, QuietHours, VisionSettings, WindowsCaptureMode,
-    WindowsPlatformSettings, DEFAULT_LENS_FUEL, DEFAULT_LENS_MEMORY_MB,
+    PlatformSettings, ProxyOff, ProxySetting, QuietHours, VisionSettings, WindowsAutostart,
+    WindowsCaptureMode, WindowsPlatformSettings, DEFAULT_LENS_FUEL, DEFAULT_LENS_MEMORY_MB,
     DEFAULT_LOCAL_ONLY_BUNDLE_IDS, DEFAULT_LOCAL_ONLY_HOSTS, MAX_LOCAL_ONLY_ENTRIES,
 };
 pub use settings::{

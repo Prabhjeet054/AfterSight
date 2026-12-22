@@ -42,6 +42,18 @@ impl PowerSnapshot {
     }
 }
 
+/// A sleep transition, from the OS.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PowerEvent {
+    /// The machine is about to sleep.
+    Suspending,
+    /// The machine woke up.
+    Resumed,
+}
+
+/// A stream of [`PowerEvent`]s. Ends when the OS registration ends.
+pub type PowerEvents = std::pin::Pin<Box<dyn futures_core::Stream<Item = PowerEvent> + Send>>;
+
 /// Power and thermal readings. Calls must not block for long: the governor
 /// polls them on its own thread, never on a capture path.
 pub trait PowerSource: Send + Sync {
@@ -56,6 +68,12 @@ pub trait PowerSource: Send + Sync {
 
     /// Thermal pressure.
     fn thermal(&self) -> ThermalState;
+
+    /// Sleep and wake transitions. The default is an empty stream (this OS
+    /// reports sleep elsewhere, such as the capture trigger source).
+    fn events(&self) -> PowerEvents {
+        crate::session::channel_stream(tokio::sync::mpsc::unbounded_channel().1)
+    }
 
     /// The three power readings at once. Implementations that read the OS
     /// once for all three override it.

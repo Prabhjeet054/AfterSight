@@ -4,6 +4,18 @@
 //! (Windows), a systemd `--user` unit plus XDG autostart (Linux). Never a
 //! system service, never root.
 
+/// How the login item is registered.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AutostartMethod {
+    /// This OS's usual per-user item: a LaunchAgent (macOS), the HKCU `Run`
+    /// key (Windows), a systemd user unit plus XDG autostart (Linux).
+    #[default]
+    LoginItem,
+    /// A Task Scheduler logon task for the current user (Windows only;
+    /// elsewhere `Unsupported`). Never a service, never SYSTEM.
+    LogonTask,
+}
+
 /// An autostart failure. Messages contain no path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AutostartError {

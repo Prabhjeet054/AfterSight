@@ -52,7 +52,7 @@ pub(crate) fn exe_path(pid: u32) -> Option<PathBuf> {
     process::pid_path(i32::try_from(pid).ok()?)
 }
 
-pub(crate) fn keystore() -> Arc<dyn KeyStore> {
+pub(crate) fn keystore(_data_dir: &Path) -> Arc<dyn KeyStore> {
     Arc::new(MacKeychain::new())
 }
 
@@ -76,8 +76,17 @@ pub(crate) fn process_identity() -> Arc<dyn ProcessIdentity> {
     Arc::new(MacProcess)
 }
 
-pub(crate) fn autostart(label: &str, program: &Path) -> Result<Arc<dyn Autostart>, AutostartError> {
-    Ok(Arc::new(LaunchAgent::new(label, program)?))
+pub(crate) fn autostart(
+    label: &str,
+    program: &Path,
+    method: crate::AutostartMethod,
+) -> Result<Arc<dyn Autostart>, AutostartError> {
+    match method {
+        crate::AutostartMethod::LoginItem => Ok(Arc::new(LaunchAgent::new(label, program)?)),
+        crate::AutostartMethod::LogonTask => {
+            Err(AutostartError::Unsupported("logon tasks are a Windows method"))
+        }
+    }
 }
 
 pub(crate) fn current_user() -> Option<crate::ipc::UserId> {

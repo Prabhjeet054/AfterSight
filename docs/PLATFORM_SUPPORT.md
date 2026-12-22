@@ -37,7 +37,7 @@ PulseAudio-only systems (no PipeWire) get audio "unavailable" with guidance; scr
 | Microphone | Microphone permission | Settings → Privacy & security → Microphone → "Let desktop apps access your microphone" | Nothing beyond PipeWire; GNOME shows a microphone indicator |
 | System audio | The system-audio prompt (asked once, from the consent flow) | Nothing (process loopback) | Nothing (per-app PipeWire links) |
 | Key storage | Login Keychain (automatic) | Automatic: TPM, or DPAPI when there is no TPM | Unlock your keyring at login; or set up a passphrase if your session has no keyring |
-| Start at login | Login item (from the app) | Startup entry in your user account (no admin rights) | systemd user service, plus an autostart entry for the tray app |
+| Start at login | Login item (from the app) | Startup entry in your user account (HKCU `Run` key by default, or a per-user Task Scheduler logon task; no admin rights, never a service) | systemd user service, plus an autostart entry for the tray app |
 
 No OS needs administrator rights, a system service, a driver, a kernel module, udev rules or membership of the `input` group.
 
@@ -91,7 +91,9 @@ These are not missing features. They are limits of running as the user, of third
 - **The yellow capture border** appears around captured windows unless you allow borderless capture on Windows 11. If you allow it, the tray icon is the only recording indicator ([T53](THREAT_MODEL.md#t53-windows-capture-indicators-and-ui-automation-reading-other-processes)).
 - **Window mode by default.** Only the foreground window is captured. Monitor mode captures more, but skips every capture while an excluded app's window is visible.
 - **System-audio exclusion is coarse.** Windows can exclude only one process tree from system-audio capture, so while any excluded app is playing sound, **all** system-audio capture pauses (`audio_dropped_excluded_app_active`). Builds without process loopback have no system audio at all; Aftersight never falls back to capturing everything.
-- **Remote Desktop.** Capture pauses in an RDP session by default.
+- **Remote Desktop.** Capture pauses in an RDP session by default (setting `platform.windows.pause_on_remote_session`).
+- **Data folder location.** A data folder on a network share or inside a OneDrive-synced folder is refused with guidance: sync would upload the encrypted data and breaks atomic saves. Use the default `%LOCALAPPDATA%\Aftersight`.
+- **Fake local server.** Before sending its token, a client checks that the pipe's server runs as you, from the install folder, signed by the same publisher. An unsigned development build is only checked against other unsigned builds in the same folder.
 - Thermal state is unknown on most PCs; the governor treats it as normal.
 
 ### Linux

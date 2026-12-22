@@ -181,15 +181,27 @@ pub(crate) fn master_key(
             ),
         )
     };
+    let unavailable = |err: &KeyStoreError| {
+        (StartFailureKind::KeyUnavailable, aftersight_crypto::keystore_error(err))
+    };
     let keyed = has_keyed_data(data_dir);
-    if keyed && store.is_available() == Availability::Missing {
-        return Err(missing());
+    match store.is_available() {
+        Availability::Missing if keyed => return Err(missing()),
+        // A stored key this machine cannot unwrap (Windows: TPM cleared).
+        // Never a new key, never a weaker store.
+        Availability::Unavailable { .. } => {
+            return Err(unavailable(&KeyStoreError::Unavailable(
+                "the key that wrapped it is no longer on this machine",
+            )));
+        }
+        _ => {}
     }
     let loaded =
         if keyed { store.load_master(deadline) } else { store.load_or_create_master(deadline) };
     match loaded {
         Ok(secret) => Ok(aftersight_crypto::MasterKey::from_secret(&secret)),
         Err(KeyStoreError::Missing) => Err(missing()),
+        Err(err @ KeyStoreError::Unavailable(_)) => Err(unavailable(&err)),
         Err(err) => Err((StartFailureKind::Keychain, aftersight_crypto::keystore_error(&err))),
     }
 }

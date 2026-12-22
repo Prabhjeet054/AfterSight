@@ -432,13 +432,40 @@ pub enum LinuxKeystore {
     Passphrase,
 }
 
-/// Windows capture scope.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Windows capture scope, remote sessions and logon start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct WindowsPlatformSettings {
     /// `window` captures only the foreground window.
     pub capture_mode: WindowsCaptureMode,
+    /// Pause capture while the session is a Remote Desktop session (on by
+    /// default: the remote viewer, not the PC's owner, is at the screen).
+    pub pause_on_remote_session: bool,
+    /// How the daemon starts at logon. Never a Windows service.
+    pub autostart: WindowsAutostart,
+}
+
+impl Default for WindowsPlatformSettings {
+    fn default() -> Self {
+        Self {
+            capture_mode: WindowsCaptureMode::default(),
+            pause_on_remote_session: true,
+            autostart: WindowsAutostart::default(),
+        }
+    }
+}
+
+/// How the daemon starts at logon on Windows (`docs/adr/0042-windows-keystore.md`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum WindowsAutostart {
+    /// A value in the per-user `HKCU\...\Run` key.
+    #[default]
+    RunKey,
+    /// A Task Scheduler logon task for this user, least privilege.
+    LogonTask,
 }
 
 /// Windows capture scope (`docs/adr/0044-windows-capture-api.md`).

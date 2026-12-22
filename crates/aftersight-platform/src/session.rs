@@ -151,17 +151,47 @@ impl<P: SessionProbe> SessionState for PolledSession<P> {
     }
 }
 
+/// Why capture must pause for this session right now, if it must.
+///
+/// - Locked, or switched away to another user: always (`pause_on_lock`
+///   governs only the lock; a session switched away is never ours to see).
+/// - A Remote Desktop session: when `pause_on_remote` (the default, setting
+///   `platform.windows.pause_on_remote_session`).
+#[must_use]
+pub fn capture_pause_reason(
+    session: &dyn SessionState,
+    pause_on_lock: bool,
+    pause_on_remote: bool,
+) -> Option<&'static str> {
+    if session.is_fast_user_switched_away() {
+        Some("the session is switched away to another user")
+    } else if pause_on_lock && session.is_locked() {
+        Some("the screen is locked")
+    } else if pause_on_remote && session.is_remote_session() {
+        Some("this is a remote desktop session")
+    } else {
+        None
+    }
+}
+
 /// A stream over `rx`'s events.
 pub(crate) fn stream_of(rx: mpsc::UnboundedReceiver<SessionEvent>) -> SessionEvents {
+    channel_stream(rx)
+}
+
+/// Any channel as a boxed stream. Ends when every sender is dropped.
+pub(crate) fn channel_stream<T: Send + 'static>(
+    rx: mpsc::UnboundedReceiver<T>,
+) -> Pin<Box<dyn Stream<Item = T> + Send>> {
     Box::pin(Receiver(rx))
 }
 
-struct Receiver(mpsc::UnboundedReceiver<SessionEvent>);
+struct Receiver<T>(mpsc::UnboundedReceiver<T>);
 
-impl Stream for Receiver {
-    type Item = SessionEvent;
+impl<T> Stream for Receiver<T> {
+    type Item = T;
 
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<SessionEvent>> {
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
         self.0.poll_recv(cx)
     }
 }

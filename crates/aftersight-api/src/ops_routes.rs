@@ -72,7 +72,7 @@ pub async fn doctor(state: AppState) -> Response {
     checks.push(database_check(&state, report.db_ok).await);
     checks.push(audit_check(&state).await);
     checks.push(settings_check(&state));
-    checks.push(keychain_check(&report.reasons));
+    checks.push(keychain_check(&report.reasons, state.keystore));
     checks.push(disk_check(&report.reasons, report.disk_free_bytes));
     checks.push(permission_check(
         DoctorCheckId::ScreenRecording,
@@ -257,19 +257,35 @@ fn bounded(text: &str) -> String {
     text[..end].to_owned()
 }
 
-fn keychain_check(reasons: &[HealthReason]) -> DoctorCheck {
+fn keychain_check(
+    reasons: &[HealthReason],
+    store: Option<aftersight_platform::KeyStoreKind>,
+) -> DoctorCheck {
+    use aftersight_platform::KeyStoreKind;
+    let store = store.unwrap_or(KeyStoreKind::Keychain);
     if reasons.contains(&HealthReason::KeyUnavailable) {
+        let fix = match store {
+            KeyStoreKind::Tpm => {
+                "A TPM-wrapped key works only on the PC and TPM that created it. If the TPM was \
+                 cleared, the existing data cannot be read again; move the data folder aside to \
+                 start over."
+            }
+            KeyStoreKind::Dpapi => {
+                "Sign in as the Windows user who created the data, then run `aftersight restart`."
+            }
+            _ => "Unlock the login keychain, then run `aftersight restart`.",
+        };
         return check(
             DoctorCheckId::Keychain,
             CheckStatus::Fail,
-            "The media key could not be unwrapped from the login keychain.".to_owned(),
-            Some("Unlock the login keychain, then run `aftersight restart`."),
+            format!("The media key could not be unwrapped from {}.", store.label()),
+            Some(fix),
         );
     }
     check(
         DoctorCheckId::Keychain,
         CheckStatus::Ok,
-        "The master key is available; no keychain fault was reported.".to_owned(),
+        format!("The master key is available, kept in {}.", store.label()),
         None,
     )
 }

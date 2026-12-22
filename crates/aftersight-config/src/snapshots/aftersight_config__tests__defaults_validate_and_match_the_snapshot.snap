@@ -190,3 +190,5 @@ keystore = "secret_service"
 
 [platform.windows]
 capture_mode = "window"
+pause_on_remote_session = true
+autostart = "run_key"

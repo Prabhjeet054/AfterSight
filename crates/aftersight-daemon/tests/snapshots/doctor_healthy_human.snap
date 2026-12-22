@@ -8,7 +8,7 @@ expression: stdout(&human)
 [ok  ] database         PRAGMA quick_check: ok.
 [ok  ] audit_chain      Every audit row matches the chain.
 [ok  ] settings         The settings in force are valid, and settings.toml loads.
-[ok  ] keychain         The master key is available; no keychain fault was reported.
+[ok  ] keychain         The master key is available, kept in a test keystore.
 [ok  ] disk             100.0 GiB free.
 [ok  ] screen_recording Screen Recording is granted.
 [ok  ] accessibility    Accessibility is granted.

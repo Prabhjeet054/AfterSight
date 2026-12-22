@@ -1191,7 +1191,7 @@ pub enum DoctorCheckId {
     AuditChain,
     /// The settings in force pass validation.
     Settings,
-    /// The master key was unwrapped from the login keychain.
+    /// The master key was unwrapped from its store (login keychain, TPM or DPAPI).
     Keychain,
     /// Free space on the data volume.
     Disk,

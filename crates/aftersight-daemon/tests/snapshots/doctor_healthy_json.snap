@@ -51,7 +51,7 @@ expression: report
       "id": "keychain",
       "source": "daemon",
       "status": "ok",
-      "summary": "The master key is available; no keychain fault was reported."
+      "summary": "The master key is available, kept in a test keystore."
     },
     {
       "fix": null,

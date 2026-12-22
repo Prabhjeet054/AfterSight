@@ -52,7 +52,7 @@ const LLM_EVERY: u32 = 60;
 #[cfg(feature = "test-keystore")]
 const TEST_KEYCHAIN_SERVICE_ENV: &str = "AFTERSIGHTD_TEST_KEYCHAIN_SERVICE";
 
-fn keystore() -> Arc<dyn aftersight_platform::KeyStore> {
+fn keystore(data_dir: &std::path::Path) -> Arc<dyn aftersight_platform::KeyStore> {
     #[cfg(feature = "test-keystore")]
     if let Some(service) = std::env::var(TEST_KEYCHAIN_SERVICE_ENV)
         .ok()
@@ -60,7 +60,7 @@ fn keystore() -> Arc<dyn aftersight_platform::KeyStore> {
     {
         return Arc::new(aftersight_platform::MacKeychain::with_service(&service));
     }
-    aftersight_platform::keystore()
+    aftersight_platform::keystore(data_dir)
 }
 
 /// Runs the daemon until SIGTERM or SIGINT.
@@ -72,7 +72,7 @@ pub(crate) async fn run(paths: &AppPaths, settings: &Settings) -> Result<(), Cor
     let mut boot = Boot::new();
 
     // 1. Keys. An existing data directory never gets a new key (P2-04).
-    let keystore = keystore();
+    let keystore = keystore(paths.data_dir());
     let deadline = std::time::Instant::now() + crate::boot::KEYSTORE_DEADLINE;
     let master = match crate::boot::master_key(paths.data_dir(), &*keystore, deadline) {
         Ok(master) => {
@@ -237,6 +237,7 @@ pub(crate) async fn run(paths: &AppPaths, settings: &Settings) -> Result<(), Cor
         Arc::clone(&gate),
         Arc::clone(&metrics),
     ));
+    let keystore_kind = keystore.kind();
     let served = serve(
         ApiConfig::from_settings(paths.runtime_dir().to_path_buf(), &settings.api)?,
         ApiDeps {
@@ -270,6 +271,7 @@ pub(crate) async fn run(paths: &AppPaths, settings: &Settings) -> Result<(), Cor
                 )) as Arc<dyn aftersight_api::ModelCatalog>
             }),
             llm: Some(Arc::clone(&chat) as Arc<dyn aftersight_api::LlmCatalog>),
+            keystore: Some(keystore_kind),
         },
     )
     .await;

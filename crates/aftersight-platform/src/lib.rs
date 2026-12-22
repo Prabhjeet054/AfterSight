@@ -81,18 +81,19 @@ use windows as sys;
 use std::path::Path;
 use std::sync::Arc;
 
-pub use autostart::{Autostart, AutostartError};
+pub use autostart::{Autostart, AutostartError, AutostartMethod};
 pub use ipc::{BoxFuture, IpcError, IpcListener, IpcStream, IpcTransport, PeerIdentity, UserId};
 pub use keystore::{
     generate_master, keystore_call, Availability, KeyStore, KeyStoreError, KeyStoreKind,
     MasterSecret, RotationKeys,
 };
 pub use perms::{PermError, PermReport, SecurePerms, MAX_LISTED};
-pub use power::{PowerSnapshot, PowerSource, ThermalState};
+pub use power::{PowerEvent, PowerEvents, PowerSnapshot, PowerSource, ThermalState};
 pub use process::{ProcessError, ProcessIdentity, SignerId};
 pub use secrecy::{ExposeSecret, SecretBox};
 pub use session::{
-    PolledSession, SessionEvent, SessionEvents, SessionProbe, SessionState, SESSION_POLL_INTERVAL,
+    capture_pause_reason, PolledSession, SessionEvent, SessionEvents, SessionProbe, SessionState,
+    SESSION_POLL_INTERVAL,
 };
 pub use unsupported::Unsupported;
 
@@ -104,11 +105,20 @@ pub use macos::{
 };
 #[cfg(unix)]
 pub use posix::{PosixPerms, UnixIpc};
+#[cfg(target_os = "windows")]
+pub use windows::{
+    local_data_dir, LogonTaskAutostart, PipeIpc, RunKeyAutostart, WindowsKeyStore, WindowsPerms,
+    WindowsPower, WindowsProcess, WindowsSession, WrapBackend, RUN_KEY,
+};
 
-/// This OS's master-key store.
+/// This OS's master-key store for the data directory `data_dir`.
+///
+/// macOS keeps the key in the login keychain and ignores `data_dir`. Windows
+/// keeps the TPM- or DPAPI-wrapped key at `data_dir\keys\master.wrapped`
+/// ([ADR 0042](../../../docs/adr/0042-windows-keystore.md)).
 #[must_use]
-pub fn keystore() -> Arc<dyn KeyStore> {
-    sys::keystore()
+pub fn keystore(data_dir: &Path) -> Arc<dyn KeyStore> {
+    sys::keystore(data_dir)
 }
 
 /// This OS's owner-only permissions.
@@ -149,7 +159,21 @@ pub fn process_identity() -> Arc<dyn ProcessIdentity> {
 ///
 /// The label or program path is not acceptable.
 pub fn autostart(label: &str, program: &Path) -> Result<Arc<dyn Autostart>, AutostartError> {
-    sys::autostart(label, program)
+    autostart_with(label, program, AutostartMethod::LoginItem)
+}
+
+/// [`autostart`] with an explicit method ([`AutostartMethod::LogonTask`] is
+/// Windows only).
+///
+/// # Errors
+///
+/// The label or program path is not acceptable, or this OS has no such method.
+pub fn autostart_with(
+    label: &str,
+    program: &Path,
+    method: AutostartMethod,
+) -> Result<Arc<dyn Autostart>, AutostartError> {
+    sys::autostart(label, program, method)
 }
 
 /// The account this process runs as, when this OS reports it.

@@ -42,6 +42,20 @@ impl KeyStoreKind {
             Self::Test => "test",
         }
     }
+
+    /// Where the key is kept, for people (the doctor report and settings UI).
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Keychain => "the login keychain",
+            Self::Tpm => "the TPM (wrapped by a non-exportable per-user key)",
+            Self::Dpapi => "Windows DPAPI (no TPM was usable when the key was created)",
+            Self::SecretService => "the Secret Service keyring",
+            Self::Passphrase => "a key derived from your passphrase",
+            Self::Unsupported => "no keystore",
+            Self::Test => "a test keystore",
+        }
+    }
 }
 
 /// Whether the master key can be read now. Reading this never creates a key
@@ -56,6 +70,13 @@ pub enum Availability {
     Locked,
     /// The store answered and holds no master key.
     Missing,
+    /// A key is stored but cannot be unwrapped on this machine (Windows: the
+    /// TPM was cleared or the data came from another PC). Never a reason to
+    /// create a new key or to fall back to a weaker store.
+    Unavailable {
+        /// One line for the user. Contains no key material and no path.
+        reason: String,
+    },
     /// This OS or configuration has no usable store.
     Unsupported {
         /// One line for the user. Contains no key material and no path.
@@ -79,6 +100,9 @@ pub enum KeyStoreError {
     /// The OS call did not return before the deadline. A background call may
     /// still finish; it never replaces an existing key.
     TimedOut,
+    /// A key is stored but cannot be unwrapped on this machine (the TPM key
+    /// that wrapped it is gone). No key was created; nothing fell back.
+    Unavailable(&'static str),
     /// This OS or configuration has no usable store.
     Unsupported(String),
     /// The OS store failed for another reason.
@@ -94,6 +118,7 @@ impl std::fmt::Display for KeyStoreError {
             Self::NoRotation => f.write_str("no key rotation is pending"),
             Self::Corrupt => f.write_str("stored master key is unusable"),
             Self::TimedOut => f.write_str("the keystore did not answer in time"),
+            Self::Unavailable(why) => write!(f, "the master key cannot be unwrapped: {why}"),
             Self::Unsupported(reason) => write!(f, "no keystore: {reason}"),
             Self::Backend(message) => f.write_str(message),
         }

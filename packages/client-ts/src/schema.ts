@@ -3761,7 +3761,9 @@ export interface components {
             /**
              * @description Windows.
              * @default {
-             *       "capture_mode": "window"
+             *       "autostart": "run_key",
+             *       "capture_mode": "window",
+             *       "pause_on_remote_session": true
              *     }
              */
             readonly windows: components["schemas"]["WindowsPlatformSettings"];
@@ -4240,7 +4242,9 @@ export interface components {
              *         "keystore": "secret_service"
              *       },
              *       "windows": {
-             *         "capture_mode": "window"
+             *         "autostart": "run_key",
+             *         "capture_mode": "window",
+             *         "pause_on_remote_session": true
              *       }
              *     }
              */
@@ -4708,17 +4712,33 @@ export interface components {
             readonly index_on_battery: boolean;
         };
         /**
+         * @description How the daemon starts at logon on Windows (`docs/adr/0042-windows-keystore.md`).
+         * @enum {string}
+         */
+        readonly WindowsAutostart: "run_key" | "logon_task";
+        /**
          * @description Windows capture scope (`docs/adr/0044-windows-capture-api.md`).
          * @enum {string}
          */
         readonly WindowsCaptureMode: "window" | "monitor";
-        /** @description Windows capture scope. */
+        /** @description Windows capture scope, remote sessions and logon start. */
         readonly WindowsPlatformSettings: {
+            /**
+             * @description How the daemon starts at logon. Never a Windows service.
+             * @default run_key
+             */
+            readonly autostart: components["schemas"]["WindowsAutostart"];
             /**
              * @description `window` captures only the foreground window.
              * @default window
              */
             readonly capture_mode: components["schemas"]["WindowsCaptureMode"];
+            /**
+             * @description Pause capture while the session is a Remote Desktop session (on by
+             *     default: the remote viewer, not the PC's owner, is at the screen).
+             * @default true
+             */
+            readonly pause_on_remote_session: boolean;
         };
     };
     responses: never;
@@ -12626,4 +12646,5 @@ export const systemAudioGrantValues: ReadonlyArray<FlattenedDeepRequired<compone
 export const testCaptureOutcomeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["TestCaptureOutcome"]> = ["stored", "skipped", "failed"];
 export const testCaptureReasonValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["TestCaptureReason"]> = ["no_screen_recording", "paused", "locked", "excluded", "private_window", "secure_field", "protected", "secret", "disk", "busy", "timeout", "error"];
 export const thermalNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ThermalName"]> = ["unknown", "nominal", "fair", "serious", "critical"];
+export const windowsAutostartValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["WindowsAutostart"]> = ["run_key", "logon_task"];
 export const windowsCaptureModeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["WindowsCaptureMode"]> = ["window", "monitor"];

@@ -26,6 +26,10 @@ pub enum StartFailureKind {
     /// The keystore holds no master key but the data directory holds
     /// encrypted data. No new key was created (P2-04).
     KeyMissing,
+    /// A master key is stored but cannot be unwrapped on this machine
+    /// (Windows: the TPM was cleared or reset, or the data folder came from
+    /// another PC). No new key was created and nothing fell back to DPAPI (P2-05).
+    KeyUnavailable,
     /// `secrets.db` opens but the capture database does not: another key, or damage.
     DatabaseKey,
     /// The capture database is in use, from a newer build, or otherwise refused.
@@ -82,6 +86,11 @@ impl StartFailure {
                 "The last start failed: the master key is missing from the keystore and the data \
                  directory already holds encrypted data, so no new key was created"
             }
+            StartFailureKind::KeyUnavailable => {
+                "The last start failed: the master key is stored but this machine can no longer \
+                 unwrap it (the TPM was cleared or reset, or the data came from another PC), so \
+                 no new key was created"
+            }
             StartFailureKind::DatabaseKey => {
                 "The last start failed: the capture database does not open with the key in the \
                  keychain. It was encrypted with a different key, or it is damaged"
@@ -120,6 +129,13 @@ impl StartFailure {
                  in the login keychain, from a keychain or Time Machine backup), then run \
                  `aftersight start`. A new key cannot read the existing data. To start over \
                  instead, move the data directory aside (keep it) and run `aftersight start`."
+            }
+            StartFailureKind::KeyUnavailable => {
+                "Nothing was deleted. A TPM-wrapped key works only on the PC and TPM that created \
+                 it: if the data folder was copied here, run Aftersight on the original PC. A \
+                 cleared TPM cannot be undone, and the existing data cannot be read again. To \
+                 start over, move the data directory aside (keep it, in case the original TPM \
+                 comes back) and run `aftersight start`."
             }
             StartFailureKind::DatabaseKey => {
                 "Nothing was deleted. If capture.db came from another Mac or a backup, restore the \
@@ -179,6 +195,7 @@ mod tests {
             StartFailureKind::Keychain,
             StartFailureKind::KeyMismatch,
             StartFailureKind::KeyMissing,
+            StartFailureKind::KeyUnavailable,
             StartFailureKind::DatabaseKey,
             StartFailureKind::Database,
             StartFailureKind::Secrets,

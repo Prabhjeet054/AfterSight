@@ -144,6 +144,11 @@ fn a_keystore_call_past_its_deadline_times_out_and_is_not_started() {
 const CHILD_DIR: &str = "AFTERSIGHT_CONFORMANCE_KEYSTORE_DIR";
 const CHILD_SERVICE: &str = "AFTERSIGHT_CONFORMANCE_KEYCHAIN_SERVICE";
 const CHILD_MODE: &str = "AFTERSIGHT_CONFORMANCE_MODE";
+/// Windows: the data dir of a `WindowsKeyStore`, and `dpapi` to force DPAPI.
+#[cfg(windows)]
+const CHILD_WINDOWS_DIR: &str = "AFTERSIGHT_CONFORMANCE_WINDOWS_DIR";
+#[cfg(windows)]
+const CHILD_WINDOWS_BACKEND: &str = "AFTERSIGHT_CONFORMANCE_WINDOWS_BACKEND";
 
 /// Runs the child half of the restart test in a new process and returns its
 /// one result line.
@@ -169,6 +174,14 @@ fn keystore_child_process() {
         (Ok(dir), _) => Box::new(FileKeyStore::new(Path::new(&dir))),
         #[cfg(target_os = "macos")]
         (_, Ok(service)) => Box::new(aftersight_platform::MacKeychain::with_service(&service)),
+        #[cfg(windows)]
+        _ if std::env::var_os(CHILD_WINDOWS_DIR).is_some() => {
+            let dir = std::env::var_os(CHILD_WINDOWS_DIR).expect("dir");
+            Box::new(windows_store(
+                Path::new(&dir),
+                std::env::var(CHILD_WINDOWS_BACKEND).as_deref() == Ok("dpapi"),
+            ))
+        }
         _ => return,
     };
     let mode = std::env::var(CHILD_MODE).unwrap_or_default();
@@ -226,6 +239,85 @@ fn the_login_keychain_meets_the_contract_and_survives_a_restart() {
     let _cleanup = Cleanup(&store);
     keystore_contract(&store);
     restart_contract(&[(CHILD_SERVICE, &service)], &|| store.delete_master().expect("delete"));
+}
+
+// ------------------------------------------------------------ windows keys --
+
+/// A Windows key store; DPAPI only when `dpapi` (Testing 05 item 1 runs the
+/// contract once per backend).
+#[cfg(windows)]
+fn windows_store(dir: &Path, dpapi: bool) -> aftersight_platform::WindowsKeyStore {
+    use aftersight_platform::{WindowsKeyStore, WrapBackend};
+    let backend = if dpapi { WrapBackend::DpapiOnly } else { WrapBackend::Auto };
+    WindowsKeyStore::with_backend(dir, backend)
+}
+
+/// Removes the store's key (and TPM key) when the test ends.
+#[cfg(windows)]
+struct DeleteOnDrop<'a>(&'a dyn KeyStore);
+
+#[cfg(windows)]
+impl Drop for DeleteOnDrop<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.delete_master();
+    }
+}
+
+#[cfg(windows)]
+fn windows_keystore_contract(dpapi: bool, expected: aftersight_platform::KeyStoreKind) {
+    let dir = tempfile::tempdir().expect("temp");
+    let store = windows_store(dir.path(), dpapi);
+    let _cleanup = DeleteOnDrop(&store);
+    keystore_contract(&store);
+    assert_eq!(store.kind(), expected);
+    let path = dir.path().to_str().expect("utf-8 temp dir").to_owned();
+    let mut envs = vec![(CHILD_WINDOWS_DIR, path.as_str())];
+    if dpapi {
+        envs.push((CHILD_WINDOWS_BACKEND, "dpapi"));
+    }
+    restart_contract(&envs, &|| store.delete_master().expect("delete"));
+    let report = aftersight_platform::secure_perms().verify(&dir.path().join("keys"));
+    assert!(report.owner_only, "the keys folder is owner-only: {report:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn dpapi_keystore_meets_the_contract_and_survives_a_restart() {
+    windows_keystore_contract(true, aftersight_platform::KeyStoreKind::Dpapi);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "needs a TPM 2.0 (Microsoft Platform Crypto Provider); creates and deletes a per-user TPM key"]
+fn tpm_keystore_meets_the_contract_and_survives_a_restart() {
+    windows_keystore_contract(false, aftersight_platform::KeyStoreKind::Tpm);
+}
+
+/// Testing 05 item 6: a TPM-wrapped key whose TPM key is gone is
+/// `Unavailable`, never replaced by a new key.
+#[cfg(windows)]
+#[test]
+#[ignore = "needs a TPM 2.0; deletes the conformance TPM key to simulate a cleared TPM"]
+fn a_cleared_tpm_is_unavailable_and_no_new_key_is_created() {
+    use aftersight_platform::{Availability, KeyStoreError};
+    let dir = tempfile::tempdir().expect("temp");
+    let store = windows_store(dir.path(), false);
+    let _cleanup = DeleteOnDrop(&store);
+    store.load_or_create_master(soon()).expect("create");
+    assert!(store.simulate_tpm_cleared().expect("delete the TPM key"), "the key was TPM-wrapped");
+    assert!(
+        matches!(store.is_available(), Availability::Unavailable { .. }),
+        "{:?}",
+        store.is_available()
+    );
+    assert!(matches!(store.load_master(soon()), Err(KeyStoreError::Unavailable(_))));
+    assert!(
+        matches!(store.load_or_create_master(soon()), Err(KeyStoreError::Unavailable(_))),
+        "no new key"
+    );
+    let blob = std::fs::read(dir.path().join("keys").join("master.wrapped"))
+        .expect("the wrapped key is kept");
+    assert!(!blob.is_empty());
 }
 
 // ------------------------------------------------------------- permissions --
@@ -314,6 +406,89 @@ fn this_os_secure_perms_meet_the_contract() {
     perms_contract(&*aftersight_platform::secure_perms());
 }
 
+/// Runs `icacls` with `args` and asserts success.
+#[cfg(windows)]
+fn icacls(args: &[&std::ffi::OsStr]) -> String {
+    let root = std::env::var_os("SystemRoot").expect("SystemRoot");
+    let output = Command::new(Path::new(&root).join("System32").join("icacls.exe"))
+        .args(args)
+        .output()
+        .expect("icacls");
+    assert!(
+        output.status.success(),
+        "icacls {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// The contract on Windows ACLs (Testing 05 item 2): protected, owner-only
+/// DACLs; `verify` catches a planted file with an inherited Users entry and a
+/// directory granting Everyone.
+#[cfg(windows)]
+#[test]
+fn windows_perms_meet_the_contract() {
+    use aftersight_platform::WindowsPerms;
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().join("data");
+    let perms = WindowsPerms::with_sync_roots(vec![temp.path().join("not-a-sync-root")]);
+    perms.secure_dir(&dir).expect("secure dir");
+    let file = dir.join("store.db");
+    std::fs::write(&file, b"x").expect("write");
+    perms.secure_file(&file).expect("secure file");
+    let report = perms.verify(&dir);
+    assert!(report.is_secure(), "{report:?}");
+    assert_eq!(report.inherited_entries, Some(false));
+    assert_eq!(report.synced_folder, Some(false));
+    let listing = icacls(&[dir.as_os_str()]);
+    assert!(!listing.contains("BUILTIN\\Users") && !listing.contains("Everyone"), "{listing}");
+
+    // A file that grants Users (planted by another tool) is listed.
+    let planted = dir.join("planted.txt");
+    std::fs::write(&planted, b"x").expect("write");
+    icacls(&[planted.as_os_str(), "/grant".as_ref(), "*S-1-5-32-545:(R)".as_ref()]);
+    let report = perms.verify(&dir);
+    assert!(report.loose_entries.iter().any(|entry| entry.ends_with("planted.txt")), "{report:?}");
+    assert!(!report.is_secure());
+
+    // A directory that inherits from its parent and grants Everyone.
+    let open = temp.path().join("open");
+    std::fs::create_dir(&open).expect("mkdir");
+    icacls(&[open.as_os_str(), "/grant".as_ref(), "*S-1-1-0:(OI)(CI)(R)".as_ref()]);
+    let report = perms.verify(&open);
+    assert!(report.broad_access.iter().any(|name| name == "Everyone"), "{report:?}");
+    assert_eq!(report.inherited_entries, Some(true), "a new folder inherits from %TEMP%");
+    assert!(!report.is_secure());
+    perms.secure_dir(&open).expect("re-secure");
+    assert!(perms.verify(&open).is_secure());
+}
+
+/// Testing 05 item 5: a data dir on a network share or in OneDrive is refused
+/// with guidance.
+#[cfg(windows)]
+#[test]
+fn network_and_onedrive_data_dirs_are_refused_with_guidance() {
+    use aftersight_platform::{PermError, WindowsPerms};
+    let temp = tempfile::tempdir().expect("temp");
+    let onedrive = temp.path().join("OneDrive - Contoso");
+    let perms = WindowsPerms::with_sync_roots(vec![onedrive.clone()]);
+    match perms.secure_dir(&onedrive.join("Aftersight")) {
+        Err(PermError::Location(why)) => {
+            assert!(why.contains("OneDrive") && why.contains("LOCALAPPDATA"), "{why}")
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!onedrive.join("Aftersight").exists(), "nothing was created");
+    assert_eq!(perms.verify(&onedrive).synced_folder, Some(true));
+    match perms.secure_dir(Path::new(r"\\server\share\Aftersight")) {
+        Err(PermError::Location(why)) => assert!(why.contains("network share"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    let data = aftersight_platform::local_data_dir().expect("LocalAppData");
+    assert!(data.ends_with("Aftersight"));
+    assert!(!data.to_string_lossy().to_lowercase().contains("roaming"), "{}", data.display());
+}
+
 #[test]
 fn unsupported_perms_refuse_and_never_report_secure() {
     let perms = Unsupported::new("test");
@@ -325,7 +500,6 @@ fn unsupported_perms_refuse_and_never_report_secure() {
 // --------------------------------------------------------------------- IPC --
 
 // Windows runs it once the named pipe lands (P2-05).
-#[cfg_attr(windows, allow(dead_code))]
 async fn ipc_contract(transport: &dyn IpcTransport, name: &str) {
     let listener = transport.bind(name).expect("bind");
     let server = async {
@@ -372,9 +546,11 @@ async fn ipc_contract(transport: &dyn IpcTransport, name: &str) {
         let _accepted = listener.accept().await.expect("accept");
     };
     let connect = async { transport.connect(name).await.expect("connect") };
-    let ((), _stream) = tokio::join!(still, connect);
+    let ((), stream) = tokio::join!(still, connect);
 
-    // Once the listener is gone the name can be bound again.
+    // Once the listener and its connections are gone the name can be bound
+    // again (on Windows an open client handle keeps a pipe name alive).
+    drop(stream);
     drop(listener);
     let again = transport.bind(name).expect("rebind after the listener stopped");
     drop(again);
@@ -423,6 +599,61 @@ async fn a_stale_socket_is_replaced_and_a_planted_file_or_symlink_is_refused() {
     std::os::unix::fs::symlink(dir.path().join("elsewhere"), runtime.join("link.sock"))
         .expect("symlink");
     assert!(matches!(transport.bind("link.sock"), Err(IpcError::Unsafe(_))));
+}
+
+/// Testing 05 item 3 (first half): the pipe contract, including "a second
+/// creator of the same name fails" (`InUse`).
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_named_pipes_meet_the_contract() {
+    let transport = aftersight_platform::ipc(Path::new("."));
+    let name = format!("conformance-{}", std::process::id());
+    ipc_contract(transport.as_ref(), &name).await;
+}
+
+/// Testing 05 item 3 (third half): a server whose program is outside the
+/// install folder is refused before the client sends anything. The test
+/// binary serves the pipe itself; the client is told the install folder is
+/// elsewhere, so the server looks like a planted binary.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_server_outside_the_install_folder_is_refused() {
+    let name = format!("conformance-fake-{}", std::process::id());
+    let listener = aftersight_platform::ipc(Path::new(".")).bind(&name).expect("bind");
+    let elsewhere = tempfile::tempdir().expect("temp");
+    let accept = tokio::spawn(async move {
+        let _ = tokio::time::timeout(Duration::from_secs(2), listener.accept()).await;
+    });
+    // Own pid is trusted, so run the client in a child process.
+    let output = Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", "pipe_client_child", "--ignored", "--nocapture", "--test-threads=1"])
+        .env("AFTERSIGHT_CONFORMANCE_PIPE", &name)
+        .env("AFTERSIGHT_CONFORMANCE_INSTALL", elsewhere.path())
+        .output()
+        .expect("child");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("conformance-result=unsafe"), "{stdout}");
+    let _ = accept.await;
+}
+
+/// The client half of the fake-server test.
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "run by a_server_outside_the_install_folder_is_refused in a separate process"]
+async fn pipe_client_child() {
+    use aftersight_platform::{IpcError, PipeIpc};
+    let (Some(name), Some(install)) = (
+        std::env::var_os("AFTERSIGHT_CONFORMANCE_PIPE"),
+        std::env::var_os("AFTERSIGHT_CONFORMANCE_INSTALL"),
+    ) else {
+        return;
+    };
+    let client = PipeIpc::with_install_dir(Path::new(&install));
+    match client.connect(name.to_str().expect("name")).await {
+        Err(IpcError::Unsafe(_)) => println!("conformance-result=unsafe"),
+        Err(err) => println!("conformance-result=error:{err}"),
+        Ok(_) => println!("conformance-result=connected"),
+    }
 }
 
 #[tokio::test]
@@ -485,6 +716,40 @@ async fn the_session_event_stream_reports_scripted_lock_and_unlock() {
     session_contract(&View(&session), session.probe()).await;
 }
 
+/// A remote session pauses capture only when the setting says so; a lock
+/// pauses when its setting says so; switched away always pauses.
+#[test]
+fn capture_pauses_for_lock_remote_and_switched_away() {
+    use aftersight_platform::capture_pause_reason;
+    struct Fixed {
+        locked: bool,
+        remote: bool,
+        away: bool,
+    }
+    impl SessionState for Fixed {
+        fn is_locked(&self) -> bool {
+            self.locked
+        }
+        fn is_remote_session(&self) -> bool {
+            self.remote
+        }
+        fn is_fast_user_switched_away(&self) -> bool {
+            self.away
+        }
+        fn events(&self) -> SessionEvents {
+            SessionState::events(&Unsupported::new("test"))
+        }
+    }
+    let at = |locked, remote, away| Fixed { locked, remote, away };
+    assert_eq!(capture_pause_reason(&at(false, false, false), true, true), None);
+    assert!(capture_pause_reason(&at(false, true, false), true, true)
+        .is_some_and(|why| why.contains("remote")));
+    assert_eq!(capture_pause_reason(&at(false, true, false), true, false), None, "setting off");
+    assert!(capture_pause_reason(&at(true, false, false), true, false).is_some());
+    assert_eq!(capture_pause_reason(&at(true, false, false), false, false), None);
+    assert!(capture_pause_reason(&at(false, false, true), false, false).is_some());
+}
+
 #[test]
 fn an_unknown_session_reads_as_locked() {
     let session = Unsupported::new("test");
@@ -523,9 +788,6 @@ fn power_readings_are_consistent() {
 #[test]
 fn this_process_is_identified() {
     let identity = aftersight_platform::process_identity();
-    if cfg!(windows) {
-        return; // P2-05
-    }
     let me = std::process::id();
     let exe = identity.exe_path(me).expect("own executable");
     assert_eq!(
@@ -533,7 +795,7 @@ fn this_process_is_identified() {
         std::fs::canonicalize(std::env::current_exe().expect("exe")).expect("exe")
     );
     assert_eq!(identity.code_signer(me), None, "a test binary has no Developer ID");
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", windows)) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let pids = identity.tcp_listeners(listener.local_addr().expect("addr")).expect("table");
         assert_eq!(pids, vec![me]);
@@ -565,4 +827,43 @@ fn a_launch_agent_installs_and_uninstalls_without_launchctl() {
     agent.uninstall().expect("uninstall");
     assert!(!agent.is_installed());
     agent.uninstall().expect("uninstalling nothing is success");
+}
+
+/// Testing 05 item 7: the Run-key item leaves nothing behind. Uses a test key
+/// under HKCU\Software\Aftersight\Test, never the real Run key.
+#[cfg(windows)]
+#[test]
+fn a_run_key_item_installs_and_uninstalls_without_residue() {
+    use aftersight_platform::{Autostart, RunKeyAutostart};
+    let key = format!(r"Software\Aftersight\Test\Conformance-{}", std::process::id());
+    let program = std::env::current_exe().expect("exe");
+    let item = RunKeyAutostart::under(&key, "com.aftersight.conformance", &program).expect("item");
+    item.install().expect("install");
+    assert!(item.is_installed());
+    item.uninstall().expect("uninstall");
+    assert!(!item.is_installed());
+    assert!(aftersight_platform::autostart_with(
+        "bad label",
+        &program,
+        aftersight_platform::AutostartMethod::LoginItem
+    )
+    .is_err());
+}
+
+/// Testing 05 item 7, Task Scheduler method: registers a real logon task for
+/// the current user, then removes it.
+#[cfg(windows)]
+#[test]
+#[ignore = "registers a real per-user logon task (removed at the end)"]
+fn a_logon_task_installs_and_uninstalls_without_residue() {
+    use aftersight_platform::AutostartMethod;
+    let label = format!("com.aftersight.conformance.{}", std::process::id());
+    let program = std::env::current_exe().expect("exe");
+    let task = aftersight_platform::autostart_with(&label, &program, AutostartMethod::LogonTask)
+        .expect("task");
+    task.install().expect("install");
+    assert!(task.is_installed());
+    task.uninstall().expect("uninstall");
+    assert!(!task.is_installed());
+    task.uninstall().expect("uninstalling nothing is fine");
 }

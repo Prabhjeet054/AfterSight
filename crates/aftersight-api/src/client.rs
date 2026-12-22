@@ -868,6 +868,9 @@ async fn connect(socket: &std::path::Path) -> Result<aftersight_platform::IpcStr
         {
             ClientError::Denied
         }
+        // A fake or foreign server (Windows pipe checks): say why the token
+        // was withheld instead of "not available".
+        aftersight_platform::IpcError::Unsafe(why) => ClientError::Unavailable(why),
         _ => ClientError::Unavailable("the daemon socket is not available"),
     })
 }

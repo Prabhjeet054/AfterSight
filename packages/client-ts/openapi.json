@@ -5170,7 +5170,9 @@
           "windows": {
             "$ref": "#/components/schemas/WindowsPlatformSettings",
             "default": {
-              "capture_mode": "window"
+              "autostart": "run_key",
+              "capture_mode": "window",
+              "pause_on_remote_session": true
             },
             "description": "Windows."
           }
@@ -5933,7 +5935,9 @@
                 "keystore": "secret_service"
               },
               "windows": {
-                "capture_mode": "window"
+                "autostart": "run_key",
+                "capture_mode": "window",
+                "pause_on_remote_session": true
               }
             },
             "description": "Per-OS choices (Phase 2)."
@@ -6940,6 +6944,14 @@
         },
         "type": "object"
       },
+      "WindowsAutostart": {
+        "description": "How the daemon starts at logon on Windows (`docs/adr/0042-windows-keystore.md`).",
+        "enum": [
+          "run_key",
+          "logon_task"
+        ],
+        "type": "string"
+      },
       "WindowsCaptureMode": {
         "description": "Windows capture scope (`docs/adr/0044-windows-capture-api.md`).",
         "enum": [
@@ -6950,12 +6962,22 @@
       },
       "WindowsPlatformSettings": {
         "additionalProperties": false,
-        "description": "Windows capture scope.",
+        "description": "Windows capture scope, remote sessions and logon start.",
         "properties": {
+          "autostart": {
+            "$ref": "#/components/schemas/WindowsAutostart",
+            "default": "run_key",
+            "description": "How the daemon starts at logon. Never a Windows service."
+          },
           "capture_mode": {
             "$ref": "#/components/schemas/WindowsCaptureMode",
             "default": "window",
             "description": "`window` captures only the foreground window."
+          },
+          "pause_on_remote_session": {
+            "default": true,
+            "description": "Pause capture while the session is a Remote Desktop session (on by\ndefault: the remote viewer, not the PC's owner, is at the screen).",
+            "type": "boolean"
           }
         },
         "type": "object"

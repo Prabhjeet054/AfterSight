@@ -135,6 +135,7 @@ pub async fn run_test_api(paths: &AppPaths, options: &TestApiOptions) -> Result<
             models: (options.models || options.plant_corrupt_model)
                 .then(|| fixture_models(paths.data_dir(), options.plant_corrupt_model)),
             llm: None,
+            keystore: Some(aftersight_platform::KeyStoreKind::Test),
         },
     )
     .await

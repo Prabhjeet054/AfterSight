@@ -54,6 +54,9 @@ pub fn keystore_error(err: &KeyStoreError) -> CoreError {
         KeyStoreError::NoRotation => "no key rotation is pending",
         KeyStoreError::Corrupt => "stored master key is unusable",
         KeyStoreError::TimedOut => "the keystore did not answer in time",
+        KeyStoreError::Unavailable(_) => {
+            "the master key is stored but cannot be unwrapped on this machine; no new key was created"
+        }
         KeyStoreError::Unsupported(_) => "there is no keystore on this platform",
         KeyStoreError::Backend(message) => message,
     })

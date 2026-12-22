@@ -58,6 +58,9 @@ pub struct ApiDeps {
     pub models: Option<Arc<dyn crate::model_routes::ModelCatalog>>,
     /// Installed Ollama models. `None` makes the LLM routes 503.
     pub llm: Option<Arc<dyn crate::model_routes::LlmCatalog>>,
+    /// Where the master key is kept (keychain, TPM, DPAPI...). Named by the
+    /// doctor's key check. `None` when unknown.
+    pub keystore: Option<aftersight_platform::KeyStoreKind>,
 }
 
 impl ApiDeps {
@@ -89,6 +92,7 @@ impl ApiDeps {
             chat: None,
             models: None,
             llm: None,
+            keystore: None,
         }
     }
 }
@@ -140,6 +144,8 @@ pub struct AppState {
     pub chat_limiter: Arc<Limiter>,
     /// One answer in progress per token id.
     pub chat_slots: crate::chat_routes::ChatSlots,
+    /// Where the master key is kept.
+    pub keystore: Option<aftersight_platform::KeyStoreKind>,
 }
 
 impl AppState {
@@ -169,6 +175,7 @@ impl AppState {
             llm: deps.llm,
             chat_limiter: crate::chat_routes::question_limiter(),
             chat_slots: Arc::new(Mutex::new(HashMap::new())),
+            keystore: deps.keystore,
         }
     }
 }

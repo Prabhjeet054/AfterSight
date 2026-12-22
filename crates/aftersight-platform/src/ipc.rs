@@ -83,8 +83,6 @@ pub struct IpcStream {
 }
 
 impl IpcStream {
-    // Built by the OS modules; Windows has none until P2-05.
-    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn new(inner: impl RawStream, peer: Option<PeerIdentity>) -> Self {
         Self { inner: Box::new(inner), peer }
     }
@@ -143,8 +141,6 @@ pub struct IpcListener {
 }
 
 impl IpcListener {
-    // Built by the OS modules; Windows has none until P2-05.
-    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn new(inner: impl RawListener, endpoint: String) -> Self {
         Self { inner: Box::new(inner), endpoint }
     }

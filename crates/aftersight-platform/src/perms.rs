@@ -11,6 +11,9 @@ pub enum PermError {
     NotOwner,
     /// The OS refused the change.
     Io(&'static str),
+    /// The path is somewhere Aftersight refuses to keep data: a network share
+    /// or a cloud-synced folder (OneDrive). The message says what to do.
+    Location(&'static str),
     /// This OS has no implementation yet.
     Unsupported(&'static str),
 }
@@ -18,7 +21,10 @@ pub enum PermError {
 impl std::fmt::Display for PermError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotPlain(what) | Self::Io(what) | Self::Unsupported(what) => f.write_str(what),
+            Self::NotPlain(what)
+            | Self::Io(what)
+            | Self::Location(what)
+            | Self::Unsupported(what) => f.write_str(what),
             Self::NotOwner => f.write_str("the path is owned by another user"),
         }
     }
@@ -46,8 +52,18 @@ pub struct PermReport {
     /// The nearest ancestor that another user or group can write to without a
     /// sticky bit: someone else could swap the path.
     pub writable_ancestor: Option<PathBuf>,
-    /// The path is on a network file system (NFS, SMB, AFP, WebDAV, FUSE).
+    /// The path is on a network file system (NFS, SMB, AFP, WebDAV, FUSE) or
+    /// a Windows network share.
     pub network_mount: Option<bool>,
+    /// The path is inside a cloud-synced folder (OneDrive on Windows), which
+    /// would upload the encrypted data and break atomic renames. `None` where
+    /// this OS cannot tell.
+    pub synced_folder: Option<bool>,
+    /// Broad groups granted access to the path itself (Windows: `Everyone`,
+    /// `Users`, `Authenticated Users`, `Guests`). Empty when none, or where
+    /// this OS has no such entries (POSIX reports group and other access
+    /// through `owner_only`).
+    pub broad_access: Vec<String>,
 }
 
 /// The most loose entries a report lists.
@@ -66,6 +82,8 @@ impl PermReport {
             && self.inherited_entries != Some(true)
             && self.writable_ancestor.is_none()
             && self.network_mount != Some(true)
+            && self.synced_folder != Some(true)
+            && self.broad_access.is_empty()
     }
 }
 

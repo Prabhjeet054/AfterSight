@@ -68,7 +68,7 @@ impl ProcessIdentity for LinuxProcess {
     }
 }
 
-pub(crate) fn keystore() -> Arc<dyn KeyStore> {
+pub(crate) fn keystore(_data_dir: &Path) -> Arc<dyn KeyStore> {
     Arc::new(LATER)
 }
 
@@ -95,6 +95,7 @@ pub(crate) fn process_identity() -> Arc<dyn ProcessIdentity> {
 pub(crate) fn autostart(
     _label: &str,
     _program: &Path,
+    _method: crate::AutostartMethod,
 ) -> Result<Arc<dyn Autostart>, AutostartError> {
     Ok(Arc::new(LATER))
 }
