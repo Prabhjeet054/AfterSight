@@ -1,6 +1,7 @@
 // Labels for health, skip reasons, and byte counts.
 
 import type { HealthReason, HealthState } from "./ipc";
+import { IS_WINDOWS } from "./platform";
 
 /** Gate skip counters, in the daemon's index order (aftersight-capture event.rs). */
 export const SKIP_REASONS: readonly { readonly key: string; readonly label: string }[] = [
@@ -17,6 +18,7 @@ export const SKIP_REASONS: readonly { readonly key: string; readonly label: stri
   { key: "disabled", label: "Recording off" },
   { key: "secret", label: "Secret on screen" },
   { key: "protected", label: "Protected content" },
+  { key: "excluded_visible", label: "Excluded app on that monitor" },
 ];
 
 export const STATE_TEXT: Readonly<Record<HealthState, string>> = {
@@ -28,18 +30,31 @@ export const STATE_TEXT: Readonly<Record<HealthState, string>> = {
   faulted: "Faulted",
 };
 
-export const REASON_TEXT: Readonly<Record<HealthReason, string>> = {
+/** The reason sentences, worded for Windows or for macOS. */
+export function reasonTexts(windows: boolean): Readonly<Record<HealthReason, string>> {
+  return {
   stalled: "No frame has been saved for a while although the screen changed.",
   disk_low: "The disk is almost full. Old frames are removed sooner.",
   disk_full: "The disk is full. Nothing is saved until space is freed.",
   db_fault: "The database reported an error.",
   crash_loop: "The service restarted several times in a short period.",
-  permission_revoked: "Screen Recording permission was turned off. Turn it on in System Settings.",
-  no_ax: "Accessibility permission is off, so text comes from text recognition only.",
+  permission_revoked: windows
+    ? "Windows refused screen capture. Turn on screen capture for apps in Settings > Privacy & security; capture resumes within a minute."
+    : "Screen Recording permission was turned off. Turn it on in System Settings.",
+  no_ax: windows
+    ? "UI Automation could not start, so text comes from text recognition only and password fields cannot be detected."
+    : "Accessibility permission is off, so text comes from text recognition only.",
   capture_wedge: "Screen capture stopped responding.",
-  key_unavailable: "The encryption key could not be read from the Keychain.",
+  no_ocr_language:
+    "Windows has no text recognition language for your display languages, so text comes from accessibility only. Add a language with Optical character recognition in Settings > Time & language > Language & region.",
+  key_unavailable: windows
+    ? "The encryption key could not be unwrapped with this PC's TPM or your Windows account."
+    : "The encryption key could not be read from the Keychain.",
   stt_fallback: "The Parakeet model is missing or could not be used, so speech is transcribed with Whisper on this Mac.",
-};
+  };
+}
+
+export const REASON_TEXT: Readonly<Record<HealthReason, string>> = reasonTexts(IS_WINDOWS);
 
 /** 1536 → "1.5 KB". Decimal units, as Finder shows them. */
 export function formatBytes(bytes: number): string {

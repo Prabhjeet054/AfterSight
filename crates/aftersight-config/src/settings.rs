@@ -13,7 +13,8 @@ use crate::phase2::{
 
 /// Bundle ids excluded before a frame is captured.
 ///
-/// Password managers and the system privacy surfaces are named explicitly.
+/// Password managers and the system privacy surfaces are named explicitly,
+/// as macOS bundle ids and Windows image names.
 /// `placeholder.banking.app` matches nothing; replace it in the file with the
 /// banks you use. Removing a default id is a file edit, which the daemon audits.
 pub const DEFAULT_EXCLUDED_BUNDLE_IDS: &[&str] = &[
@@ -26,7 +27,28 @@ pub const DEFAULT_EXCLUDED_BUNDLE_IDS: &[&str] = &[
     "com.apple.Passwords",
     "com.apple.keychainaccess",
     "com.apple.systempreferences",
+    // Windows: the lowercase image file name of the process
+    // (`docs/adr/0044-windows-capture-api.md`). Keep in step with
+    // `WINDOWS_DEFAULT_EXCLUDED_IMAGES`.
+    "1password.exe",
+    "bitwarden.exe",
+    "keepassxc.exe",
+    "keepass.exe",
+    "credentialuibroker.exe",
+    "systemsettings.exe",
     "placeholder.banking.app",
+];
+
+/// The Windows entries of [`DEFAULT_EXCLUDED_BUNDLE_IDS`]. The version 2 to
+/// 3 migration adds them to an upgraded file's list, so an upgrade is not
+/// reported as the file dropping defaults.
+pub const WINDOWS_DEFAULT_EXCLUDED_IMAGES: &[&str] = &[
+    "1password.exe",
+    "bitwarden.exe",
+    "keepassxc.exe",
+    "keepass.exe",
+    "credentialuibroker.exe",
+    "systemsettings.exe",
 ];
 
 /// Bundle ids whose text comes from OCR even when the accessibility tree has text.

@@ -34,3 +34,73 @@ Exclusion is the hard part. On macOS, `SCContentFilter` removes excluded apps be
 - **GDI `BitBlt`/`PrintWindow`.** Rejected: unreliable for GPU-composited windows and slow.
 - **Monitor capture with masking of excluded windows.** Rejected: S2 (a mask bug or a race exposes the excluded window).
 - **Endpoint loopback for system audio.** Rejected: it includes every app, including excluded ones.
+
+## As built (P2-06)
+
+Crate: `crates/aftersight-capture-windows`. **Status: code-complete and type-checked for `x86_64-pc-windows-msvc`; not yet run on Windows.** The live run sheet is [docs/testing/windows-capture.md](../testing/windows-capture.md).
+
+### Layout
+
+- **Portable logic** (every OS, unit-tested here): `model` (the OS traits `ScreenOs`, `TextOs`, `OcrOs`, `TriggerOs` and plain types), `exclusion`, `uia_walk` (the walk and the password rule over a node trait), `browsers` + `data/browsers.json`, `pixels` (mip choice, box filter, swizzle), `text_logic` (OCR line boxes, app-switch classification, tick-count idle age).
+- **`win`** (Windows only): the OS calls. It depends only on the `windows` crate (0.101), so the Windows CI leg builds and tests it today.
+- **`adapters`** (feature `capture`): `WindowsScreen`, `WindowsText`, `WindowsOcr`, `WindowsTriggers` implement the `aftersight-capture` traits over the OS traits. The adapters also run against a fake OS on every CI leg, Windows included: the capture conformance suite (`tests/conformance.rs`: screen contract in both modes, privacy gate, text and secure field, OCR, triggers). The `capture` feature also enables `win::governor_sources` (`GetProcessTimes`; thread priority plus EcoQoS through `SetThreadInformation(ThreadPowerThrottling)`). `win::decode_jpeg` (WIC through `BitmapDecoder`, in memory) is always available.
+- The macOS screen and trigger engines moved to `aftersight-capture::engine` and are shared: the thread-per-grab timeout, the wedge count (`Degraded(CaptureWedge)` after three abandoned grabs), the 500 ms focus debounce and the idle rules are the same code on both OSes.
+
+### Verified APIs (Microsoft Learn, checked December 2026; signatures, constants and property ids from the windows 0.101 metadata)
+
+| Use | API | Minimum | Notes |
+|---|---|---|---|
+| Item for a window / monitor | `IGraphicsCaptureItemInterop::CreateForWindow(HWND, REFIID, void**)`, `CreateForMonitor(HMONITOR, …)` | 1903 | Via `windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()`. `E_ACCESSDENIED` is treated as a denied capture. |
+| Frame pool | `Direct3D11CaptureFramePool::CreateFreeThreaded(device, B8G8R8A8UIntNormalized, 1, size)` | 1809 | Free-threaded: no dispatcher queue needed. `TryGetNextFrame` is polled every 4 ms for at most 1.5 s. |
+| Session | `CreateCaptureSession`, `StartCapture`, `Close` | 1903 | Pool, session and frame are closed after every grab. |
+| Cursor off | `GraphicsCaptureSession.IsCursorCaptureEnabled` | 2004 (19041) | Set to false; ignored where missing. |
+| Border | `GraphicsCaptureSession.IsBorderRequired` | 20348 (UniversalApiContract 12) | Set to false only after `GraphicsCaptureAccess.RequestAccessAsync(Borderless)` returned `Allowed`. Microsoft documents the `graphicsCaptureWithoutBorder` capability for packaged apps; whether an unpackaged desktop app is granted is **unclear**, so the yellow border is the expected default and borderless is best effort. |
+| Access | `GraphicsCaptureAccess.RequestAccessAsync(GraphicsCaptureAccessKind)` → `AppCapabilityAccessStatus` | 20348 | `DeniedByUser`/`DeniedBySystem` = denied, fail closed. Missing API or other answers = unknown; the grab's `E_ACCESSDENIED` then decides. |
+| D3D | `D3D11CreateDevice` (hardware, else WARP, `BGRA_SUPPORT`), `CreateDirect3D11DeviceFromDXGIDevice`, `IDirect3DDxgiInterfaceAccess::GetInterface` | | The device is kept between grabs; a lost device is rebuilt. |
+| Downscale | `D3D11_RESOURCE_MISC_GENERATE_MIPS`, `GenerateMips`, staging copy of one mip, `Map` | | The GPU halves to the deepest mip at or above the target; a CPU box filter (≤ 2x) gives the exact `max_frame_dimension` size and RGBA order. |
+| Own windows | `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE = 0x11)` | 2004 | Own top-level windows only. The desktop shell sets it through Tauri's `set_content_protected(true)` (tao 0.38 calls exactly this). `win::exclude_own_windows` covers windows the daemon may create. |
+| Windows | `EnumWindows` (z-order), `IsWindowVisible`, `IsIconic`, `DwmGetWindowAttribute(DWMWA_CLOAKED = 14)` and `DWMWA_EXTENDED_FRAME_BOUNDS`, `GetWindowThreadProcessId`, `QueryFullProcessImageNameW` | | Titles are read for the foreground window only. A window whose cloak state cannot be read counts as visible (fail closed). |
+| Monitors | `EnumDisplayMonitors`, `GetMonitorInfoW(MONITORINFOEXW)` | | Id: FNV-1a of the device name; name `display-<n>`. |
+| DPI | `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)` | 1703 | Done before any capture or UIA call; an earlier manifest setting is accepted. All rectangles are physical pixels. |
+| UIA | `CoCreateInstance(CUIAutomation8)`, `IUIAutomation2` connection/transaction timeouts (400 ms), `CreateCacheRequest` + `AddProperty` (Name 30005, AutomationId 30011, ControlType 30003, IsPassword 30019, HasKeyboardFocus 30008, IsOffscreen 30022, BoundingRectangle 30001), `TreeScope_Subtree`, `ControlViewCondition`, `ElementFromHandleBuildCache`, `GetCachedChildren` | | One cross-process call per read. Value (`UIA_ValuePatternId` 10002, `CurrentValue`) is read live and **only** for elements whose cached IsPassword is false; a failed IsPassword read counts as a password. `GetFocusedElement().CurrentIsPassword` is checked before the walk. |
+| OCR | `OcrEngine::TryCreateFromUserProfileLanguages`, `SoftwareBitmap::CreateCopyFromBuffer(Bgra8)`, `RecognizeAsync(..).join()`, `OcrLine.Words[].BoundingRect` | 10240 | Null engine → `Degraded(NoOcrLanguage)`. `OcrLine` has no box: the line box is the union of its word boxes. Images are capped at `MaxImageDimension` (and 2,600 px) before recognition. |
+| Triggers | `SetWinEventHook(…, WINEVENT_OUTOFCONTEXT \| WINEVENT_SKIPOWNPROCESS)` for `EVENT_SYSTEM_FOREGROUND` (3), `EVENT_SYSTEM_MINIMIZEEND` (0x17), `EVENT_OBJECT_NAMECHANGE` (0x800C), a `GetMessageW` loop on its own thread, `PostThreadMessageW(WM_QUIT)` to stop | | Name changes count only for `OBJID_WINDOW`/`CHILDID_SELF` of the foreground window; the callback never reads text. Bounded channel (64); overflow is counted and dropped. |
+| Idle | `GetLastInputInfo` + `GetTickCount` | | 32-bit ticks, wrapping subtraction; session-specific. No keyboard or mouse hook, no raw input. |
+| Settings links | `ms-settings:privacy-graphicscaptureprogrammatic`, `ms-settings:privacy-graphicscapturewithoutborder` via `ShellExecuteW` | Windows 11 | Only these two URIs are accepted. The consent-store registry layout is undocumented and is never read. |
+
+### Behaviour
+
+- **Window mode (default):** the grab re-reads the foreground window, refuses it when its image name is excluded or it is our own process (`ExcludedVisible` skip, no capture item created), and grabs it by handle. `shown` is its extended frame bounds. Idle triggers capture the foreground window once, not every monitor.
+- **Monitor mode:** `ScreenSource::excluded_visible` (checked by the pipeline before the grab) and the grabber itself (before **and after** the grab) refuse a monitor when any visible, uncloaked, non-minimized window of an excluded app intersects it, regardless of z-order. A frame taken while an excluded window appeared is dropped, never masked.
+- **App identity:** until `AppIdentity` (P2-20) the Windows app id is the lowercase image file name (`1password.exe`). The default exclusion list gained `1password.exe`, `bitwarden.exe`, `keepassxc.exe`, `keepass.exe`, `credentialuibroker.exe` (the Windows Security credential prompt) and `systemsettings.exe`; the settings v2→v3 migration adds them to an upgraded file's list. Write entries in lowercase: the pipeline's gate compares them exactly.
+- **Private windows:** `data/browsers.json` holds, per browser (Edge, Chrome, Brave, Firefox), the address-bar locator (control type plus AutomationId or Name, from a minimum major version read from the executable's version resource) and private-window markers (title substrings, window Name, and toolbar badges matched exactly outside any Document within six levels). **Unverified on real browsers**: each entry must be checked with Accessibility Insights or inspect.exe (run sheet).
+- **Access denied:** a grab that Windows refuses sets `WindowsScreen::fault_reason() = PermissionRevoked`; nothing is captured until a later grab succeeds. A faulted pipeline grabs nothing, so the daemon re-arms one grab a minute (`WindowsScreen::clear_denial`) and reads `capture_access()` every 10 s on its own thread: turning capture back on in Settings recovers without a restart.
+- **Onboarding:** `GET /v1/permissions` reports screen capture as allowed unless the privacy setting denies it (or Windows.Graphics.Capture is unsupported), and Accessibility as always allowed (UI Automation needs no grant). `POST /v1/permissions/request` for screen capture opens `ms-settings:privacy-graphicscaptureprogrammatic` when capture is denied, otherwise asks for borderless capture. The desktop app words both steps for Windows (`apps/desktop/src/lib/platform.ts`, the text of `win::ONBOARDING_EXPLANATION`), and its settings links open the `ms-settings:` privacy pages through `%SystemRoot%\explorer.exe`.
+
+### Daemon wiring (after P2-06)
+
+`aftersight-daemon` runs one desktop boot for macOS and Windows (`src/desktop.rs`, formerly `boot_mac.rs`); what differs is in `src/os_win.rs` (and `src/os_mac.rs`):
+
+| Part | Windows |
+|---|---|
+| Keys | `aftersight_platform::keystore` (TPM, else DPAPI; ADR 0042) |
+| API transport | `aftersight_platform::ipc` (named pipe), also for the CLI's install websocket |
+| Screen | `WindowsScreen` over `WinScreen::new(request_borderless())`; mode from `platform.windows.capture_mode`; per-monitor-v2 DPI first; own app ids `aftersight-desktop.exe`, `aftersight.exe` excluded |
+| Text | `WindowsText` over `UiaReader` (a failed start is `Degraded(NoAx)`) |
+| OCR | `WindowsOcr` over `WinOcr`, limit `OcrEngine.MaxImageDimension`; no language pack is `Degraded(NoOcrLanguage)`, sampled by the supervisor (`Sample::ocr_language`) |
+| Triggers | `WindowsTriggers` over `WinHooks` (if the hooks fail: idle captures only, logged) |
+| Lock, RDP, user switch | `aftersight_platform::session_state()` (WTS): locked or switched away is `is_screen_locked`; Remote Desktop pauses while `platform.windows.pause_on_remote_session` (default on) |
+| Sleep | `power_source().events()` (`PowerRegisterSuspendResumeNotification`) |
+| Governor | `win::governor_sources` |
+| Image backfill | `WindowsOcr` and `win::decode_jpeg` |
+| Audio | none yet: `aftersight-audio-windows` is the scaffold, so audio reports no permission and no devices and stays off |
+| Stop | Ctrl+C, Ctrl+Break, console close, logoff, shutdown. Windows does not send logoff or shutdown to a process with `user32.dll` loaded, so at logoff the daemon may end without the drain (one unclean exit; the WAL keeps the database consistent) |
+
+### Open
+
+- Run the run sheet on Windows 11 and Windows 10 22H2: grabs, the border, borderless access, UIA on each browser, OCR without a language pack, hook events, and the timings in PERF_BUDGET.
+- Whether `RequestAccessAsync(Borderless)` is ever granted to an unpackaged app.
+- The daemon wiring above is type-checked for `x86_64-pc-windows-msvc` (`cargo xwin check --all-targets`) and has never run. Its first run is the Windows CI leg (unit tests) and the run sheet (live capture).
+- The live acceptance tests (`tests/live_windows.rs`, items 1 to 8 of the run sheet: conformance, exclusion, own windows, password canary, private browser windows, redaction at 150 %, triggers, a 2,000-capture soak with D3D11 live-object counts) are written and type-checked, all `#[ignore]`, and have never run. The soak's debug device is a test-only constructor, `WinScreen::with_debug_layer`.
+- How the desktop app starts and stops the daemon on Windows (autostart is in `aftersight-platform`; the app's restart button still assumes launchd).
+- Windows audio (`aftersight-audio-windows`).

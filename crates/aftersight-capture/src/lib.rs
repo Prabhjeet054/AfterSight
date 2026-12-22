@@ -35,6 +35,7 @@
 pub mod conformance;
 mod diff;
 mod encode;
+pub mod engine;
 mod error;
 mod event;
 mod gate;

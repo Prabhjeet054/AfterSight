@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -179,10 +180,11 @@ async fn injected_io_fault_rejects_later_writes() {
 async fn a_second_writer_in_this_process_is_already_running() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (db, metrics, keys) = open_db(dir.path(), 1);
-    let mode =
-        std::fs::metadata(dir.path().join("writer.lock")).expect("lock").permissions().mode()
-            & 0o777;
-    assert_eq!(mode, 0o600);
+    #[cfg(unix)]
+    {
+        let lock = std::fs::metadata(dir.path().join("writer.lock")).expect("lock");
+        assert_eq!(lock.permissions().mode() & 0o777, 0o600);
+    }
     let err = CaptureDb::open(
         dir.path(),
         &keys.db_key(),
@@ -337,6 +339,9 @@ async fn ten_thousand_frames_from_eight_producers() {
     }
 }
 
+// Unix only: it changes mode bits under an open writer. Windows file
+// attributes do not apply to handles already open.
+#[cfg(unix)]
 #[tokio::test]
 async fn read_only_files_do_not_fault_an_open_writer() {
     let dir = tempfile::tempdir().expect("tempdir");

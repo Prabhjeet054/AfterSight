@@ -9,7 +9,7 @@ use crate::{
     CloudLlmProvider, CloudSttProvider, ConfigError, Env, EpisodeSummaries, ExplicitProxy,
     LinuxCaptureBackend, LinuxKeystore, Monitors, OsNotifications, Overrides, ProxyOff,
     ProxySetting, Rejection, ScrubLevel, Settings, WindowsCaptureMode, DEFAULT_EXCLUDED_BUNDLE_IDS,
-    DEFAULT_LENS_FUEL, DEFAULT_OCR_PREFERRED_BUNDLE_IDS,
+    DEFAULT_LENS_FUEL, DEFAULT_OCR_PREFERRED_BUNDLE_IDS, WINDOWS_DEFAULT_EXCLUDED_IMAGES,
 };
 
 #[test]
@@ -134,12 +134,31 @@ fn file_may_drop_a_default_exclusion() {
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("settings.toml"),
-        "schema_version = 1\n[privacy]\nexcluded_bundle_ids = [\"com.example.only\"]\n",
+        "schema_version = 3\n[privacy]\nexcluded_bundle_ids = [\"com.example.only\"]\n",
     )
     .unwrap();
     let report = Settings::load_report(&dir, &Env::empty(), &Overrides::default()).unwrap();
     assert_eq!(report.settings.privacy.excluded_bundle_ids, ["com.example.only"]);
     assert!(report.file_removed_default_bundle_ids.len() >= DEFAULT_EXCLUDED_BUNDLE_IDS.len() - 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_upgraded_file_gains_the_windows_exclusions_and_reports_nothing_removed() {
+    let dir = temp_dir();
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("settings.toml"),
+        "schema_version = 1\n[privacy]\nexcluded_bundle_ids = [\"com.example.only\", \"keepass.exe\"]\n",
+    )
+    .unwrap();
+    let report = Settings::load_report(&dir, &Env::empty(), &Overrides::default()).unwrap();
+    let list = &report.settings.privacy.excluded_bundle_ids;
+    assert_eq!(list[..2], ["com.example.only", "keepass.exe"]);
+    for image in WINDOWS_DEFAULT_EXCLUDED_IMAGES {
+        assert_eq!(list.iter().filter(|have| have == image).count(), 1, "{image} once");
+    }
+    assert!(!report.file_removed_default_bundle_ids.iter().any(|id| id.ends_with(".exe")));
     let _ = fs::remove_dir_all(&dir);
 }
 

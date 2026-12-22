@@ -178,7 +178,7 @@ fn health() -> Value {
         "metrics": { "frames_captured": 1, "frames_skipped_same": 0, "frames_dropped_backpressure": 0,
                      "ocr_runs": 0, "scrub_hits": 0, "db_write_errors": 0, "gate_skips": vec![0; 16] },
         "pipeline": { "triggers": 4, "coalesced_away": 0, "fanout": 0, "persisted": 1,
-                      "skipped": { "unchanged": 3, "paused": 0, "locked": 0, "sleeping": 0, "excluded": 0, "private_window": 0, "secure_field": 0, "rate_limited": 0, "disk": 0, "faulted": 0, "disabled": 0, "secret": 0, "protected": 0 },
+                      "skipped": { "unchanged": 3, "paused": 0, "locked": 0, "sleeping": 0, "excluded": 0, "private_window": 0, "secure_field": 0, "rate_limited": 0, "disk": 0, "faulted": 0, "disabled": 0, "secret": 0, "protected": 0, "excluded_visible": 0 },
                       "dropped": { "stage_timeout": 0, "backpressure": 0, "channel_full": 0, "fault": 0, "rejected": 0 },
                       "unresolved": 0, "restarts": 0 }
     })

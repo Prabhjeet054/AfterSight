@@ -195,8 +195,7 @@ fn walk(root: &Path) -> (u64, bool) {
 }
 
 fn free_bytes(path: &Path) -> Option<u64> {
-    let stats = rustix::fs::statvfs(path).ok()?;
-    Some(stats.f_bavail.saturating_mul(stats.f_frsize))
+    aftersight_fs::disk_free_bytes(path).ok()
 }
 
 #[cfg(test)]

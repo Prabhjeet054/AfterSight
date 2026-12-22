@@ -231,6 +231,14 @@ pub fn run() {
         )
         .setup(move |app| {
             let handle = app.handle().clone();
+            // Windows: WDA_EXCLUDEFROMCAPTURE (tao's content protection), so
+            // no capture, ours or another app's, copies this window
+            // (docs/adr/0044-windows-capture-api.md). macOS excludes our
+            // bundle in the ScreenCaptureKit filter instead.
+            #[cfg(windows)]
+            if let Some(main) = window::main_window(&handle) {
+                let _ = main.set_content_protected(true);
+            }
             tray::install(&handle, Arc::clone(&daemon))?;
             tauri::async_runtime::spawn(async move {
                 shortcut::load(&handle, &daemon).await;

@@ -1,16 +1,18 @@
 # Crates the Windows CI leg builds, lints and unit-tests (Phase 2 Prompt 01).
 #
-# The Phase 0/1 crates use Unix-only APIs (Unix sockets, PermissionsExt,
-# OpenOptionsExt) without a Windows path: aftersight-fs, -config, -core,
-# -crypto, -secrets, -db, -models, -audio, -api, -cli and -daemon. Prompt 04
-# moves those behind aftersight-platform traits and Prompt 05 adds the Windows
-# implementations (keystore, DACLs, named pipe). Add each crate here as it
-# compiles on Windows; when all do, the Windows leg switches to --workspace and
-# this file goes away. Never remove a crate from this list.
+# Add each crate here as it compiles on Windows; when all do, the Windows leg
+# switches to --workspace and this file goes away. Never remove a crate from
+# this list.
 #
 # P2-04 moved the keystore, socket, permission, session, power and process code
-# into aftersight-platform (Windows: fail-closed stand-ins). The other crates
-# still use aftersight-fs and std::os::unix directly, so they join with P2-05.
+# into aftersight-platform; P2-05 added the Windows implementations. The
+# Phase 0/1 crates below joined once aftersight-fs had a Windows path (DACLs,
+# FILE_FLAG_OPEN_REPARSE_POINT, %LOCALAPPDATA%), the db writer lock moved to
+# File::try_lock, the model store and API client stopped using Unix-only calls,
+# and the daemon gained the Windows boot (os_win.rs). They were cross-checked
+# from macOS (cargo xwin check --all-targets); their first real Windows run is
+# this CI leg. Not yet here: aftersight-models-testkit (test-only), the
+# desktop app (Tauri), and the *-macos crates (empty off macOS).
 aftersight-platform
 aftersight-egress
 aftersight-capture-windows
@@ -21,3 +23,19 @@ aftersight-vision
 aftersight-adapters
 aftersight-memory
 aftersight-lens
+aftersight-core
+aftersight-fs
+aftersight-config
+aftersight-crypto
+aftersight-secrets
+aftersight-scrub
+aftersight-db
+aftersight-models
+aftersight-governor
+aftersight-audio
+aftersight-capture
+aftersight-embed
+aftersight-llm
+aftersight-api
+aftersight-cli
+aftersight-daemon

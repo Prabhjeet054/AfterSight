@@ -485,6 +485,10 @@ async fn gate(shared: Arc<Shared>) {
         let extra = u64::try_from(ids.len().saturating_sub(1)).unwrap_or(0);
         shared.stats.fanout(extra);
         for id in ids {
+            if shared.screen.excluded_visible(id) {
+                shared.skip(SkipReason::ExcludedVisible);
+                continue;
+            }
             if shared.screen.protected_content(id) {
                 shared.skip(SkipReason::Protected);
                 continue;
@@ -534,6 +538,9 @@ async fn grab(shared: Arc<Shared>) {
                         accurate: job.accurate,
                     },
                 );
+            }
+            Wait::Ready(Ok((_, Err(err)))) if CaptureError::is_excluded_visible(&err) => {
+                shared.skip(SkipReason::ExcludedVisible);
             }
             Wait::Ready(Ok((_, Err(_)))) => {
                 shared.drop_frame(DropReason::Rejected, Some(StageId::Grab));

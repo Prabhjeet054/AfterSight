@@ -16,7 +16,6 @@ aftersight-audio = { path = "../aftersight-audio" }
 # (docs/testing/macos-audio-mic.md; tests/no_prompt.rs in that crate).
 aftersight-audio-macos = { path = "../aftersight-audio-macos" }
 aftersight-capture = { path = "../aftersight-capture" }
-aftersight-capture-macos = { path = "../aftersight-capture-macos" }
 aftersight-config = { path = "../aftersight-config" }
 aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
@@ -37,6 +36,13 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 zeroize = { workspace = true, optional = true }
 thiserror = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+aftersight-capture-macos = { path = "../aftersight-capture-macos" }
+
+# The Windows capture adapters (P2-06) and the governor's Windows sources.
+[target.'cfg(windows)'.dependencies]
+aftersight-capture-windows = { path = "../aftersight-capture-windows", features = ["capture"] }
 
 [dev-dependencies]
 aftersight-platform = { path = "../aftersight-platform", features = ["testing"] }

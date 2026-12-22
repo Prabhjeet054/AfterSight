@@ -632,6 +632,7 @@ fn integrity_io(message: &'static str) -> std::io::Error {
 mod tests {
     use std::collections::HashSet;
     use std::io::{Cursor, Read};
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     use aftersight_core::{AudioChunkId, ErrorKind, FrameId};
@@ -720,8 +721,8 @@ mod tests {
         let dest = dir.path().join("frame.asm");
         let plain = plaintext(1000);
         encrypt_to_file(&key(), &key_id(), frame(), Cursor::new(plain.clone()), &dest).unwrap();
-        let mode = std::fs::symlink_metadata(&dest).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        #[cfg(unix)]
+        assert_eq!(std::fs::symlink_metadata(&dest).unwrap().permissions().mode() & 0o777, 0o600);
         let file = secure_open_read(&dest).unwrap();
         let mut reader = decrypt_stream(&key(), frame(), file).unwrap();
         let mut opened = Vec::new();

@@ -8,6 +8,7 @@
 //! # Invariants
 //!
 //! - Directories this crate creates are mode `0700`. Files it writes are mode `0600`.
+//!   On Windows both carry a protected access list for the user and SYSTEM.
 //! - A destination that is a symlink is refused. Writes use a same-directory temporary
 //!   file, an `fsync`, a rename, and an `fsync` of the parent directory.
 //!   [`AtomicWriter`] streams that sequence so a caller can commit without holding
@@ -31,20 +32,40 @@
 //! - Follow a symlink when replacing a destination.
 //! - Put the data directory where iCloud Drive will sync it.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
+// Unsafe code is allowed only in `win_util.rs` (Win32 security descriptors,
+// free space, drive type): aftersight-platform depends on this crate, so it
+// cannot call the platform layer. Every other module forbids it.
+#[forbid(unsafe_code)]
 mod atomic;
+#[forbid(unsafe_code)]
 mod dir;
+#[forbid(unsafe_code)]
 mod disk;
+#[forbid(unsafe_code)]
 mod open;
+#[cfg(unix)]
+#[forbid(unsafe_code)]
+#[path = "unix_util.rs"]
+mod os;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+#[path = "win_util.rs"]
+mod os;
+#[forbid(unsafe_code)]
 mod paths;
-mod unix_util;
 
 pub use atomic::{atomic_write, cleanup_stale_tmp, AtomicWriter};
-pub use dir::ensure_private_dir;
+pub use dir::{ensure_private_dir, is_owner_only};
 pub use disk::disk_free_bytes;
 pub use open::secure_open_read;
 pub use paths::{exclude_from_time_machine, AppPaths, TIME_MACHINE_EXCLUDE_XATTR};
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
+#[forbid(unsafe_code)]
 mod tests;
+#[cfg(all(test, windows))]
+#[forbid(unsafe_code)]
+mod win_tests;

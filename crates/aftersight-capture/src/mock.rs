@@ -34,6 +34,8 @@ pub struct MockScreen {
     calls: AtomicU64,
     delay: Mutex<Duration>,
     protected: AtomicBool,
+    excluded_visible: AtomicBool,
+    refuse_in_grab: AtomicBool,
     shown: Mutex<Option<ScreenRect>>,
 }
 
@@ -47,6 +49,8 @@ impl MockScreen {
             calls: AtomicU64::new(0),
             delay: Mutex::new(Duration::ZERO),
             protected: AtomicBool::new(false),
+            excluded_visible: AtomicBool::new(false),
+            refuse_in_grab: AtomicBool::new(false),
             shown: Mutex::new(None),
         }
     }
@@ -59,6 +63,17 @@ impl MockScreen {
     /// The next gate treats this screen as protected content.
     pub fn set_protected(&self, protected: bool) {
         self.protected.store(protected, Ordering::Relaxed);
+    }
+
+    /// The next gate sees an excluded app's window on the monitor.
+    pub fn set_excluded_visible(&self, visible: bool) {
+        self.excluded_visible.store(visible, Ordering::Relaxed);
+    }
+
+    /// The gate check passes but the grab itself finds an excluded window
+    /// (one that appeared after the gate) and refuses.
+    pub fn set_refuse_in_grab(&self, refuse: bool) {
+        self.refuse_in_grab.store(refuse, Ordering::Relaxed);
     }
 
     /// Changes the fill byte so the next hash can move.
@@ -97,6 +112,9 @@ impl ScreenSource for MockScreen {
         if Instant::now() >= deadline {
             return Err(CaptureError::deadline_error());
         }
+        if self.refuse_in_grab.load(Ordering::Relaxed) {
+            return Err(CaptureError::excluded_visible_error());
+        }
         let monitors = lock(&self.monitors);
         let monitor = monitors.iter().find(|monitor| monitor.id == monitor_id);
         let Some(monitor) = monitor else {
@@ -110,6 +128,10 @@ impl ScreenSource for MockScreen {
 
     fn protected_content(&self, _monitor_id: i64) -> bool {
         self.protected.load(Ordering::Relaxed)
+    }
+
+    fn excluded_visible(&self, _monitor_id: i64) -> bool {
+        self.excluded_visible.load(Ordering::Relaxed)
     }
 }
 

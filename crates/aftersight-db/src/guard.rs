@@ -1,12 +1,10 @@
-//! One writer per data directory. `flock` covers other processes. A process-local
-//! set covers a second open in this process, because BSD `flock` is per process.
+//! One writer per data directory. `File::try_lock` (`flock` on Unix,
+//! `LockFileEx` on Windows) covers other processes. A process-local set covers
+//! a second open in this process, because BSD `flock` is per process.
 
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
-
-use rustix::fs::{flock, FlockOperation};
-use rustix::io::Errno;
 
 use crate::DbError;
 
@@ -38,7 +36,7 @@ impl WriterGuard {
 
 impl Drop for WriterGuard {
     fn drop(&mut self) {
-        let _ = flock(&self.file, FlockOperation::Unlock);
+        let _ = self.file.unlock();
         if let Ok(mut held) = HELD.lock() {
             held.remove(&self.data_dir);
         }
@@ -62,9 +60,9 @@ fn lock_file(data_dir: &Path) -> Result<File, DbError> {
         .open(&path)
         .map_err(|_| DbError::Io)?;
     aftersight_platform::secure_perms().secure_file(&path).map_err(|_| DbError::Io)?;
-    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+    match file.try_lock() {
         Ok(()) => Ok(file),
-        Err(Errno::WOULDBLOCK) => Err(DbError::AlreadyRunning),
-        Err(_) => Err(DbError::Io),
+        Err(fs::TryLockError::WouldBlock) => Err(DbError::AlreadyRunning),
+        Err(fs::TryLockError::Error(_)) => Err(DbError::Io),
     }
 }

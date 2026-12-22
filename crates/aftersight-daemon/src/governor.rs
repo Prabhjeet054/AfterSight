@@ -1,5 +1,5 @@
 // The runtime is started from macOS boot. The tests below still run everywhere.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 //! Starts the ML governor (startup order: keys, database, model
 //! verification, governor, screen, audio) and keeps its state in the health
 //! report, so `/v1/health` and the websocket carry it.
@@ -72,6 +72,13 @@ impl GovernorRuntime {
 #[cfg(target_os = "macos")]
 pub(crate) fn platform_sources() -> GovernorSources {
     aftersight_capture_macos::governor_sources()
+}
+
+/// The platform readers on Windows: `GetSystemPowerStatus` and battery
+/// saver, `GetProcessTimes`, and thread priority plus `EcoQoS`.
+#[cfg(windows)]
+pub(crate) fn platform_sources() -> GovernorSources {
+    aftersight_capture_windows::win::governor_sources(aftersight_platform::power_source())
 }
 
 #[cfg(test)]

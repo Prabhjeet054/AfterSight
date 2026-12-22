@@ -2652,6 +2652,7 @@
           "permission_revoked",
           "no_ax",
           "capture_wedge",
+          "no_ocr_language",
           "key_unavailable",
           "stt_fallback"
         ],
@@ -5077,6 +5078,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "excluded_visible": {
+            "description": "Skipped: `excluded_visible` (Windows monitor mode: an excluded app's\nwindow was on that monitor).",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "faulted": {
             "description": "Skipped: `faulted`.",
             "format": "int64",
@@ -5151,7 +5158,8 @@
           "faulted",
           "disabled",
           "secret",
-          "protected"
+          "protected",
+          "excluded_visible"
         ],
         "type": "object"
       },
@@ -5268,6 +5276,12 @@
               "com.apple.Passwords",
               "com.apple.keychainaccess",
               "com.apple.systempreferences",
+              "1password.exe",
+              "bitwarden.exe",
+              "keepassxc.exe",
+              "keepass.exe",
+              "credentialuibroker.exe",
+              "systemsettings.exe",
               "placeholder.banking.app"
             ],
             "description": "macOS bundle ids that are never captured.",
@@ -5955,6 +5969,12 @@
                 "com.apple.Passwords",
                 "com.apple.keychainaccess",
                 "com.apple.systempreferences",
+                "1password.exe",
+                "bitwarden.exe",
+                "keepassxc.exe",
+                "keepass.exe",
+                "credentialuibroker.exe",
+                "systemsettings.exe",
                 "placeholder.banking.app"
               ],
               "excluded_window_title_patterns": [],

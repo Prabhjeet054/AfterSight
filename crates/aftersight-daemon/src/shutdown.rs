@@ -71,29 +71,85 @@ pub trait ShutdownSteps {
     fn end_session(&mut self, reason: &str);
 }
 
-/// Waits for SIGTERM or SIGINT.
+/// Waits for a stop signal; see [`StopSignals`].
 ///
 /// # Errors
 ///
 /// [`CoreError::io`] when the process cannot install the signal handler.
 pub async fn wait_for_stop() -> Result<(), CoreError> {
+    let mut signals = StopSignals::install()
+        .map_err(|_| CoreError::io("the stop signal could not be installed"))?;
+    signals.recv().await;
+    Ok(())
+}
+
+/// The signals that stop the daemon, installed once and awaited in a loop.
+///
+/// - Unix: SIGTERM and SIGINT.
+/// - Windows: Ctrl+C and Ctrl+Break, console close, logoff and shutdown.
+///   Windows does not deliver logoff or shutdown to a process that has
+///   loaded `user32.dll` (the capture hooks do), so at logoff the daemon may
+///   end without the drain. The WAL keeps the database consistent; the
+///   next start counts it as one unclean exit (three in ten minutes start
+///   capture stopped). Open: docs/testing/windows-capture.md.
+pub(crate) struct StopSignals {
     #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        let mut terminate = signal(SignalKind::terminate())
-            .map_err(|_| CoreError::io("the stop signal could not be installed"))?;
-        let mut interrupt = signal(SignalKind::interrupt())
-            .map_err(|_| CoreError::io("the stop signal could not be installed"))?;
-        tokio::select! {
-            _ = terminate.recv() => Ok(()),
-            _ = interrupt.recv() => Ok(()),
+    terminate: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    interrupt: tokio::signal::unix::Signal,
+    #[cfg(windows)]
+    ctrl_c: tokio::signal::windows::CtrlC,
+    #[cfg(windows)]
+    ctrl_break: tokio::signal::windows::CtrlBreak,
+    #[cfg(windows)]
+    close: tokio::signal::windows::CtrlClose,
+    #[cfg(windows)]
+    logoff: tokio::signal::windows::CtrlLogoff,
+    #[cfg(windows)]
+    shutdown: tokio::signal::windows::CtrlShutdown,
+}
+
+impl StopSignals {
+    /// Installs the handlers. Must run inside the Tokio runtime.
+    pub(crate) fn install() -> std::io::Result<Self> {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{signal, SignalKind};
+            Ok(Self {
+                terminate: signal(SignalKind::terminate())?,
+                interrupt: signal(SignalKind::interrupt())?,
+            })
+        }
+        #[cfg(windows)]
+        {
+            use tokio::signal::windows::{
+                ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown,
+            };
+            Ok(Self {
+                ctrl_c: ctrl_c()?,
+                ctrl_break: ctrl_break()?,
+                close: ctrl_close()?,
+                logoff: ctrl_logoff()?,
+                shutdown: ctrl_shutdown()?,
+            })
         }
     }
-    #[cfg(not(unix))]
-    {
-        tokio::signal::ctrl_c()
-            .await
-            .map_err(|_| CoreError::io("the stop signal could not be installed"))
+
+    /// Returns at the next stop signal.
+    pub(crate) async fn recv(&mut self) {
+        #[cfg(unix)]
+        tokio::select! {
+            _ = self.terminate.recv() => {}
+            _ = self.interrupt.recv() => {}
+        }
+        #[cfg(windows)]
+        tokio::select! {
+            _ = self.ctrl_c.recv() => {}
+            _ = self.ctrl_break.recv() => {}
+            _ = self.close.recv() => {}
+            _ = self.logoff.recv() => {}
+            _ = self.shutdown.recv() => {}
+        }
     }
 }
 

@@ -38,7 +38,6 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-#[cfg(target_os = "macos")]
 use aftersight_core::{PortOwnerProbe, SystemClock, TestClock};
 use aftersight_db::HitSource;
 use aftersight_embed::{

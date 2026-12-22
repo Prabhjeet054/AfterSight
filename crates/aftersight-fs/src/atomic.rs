@@ -1,21 +1,21 @@
 //! Same-directory temporary file, fsync, rename, and parent fsync.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use aftersight_core::CoreError;
 
-use crate::unix_util::{current_user_owns, io_err, set_mode, FILE_MODE, O_NOFOLLOW};
+use crate::os::{current_user_owns, io_err, make_private_file, no_follow, random_bytes, sync_dir};
 
 const TMP_MARKER: &[u8] = b".tmp.";
 
 /// Writes `bytes` to `path` by renaming a mode-`0600` temporary file over it.
 ///
 /// The temporary name is `<file>.tmp.<random>` in the same directory. The file
-/// is synced before the rename, and the directory is synced after it. When
+/// is synced before the rename, and the directory is synced after it (Windows:
+/// NTFS journals the rename; a directory cannot be flushed). When
 /// `path` is a symlink, this returns an error and does not change the symlink
 /// or its target. The parent directory must already exist and belong to the
 /// current user.
@@ -59,7 +59,7 @@ impl AtomicWriter {
         let Some(file) = self.file.take() else {
             return Err(CoreError::io("atomic writer is closed"));
         };
-        set_mode(&self.temp_path, FILE_MODE)?;
+        make_private_file(&self.temp_path)?;
         file.sync_all().map_err(io_err)?;
         drop(file);
         destination_allows_replace(&self.dest)?;
@@ -107,7 +107,7 @@ pub fn cleanup_stale_tmp(dir: &Path, older_than: Duration) -> Result<(), CoreErr
     if !meta.is_dir() {
         return Err(CoreError::io("path is not a directory"));
     }
-    if !current_user_owns(&meta) {
+    if !current_user_owns(dir, &meta) {
         return Err(CoreError::io("directory is owned by another user"));
     }
     let now = SystemTime::now();
@@ -121,7 +121,7 @@ pub fn cleanup_stale_tmp(dir: &Path, older_than: Duration) -> Result<(), CoreErr
         if meta.file_type().is_symlink() || !meta.is_file() {
             continue;
         }
-        if !current_user_owns(&meta) {
+        if !current_user_owns(&path, &meta) {
             return Err(CoreError::io("temporary file is owned by another user"));
         }
         let modified = meta.modified().map_err(io_err)?;
@@ -155,7 +155,7 @@ fn require_private_parent(parent: &Path) -> Result<(), CoreError> {
     if !meta.is_dir() {
         return Err(CoreError::io("path is not a directory"));
     }
-    if !current_user_owns(&meta) {
+    if !current_user_owns(parent, &meta) {
         return Err(CoreError::io("parent directory is owned by another user"));
     }
     Ok(())
@@ -165,7 +165,7 @@ fn destination_allows_replace(path: &Path) -> Result<(), CoreError> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => Err(CoreError::io("destination is a symlink")),
         Ok(meta) if !meta.is_file() => Err(CoreError::io("destination is not a regular file")),
-        Ok(meta) if !current_user_owns(&meta) => {
+        Ok(meta) if !current_user_owns(path, &meta) => {
             Err(CoreError::io("destination is owned by another user"))
         }
         Ok(_) => Ok(()),
@@ -177,20 +177,13 @@ fn destination_allows_replace(path: &Path) -> Result<(), CoreError> {
 fn open_new_private(path: &Path) -> Result<File, CoreError> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
-    options.mode(FILE_MODE);
-    options.custom_flags(O_NOFOLLOW);
+    no_follow(&mut options, true);
     options.open(path).map_err(io_err)
-}
-
-fn sync_dir(dir: &Path) -> Result<(), CoreError> {
-    let file = File::open(dir).map_err(io_err)?;
-    file.sync_all().map_err(io_err)
 }
 
 fn random_hex() -> Result<String, CoreError> {
     let mut bytes = [0u8; 16];
-    let mut file = File::open("/dev/urandom").map_err(io_err)?;
-    file.read_exact(&mut bytes).map_err(io_err)?;
+    random_bytes(&mut bytes)?;
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut hex = String::with_capacity(bytes.len() * 2);
     for byte in bytes {

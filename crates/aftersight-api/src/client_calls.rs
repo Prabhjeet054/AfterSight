@@ -165,13 +165,7 @@ impl LocalClient {
         F: FnMut(&crate::ModelInstallEvent),
     {
         let path = model_path(id, "/install")?;
-        let mut stream = tokio::net::UnixStream::connect(&self.socket).await.map_err(|err| {
-            if err.kind() == std::io::ErrorKind::PermissionDenied {
-                ClientError::Denied
-            } else {
-                ClientError::Unavailable("the daemon socket is not available")
-            }
-        })?;
+        let mut stream = crate::client::connect(&self.socket).await?;
         let key = base64::Engine::encode(
             &base64::engine::general_purpose::STANDARD,
             rand::random::<[u8; 16]>(),
@@ -449,7 +443,7 @@ fn take_frame(buf: &mut Vec<u8>) -> Result<Option<Frame>, ClientError> {
 }
 
 async fn read_some(
-    stream: &mut tokio::net::UnixStream,
+    stream: &mut aftersight_platform::IpcStream,
     buf: &mut Vec<u8>,
 ) -> Result<(), ClientError> {
     let mut tmp = [0_u8; 4096];
@@ -465,7 +459,7 @@ async fn read_some(
 }
 
 async fn read_until(
-    stream: &mut tokio::net::UnixStream,
+    stream: &mut aftersight_platform::IpcStream,
     buf: &mut Vec<u8>,
     needle: &[u8],
     cap: usize,
@@ -480,7 +474,7 @@ async fn read_until(
 }
 
 async fn read_error_body(
-    stream: &mut tokio::net::UnixStream,
+    stream: &mut aftersight_platform::IpcStream,
     header: &str,
     buf: &mut Vec<u8>,
 ) -> Result<Vec<u8>, ClientError> {

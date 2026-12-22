@@ -6,7 +6,6 @@
 
 use std::fs;
 use std::future::Future;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -294,8 +293,7 @@ async fn a_stripe_key_is_absent_from_the_database_wal_and_media() {
     assert!((boxes[0].h - 0.5).abs() < 1e-6 && boxes[0].x.abs() < 1e-6);
     let file = store.media.join(relative);
     assert!(file.is_file(), "{}", file.display());
-    let mode = fs::metadata(&file).expect("meta").permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600);
+    assert!(aftersight_fs::is_owner_only(&file).expect("meta"), "media must be owner-only");
     let bytes = fs::read(&file).expect("media");
     assert!(bytes.starts_with(b"ASM1"));
     assert!(!bytes.windows(key.len()).any(|window| window == key.as_bytes()));

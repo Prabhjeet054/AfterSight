@@ -22,25 +22,17 @@ use aftersight_capture::{
     DbMediaSealer, DbWriterSink, FrameSink, PersistFrame, Pipeline, PipelineConfig, PipelineEvent,
     PipelineParts, SinkError, SkipReason, SystemState, Trigger, TriggerKind,
 };
-use aftersight_capture_macos::{
-    accessibility_trusted, preflight_screen_recording, prompt_accessibility,
-    request_screen_recording, AllowedMonitors, MacOcrEngine, MacScreenSource, MacTextSource,
-    ScreenOptions,
-};
-use aftersight_config::Monitors;
 use aftersight_core::{Clock, Metrics, SystemClock};
 use aftersight_db::DbWriter;
 
 use crate::local_api::UserPause;
 
-/// Bundle id of the desktop app. Its windows are never captured.
-pub const APP_BUNDLE_ID: &str = "com.aftersight.app";
-
 /// How long one test capture may take before it is reported as a timeout.
 const TEST_CAPTURE_DEADLINE: Duration = Duration::from_secs(12);
 
-/// Prompts and the test capture for macOS.
-pub struct MacOnboarding {
+/// Prompts and the test capture (macOS: TCC; Windows: the capture privacy
+/// setting, which has no prompt).
+pub struct DesktopOnboarding {
     settings: SettingsHandle,
     writer: DbWriter,
     media_dir: PathBuf,
@@ -49,7 +41,7 @@ pub struct MacOnboarding {
     busy: tokio::sync::Mutex<()>,
 }
 
-impl MacOnboarding {
+impl DesktopOnboarding {
     /// `gate` is the API's pause, so a paused user is not captured by a test.
     #[must_use]
     pub fn new(
@@ -66,7 +58,7 @@ impl MacOnboarding {
         let Ok(_running) = self.busy.try_lock() else {
             return TestCapture::failed(TestCaptureReason::Busy);
         };
-        if !preflight_screen_recording() {
+        if !crate::os::grants().screen_recording {
             return TestCapture::skipped(TestCaptureReason::NoScreenRecording);
         }
         let settings = self.settings.get();
@@ -74,23 +66,13 @@ impl MacOnboarding {
         // Continuous capture may still be off; this one frame is asked for.
         config.enabled = true;
         config.min_interval_ms = 0;
-        config.excluded_bundles.push(APP_BUNDLE_ID.to_owned());
-        let allowed = match &settings.capture.monitors {
-            Monitors::All => AllowedMonitors::All,
-            Monitors::List(ids) => AllowedMonitors::List(ids.clone()),
-        };
-        let screen = Arc::new(MacScreenSource::new(ScreenOptions {
-            max_frame_dimension: settings.capture.max_frame_dimension,
-            excluded_bundles: settings.privacy.excluded_bundle_ids.clone(),
-            own_bundles: vec![APP_BUNDLE_ID.to_owned()],
-            allowed,
-            ..ScreenOptions::default()
-        }));
+        config.excluded_bundles.extend(crate::os::own_app_ids());
+        let kit = crate::os::ScreenKit::new(&settings);
         let sink = Arc::new(RecordingSink::new(DbWriterSink::new(self.writer.clone())));
         let pipeline = Pipeline::start(PipelineParts {
-            screen,
-            text: Arc::new(MacTextSource::start()),
-            ocr: Arc::new(MacOcrEngine::new()),
+            screen: Arc::clone(&kit.screen),
+            text: Arc::clone(&kit.text),
+            ocr: Arc::clone(&kit.ocr),
             system: Arc::new(UserPause::new(Arc::new(Awake), Arc::clone(&self.gate))),
             sink: Arc::clone(&sink) as Arc<dyn FrameSink>,
             sealer: Arc::new(DbMediaSealer::new(self.writer.clone(), &self.media_dir)),
@@ -125,23 +107,13 @@ impl MacOnboarding {
     }
 }
 
-impl Onboarding for MacOnboarding {
+impl Onboarding for DesktopOnboarding {
     fn grants(&self) -> PermissionGrants {
-        PermissionGrants {
-            screen_recording: preflight_screen_recording(),
-            accessibility: accessibility_trusted(),
-        }
+        crate::os::grants()
     }
 
     fn request(&self, kind: PermissionKind) -> PermissionGrants {
-        match kind {
-            PermissionKind::ScreenRecording => {
-                let _ = request_screen_recording();
-            }
-            PermissionKind::Accessibility => {
-                let _ = prompt_accessibility();
-            }
-        }
+        crate::os::request(kind);
         self.grants()
     }
 
@@ -156,7 +128,7 @@ pub const fn skip_reason(reason: SkipReason) -> TestCaptureReason {
     match reason {
         SkipReason::Paused => TestCaptureReason::Paused,
         SkipReason::Locked | SkipReason::Sleeping => TestCaptureReason::Locked,
-        SkipReason::Excluded => TestCaptureReason::Excluded,
+        SkipReason::Excluded | SkipReason::ExcludedVisible => TestCaptureReason::Excluded,
         SkipReason::PrivateWindow => TestCaptureReason::PrivateWindow,
         SkipReason::SecureField => TestCaptureReason::SecureField,
         SkipReason::Protected => TestCaptureReason::Protected,

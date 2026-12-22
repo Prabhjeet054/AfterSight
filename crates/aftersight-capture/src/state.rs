@@ -24,6 +24,9 @@ pub enum DegradeReason {
     DiskLow,
     /// The screen backend wedged and was rebuilt.
     CaptureWedge,
+    /// The OCR engine has no language pack for the user's languages
+    /// (Windows.Media.Ocr). Accessibility text still runs.
+    NoOcrLanguage,
     /// Triggers are still arriving and frames are not being persisted.
     ///
     /// The supervisor sets this from `last_frame_persisted_at` and

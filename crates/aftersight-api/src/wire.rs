@@ -147,6 +147,8 @@ pub enum HealthReasonName {
     NoAx,
     /// The screen backend wedged.
     CaptureWedge,
+    /// No OCR language pack for the user's languages (Windows).
+    NoOcrLanguage,
     /// The media key could not be unwrapped.
     KeyUnavailable,
     /// Parakeet was chosen but its model is missing or unusable; transcription
@@ -167,6 +169,7 @@ impl HealthReasonName {
             Self::PermissionRevoked => "permission_revoked",
             Self::NoAx => "no_ax",
             Self::CaptureWedge => "capture_wedge",
+            Self::NoOcrLanguage => "no_ocr_language",
             Self::KeyUnavailable => "key_unavailable",
             Self::SttFallback => "stt_fallback",
         }
@@ -184,6 +187,7 @@ impl From<HealthReason> for HealthReasonName {
             HealthReason::PermissionRevoked => Self::PermissionRevoked,
             HealthReason::NoAx => Self::NoAx,
             HealthReason::CaptureWedge => Self::CaptureWedge,
+            HealthReason::NoOcrLanguage => Self::NoOcrLanguage,
             HealthReason::KeyUnavailable => Self::KeyUnavailable,
             HealthReason::SttFallback => Self::SttFallback,
         }
@@ -644,6 +648,9 @@ pub struct PipelineSkips {
     pub secret: u64,
     /// Skipped: `protected`.
     pub protected: u64,
+    /// Skipped: `excluded_visible` (Windows monitor mode: an excluded app's
+    /// window was on that monitor).
+    pub excluded_visible: u64,
 }
 
 /// Drops by reason.
@@ -1304,6 +1311,7 @@ mod tests {
             HealthReason::PermissionRevoked,
             HealthReason::NoAx,
             HealthReason::CaptureWedge,
+            HealthReason::NoOcrLanguage,
             HealthReason::KeyUnavailable,
             HealthReason::SttFallback,
         ] {

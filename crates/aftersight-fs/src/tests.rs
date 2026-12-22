@@ -14,8 +14,8 @@ use tempfile::tempdir;
 #[cfg(target_os = "macos")]
 use crate::TIME_MACHINE_EXCLUDE_XATTR;
 use crate::{
-    atomic_write, cleanup_stale_tmp, disk_free_bytes, ensure_private_dir, secure_open_read,
-    AppPaths, AtomicWriter,
+    atomic_write, cleanup_stale_tmp, disk_free_bytes, ensure_private_dir, is_owner_only,
+    secure_open_read, AppPaths, AtomicWriter,
 };
 
 fn mode_bits(path: &Path) -> u32 {
@@ -169,6 +169,20 @@ fn disk_free_bytes_reads_the_temp_volume() {
     let link = temp.path().join("link");
     std::os::unix::fs::symlink(&real, &link).unwrap();
     assert_eq!(disk_free_bytes(&link).unwrap_err().message(), "refusing to stat a symlink");
+}
+
+#[test]
+fn owner_only_means_no_group_or_other_bits_and_no_symlink() {
+    let temp = tempdir().unwrap();
+    let file = temp.path().join("frame.bin");
+    atomic_write(&file, b"x").unwrap();
+    assert!(is_owner_only(&file).unwrap());
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(!is_owner_only(&file).unwrap());
+    let link = temp.path().join("link");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    assert!(!is_owner_only(&link).unwrap());
+    assert!(is_owner_only(&temp.path().join("missing")).is_err());
 }
 
 #[test]

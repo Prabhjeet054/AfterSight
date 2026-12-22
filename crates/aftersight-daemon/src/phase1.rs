@@ -168,6 +168,7 @@ impl AudioHost {
 
     /// The running stack.
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only test modules
     pub(crate) fn stack(&self) -> Option<&Arc<AudioStack>> {
         self.stack.as_ref()
     }
@@ -361,6 +362,7 @@ impl AudioHost {
 
     /// Reads the backlog at the next tick (tests change it between ticks).
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only test modules
     pub(crate) fn reread_backlog(&mut self) {
         // The next tick is one where `ticks % BACKLOG_EVERY == 1`.
         self.ticks = self.ticks - self.ticks % BACKLOG_EVERY + BACKLOG_EVERY;
@@ -395,6 +397,7 @@ impl AudioHost {
 
     /// Waits for the last device effects (tests).
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only test modules
     pub(crate) async fn settle(&mut self) {
         if let Some(pending) = self.pending.take() {
             let _ = pending.await;

@@ -45,7 +45,6 @@ dependencies = [
  "hyper-util",
  "jsonschema",
  "rand 0.9.5",
- "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -174,6 +173,23 @@ dependencies = [
 [[package]]
 name = "aftersight-capture-windows"
 version = "0.2.0"
+dependencies = [
+ "aftersight-capture",
+ "aftersight-capture-windows",
+ "aftersight-config",
+ "aftersight-core",
+ "aftersight-crypto",
+ "aftersight-db",
+ "aftersight-governor",
+ "futures-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows",
+]
 
 [[package]]
 name = "aftersight-cli"
@@ -243,6 +259,7 @@ dependencies = [
  "aftersight-audio-macos",
  "aftersight-capture",
  "aftersight-capture-macos",
+ "aftersight-capture-windows",
  "aftersight-config",
  "aftersight-core",
  "aftersight-crypto",
@@ -282,7 +299,6 @@ dependencies = [
  "aftersight-scrub",
  "hmac",
  "rusqlite",
- "rustix",
  "sha2 0.10.9",
  "sqlite-vec",
  "subtle",
@@ -323,9 +339,11 @@ name = "aftersight-fs"
 version = "0.2.0"
 dependencies = [
  "aftersight-core",
+ "getrandom 0.3.4",
  "rustix",
  "tempfile",
  "tracing",
+ "windows",
 ]
 
 [[package]]

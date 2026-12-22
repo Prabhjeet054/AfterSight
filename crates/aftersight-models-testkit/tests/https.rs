@@ -3,6 +3,7 @@
 //! server whose throwaway CA only this test client trusts.
 
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -99,8 +100,22 @@ async fn install(rig: &Rig, model: &str) -> Result<InstalledModel, ModelError> {
         .await
 }
 
+#[cfg(unix)]
 fn mode(path: &Path) -> u32 {
     fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+/// `0444` or `0644` (Windows: the read-only attribute).
+fn set_read_only(path: &Path, read_only: bool) {
+    #[cfg(unix)]
+    let permissions = fs::Permissions::from_mode(if read_only { 0o444 } else { 0o644 });
+    #[cfg(windows)]
+    let permissions = {
+        let mut permissions = fs::metadata(path).unwrap().permissions();
+        permissions.set_readonly(read_only);
+        permissions
+    };
+    fs::set_permissions(path, permissions).unwrap();
 }
 
 /// Regular files under `root`, at any depth.
@@ -146,8 +161,13 @@ async fn a_5_mb_model_installs_over_https_read_only_and_verified() {
     assert_eq!(path.dir(), rig.models.join("whisper-test").join(VERSION));
     assert_eq!(fs::read(&file).unwrap(), body);
     assert_eq!(sha_hex(&fs::read(&file).unwrap()), sha_hex(&body));
-    assert_eq!(mode(&file), 0o444);
-    assert_eq!(mode(path.dir()), 0o500);
+    #[cfg(unix)]
+    {
+        assert_eq!(mode(&file), 0o444);
+        assert_eq!(mode(path.dir()), 0o500);
+    }
+    #[cfg(windows)]
+    assert!(fs::metadata(&file).unwrap().permissions().readonly());
     // Nothing left in the partial area.
     assert_eq!(files_under(&rig.models.join(".partial")), Vec::<PathBuf>::new());
     // One plain GET to the manifest host.
@@ -331,11 +351,11 @@ async fn a_byte_flipped_on_disk_fails_open_and_the_loader_never_sees_the_path() 
 
     // Flip one byte in place, as another process with the user's rights could.
     let file = rig.models.join("whisper-test").join(VERSION).join("ggml-test.bin");
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    set_read_only(&file, false);
     let mut bytes = fs::read(&file).unwrap();
     bytes[FIVE_MB / 2] ^= 1;
     fs::write(&file, &bytes).unwrap();
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+    set_read_only(&file, true);
 
     let err = load(&rig.store).unwrap_err();
     assert!(matches!(err, ModelError::Integrity(_)), "{err:?}");
@@ -371,6 +391,7 @@ async fn an_interrupted_download_resumes_with_range_and_verifies_the_whole_file(
     assert!(matches!(err, ModelError::Network(_)), "{err:?}");
     let part = part_file(&rig, "whisper-test");
     assert_eq!(fs::metadata(&part).unwrap().len(), half as u64);
+    #[cfg(unix)]
     assert_eq!(mode(&part), 0o600);
 
     let path = install(&rig, "whisper-test").await.expect("resume").path;

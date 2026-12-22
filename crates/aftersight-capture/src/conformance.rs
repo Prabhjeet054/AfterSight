@@ -185,6 +185,10 @@ impl ScreenSource for Counted {
     fn protected_content(&self, monitor_id: i64) -> bool {
         self.inner.protected_content(monitor_id)
     }
+
+    fn excluded_visible(&self, monitor_id: i64) -> bool {
+        self.inner.excluded_visible(monitor_id)
+    }
 }
 
 const EXCLUDED: &str = "com.example.Excluded";

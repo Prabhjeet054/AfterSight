@@ -210,7 +210,32 @@ fn v2_to_v3(mut document: toml::Value) -> Result<toml::Value, ConfigError> {
     } else {
         table.insert("mcp".to_owned(), section(&[("share_people", off)]));
     }
+    add_windows_exclusions(table);
     Ok(document)
+}
+
+/// Version 3 adds Windows image names to the default exclusions. A file
+/// that lists its exclusions gains the ones it lacks, before the banking
+/// placeholder when it has one, so the upgrade keeps the default order.
+fn add_windows_exclusions(table: &mut toml::map::Map<String, toml::Value>) {
+    let Some(list) = table
+        .get_mut("privacy")
+        .and_then(toml::Value::as_table_mut)
+        .and_then(|privacy| privacy.get_mut("excluded_bundle_ids"))
+        .and_then(toml::Value::as_array_mut)
+    else {
+        return;
+    };
+    let missing: Vec<toml::Value> = crate::settings::WINDOWS_DEFAULT_EXCLUDED_IMAGES
+        .iter()
+        .filter(|image| !list.iter().any(|have| have.as_str() == Some(**image)))
+        .map(|image| toml::Value::String((*image).to_owned()))
+        .collect();
+    let at = list
+        .iter()
+        .position(|have| have.as_str() == Some("placeholder.banking.app"))
+        .unwrap_or(list.len());
+    list.splice(at..at, missing);
 }
 
 impl Migrator {

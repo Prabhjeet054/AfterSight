@@ -856,7 +856,9 @@ pub(crate) fn percent_encode(value: &str) -> String {
 }
 
 /// Connects to the daemon's local endpoint through the platform transport.
-async fn connect(socket: &std::path::Path) -> Result<aftersight_platform::IpcStream, ClientError> {
+pub(crate) async fn connect(
+    socket: &std::path::Path,
+) -> Result<aftersight_platform::IpcStream, ClientError> {
     let (Some(dir), Some(name)) =
         (socket.parent(), socket.file_name().and_then(std::ffi::OsStr::to_str))
     else {

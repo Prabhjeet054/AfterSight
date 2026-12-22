@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { formatTime } from "../lib/format";
 import { ipc, type Health, type IndexProgress, type Storage } from "../lib/ipc";
+import { IS_WINDOWS } from "../lib/platform";
 import { formatCount, REASON_TEXT, SKIP_REASONS, STATE_TEXT } from "../lib/status";
 import { dayBounds } from "../lib/timeline";
 import { useToday } from "../lib/useDebounced";
@@ -117,9 +118,9 @@ export function StatusScreen() {
               <dd className="text-fg">
                 {health.last_frame_persisted_at === null ? "Never" : formatTime(health.last_frame_persisted_at)}
               </dd>
-              <dt className="text-muted">Screen Recording</dt>
+              <dt className="text-muted">{IS_WINDOWS ? "Screen capture" : "Screen Recording"}</dt>
               <dd className="text-fg">{health.permissions.screen_recording ? "Allowed" : "Not allowed"}</dd>
-              <dt className="text-muted">Accessibility</dt>
+              <dt className="text-muted">{IS_WINDOWS ? "UI Automation" : "Accessibility"}</dt>
               <dd className="text-fg">{health.permissions.accessibility ? "Allowed" : "Not allowed"}</dd>
               <dt className="text-muted">Database</dt>
               <dd className="text-fg">{health.db_ok ? "OK" : "Error"}</dd>

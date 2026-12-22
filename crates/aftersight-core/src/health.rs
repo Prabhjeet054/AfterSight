@@ -42,6 +42,9 @@ pub enum HealthReason {
     NoAx,
     /// The screen backend wedged.
     CaptureWedge,
+    /// No OCR language pack is installed for the user's languages
+    /// (Windows). Accessibility text still works; images get no OCR text.
+    NoOcrLanguage,
     /// The media key could not be unwrapped.
     KeyUnavailable,
     /// Parakeet was chosen but its model is missing or unusable, so
@@ -51,7 +54,7 @@ pub enum HealthReason {
 
 /// Skip reasons, in the capture crate's `SkipReason` discriminant order. The
 /// daemon checks this list against the enum.
-pub const PIPELINE_SKIP_REASONS: [&str; 13] = [
+pub const PIPELINE_SKIP_REASONS: [&str; 14] = [
     "unchanged",
     "paused",
     "locked",
@@ -65,6 +68,7 @@ pub const PIPELINE_SKIP_REASONS: [&str; 13] = [
     "disabled",
     "secret",
     "protected",
+    "excluded_visible",
 ];
 
 /// Drop reasons, in the capture crate's `DropReason` discriminant order.

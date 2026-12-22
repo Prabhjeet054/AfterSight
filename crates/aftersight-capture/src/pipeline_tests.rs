@@ -433,6 +433,49 @@ async fn protected_content_is_dropped_before_pixels() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_excluded_window_on_the_monitor_skips_before_the_grab() {
+    let screen = Arc::new(MockScreen::new(1, 8, 8, 20));
+    screen.set_excluded_visible(true);
+    let sink = Arc::new(MockSink::new());
+    let rig = start(
+        Arc::clone(&screen),
+        Arc::new(MockText::new(snapshot("com.example.Notes", &["hello"]))),
+        Arc::new(MockOcr::new(vec![], Duration::ZERO)),
+        Arc::new(MockSystem::new()),
+        &sink,
+        config(),
+    );
+    rig.pipeline.push(Trigger::all(TriggerKind::Idle, 1));
+    quiet().await;
+    rig.pipeline.settled().await;
+    assert_eq!(screen.calls(), 0, "nothing was grabbed");
+    assert_eq!(sink.accepted(), 0);
+    assert_eq!(rig.pipeline.stats().skipped(SkipReason::ExcludedVisible), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_excluded_window_found_inside_the_grab_is_a_skip_not_a_drop() {
+    let screen = Arc::new(MockScreen::new(1, 8, 8, 20));
+    screen.set_refuse_in_grab(true);
+    let sink = Arc::new(MockSink::new());
+    let rig = start(
+        Arc::clone(&screen),
+        Arc::new(MockText::new(snapshot("com.example.Notes", &["hello"]))),
+        Arc::new(MockOcr::new(vec![], Duration::ZERO)),
+        Arc::new(MockSystem::new()),
+        &sink,
+        config(),
+    );
+    rig.pipeline.push(Trigger::all(TriggerKind::Idle, 1));
+    quiet().await;
+    rig.pipeline.settled().await;
+    assert_eq!(sink.accepted(), 0);
+    let stats = rig.pipeline.stats();
+    assert_eq!(stats.skipped(SkipReason::ExcludedVisible), 1);
+    assert_eq!(stats.dropped(crate::DropReason::Rejected), 0);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_private_key_keeps_scrubbed_text_and_drops_the_image() {
     let pem = "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----";
     let rig = start(

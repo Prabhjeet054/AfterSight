@@ -2590,7 +2590,7 @@ export interface components {
          * @description Why health is not a plain running capture.
          * @enum {string}
          */
-        readonly HealthReasonName: "stalled" | "disk_low" | "disk_full" | "db_fault" | "crash_loop" | "permission_revoked" | "no_ax" | "capture_wedge" | "key_unavailable" | "stt_fallback";
+        readonly HealthReasonName: "stalled" | "disk_low" | "disk_full" | "db_fault" | "crash_loop" | "permission_revoked" | "no_ax" | "capture_wedge" | "no_ocr_language" | "key_unavailable" | "stt_fallback";
         /**
          * @description Daemon state.
          * @enum {string}
@@ -3699,6 +3699,12 @@ export interface components {
             readonly excluded: number;
             /**
              * Format: int64
+             * @description Skipped: `excluded_visible` (Windows monitor mode: an excluded app's
+             *     window was on that monitor).
+             */
+            readonly excluded_visible: number;
+            /**
+             * Format: int64
              * @description Skipped: `faulted`.
              */
             readonly faulted: number;
@@ -3801,6 +3807,12 @@ export interface components {
              *       "com.apple.Passwords",
              *       "com.apple.keychainaccess",
              *       "com.apple.systempreferences",
+             *       "1password.exe",
+             *       "bitwarden.exe",
+             *       "keepassxc.exe",
+             *       "keepass.exe",
+             *       "credentialuibroker.exe",
+             *       "systemsettings.exe",
              *       "placeholder.banking.app"
              *     ]
              */
@@ -4262,6 +4274,12 @@ export interface components {
              *         "com.apple.Passwords",
              *         "com.apple.keychainaccess",
              *         "com.apple.systempreferences",
+             *         "1password.exe",
+             *         "bitwarden.exe",
+             *         "keepassxc.exe",
+             *         "keepass.exe",
+             *         "credentialuibroker.exe",
+             *         "systemsettings.exe",
              *         "placeholder.banking.app"
              *       ],
              *       "excluded_window_title_patterns": [],
@@ -12579,7 +12597,7 @@ export const episodeSummariesValues: ReadonlyArray<FlattenedDeepRequired<compone
 export const errorCodeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ErrorCode"]> = ["AS-API-400", "AS-API-401", "AS-API-403", "AS-API-404", "AS-API-408", "AS-API-409", "AS-API-413", "AS-API-415", "AS-API-421", "AS-API-429", "AS-API-500", "AS-API-501", "AS-API-503"];
 export const errorHintValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ErrorHint"]> = ["enable_chat", "choose_model"];
 export const governorReasonNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["GovernorReasonName"]> = ["battery_low", "low_power_mode", "thermal", "capture_latency", "process_cpu"];
-export const healthReasonNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthReasonName"]> = ["stalled", "disk_low", "disk_full", "db_fault", "crash_loop", "permission_revoked", "no_ax", "capture_wedge", "key_unavailable", "stt_fallback"];
+export const healthReasonNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthReasonName"]> = ["stalled", "disk_low", "disk_full", "db_fault", "crash_loop", "permission_revoked", "no_ax", "capture_wedge", "no_ocr_language", "key_unavailable", "stt_fallback"];
 export const healthStateNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthStateName"]> = ["stopped", "starting", "running", "paused", "degraded", "faulted"];
 export const linuxCaptureBackendValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["LinuxCaptureBackend"]> = ["auto", "portal", "x11"];
 export const linuxKeystoreValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["LinuxKeystore"]> = ["secret_service", "passphrase"];

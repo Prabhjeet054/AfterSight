@@ -1,4 +1,5 @@
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
@@ -105,8 +106,8 @@ fn operating_pragmas_and_integrity_checks() {
     assert_eq!(pragmas.cipher_memory_security, 1);
     db.integrity_check().expect("integrity");
     db.quick_check().expect("quick");
-    let mode = fs::metadata(db.path()).expect("meta").permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600);
+    #[cfg(unix)]
+    assert_eq!(fs::metadata(db.path()).expect("meta").permissions().mode() & 0o777, 0o600);
 }
 
 #[test]
@@ -138,6 +139,8 @@ fn empty_existing_file_is_not_replaced() {
     assert_eq!(fs::read(&path).expect("read"), b"");
 }
 
+// Unix only: creating a symlink on Windows needs Developer Mode or elevation.
+#[cfg(unix)]
 #[test]
 fn symlink_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");

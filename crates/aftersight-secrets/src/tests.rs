@@ -1,6 +1,7 @@
 //! Credential store checks. Assertion failures do not print secret bytes.
 
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use std::sync::Arc;
@@ -200,6 +201,9 @@ fn concurrent_puts_and_gets_do_not_corrupt() {
     assert_eq!(store.list_names().unwrap().len(), 20);
 }
 
+// Unix mode bits; on Windows the file inherits the data folder's owner-only
+// access list (aftersight-fs tests).
+#[cfg(unix)]
 #[test]
 fn database_file_is_owner_readable_only() {
     let dir = tempdir().unwrap();

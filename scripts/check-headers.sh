@@ -16,6 +16,11 @@
 #   aftersight-audio                  #![deny(unsafe_code)] at the root; unsafe only in
 #                                       src/ffi.rs, which has #![deny(unsafe_op_in_unsafe_fn)];
 #                                       every other `mod` in lib.rs has #[forbid(unsafe_code)]
+#   aftersight-fs                     #![deny(unsafe_code)] at the root; allow(unsafe_code) only on
+#                                       the Windows `mod os` (src/win_util.rs: Win32 security
+#                                       descriptors; aftersight-platform depends on this crate,
+#                                       so it cannot use the platform layer), which is
+#                                       cfg(windows); every other `mod` has #[forbid(unsafe_code)]
 #   aftersight-db                     #![deny(unsafe_code)] and
 #                                       #![deny(clippy::undocumented_unsafe_blocks)] at the root;
 #                                       allow(unsafe_code) appears only in src/vec_ext.rs
@@ -95,6 +100,36 @@ for crate_dir in "${crate_dirs[@]}"; do
                 others="$(grep -rl 'allow(unsafe_code)' "${crate_dir}src" | grep -v '/src/lib\.rs$' || true)"
                 if [[ -n "$bad" || -n "$others" ]]; then
                     echo "FAIL $rel: allow(unsafe_code) outside the per-OS module declarations" >&2
+                    failed=1
+                fi
+                ;;
+            aftersight-fs)
+                require '^#!\[deny(unsafe_code)\]' "missing #![deny(unsafe_code)]"
+                require '^#!\[deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)\]' \
+                    "missing #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]"
+                # The only allow is `#[cfg(windows)]`, `#[allow(unsafe_code)]`,
+                # `#[path = "win_util.rs"]`, `mod os;`. Every other `mod` line
+                # has #[forbid(unsafe_code)] among the attributes above it.
+                if ! grep -A3 '^#\[cfg(windows)\]$' "$file" | grep -A2 '^#\[allow(unsafe_code)\]$' \
+                    | grep -A1 '^#\[path = "win_util.rs"\]$' | grep -q '^mod os;$'; then
+                    echo "FAIL $rel: the Windows mod os must be cfg(windows) + allow(unsafe_code) + win_util.rs" >&2
+                    failed=1
+                fi
+                bad="$(awk '
+                    /^#\[/ { attrs = attrs $0; next }
+                    /^(pub )?mod / {
+                        if (attrs !~ /forbid\(unsafe_code\)/ && !(attrs ~ /allow\(unsafe_code\)/ && attrs ~ /win_util\.rs/ && attrs ~ /cfg\(windows\)/)) print NR
+                        attrs = ""; next
+                    }
+                    { attrs = "" }
+                ' "$file")"
+                if [[ "$(grep -c 'allow(unsafe_code)' "$file")" != 1 || -n "$bad" ]]; then
+                    echo "FAIL $rel: a module without #[forbid(unsafe_code)] (lines: ${bad:-none}), or a second allow" >&2
+                    failed=1
+                fi
+                others="$(grep -rl 'allow(unsafe_code)' "${crate_dir}src" | grep -v '/src/lib\.rs$' || true)"
+                if [[ -n "$others" ]]; then
+                    echo "FAIL $rel: allow(unsafe_code) outside lib.rs: $(echo ${others//"$root"\//})" >&2
                     failed=1
                 fi
                 ;;

@@ -38,10 +38,13 @@ pub enum SkipReason {
     Secret = 11,
     /// `ScreenCaptureKit` or the window server reports content that must not be copied.
     Protected = 12,
+    /// Monitor capture (Windows) found an excluded app's window on that
+    /// monitor and did not grab it. Never captured and then masked.
+    ExcludedVisible = 13,
 }
 
 /// Number of [`SkipReason`] discriminants.
-pub const SKIP_COUNT: usize = 13;
+pub const SKIP_COUNT: usize = 14;
 
 /// Why a frame left the pipeline without a privacy decision.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

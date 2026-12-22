@@ -50,6 +50,8 @@ pub enum Effect {
 }
 
 /// One sample. The clock is the caller's; tests pass [`aftersight_core::TestClock`].
+/// The flags are independent observations, so each stays its own field.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug)]
 pub struct Sample {
     /// Unix milliseconds from the supervisor clock.
@@ -62,8 +64,13 @@ pub struct Sample {
     pub db_fault: bool,
     /// Screen Recording preflight.
     pub screen_recording: bool,
-    /// Accessibility trust, prompt forced off.
+    /// Accessibility trust, prompt forced off. Windows UI Automation needs
+    /// no grant: true.
     pub accessibility: bool,
+    /// An OCR language is installed. Always true on macOS (Vision ships its
+    /// languages); on Windows false until a language pack matching the
+    /// user's languages is installed.
+    pub ocr_language: bool,
     /// Process counters copied into the health report.
     pub metrics: MetricsSnapshot,
 }
@@ -116,6 +123,7 @@ pub struct Supervisor {
     notified_disk: bool,
     screen_recording: bool,
     accessibility: bool,
+    ocr_language: bool,
     stalled: bool,
     outstanding: bool,
     waiting_since: Option<i64>,
@@ -151,6 +159,7 @@ impl Supervisor {
             notified_disk: false,
             screen_recording: true,
             accessibility: true,
+            ocr_language: true,
             stalled: false,
             outstanding: false,
             waiting_since: None,
@@ -192,6 +201,7 @@ impl Supervisor {
         self.disk_free = sample.disk_free_bytes;
         self.screen_recording = sample.screen_recording;
         self.accessibility = sample.accessibility;
+        self.ocr_language = sample.ocr_language;
         let caught_up = self.observe(&sample.stats, sample.now_ms);
         if matches!(self.state, CaptureState::Stopped(_)) {
             if let Some(free) = sample.disk_free_bytes {
@@ -214,6 +224,8 @@ impl Supervisor {
             self.note_screen(&mut effects);
         } else if !sample.accessibility {
             self.try_degrade(DegradeReason::NoAx, &mut effects);
+        } else if !sample.ocr_language {
+            self.try_degrade(DegradeReason::NoOcrLanguage, &mut effects);
         }
         self.note_stall(sample.now_ms, &mut effects);
         effects
@@ -462,6 +474,9 @@ impl Supervisor {
             CaptureState::Degraded(DegradeReason::CaptureWedge) => {
                 push_reason(&mut reasons, HealthReason::CaptureWedge);
             }
+            CaptureState::Degraded(DegradeReason::NoOcrLanguage) => {
+                push_reason(&mut reasons, HealthReason::NoOcrLanguage);
+            }
             CaptureState::Faulted(FaultReason::DiskFull) => {
                 push_reason(&mut reasons, HealthReason::DiskFull);
             }
@@ -493,6 +508,9 @@ impl Supervisor {
         }
         if !self.accessibility {
             push_reason(&mut reasons, HealthReason::NoAx);
+        }
+        if !self.ocr_language {
+            push_reason(&mut reasons, HealthReason::NoOcrLanguage);
         }
         reasons
     }
@@ -609,6 +627,7 @@ pub(crate) fn sample_at(now_ms: i64, stats: PipelineStats) -> Sample {
         db_fault: false,
         screen_recording: true,
         accessibility: true,
+        ocr_language: true,
         metrics: zero_metrics(),
     }
 }
@@ -701,6 +720,7 @@ mod tests {
             (SkipReason::Disabled, "disabled"),
             (SkipReason::Secret, "secret"),
             (SkipReason::Protected, "protected"),
+            (SkipReason::ExcludedVisible, "excluded_visible"),
         ] {
             assert_eq!(PIPELINE_SKIP_REASONS[reason as usize], name);
         }
@@ -897,6 +917,23 @@ mod tests {
         let effects = supervisor.poll(&sample);
         assert!(effects.contains(&Effect::Fault(FaultReason::PermissionRevoked)));
         assert!(!supervisor.health(0).healthy());
+    }
+
+    #[test]
+    fn a_missing_ocr_language_degrades_and_is_named_in_health() {
+        let mut supervisor = running();
+        let mut sample = sample_at(0, inflight(1));
+        sample.ocr_language = false;
+        let effects = supervisor.poll(&sample);
+        assert!(effects.contains(&Effect::Degrade(DegradeReason::NoOcrLanguage)));
+        assert_eq!(supervisor.state(), CaptureState::Degraded(DegradeReason::NoOcrLanguage));
+        assert!(supervisor.health(0).reasons.contains(&HealthReason::NoOcrLanguage));
+
+        // Accessibility is named first when both are missing.
+        let mut supervisor = running();
+        sample.accessibility = false;
+        let effects = supervisor.poll(&sample);
+        assert!(effects.contains(&Effect::Degrade(DegradeReason::NoAx)));
     }
 
     #[test]

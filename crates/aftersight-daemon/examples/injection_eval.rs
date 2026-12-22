@@ -36,7 +36,6 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-#[cfg(target_os = "macos")]
 use aftersight_core::PortOwnerProbe;
 use aftersight_llm::{
     AskConfig, BoxFuture, CancellationToken, GenerateRequest, LlmError, LlmProvider, ModelInfo,

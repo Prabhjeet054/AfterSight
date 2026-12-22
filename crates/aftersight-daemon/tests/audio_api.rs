@@ -14,6 +14,11 @@
 //! 6. No response carries a float run longer than 32; 500 websocket events
 //!    carry no text, and none reach a screen-only token.
 //! 7. Meeting forget removes rows, search hits, and media.
+//!
+//! Unix only: it speaks HTTP over the Unix socket directly. On Windows the
+//! same routes are served over the named pipe (`aftersight_platform::PipeIpc`).
+
+#![cfg(unix)]
 
 use std::collections::BTreeSet;
 use std::fs;

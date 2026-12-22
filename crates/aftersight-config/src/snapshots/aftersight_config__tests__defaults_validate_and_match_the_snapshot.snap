@@ -27,6 +27,12 @@ excluded_bundle_ids = [
     "com.apple.Passwords",
     "com.apple.keychainaccess",
     "com.apple.systempreferences",
+    "1password.exe",
+    "bitwarden.exe",
+    "keepassxc.exe",
+    "keepass.exe",
+    "credentialuibroker.exe",
+    "systemsettings.exe",
     "placeholder.banking.app",
 ]
 excluded_window_title_patterns = []

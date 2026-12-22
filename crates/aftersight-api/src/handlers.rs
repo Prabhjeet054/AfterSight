@@ -192,6 +192,7 @@ pub fn health(state: &AppState) -> Response {
                 disabled: pipeline.skipped[10],
                 secret: pipeline.skipped[11],
                 protected: pipeline.skipped[12],
+                excluded_visible: pipeline.skipped[13],
             },
             dropped: PipelineDrops {
                 stage_timeout: pipeline.dropped[0],

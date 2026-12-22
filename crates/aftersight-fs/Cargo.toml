@@ -9,8 +9,20 @@ description = "Secure paths, directory permissions, and atomic writes."
 
 [dependencies]
 aftersight-core = { path = "../aftersight-core" }
-rustix = { version = "1.1", features = ["fs", "process", "std"] }
 tracing.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["fs", "process", "std"] }
+
+[target.'cfg(windows)'.dependencies]
+getrandom = "0.3"
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 tempfile = "3"

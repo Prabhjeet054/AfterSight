@@ -1,13 +1,17 @@
-//! The macOS daemon: every component started in [`crate::startup_plan`]
-//! order, one supervisor loop over screen and audio, and the shutdown in
-//! [`crate::shutdown_plan`] order (Phase 1 Prompt 23).
+//! The desktop daemon (macOS and Windows): every component started in
+//! [`crate::startup_plan`] order, one supervisor loop over screen and audio,
+//! and the shutdown in [`crate::shutdown_plan`] order (Phase 1 Prompt 23).
+//!
+//! What differs by OS is in `crate::os` (`os_mac.rs`, `os_win.rs`): the
+//! trigger source and session state, the screen, text and OCR sources, the
+//! permission sample, the backfill decoder and the audio backend.
 //!
 //! Screen capture is Phase 0's, unchanged. Each Phase 1 component (model
 //! store, governor, audio, meeting detector, indexer, LLM) can fail without
 //! stopping it: the failure is recorded, that component's health section
 //! says why, and start goes on.
 
-use std::pin::{pin, Pin};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,22 +22,19 @@ use aftersight_capture::{
     CaptureState, DbMediaSealer, DbWriterSink, FrameSink, MediaSealer, OcrEngine, Pipeline,
     PipelineConfig, ScreenSource, StopReason, SystemState, TextSource, Transition,
 };
-use aftersight_capture_macos::{
-    accessibility_trusted, preflight_screen_recording, AllowedMonitors, MacOcrEngine,
-    MacScreenSource, MacTextSource, MacTriggerSource, ScreenOptions,
-};
-use aftersight_config::{Monitors, Settings};
+use aftersight_config::Settings;
 use aftersight_core::{Clock, CoreError, LlmState, Metrics, SystemClock};
 use aftersight_db::{CaptureDb, DbWriter};
 use aftersight_fs::{disk_free_bytes, AppPaths};
 use tokio::sync::broadcast;
 
-use crate::audio_runtime::{BrowserUrls, MacAudioBackend};
+use crate::audio_runtime::BrowserUrls;
 use crate::boot::{clear_start_failure, open_stack, record_start_failure, OpenedDb};
 use crate::chat::DaemonChat;
 use crate::governor::GovernorRuntime;
 use crate::indexer::{IndexerDeps, IndexerRuntime};
 use crate::local_api::{ensure_cli_sessions, ensure_desktop_admin, AudioPause, UserPause};
+use crate::os::{ScreenKit, Status, Triggers};
 use crate::phase1::{publish_llm, verify_models, AudioHost, AudioHostParts, TickInputs};
 use crate::report::{health_sender, publish_health, subscribe_health};
 use crate::shutdown::{shutdown_plan, ShutdownPhase, DRAIN_LIMIT, STOP_REASON_SIGNAL};
@@ -44,26 +45,8 @@ use crate::supervisor::{Adjustments, Effect, Sample, Supervisor};
 /// or stopped at any time.
 const LLM_EVERY: u32 = 60;
 
-/// Keychain service override for the planted-fixture test
-/// (`tests/key_missing.rs`). Only in `test-keystore` builds, which a release
-/// build refuses to compile; the shipped daemon always uses
-/// `com.aftersight.master`. Not an `AFTERSIGHT_*` name: the settings loader
-/// refuses unknown ones.
-#[cfg(feature = "test-keystore")]
-const TEST_KEYCHAIN_SERVICE_ENV: &str = "AFTERSIGHTD_TEST_KEYCHAIN_SERVICE";
-
-fn keystore(data_dir: &std::path::Path) -> Arc<dyn aftersight_platform::KeyStore> {
-    #[cfg(feature = "test-keystore")]
-    if let Some(service) = std::env::var(TEST_KEYCHAIN_SERVICE_ENV)
-        .ok()
-        .filter(|service| service.starts_with("com.aftersight.test."))
-    {
-        return Arc::new(aftersight_platform::MacKeychain::with_service(&service));
-    }
-    aftersight_platform::keystore(data_dir)
-}
-
-/// Runs the daemon until SIGTERM or SIGINT.
+/// Runs the daemon until a stop signal (SIGTERM or SIGINT; on Windows
+/// Ctrl+C, console close, logoff or shutdown).
 ///
 /// One function on purpose: the phases read top to bottom in start order.
 #[allow(clippy::too_many_lines)]
@@ -72,7 +55,7 @@ pub(crate) async fn run(paths: &AppPaths, settings: &Settings) -> Result<(), Cor
     let mut boot = Boot::new();
 
     // 1. Keys. An existing data directory never gets a new key (P2-04).
-    let keystore = keystore(paths.data_dir());
+    let keystore = crate::os::keystore(paths.data_dir());
     let deadline = std::time::Instant::now() + crate::boot::KEYSTORE_DEADLINE;
     let master = match crate::boot::master_key(paths.data_dir(), &*keystore, deadline) {
         Ok(master) => {
@@ -128,9 +111,7 @@ pub(crate) async fn run(paths: &AppPaths, settings: &Settings) -> Result<(), Cor
     // pause from it.
     let gate = Arc::new(PauseGate::new());
     let (events, _hold) = broadcast::channel(64);
-    let triggers = Arc::new(MacTriggerSource::start(Duration::from_secs(u64::from(
-        settings.capture.idle_capture_interval_secs,
-    ))));
+    let triggers = Arc::new(Triggers::start(settings));
     let system: Arc<dyn SystemState> =
         Arc::new(UserPause::new(Arc::clone(&triggers) as Arc<dyn SystemState>, Arc::clone(&gate)));
     let urls = BrowserUrls::default();
@@ -171,7 +152,7 @@ pub(crate) async fn run(paths: &AppPaths, settings: &Settings) -> Result<(), Cor
             events: events.clone(),
             health: health_sender(),
             clock: Arc::new(SystemClock),
-            backend: Arc::new(MacAudioBackend),
+            backend: crate::os::audio_backend(),
             resumes: gate.resumes(),
         },
         settings,
@@ -230,7 +211,7 @@ pub(crate) async fn run(paths: &AppPaths, settings: &Settings) -> Result<(), Cor
     // 10. API.
     let settings_handle =
         SettingsHandle::persisted(settings.clone(), paths.config_dir().to_path_buf());
-    let onboarding = Arc::new(crate::onboarding::MacOnboarding::new(
+    let onboarding = Arc::new(crate::onboarding::DesktopOnboarding::new(
         settings_handle.clone(),
         writer.clone(),
         paths.media_dir().to_path_buf(),
@@ -382,8 +363,8 @@ fn start_backfill(
             media_dir: paths.media_dir().to_path_buf(),
             clock: Arc::new(SystemClock),
             governor: Arc::clone(runtime.governor()),
-            ocr: Arc::new(MacOcrEngine::new()),
-            decode: aftersight_capture_macos::decode_jpeg,
+            ocr: crate::os::backfill_ocr(),
+            decode: crate::os::decode_jpeg,
         }),
     )
 }
@@ -398,6 +379,7 @@ struct Screen {
 
 #[derive(Clone)]
 struct ScreenParts {
+    kit: Arc<ScreenKit>,
     screen: Arc<dyn ScreenSource>,
     text: Arc<dyn TextSource>,
     ocr: Arc<dyn OcrEngine>,
@@ -433,23 +415,15 @@ impl Screen {
         urls: BrowserUrls,
         events: broadcast::Sender<aftersight_api::LiveEvent>,
     ) -> Self {
-        let allowed = match &settings.capture.monitors {
-            Monitors::All => AllowedMonitors::All,
-            Monitors::List(ids) => AllowedMonitors::List(ids.clone()),
-        };
         let mut config = PipelineConfig::from_settings(settings);
         // The app shows captured history; capturing it would copy history into itself.
-        config.excluded_bundles.push(crate::onboarding::APP_BUNDLE_ID.to_owned());
+        config.excluded_bundles.extend(crate::os::own_app_ids());
+        let kit = Arc::new(ScreenKit::new(settings));
         let parts = ScreenParts {
-            screen: Arc::new(MacScreenSource::new(ScreenOptions {
-                max_frame_dimension: settings.capture.max_frame_dimension,
-                excluded_bundles: settings.privacy.excluded_bundle_ids.clone(),
-                own_bundles: vec![crate::onboarding::APP_BUNDLE_ID.to_owned()],
-                allowed,
-                ..ScreenOptions::default()
-            })),
-            text: Arc::new(MacTextSource::start()),
-            ocr: Arc::new(MacOcrEngine::new()),
+            screen: Arc::clone(&kit.screen),
+            text: Arc::clone(&kit.text),
+            ocr: Arc::clone(&kit.ocr),
+            kit,
             system,
             sink: Arc::new(crate::audio_runtime::UrlNotingSink::new(
                 Arc::new(DbWriterSink::new(writer.clone())),
@@ -476,7 +450,7 @@ struct World<'a> {
     paths: &'a AppPaths,
     writer: &'a DbWriter,
     metrics: &'a Arc<Metrics>,
-    triggers: &'a Arc<MacTriggerSource>,
+    triggers: &'a Arc<Triggers>,
     gate: &'a Arc<PauseGate>,
     settings: &'a SettingsHandle,
     indexer: Option<&'a IndexerRuntime>,
@@ -493,16 +467,8 @@ impl World<'_> {
         events: &broadcast::Sender<aftersight_api::LiveEvent>,
     ) -> Option<Screen> {
         let clock = SystemClock;
-        let mut triggers = pin!(MacTriggerSource::trigger_stream(self.triggers));
-        let Ok(mut terminate) =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        else {
-            tracing::error!("the stop signal could not be installed");
-            return screen;
-        };
-        let Ok(mut interrupt) =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
-        else {
+        let mut triggers = self.triggers.stream();
+        let Ok(mut stop) = crate::shutdown::StopSignals::install() else {
             tracing::error!("the stop signal could not be installed");
             return screen;
         };
@@ -513,8 +479,7 @@ impl World<'_> {
         let mut retention: Option<tokio::task::JoinHandle<()>> = None;
         loop {
             tokio::select! {
-                _ = terminate.recv() => break,
-                _ = interrupt.recv() => break,
+                () = stop.recv() => break,
                 _ = interval.tick() => {
                     tick = tick.wrapping_add(1);
                     let now = clock.now_ms();
@@ -598,13 +563,15 @@ impl World<'_> {
         disk: Option<u64>,
         events: &broadcast::Sender<aftersight_api::LiveEvent>,
     ) {
+        let Status { screen_recording, accessibility, ocr_language } = screen.parts.kit.status();
         let effects = screen.supervisor.poll(&Sample {
             now_ms: now,
             stats: screen.pipeline.stats(),
             disk_free_bytes: disk,
             db_fault: self.writer.faults().borrow().is_some(),
-            screen_recording: preflight_screen_recording(),
-            accessibility: accessibility_trusted(),
+            screen_recording,
+            accessibility,
+            ocr_language,
             metrics: self.metrics.snapshot(),
         });
         if apply(&screen.pipeline, self.triggers, &effects) {
@@ -634,7 +601,7 @@ fn forward_events(
     })
 }
 
-fn apply(pipeline: &Pipeline, source: &MacTriggerSource, effects: &[Effect]) -> bool {
+fn apply(pipeline: &Pipeline, source: &Triggers, effects: &[Effect]) -> bool {
     let mut restart = false;
     for effect in effects {
         match effect {
@@ -657,7 +624,7 @@ fn apply(pipeline: &Pipeline, source: &MacTriggerSource, effects: &[Effect]) -> 
     restart
 }
 
-fn reapply(pipeline: &Pipeline, source: &MacTriggerSource, adjustments: Adjustments) {
+fn reapply(pipeline: &Pipeline, source: &Triggers, adjustments: Adjustments) {
     pipeline.set_jpeg_quality(adjustments.jpeg_quality);
     source.set_idle_captures(adjustments.idle_captures);
     pipeline.set_disk_blocked(adjustments.disk_blocked);
@@ -680,7 +647,7 @@ fn reapply(pipeline: &Pipeline, source: &MacTriggerSource, adjustments: Adjustme
 
 async fn next_trigger<S>(mut stream: Pin<&mut S>) -> Option<aftersight_capture::Trigger>
 where
-    S: futures_core::Stream<Item = aftersight_capture::Trigger> + Unpin,
+    S: futures_core::Stream<Item = aftersight_capture::Trigger> + ?Sized,
 {
     std::future::poll_fn(|context| stream.as_mut().poll_next(context)).await
 }

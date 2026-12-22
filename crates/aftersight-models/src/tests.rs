@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -342,6 +343,7 @@ fn id(text: &str) -> ModelId {
     ModelId::parse(text).unwrap()
 }
 
+#[cfg(unix)]
 fn mode(path: &Path) -> u32 {
     fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
 }
@@ -390,11 +392,16 @@ async fn install_verifies_and_locks_the_files() {
     assert_eq!(fs::read(path.primary()).unwrap(), weights);
     assert_eq!(fs::read(path.file("tokenizer.json").unwrap()).unwrap(), tokenizer);
     assert_eq!(path.dir(), fx.data.join("models/e5-small/0123abc"));
-    assert_eq!(mode(&fx.data.join("models")), 0o700);
-    assert_eq!(mode(&fx.data.join("models/e5-small")), 0o700);
-    assert_eq!(mode(path.dir()), 0o500);
-    assert_eq!(mode(path.primary()), 0o444);
-    assert_eq!(mode(path.file("tokenizer.json").unwrap()), 0o444);
+    #[cfg(unix)]
+    {
+        assert_eq!(mode(&fx.data.join("models")), 0o700);
+        assert_eq!(mode(&fx.data.join("models/e5-small")), 0o700);
+        assert_eq!(mode(path.dir()), 0o500);
+        assert_eq!(mode(path.primary()), 0o444);
+        assert_eq!(mode(path.file("tokenizer.json").unwrap()), 0o444);
+    }
+    #[cfg(windows)]
+    assert!(fs::metadata(path.primary()).unwrap().permissions().readonly());
     assert!(
         fs::read_dir(fx.data.join("models/.partial")).unwrap().next().is_none(),
         "partial folder left behind"
@@ -567,7 +574,15 @@ async fn open_rehashes_a_changed_file_and_refuses_it() {
     let path = install(&fx, "e5-small").await.unwrap().path;
     // Same size, different bytes: the inode stays, ctime changes.
     let primary = path.primary().to_path_buf();
+    #[cfg(unix)]
     fs::set_permissions(&primary, fs::Permissions::from_mode(0o644)).unwrap();
+    #[cfg(windows)]
+    {
+        let mut writable = fs::metadata(&primary).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        writable.set_readonly(false);
+        fs::set_permissions(&primary, writable).unwrap();
+    }
     let mut bytes = fs::read(&primary).unwrap();
     bytes[50] ^= 1;
     fs::write(&primary, &bytes).unwrap();
@@ -582,6 +597,8 @@ async fn open_rehashes_a_changed_file_and_refuses_it() {
     assert!(fx.store.open(&id("e5-small")).is_ok());
 }
 
+// Unix only: creating a symlink on Windows needs Developer Mode or elevation.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_symlinked_model_file_is_refused() {
     let (fx, _, _) = embed_fixture();
@@ -660,6 +677,7 @@ async fn live_install_over_https_from_the_committed_manifest() {
             .await
             .unwrap_or_else(|err| panic!("{model}: {err}"));
         assert!(!installed.already_installed);
+        #[cfg(unix)]
         assert_eq!(mode(installed.path.primary()), 0o444);
         assert!(store.open(&id(model)).is_ok());
     }

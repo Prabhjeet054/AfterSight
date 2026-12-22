@@ -176,9 +176,16 @@ pub const fn reason_text(reason: HealthReasonName) -> &'static str {
         HealthReasonName::DiskFull => "The disk is full",
         HealthReasonName::DbFault => "The database reported an error",
         HealthReasonName::CrashLoop => "The daemon restarted too often",
+        #[cfg(not(windows))]
         HealthReasonName::PermissionRevoked => "Screen Recording permission was removed",
+        #[cfg(windows)]
+        HealthReasonName::PermissionRevoked => "Screen capture is turned off in Settings",
+        #[cfg(not(windows))]
         HealthReasonName::NoAx => "Accessibility is off; using text recognition",
+        #[cfg(windows)]
+        HealthReasonName::NoAx => "UI Automation is unavailable; using text recognition",
         HealthReasonName::CaptureWedge => "Screen capture stopped responding",
+        HealthReasonName::NoOcrLanguage => "No text recognition language is installed",
         HealthReasonName::KeyUnavailable => "The encryption key is not available",
         HealthReasonName::SttFallback => "Parakeet is unavailable; transcribing with Whisper",
     }
@@ -405,7 +412,7 @@ mod tests {
                 "frames_dropped_backpressure": 0, "ocr_runs": 0, "scrub_hits": 0,
                 "db_write_errors": 0, "gate_skips": vec![0; 16] },
             "pipeline": { "triggers": 0, "coalesced_away": 0, "fanout": 0, "persisted": 0,
-                "skipped": { "unchanged": 0, "paused": 0, "locked": 0, "sleeping": 0, "excluded": 0, "private_window": 0, "secure_field": 0, "rate_limited": 0, "disk": 0, "faulted": 0, "disabled": 0, "secret": 0, "protected": 0 },
+                "skipped": { "unchanged": 0, "paused": 0, "locked": 0, "sleeping": 0, "excluded": 0, "private_window": 0, "secure_field": 0, "rate_limited": 0, "disk": 0, "faulted": 0, "disabled": 0, "secret": 0, "protected": 0, "excluded_visible": 0 },
                 "dropped": { "stage_timeout": 0, "backpressure": 0, "channel_full": 0, "fault": 0, "rejected": 0 },
                 "unresolved": 0, "restarts": 0 }
         }))

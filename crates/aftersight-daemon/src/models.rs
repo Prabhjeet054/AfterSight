@@ -54,6 +54,7 @@ pub async fn install_model(
 #[cfg(test)]
 mod tests {
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
     use std::sync::Arc;
@@ -151,8 +152,13 @@ mod tests {
 
         let file = path.primary();
         assert_eq!(fs::read(file).expect("read"), body);
-        assert_eq!(fs::metadata(file).expect("meta").permissions().mode() & 0o777, 0o444);
-        assert_eq!(fs::metadata(path.dir()).expect("meta").permissions().mode() & 0o777, 0o500);
+        #[cfg(unix)]
+        {
+            assert_eq!(fs::metadata(file).expect("meta").permissions().mode() & 0o777, 0o444);
+            assert_eq!(fs::metadata(path.dir()).expect("meta").permissions().mode() & 0o777, 0o500);
+        }
+        #[cfg(windows)]
+        assert!(fs::metadata(file).expect("meta").permissions().readonly());
 
         let rows = db.reader().models_installed().await.expect("rows");
         assert_eq!(rows.len(), 1);

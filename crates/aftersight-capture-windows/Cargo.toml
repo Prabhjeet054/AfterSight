@@ -5,10 +5,89 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
-description = "Windows capture backend: Windows.Graphics.Capture, UI Automation, Windows.Media.Ocr. Empty off Windows."
+description = "Windows capture backend: Windows.Graphics.Capture, UI Automation, Windows.Media.Ocr, WinEvent hooks. Empty off Windows."
 
 [lints]
 workspace = true
 
-# Phase 2 scaffold (P2-01): no dependencies until the crate gains behaviour.
+[features]
+# The `aftersight-capture` trait adapters (ScreenSource, TextSource,
+# OcrEngine, TriggerSource), the JPEG decoder for the image backfill and the
+# governor's CPU and thread-QoS sources. Off by default so the OS layer and
+# its probe build alone; the daemon turns it on.
+capture = ["dep:aftersight-capture", "dep:aftersight-config", "dep:aftersight-core", "dep:aftersight-governor", "dep:futures-core"]
+
 [dependencies]
+aftersight-capture = { path = "../aftersight-capture", optional = true }
+aftersight-config = { path = "../aftersight-config", optional = true }
+aftersight-core = { path = "../aftersight-core", optional = true }
+futures-core = { version = "0.3", optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# API names and signatures are recorded in ADR 0044 "As built".
+[target.'cfg(windows)'.dependencies]
+# The governor sources (`win::governor_sources`), with the `capture` feature.
+aftersight-governor = { path = "../aftersight-governor", optional = true }
+windows = { version = "0.101", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Graphics",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Graphics_Imaging",
+    "Globalization",
+    "Media_Ocr",
+    "Security_Authorization_AppCapabilityAccess",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# The adapters' conformance suite runs against a fake OS layer, so it runs
+# on every CI leg, Windows included.
+[dev-dependencies]
+aftersight-capture-windows = { path = ".", features = ["capture"] }
+aftersight-capture = { path = "../aftersight-capture", features = ["conformance"] }
+aftersight-config = { path = "../aftersight-config" }
+aftersight-core = { path = "../aftersight-core" }
+tokio = { workspace = true, features = ["test-util"] }
+
+# The live tests on a Windows desktop (tests/live_windows.rs, all #[ignore])
+# and the window they drive (examples/capture_fixture.rs): a real database,
+# media decryption, a log file to grep, and Win32 calls the library does not
+# need.
+[target.'cfg(windows)'.dev-dependencies]
+aftersight-crypto = { path = "../aftersight-crypto" }
+aftersight-db = { path = "../aftersight-db" }
+tempfile = "3"
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+windows = { version = "0.101", features = [
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }

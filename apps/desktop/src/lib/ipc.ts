@@ -642,6 +642,7 @@ export type HealthReason =
   | "permission_revoked"
   | "no_ax"
   | "capture_wedge"
+  | "no_ocr_language"
   | "key_unavailable"
   | "stt_fallback";
 

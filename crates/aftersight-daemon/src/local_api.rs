@@ -251,6 +251,7 @@ fn skip_name(reason: SkipReason) -> &'static str {
         SkipReason::Disabled => "disabled",
         SkipReason::Secret => "secret",
         SkipReason::Protected => "protected",
+        SkipReason::ExcludedVisible => "excluded_visible",
     }
 }
 

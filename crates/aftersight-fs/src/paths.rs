@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use aftersight_core::CoreError;
 
 use crate::dir::ensure_private_dir;
-use crate::unix_util::io_err;
+use crate::os::io_err;
 
 /// Time Machine exclusion attribute set on `data_dir` and `media_dir`.
 ///
@@ -18,6 +18,11 @@ pub const TIME_MACHINE_EXCLUDE_XATTR: &str = "com.apple.metadata:com_apple_backu
 const TIME_MACHINE_EXCLUDE_VALUE: &[u8] = b"com.apple.backupd";
 
 const SYNCED_LOCATION: &str = "data directory must not live in Documents or Desktop";
+#[cfg(windows)]
+const ONEDRIVE_LOCATION: &str =
+    "data directory must not live in a OneDrive folder; use %LOCALAPPDATA%\\Aftersight";
+#[cfg(windows)]
+const NETWORK_LOCATION: &str = "data directory must be on a local disk, not a network share";
 
 /// Resolved Aftersight directories.
 ///
@@ -39,12 +44,28 @@ impl AppPaths {
     /// `data_dir` is `~/Library/Application Support/Aftersight`. `logs_dir` is
     /// `~/Library/Logs/Aftersight`. Fails when `HOME` is unset or when the data
     /// directory would sit inside `~/Documents` or `~/Desktop`.
+    ///
+    /// On Windows `data_dir` is `%LOCALAPPDATA%\Aftersight` (never roaming)
+    /// and `logs_dir` is `<data_dir>\logs`.
     pub fn system() -> Result<Self, CoreError> {
-        let home = std::env::var_os("HOME").filter(|value| !value.is_empty());
-        let Some(home) = home else {
-            return Err(CoreError::io("home directory is not set"));
-        };
-        Self::from_root(home)
+        #[cfg(windows)]
+        {
+            let local = std::env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty());
+            let Some(local) = local else {
+                return Err(CoreError::io("LOCALAPPDATA is not set"));
+            };
+            let paths = Self::windows_layout(&lexical_absolute(Path::new(&local))?);
+            reject_synced_location(&paths.data_dir)?;
+            Ok(paths)
+        }
+        #[cfg(not(windows))]
+        {
+            let home = std::env::var_os("HOME").filter(|value| !value.is_empty());
+            let Some(home) = home else {
+                return Err(CoreError::io("home directory is not set"));
+            };
+            Self::from_root(home)
+        }
     }
 
     /// Directories under `root`, laid out like a home directory.
@@ -99,6 +120,24 @@ impl AppPaths {
         &self.runtime_dir
     }
 
+    #[cfg(windows)]
+    fn layout(root: PathBuf) -> Self {
+        Self::windows_layout(&root.join("AppData").join("Local"))
+    }
+
+    #[cfg(windows)]
+    fn windows_layout(local_app_data: &Path) -> Self {
+        let data_dir = local_app_data.join("Aftersight");
+        Self {
+            config_dir: data_dir.clone(),
+            media_dir: data_dir.join("media"),
+            runtime_dir: data_dir.join("run"),
+            logs_dir: data_dir.join("logs"),
+            data_dir,
+        }
+    }
+
+    #[cfg(not(windows))]
     fn layout(root: PathBuf) -> Self {
         let data_dir = root.join("Library").join("Application Support").join("Aftersight");
         let logs_dir = root.join("Library").join("Logs").join("Aftersight");
@@ -119,6 +158,8 @@ impl AppPaths {
 /// volume is case-insensitive. `HOME` must be set; a missing home fails closed.
 pub fn reject_synced_location(data_dir: &Path) -> Result<(), CoreError> {
     let absolute = lexical_absolute(data_dir)?;
+    #[cfg(windows)]
+    reject_windows_location(&absolute)?;
     if location_is_synced(&absolute)? {
         return Err(CoreError::io(SYNCED_LOCATION));
     }
@@ -149,13 +190,13 @@ pub fn exclude_from_time_machine(path: &Path) -> Result<(), CoreError> {
 
 #[cfg(target_os = "macos")]
 fn mark_excluded(path: &Path) -> Result<(), CoreError> {
-    use crate::unix_util::{current_user_owns, rustix_err};
+    use crate::os::{current_user_owns, rustix_err};
 
     let meta = std::fs::symlink_metadata(path).map_err(io_err)?;
     if meta.file_type().is_symlink() {
         return Err(CoreError::io("refusing to mark a symlink for backup exclusion"));
     }
-    if !current_user_owns(&meta) {
+    if !current_user_owns(path, &meta) {
         return Err(CoreError::io("directory is owned by another user"));
     }
     rustix::fs::lsetxattr(
@@ -175,7 +216,33 @@ fn location_is_synced(data_dir: &Path) -> Result<bool, CoreError> {
     Ok(is_same_or_inside(data_dir, &documents) || is_same_or_inside(data_dir, &desktop))
 }
 
+/// Windows: OneDrive folders (the `OneDrive*` variables) and network paths.
+#[cfg(windows)]
+fn reject_windows_location(absolute: &Path) -> Result<(), CoreError> {
+    use std::path::Prefix;
+    if let Some(Component::Prefix(prefix)) = absolute.components().next() {
+        if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)) {
+            return Err(CoreError::io(NETWORK_LOCATION));
+        }
+    }
+    if crate::os::is_remote_drive(absolute) {
+        return Err(CoreError::io(NETWORK_LOCATION));
+    }
+    for name in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
+        let Some(root) = std::env::var_os(name).filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        if is_same_or_inside(absolute, &lexical_absolute(Path::new(&root))?) {
+            return Err(CoreError::io(ONEDRIVE_LOCATION));
+        }
+    }
+    Ok(())
+}
+
 fn home_dir() -> Result<PathBuf, CoreError> {
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE").filter(|value| !value.is_empty());
+    #[cfg(not(windows))]
     let home = std::env::var_os("HOME").filter(|value| !value.is_empty());
     let Some(home) = home else {
         return Err(CoreError::io("home directory is not set"));
@@ -214,11 +281,11 @@ fn is_same_or_inside(path: &Path, parent: &Path) -> bool {
 }
 
 fn component_eq(left: &Component<'_>, right: &Component<'_>) -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         left.as_os_str().eq_ignore_ascii_case(right.as_os_str())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         left.as_os_str() == right.as_os_str()
     }

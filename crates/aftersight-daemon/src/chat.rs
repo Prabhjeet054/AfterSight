@@ -67,6 +67,7 @@ impl DaemonChat {
 
     /// The daemon's backend, answering with `provider` instead of Ollama.
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only test modules
     pub(crate) fn with_mock_provider(mut self, provider: Arc<dyn LlmProvider>) -> Self {
         self.mock = Some(provider);
         self

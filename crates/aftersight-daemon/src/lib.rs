@@ -34,34 +34,39 @@ mod audio_consent;
 mod audio_runtime;
 mod audio_supervisor;
 mod boot;
-#[cfg(target_os = "macos")]
-mod boot_mac;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod chat;
 #[cfg(all(test, target_os = "macos"))]
 mod chat_e2e;
 mod crash;
-#[cfg(any(target_os = "macos", feature = "test-keystore"))]
+#[cfg(any(target_os = "macos", windows))]
+mod desktop;
+#[cfg(any(target_os = "macos", windows, feature = "test-keystore"))]
 mod erase;
 mod governor;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod image_backfill;
 mod indexer;
 #[cfg(feature = "test-keystore")]
 mod load;
-#[cfg(any(target_os = "macos", feature = "test-keystore"))]
+#[cfg(any(target_os = "macos", windows, feature = "test-keystore"))]
 mod local_api;
-#[cfg(target_os = "macos")]
 #[cfg(all(test, target_os = "macos"))]
 mod ml_load_tests;
 mod model_api;
 #[cfg(all(test, target_os = "macos"))]
 mod model_install_api;
 mod models;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod onboarding;
-mod panic;
 #[cfg(target_os = "macos")]
+#[path = "os_mac.rs"]
+mod os;
+#[cfg(windows)]
+#[path = "os_win.rs"]
+mod os;
+mod panic;
+#[cfg(any(target_os = "macos", windows))]
 mod phase1;
 #[cfg(all(test, target_os = "macos"))]
 mod phase1_tests;

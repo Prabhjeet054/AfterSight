@@ -31,4 +31,19 @@ impl CaptureError {
     pub fn backend_error() -> CoreError {
         CoreError::capture("the capture backend failed")
     }
+
+    /// The backend refused to grab because an excluded app's window is
+    /// visible on the monitor. The pipeline counts it as
+    /// [`crate::SkipReason::ExcludedVisible`], not as a failure.
+    pub fn excluded_visible_error() -> CoreError {
+        CoreError::capture(EXCLUDED_VISIBLE)
+    }
+
+    /// True for [`excluded_visible_error`](Self::excluded_visible_error).
+    #[must_use]
+    pub fn is_excluded_visible(error: &CoreError) -> bool {
+        error.kind() == aftersight_core::ErrorKind::Capture && error.message() == EXCLUDED_VISIBLE
+    }
 }
+
+const EXCLUDED_VISIBLE: &str = "an excluded app is visible on that monitor; nothing was grabbed";

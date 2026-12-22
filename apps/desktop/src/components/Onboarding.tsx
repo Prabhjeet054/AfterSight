@@ -19,6 +19,7 @@ import {
   type PermissionKind,
   type TestCapture,
 } from "../lib/ipc";
+import { IS_WINDOWS, SETTINGS_APP } from "../lib/platform";
 import { CAPTURED, LIMITATION, NEVER_CAPTURED, SCRUBBED, STORED } from "../lib/privacy";
 import { describe, useApp } from "../store";
 import { AudioSetup } from "./Audio";
@@ -41,8 +42,8 @@ const TITLES: Readonly<Record<Step, string>> = {
   service: "Start the background service",
   privacy: "What Aftersight keeps, and what it never does",
   exclusions: "Apps that are never captured",
-  screen_recording: "Allow Screen Recording",
-  accessibility: "Allow Accessibility",
+  screen_recording: IS_WINDOWS ? "Check screen capture" : "Allow Screen Recording",
+  accessibility: IS_WINDOWS ? "Window text" : "Allow Accessibility",
   test: "Try one capture",
   audio: "Turn on audio",
   enable: "Start recording",
@@ -52,8 +53,8 @@ const SHORT: Readonly<Record<Step, string>> = {
   service: "Background service",
   privacy: "What is kept",
   exclusions: "Never captured",
-  screen_recording: "Screen Recording",
-  accessibility: "Accessibility",
+  screen_recording: IS_WINDOWS ? "Screen capture" : "Screen Recording",
+  accessibility: IS_WINDOWS ? "Window text" : "Accessibility",
   test: "Test capture",
   audio: "Audio",
   enable: "Start recording",
@@ -370,7 +371,30 @@ export function ExclusionsStep({
   );
 }
 
-const WHY: Readonly<Record<PermissionKind, { why: string; how: string; link: "screen_recording_settings" | "accessibility_settings" }>> = {
+type PermissionCopy = Readonly<
+  Record<PermissionKind, { why: string; how: string; link: "screen_recording_settings" | "accessibility_settings" }>
+>;
+
+/** Windows asks nothing for either; the copy says what Windows does instead
+ * (aftersight-capture-windows `ONBOARDING_EXPLANATION`). */
+const WHY_WINDOWS: PermissionCopy = {
+  screen_recording: {
+    why: "Aftersight captures as you, with your Windows account's rights, and never as a service. Windows does not ask for permission; it may draw a yellow border around the window while it is being captured.",
+    how: "If screen capture for apps is turned off in Settings > Privacy & security, Aftersight cannot capture and stays paused until you turn it back on.",
+    link: "screen_recording_settings",
+  },
+  accessibility: {
+    why: "Aftersight reads the text of the window in front through UI Automation, and skips the moment a password field is focused. Windows asks nothing for this.",
+    how: "If it shows as not allowed, UI Automation could not start; text then comes from on-device recognition of the image.",
+    link: "accessibility_settings",
+  },
+};
+
+export function permissionCopy(windows: boolean): PermissionCopy {
+  return windows ? WHY_WINDOWS : WHY_MAC;
+}
+
+const WHY_MAC: PermissionCopy = {
   screen_recording: {
     why: "Aftersight needs Screen Recording to take its still images. macOS asks once; the system shows a recording indicator while it is allowed.",
     how: "Click Allow, then turn on aftersightd in System Settings > Privacy & Security > Screen & System Audio Recording. macOS may ask to restart the service.",
@@ -394,7 +418,7 @@ export function PermissionStep({
   const [message, setMessage] = useState<string | null>(null);
   const [asked, setAsked] = useState(false);
   const granted = grants?.[kind] ?? false;
-  const copy = WHY[kind];
+  const copy = permissionCopy(IS_WINDOWS)[kind];
 
   const check = useCallback(async () => {
     try {
@@ -460,7 +484,7 @@ export function PermissionStep({
             <Button variant="primary" onClick={() => void request()}>
               Allow
             </Button>
-            <Button onClick={() => void ipc.openLink(copy.link)}>Open System Settings</Button>
+            <Button onClick={() => void ipc.openLink(copy.link)}>Open {SETTINGS_APP}</Button>
             {asked && <Button onClick={() => void restart()}>Restart the service</Button>}
             {kind === "accessibility" && (
               <Button variant="ghost" onClick={onDone}>

@@ -3,15 +3,18 @@
 //! Layout:
 //! - `models/` is `0700`.
 //! - `models/<id>/` is `0700`; `models/<id>/<version>/` is `0500` and its files `0444`.
+//!   On Windows the folders carry the data folder's owner-only access list and
+//!   the files the read-only attribute; directory modes have no equivalent.
 //! - `models/.partial/<id>@<version>/` (`0700`) holds `<name>.part` files while a
 //!   download runs, and `<name>` once a file has verified. The finished folder
 //!   is renamed into place in one step, so a model is either fully installed
 //!   or absent.
 
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions, Permissions};
+#[cfg(unix)]
+use std::fs::Permissions;
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -289,8 +292,7 @@ impl ModelStore {
                 }
                 fs::rename(&part, &finished).map_err(|err| ModelError::io(&err))?;
             }
-            fs::set_permissions(&finished, Permissions::from_mode(0o444))
-                .map_err(|err| ModelError::io(&err))?;
+            set_read_only_file(&finished)?;
             done_before = done_before.saturating_add(file.size_bytes());
         }
         self.publish(entry, &partial)
@@ -379,8 +381,7 @@ impl ModelStore {
             self.remove_installed(entry)?;
         }
         fs::rename(partial, &dest).map_err(|err| ModelError::io(&err))?;
-        fs::set_permissions(&dest, Permissions::from_mode(0o500))
-            .map_err(|err| ModelError::io(&err))?;
+        set_read_only_dir(&dest)?;
         sync_dir(&model_dir);
         let path = verified_path(entry, &dest);
         let stamps = stamps(&path)?;
@@ -508,13 +509,7 @@ fn stamps(path: &VerifiedModelPath) -> Result<Vec<FileStamp>, ModelError> {
             if !meta.file_type().is_file() {
                 return Err(ModelError::Integrity("a model file is not a regular file"));
             }
-            Ok(FileStamp {
-                ino: meta.ino(),
-                dev: meta.dev(),
-                size: meta.len(),
-                mtime_ns: i128::from(meta.mtime()) * 1_000_000_000 + i128::from(meta.mtime_nsec()),
-                ctime_ns: i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec()),
-            })
+            Ok(file_stamp(&meta))
         })
         .collect()
 }
@@ -583,7 +578,8 @@ fn on_disk_bytes(partial: &Path, entry: &ModelEntry) -> u64 {
 fn open_part(path: &Path, truncate: bool) -> Result<File, ModelError> {
     refuse_symlink(path)?;
     let mut options = OpenOptions::new();
-    options.mode(0o600).custom_flags(O_NOFOLLOW).create(true);
+    private_no_follow(&mut options);
+    options.create(true);
     if truncate {
         options.write(true).truncate(true);
     } else {
@@ -598,6 +594,107 @@ const O_NOFOLLOW: i32 = 0x100;
 /// Linux `O_NOFOLLOW`.
 #[cfg(target_os = "linux")]
 const O_NOFOLLOW: i32 = 0x20000;
+/// Windows `FILE_FLAG_OPEN_REPARSE_POINT`: a link opens as itself.
+#[cfg(windows)]
+const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+/// Mode `0600` (Windows: inherited from the private folder) and no symlink
+/// following at open.
+fn private_no_follow(options: &mut OpenOptions) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(OPEN_REPARSE_POINT);
+    }
+}
+
+/// Mode `0444` (Windows: the read-only attribute).
+fn set_read_only_file(path: &Path) -> Result<(), ModelError> {
+    #[cfg(unix)]
+    let permissions = {
+        use std::os::unix::fs::PermissionsExt;
+        Permissions::from_mode(0o444)
+    };
+    #[cfg(windows)]
+    let permissions = {
+        let mut permissions =
+            fs::symlink_metadata(path).map_err(|err| ModelError::io(&err))?.permissions();
+        permissions.set_readonly(true);
+        permissions
+    };
+    fs::set_permissions(path, permissions).map_err(|err| ModelError::io(&err))
+}
+
+/// Mode `0500`. Windows ignores a folder's read-only attribute, so the
+/// folder keeps the private data folder's access list instead.
+fn set_read_only_dir(path: &Path) -> Result<(), ModelError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, Permissions::from_mode(0o500)).map_err(|err| ModelError::io(&err))
+    }
+    #[cfg(windows)]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
+/// Makes a file or folder writable again before removal.
+fn make_writable(path: &Path, meta: &fs::Metadata) -> Result<(), ModelError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // A `0444` file in a writable folder can be removed as it is.
+        if !meta.file_type().is_dir() {
+            return Ok(());
+        }
+        fs::set_permissions(path, Permissions::from_mode(0o700)).map_err(|err| ModelError::io(&err))
+    }
+    #[cfg(windows)]
+    {
+        let mut permissions = meta.permissions();
+        if !permissions.readonly() {
+            return Ok(());
+        }
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(path, permissions).map_err(|err| ModelError::io(&err))
+    }
+}
+
+/// Identity and change times of one installed file. Windows has no stable
+/// file index in std, so the stamp is size plus write and creation times;
+/// the full hash still runs every [`FULL_RECHECK_MS`].
+fn file_stamp(meta: &fs::Metadata) -> FileStamp {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        FileStamp {
+            ino: meta.ino(),
+            dev: meta.dev(),
+            size: meta.len(),
+            mtime_ns: i128::from(meta.mtime()) * 1_000_000_000 + i128::from(meta.mtime_nsec()),
+            ctime_ns: i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec()),
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        FileStamp {
+            ino: 0,
+            dev: 0,
+            size: meta.len(),
+            mtime_ns: i128::from(meta.last_write_time()) * 100,
+            ctime_ns: i128::from(meta.creation_time()) * 100,
+        }
+    }
+}
 
 fn refuse_symlink(path: &Path) -> Result<(), ModelError> {
     match fs::symlink_metadata(path) {
@@ -629,9 +726,12 @@ fn remove_tree(path: &Path) -> Result<(), ModelError> {
         return Ok(());
     };
     if !meta.file_type().is_dir() {
+        if !meta.file_type().is_symlink() {
+            make_writable(path, &meta)?;
+        }
         return fs::remove_file(path).map_err(|err| ModelError::io(&err));
     }
-    fs::set_permissions(path, Permissions::from_mode(0o700)).map_err(|err| ModelError::io(&err))?;
+    make_writable(path, &meta)?;
     for child in fs::read_dir(path).map_err(|err| ModelError::io(&err))? {
         let child = child.map_err(|err| ModelError::io(&err))?;
         remove_tree(&child.path())?;

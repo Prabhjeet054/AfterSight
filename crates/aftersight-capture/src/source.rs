@@ -45,6 +45,20 @@ pub trait ScreenSource: Send + Sync {
     fn protected_content(&self, _monitor_id: i64) -> bool {
         false
     }
+
+    /// True when an excluded app's window is visible on this monitor and
+    /// the backend would grab the whole monitor (Windows monitor mode).
+    ///
+    /// The gate calls this before [`capture`](Self::capture) and skips with
+    /// [`crate::SkipReason::ExcludedVisible`]. A backend that excludes apps
+    /// before pixels are copied (`SCContentFilter`, per-window capture)
+    /// returns false. Because a window can appear between this check and the
+    /// grab, such a backend checks again inside `capture` and returns
+    /// [`crate::CaptureError::excluded_visible_error`], which the pipeline
+    /// also counts as that skip.
+    fn excluded_visible(&self, _monitor_id: i64) -> bool {
+        false
+    }
 }
 
 /// Reads the focused window. Password values are not part of the snapshot.
