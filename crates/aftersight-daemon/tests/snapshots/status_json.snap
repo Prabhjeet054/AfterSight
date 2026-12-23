@@ -58,6 +58,7 @@ expression: status
       "disabled": 0,
       "disk": 0,
       "excluded": 0,
+      "excluded_visible": 0,
       "faulted": 0,
       "locked": 0,
       "paused": 0,

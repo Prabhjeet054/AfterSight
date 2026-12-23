@@ -117,7 +117,9 @@ pub fn render_redacted_json_line(redactor: Arc<dyn Redactor>, emit: impl FnOnce(
 }
 
 fn env_filter(dev: bool) -> EnvFilter {
-    let directive = if dev { "debug" } else { "info" };
+    // The D-Bus stack (Linux key store, session and power) logs every
+    // property update at debug; it stays at info even in dev builds.
+    let directive = if dev { "debug,zbus=info,zvariant=info,oo7=info" } else { "info" };
     // Both directives are fixed and valid. `EnvFilter::try_new` rejects an empty
     // or malformed directive, which these two are not.
     EnvFilter::try_new(directive).expect("static filter directive")

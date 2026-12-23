@@ -56,7 +56,10 @@ fn three_panics_then_the_fourth_start_stays_stopped() {
         .stderr(Stdio::piped())
         .spawn()
         .expect("fourth start");
-    let log = data_root.join("Library/Logs/Aftersight/aftersight.log");
+    let log = aftersight_fs::AppPaths::from_root(&data_root)
+        .expect("layout")
+        .logs_dir()
+        .join("aftersight.log");
     let started = Instant::now();
     let mut saw_stop = false;
     while started.elapsed() < Duration::from_secs(8) {
@@ -89,5 +92,5 @@ fn three_panics_then_the_fourth_start_stays_stopped() {
 }
 
 fn db_path(data_root: &Path) -> std::path::PathBuf {
-    data_root.join("Library").join("Application Support").join("Aftersight").join("capture.db")
+    aftersight_fs::AppPaths::from_root(data_root).expect("layout").data_dir().join("capture.db")
 }

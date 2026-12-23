@@ -148,6 +148,13 @@ pub struct Service {
     pub changed: bool,
 }
 
+/// `unlock --json`.
+#[derive(Debug, Serialize)]
+pub struct Unlock {
+    pub version: u32,
+    pub unlocked: bool,
+}
+
 /// `doctor --json`.
 #[derive(Debug, Serialize)]
 pub struct Doctor {

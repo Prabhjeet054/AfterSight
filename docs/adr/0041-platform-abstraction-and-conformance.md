@@ -51,7 +51,7 @@ Phase 0 and Phase 1 were macOS-only ([ADR 0007](0007-macos-first.md)). OS specif
   - `ThermalState` and `SignerId` are defined in this crate, not in `aftersight-core`, because the Windows leg builds platform without core.
 - **Constructors.** There is no `current() -> Platform`. Each trait has a free constructor (`keystore()`, `secure_perms()`, `ipc(dir)`, `session_state()`, `power_source()`, `process_identity()`, `autostart(..)`) returning `Arc<dyn Trait>` for this OS.
   - Windows and Linux return `Unsupported` stand-ins until P2-05 / P2-08. The stand-ins fail closed: `KeyStore` reports `Unsupported`, `SessionState` reports locked and switched away, so capture stays off.
-- **POSIX sharing.** `posix::{PosixPerms, UnixIpc}` serves macOS and Linux. It is built on the Phase 0 `aftersight-fs` primitives (`ensure_private_dir`), O_NOFOLLOW + fstat + fchmod, and the Phase 0 socket rules: stale-socket check, umask 0177, mode check, and removal on drop only if dev/ino still match.
+- **POSIX sharing.** `posix::{PosixPerms, UnixIpc}` serves macOS and Linux. It is built on the Phase 0 `aftersight-fs` primitives (`ensure_private_dir`), O_NOFOLLOW + fstat + fchmod, and the Phase 0 socket rules: stale-socket check, umask 0177 (since P2-08: `chmod 0600` after the bind; the umask is process-wide), mode check, and removal on drop only if dev/ino still match.
   - `PermReport::inherited_entries` is `None` on POSIX. macOS ACLs are not inspected yet.
 - **macOS moves**, with no behaviour change:
   - Keychain: from `aftersight-crypto/src/keychain.rs` to `macos/keychain.rs`.

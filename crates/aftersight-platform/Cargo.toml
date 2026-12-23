@@ -38,6 +38,17 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 objc2-foundation = { version = "0.3.2", features = ["NSProcessInfo"] }
 security-framework-sys = "2"
 
+# Linux (P2-08). Choices and versions are recorded in ADR 0043 "As built".
+# oo7: the Secret Service client (pure Rust over zbus, RustCrypto, and the
+# Secret portal for sandboxed installs). zbus: logind, ScreenSaver, UPower.
+# argon2 + chacha20poly1305: passphrase mode.
+[target.'cfg(target_os = "linux")'.dependencies]
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = "0.10"
+oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_crypto"] }
+rustix = { version = "1.1", features = ["fs", "mm", "param", "process", "std", "thread"] }
+serde = "1"
+
 # Windows (P2-05). API names and signatures are recorded in ADR 0042 "As built".
 [target.'cfg(windows)'.dependencies]
 sha2 = "0.10"

@@ -62,7 +62,8 @@ pub use error::{LlmError, TimeoutKind};
 pub use governed::Governed;
 pub use http::reachable;
 pub use listener::{
-    ListenerCheck, NoProbe, OllamaProcessCheck, PlatformProbe, OLLAMA_SIGNING_ID, OLLAMA_TEAM_ID,
+    ListenerCheck, NoProbe, OllamaProcessCheck, PlatformProbe, LINUX_INSTALL_SCRIPT_PATH,
+    LINUX_PACKAGE_PATH, LINUX_SERVICE_ACCOUNT, OLLAMA_SIGNING_ID, OLLAMA_TEAM_ID,
 };
 pub use ollama::{OllamaConfig, OllamaProvider, PinnedModel, Timeouts, DIGEST_CHECK_TTL};
 pub use provider::{BoxFuture, LlmProvider, TokenStream};

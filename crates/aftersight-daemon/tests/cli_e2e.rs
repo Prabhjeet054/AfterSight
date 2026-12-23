@@ -96,7 +96,7 @@ impl Daemon {
     }
 
     fn data_dir(&self) -> PathBuf {
-        self.root().join("Library/Application Support/Aftersight")
+        aftersight_fs::AppPaths::from_root(self.root()).expect("layout").data_dir().to_path_buf()
     }
 
     fn runtime(&self) -> PathBuf {
@@ -104,7 +104,7 @@ impl Daemon {
     }
 
     fn socket(&self) -> PathBuf {
-        self.runtime().join("aftersight.sock")
+        self.runtime().join(aftersight_fs::API_SOCKET_NAME)
     }
 
     fn daemon_command(&self, mode: &str) -> Command {
@@ -1970,7 +1970,8 @@ fn delete_all_data_destroys_the_key_removes_everything_and_exits() {
     assert!(status.success(), "{status}");
     assert!(!key.exists(), "the master key is gone");
     assert!(!daemon.data_dir().exists(), "the data folder is gone");
-    assert!(!daemon.root().join("Library/Logs/Aftersight").exists(), "the logs are gone");
+    let logs = aftersight_fs::AppPaths::from_root(daemon.root()).expect("layout");
+    assert!(!logs.logs_dir().exists(), "the logs are gone");
 
     // launchd would start it again with a new key. (The test daemon seeds its
     // fixtures on every start, so history is not checked here.)

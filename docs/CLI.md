@@ -16,7 +16,7 @@ The CLI never accepts a token as an argument.
 | control | `pause`, `resume`, `forget`, `reindex` |
 | admin | `token list`, `token revoke`, `doctor`, and the Phase 1 commands below |
 
-`AFTERSIGHT_SOCKET` overrides the socket path. The default is `<runtime dir>/aftersight.sock`.
+`AFTERSIGHT_SOCKET` overrides the socket path. The default is `<runtime dir>/aftersight.sock` (`$XDG_RUNTIME_DIR/aftersight/api.sock` on Linux).
 
 ## Exit codes
 
@@ -34,15 +34,16 @@ The CLI never accepts a token as an argument.
 | Command | Notes |
 | --- | --- |
 | `status [--json]` | State, health, reasons, last frame time and age, disk, and permissions. |
-| `start`, `stop`, `restart` | Run `launchctl kickstart`, `bootstrap`, `bootout`, and `kickstart -k` on `gui/<uid>/com.aftersight.daemon`. `start` first kicks the agent if launchd has it loaded, which covers the app's login-item registration. Otherwise it loads `~/Library/LaunchAgents/com.aftersight.daemon.plist`, and exits 1 when that file is missing. Each waits up to 10 s for the daemon to answer or go quiet. `stop` lasts until the next login or start; to keep it from starting at login, stop the service in the app. |
+| `start`, `stop`, `restart` | Run `launchctl kickstart`, `bootstrap`, `bootout`, and `kickstart -k` on `gui/<uid>/com.aftersight.daemon`. `start` first kicks the agent if launchd has it loaded, which covers the app's login-item registration. Otherwise it loads `~/Library/LaunchAgents/com.aftersight.daemon.plist`, and exits 1 when that file is missing. Each waits up to 30 s for the daemon to answer or go quiet (longer than launchd's 10 s throttle between starts). `stop` lasts until the next login or start; to keep it from starting at login, stop the service in the app. |
 | `pause [--minutes N]`, `resume` | N is 1 to 10080. Without `--minutes`, capture stays paused until `resume`. |
 | `reindex` | Drops every chunk and vector of the semantic index (`POST /v1/index/rebuild`, audited). The daemon rebuilds it in the background, newest content first. Captured text is kept, and search uses keywords alone until vectors exist again. `status` shows progress. |
 | `forget --last 15m` or `forget --from T --to T` | Deletes permanently. Asks you to type `forget`; `--yes` skips the prompt. With no terminal and no `--yes`, it exits 2 without deleting. `--last` is at most 24h, in whole minutes. |
 | `search "<query>" [--app ID] [--since 2h] [--limit 20] [--cursor C] [--mode keyword\|semantic\|hybrid] [--sources screen,audio] [--json]` | `--limit` is 1 to 200. The default source is screen, on the read session. `--sources` that includes `audio` uses the admin session so transcripts can be returned. Text is captured content. |
 | `token create --name X --scope read\|control\|admin` | Prints the bearer once, alone on stdout, with a note on stderr. |
 | `token list`, `token revoke <id>` | Secrets are never listed. |
-| `doctor [--repair [--yes]]` | Read-only unless `--repair`. Repairs are limited to chmod 0700 on the runtime directory, chmod 0600 on the socket, start, and restart. Each asks for confirmation. None deletes anything. |
+| `doctor [--repair [--yes]]` | Read-only unless `--repair`. A missing socket is reported once, by the `daemon` check (not running), not as a separate `socket` failure; a Linux daemon waiting on `unlock.sock` is reported as waiting for the passphrase. Repairs are limited to chmod 0700 on the runtime directory, chmod 0600 on the socket, start, and restart. Each asks for confirmation. None deletes anything. |
 | `mcp` | MCP server on stdin and stdout, read-only. See [MCP server](#mcp-server). |
+| `unlock [--stdin]` | Linux passphrase mode: sends the passphrase the daemon is waiting for over `unlock.sock` (beside the API socket, `0600`, same-uid only; it exists only while the daemon waits). Reads it from the terminal with echo off, asking twice the first time; `--stdin` reads one line instead, for scripted setups. Never from arguments or the environment. Exit 0 unlocked, 2 too short (a new passphrase needs 12 characters), 4 wrong, 3 no daemon waiting. |
 | `export --from T --to T --out DIR` | Writes a decrypted, **unencrypted** copy. See below. |
 
 ### Phase 1
@@ -190,6 +191,7 @@ On failure, stdout is empty, and stderr has one object:
 | `token list` | `{version, tokens[{id, name, scope, created_at, last_used_at}]}` |
 | `token revoke` | `{version, id, revoked}` |
 | `start`, `stop`, `restart` | `{version, action, running, changed}` |
+| `unlock` | `{version, unlocked}` |
 | `doctor` | `{version, ok, checks[{id, source: "local"\|"daemon", status: "ok"\|"warn"\|"fail", summary, fix}], repairs[{id, action, outcome}]}` |
 | `export` | `{version, out, encrypted: false, audit_id, frames, images, images_missing}` |
 
@@ -197,7 +199,7 @@ The value sets:
 
 - `state`: `starting`, `running`, `paused`, `degraded`, `stopped`, or `faulted`.
 - `reasons[]`: the `HealthReasonName` values in `openapi.json`.
-- Local doctor check ids: `runtime_dir`, `socket`, `daemon`, `daemon_checks` (only when the daemon checks could not run), and `last_start` (only when the daemon is down and left a start-failure record).
+- Local doctor check ids: `runtime_dir`, `socket` (only when the socket file exists), `daemon`, `daemon_checks` (only when the daemon checks could not run), and `last_start` (only when the daemon is down and left a start-failure record).
 - Daemon doctor check ids: `database`, `audit_chain`, `settings`, `keychain`, `disk`, `screen_recording`, `accessibility`, and `capture`.
 - Repair `outcome`: `applied`, `declined`, `failed`, or `skipped_no_terminal`.
 

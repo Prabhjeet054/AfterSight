@@ -21,7 +21,10 @@ use crate::output::{self, JSON_VERSION};
 /// launchd label of the daemon.
 pub const LAUNCH_LABEL: &str = "com.aftersight.daemon";
 const LAUNCHCTL: &str = "/bin/launchctl";
-const WAIT: Duration = Duration::from_secs(10);
+/// How long start, stop and restart wait for the daemon to answer or go
+/// quiet. Longer than launchd's 10 s throttle between starts, and than a
+/// first start that opens and migrates the database.
+const WAIT: Duration = Duration::from_secs(30);
 const NOT_INSTALLED_FIX: &str = "Open the Aftersight app once to install the launch agent, \
                                  or check ~/Library/LaunchAgents/com.aftersight.daemon.plist.";
 

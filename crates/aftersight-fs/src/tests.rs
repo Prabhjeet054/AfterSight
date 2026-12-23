@@ -134,7 +134,10 @@ fn data_dir_under_documents_or_desktop_is_refused() {
         assert_eq!(error.message(), "data directory must not live in Documents or Desktop");
     }
     let escaped = AppPaths::from_root(home.join("Documents").join("..")).unwrap();
+    #[cfg(not(target_os = "linux"))]
     assert!(escaped.data_dir().ends_with("Library/Application Support/Aftersight"));
+    #[cfg(target_os = "linux")]
+    assert!(escaped.data_dir().ends_with(".local/share/aftersight"));
 
     let temp = tempdir().unwrap();
     let paths = AppPaths::from_root(temp.path()).unwrap();
@@ -144,6 +147,7 @@ fn data_dir_under_documents_or_desktop_is_refused() {
     assert_ne!(paths.runtime_dir(), Path::new("/tmp"));
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn system_layout_uses_application_support_and_logs() {
     let paths = AppPaths::system().unwrap();
@@ -155,6 +159,52 @@ fn system_layout_uses_application_support_and_logs() {
     assert_eq!(paths.config_dir(), paths.data_dir());
     assert_eq!(paths.logs_dir(), home.join("Library").join("Logs").join("Aftersight"));
     assert_eq!(paths.runtime_dir(), paths.data_dir().join("run"));
+}
+
+/// Linux: XDG directories (the environment is read, not changed: other
+/// tests run in parallel), and the socket name.
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_layout_follows_xdg() {
+    let paths = AppPaths::system().unwrap();
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home().join(".local").join("share"));
+    assert_eq!(paths.data_dir(), data_home.join("aftersight"));
+    assert_eq!(paths.config_dir(), paths.data_dir());
+    assert_eq!(paths.logs_dir(), paths.data_dir().join("logs"));
+    match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute()) {
+        Some(runtime) => assert_eq!(paths.runtime_dir(), runtime.join("aftersight")),
+        None => assert_eq!(paths.runtime_dir(), paths.data_dir().join("run")),
+    }
+    assert_eq!(crate::API_SOCKET_NAME, "api.sock");
+
+    let temp = tempdir().unwrap();
+    let rooted = AppPaths::from_root(temp.path()).unwrap();
+    assert_eq!(rooted.data_dir(), temp.path().join(".local/share/aftersight"));
+    assert_eq!(rooted.runtime_dir(), rooted.data_dir().join("run"));
+    rooted.prepare().unwrap();
+    assert!(is_owner_only(rooted.runtime_dir()).unwrap());
+}
+
+/// Linux: a data directory under a world-writable directory without the
+/// sticky bit is refused; under sticky `/tmp`-like directories it is not.
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_refuses_a_world_writable_parent() {
+    let temp = tempdir().unwrap();
+    let open = temp.path().join("open");
+    fs::create_dir(&open).unwrap();
+    fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).unwrap();
+    let error = AppPaths::from_root(&open).unwrap_err();
+    assert_eq!(
+        error.message(),
+        "data directory must not be under a directory other users can write to"
+    );
+    fs::set_permissions(&open, fs::Permissions::from_mode(0o1777)).unwrap();
+    AppPaths::from_root(&open).unwrap().prepare().unwrap();
+    assert_eq!(crate::network_mount(temp.path()), Some(false));
 }
 
 #[test]

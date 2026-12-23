@@ -108,7 +108,7 @@ pub struct TokenSummary {
     pub last_used_at: Option<i64>,
 }
 
-/// `runtime_dir/aftersight.sock` for this user.
+/// `runtime_dir/aftersight.sock` for this user (`api.sock` on Linux).
 ///
 /// # Errors
 ///

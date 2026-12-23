@@ -14,12 +14,12 @@ workspace = true
 aftersight-capture = { version = "0.2.0", path = "../aftersight-capture" }
 aftersight-config = { version = "0.2.0", path = "../aftersight-config" }
 aftersight-core = { version = "0.2.0", path = "../aftersight-core" }
-aftersight-governor = { version = "0.2.0", path = "../aftersight-governor" }
 aftersight-platform = { path = "../aftersight-platform" }
 futures-core = "0.3"
 tokio.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+aftersight-governor = { version = "0.2.0", path = "../aftersight-governor" }
 libc = "0.2"
 block2 = "0.6"
 objc2 = "0.6"

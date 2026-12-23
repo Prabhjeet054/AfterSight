@@ -44,8 +44,9 @@ use crate::route::{
 };
 use crate::state::{ApiDeps, AppState, Limiter};
 
-/// Socket file name under the runtime directory.
-pub const SOCKET_NAME: &str = "aftersight.sock";
+/// Socket file name under the runtime directory: `api.sock` on Linux
+/// (`$XDG_RUNTIME_DIR/aftersight/api.sock`), `aftersight.sock` elsewhere.
+pub const SOCKET_NAME: &str = aftersight_fs::API_SOCKET_NAME;
 
 /// Listeners and keys for [`serve`].
 pub struct ApiConfig {

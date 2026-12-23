@@ -56,6 +56,10 @@ pub(crate) fn keystore(_data_dir: &Path) -> Arc<dyn KeyStore> {
     Arc::new(MacKeychain::new())
 }
 
+pub(crate) fn passphrase_key_exists(_data_dir: &Path) -> bool {
+    false
+}
+
 pub(crate) fn secure_perms() -> Arc<dyn SecurePerms> {
     Arc::new(PosixPerms)
 }

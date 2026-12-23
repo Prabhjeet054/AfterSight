@@ -78,6 +78,8 @@ mod startup;
 mod supervisor;
 #[cfg(feature = "test-keystore")]
 mod test_api;
+#[cfg(target_os = "linux")]
+mod unlock;
 
 pub use boot::run;
 pub use crash::{

@@ -78,6 +78,14 @@ proptest = "1"
 # Evals (`--profile eval`): optimized like release, but with debug assertions
 # on, so the test-only model key that installs eval models still compiles
 # (a release build refuses it). Never used for shipped binaries.
+# Argon2id at 256 MiB (Linux passphrase mode, ADR 0043) takes many seconds
+# unoptimized; debug builds and tests optimize the KDF crates.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
 [profile.eval]
 inherits = "release"
 debug-assertions = true

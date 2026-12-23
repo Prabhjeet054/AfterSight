@@ -15,7 +15,7 @@ pub const TOKEN_ENV: &str = "AFTERSIGHT_TOKEN";
 /// Environment variable for the socket path.
 pub const SOCKET_ENV: &str = "AFTERSIGHT_SOCKET";
 
-/// The daemon socket: `AFTERSIGHT_SOCKET`, else `<runtime dir>/aftersight.sock`.
+/// The daemon socket: `AFTERSIGHT_SOCKET`, else `<runtime dir>/aftersight.sock` (`api.sock` on Linux).
 pub fn socket_path() -> Result<PathBuf, Failure> {
     match std::env::var_os(SOCKET_ENV) {
         Some(path) if !path.is_empty() => Ok(PathBuf::from(path)),

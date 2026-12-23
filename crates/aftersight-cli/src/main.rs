@@ -9,7 +9,7 @@
 //! # Invariants
 //!
 //! - The daemon is reached only through the Unix socket (`AFTERSIGHT_SOCKET`
-//!   or `<runtime dir>/aftersight.sock`), never TCP.
+//!   or `<runtime dir>/aftersight.sock`, `api.sock` on Linux), never TCP.
 //! - The bearer is `AFTERSIGHT_TOKEN`, or the CLI session the daemon returns to
 //!   a same-uid peer (ADR 0016). A token is never accepted on argv.
 //! - `token create` prints the bearer once, to stdout.
@@ -36,6 +36,7 @@ mod output;
 mod service;
 mod term;
 mod time;
+mod unlock;
 mod v2;
 
 use std::process::ExitCode;
@@ -81,6 +82,7 @@ async fn run(cli: Cli) -> Result<(), Failure> {
         Command::Token { action } => commands::token(action, json).await,
         Command::Doctor(args) => doctor::run(args, json).await,
         Command::Mcp => commands::mcp().await,
+        Command::Unlock(args) => unlock::run(&args, json).await,
         Command::Export(args) => export::run(args, json).await,
         Command::Audio { action } => v2::audio(action, json).await,
         Command::Meetings { action } => v2::meetings(action, json).await,

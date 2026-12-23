@@ -90,7 +90,7 @@ pub use keystore::{
 pub use perms::{PermError, PermReport, SecurePerms, MAX_LISTED};
 pub use power::{PowerEvent, PowerEvents, PowerSnapshot, PowerSource, ThermalState};
 pub use process::{ProcessError, ProcessIdentity, SignerId};
-pub use secrecy::{ExposeSecret, SecretBox};
+pub use secrecy::{ExposeSecret, SecretBox, SecretString};
 pub use session::{
     capture_pause_reason, PolledSession, SessionEvent, SessionEvents, SessionProbe, SessionState,
     SESSION_POLL_INTERVAL,
@@ -98,7 +98,12 @@ pub use session::{
 pub use unsupported::Unsupported;
 
 #[cfg(target_os = "linux")]
-pub use linux::LinuxProcess;
+pub use linux::{
+    core_dumps_disabled, disable_core_dumps, passphrase_blob_path, LinuxKeyStoreMode, LinuxPerms,
+    LinuxPower, LinuxProcess, LinuxSessionProbe, PassphraseKeyStore, SecretServiceStore,
+    SystemdUnit, XdgAutostart, ARGON2_M_COST_KIB, ARGON2_P_COST, ARGON2_T_COST, MASTER_KEY_APP,
+    MASTER_KEY_LABEL, MIN_PASSPHRASE_CHARS, PASSPHRASE_BLOB, SHORT_PASSPHRASE, WRONG_PASSPHRASE,
+};
 #[cfg(target_os = "macos")]
 pub use macos::{
     LaunchAgent, MacKeychain, MacPower, MacProcess, MacSessionProbe, MASTER_KEY_SERVICE,
@@ -116,9 +121,20 @@ pub use windows::{
 /// macOS keeps the key in the login keychain and ignores `data_dir`. Windows
 /// keeps the TPM- or DPAPI-wrapped key at `data_dir\keys\master.wrapped`
 /// ([ADR 0042](../../../docs/adr/0042-windows-keystore.md)).
+/// Linux uses the Secret Service, or, when `data_dir` holds
+/// `keys/master.passphrase`, the passphrase store (locked until unlocked)
+/// ([ADR 0043](../../../docs/adr/0043-linux-keystore-and-passphrase-mode.md)).
 #[must_use]
 pub fn keystore(data_dir: &Path) -> Arc<dyn KeyStore> {
     sys::keystore(data_dir)
+}
+
+/// Whether `data_dir` holds a passphrase-wrapped master key (Linux
+/// passphrase mode, ADR 0043), so a client asks for a new passphrase twice.
+/// Always `false` on macOS and Windows, which have no passphrase mode.
+#[must_use]
+pub fn passphrase_key_exists(data_dir: &Path) -> bool {
+    sys::passphrase_key_exists(data_dir)
 }
 
 /// This OS's owner-only permissions.

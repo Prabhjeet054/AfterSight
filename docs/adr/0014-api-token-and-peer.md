@@ -18,7 +18,7 @@ A bearer credential is `as_<scope>_<id>_<base64url of 32 random bytes>`. `<id>` 
 
 `read` may call read routes. `control` may call read and control routes. `admin` may call all three. The route table in `aftersight-api` is the only place a route's scope, timeout, and audit action are declared.
 
-The socket is created with umask `0177`, then checked to be mode `0600`. On accept, `peer_cred` (the macOS `LOCAL_PEERCRED` / `getpeereid` path inside the standard library) must match this process's effective uid. Any other uid, or a failed credential lookup, drops the connection before HTTP.
+The socket is created with umask `0177`, then checked to be mode `0600`. (P2-08: `chmod 0600` right after the bind replaces the umask, which is process-wide and gave directories other threads created meanwhile no search bit; the `0700` parent keeps other users out until the chmod.) On accept, `peer_cred` (the macOS `LOCAL_PEERCRED` / `getpeereid` path inside the standard library) must match this process's effective uid. Any other uid, or a failed credential lookup, drops the connection before HTTP.
 
 The writer command `append_chained_audit` reads the previous HMAC and writes the next one on the writer connection. The MAC covers the previous HMAC, the timestamp, the actor token id, the action, the target, and the result. `verify_audit_chain` reports the id of the first row that does not match.
 

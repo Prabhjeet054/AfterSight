@@ -49,6 +49,12 @@ fn main() -> ExitCode {
 }
 
 fn run_process() -> Result<(), CoreError> {
+    // Linux: no core dump or same-user ptrace can copy the master key or
+    // the passphrase-derived key out of this process (ADR 0043). Before
+    // anything reads a secret; refused to start if it cannot be set.
+    #[cfg(target_os = "linux")]
+    aftersight_platform::disable_core_dumps()
+        .map_err(|_| CoreError::config("core dumps could not be disabled"))?;
     let args = parse_args()?;
     if args.panic_on_start {
         let runtime = if let Some(dir) = args.runtime_dir {

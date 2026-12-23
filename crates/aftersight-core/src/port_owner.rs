@@ -28,6 +28,13 @@ pub struct ProcessIdentity {
     /// Apple's Developer ID authority; `None` for unsigned, ad-hoc, invalid
     /// or other code.
     pub signer: Option<CodeSigner>,
+    /// Linux, which has no code signer: the system package that owns the
+    /// root-controlled executable, as `manager:package` (`dpkg:ollama`).
+    /// `None` elsewhere and for anything a user could have replaced.
+    pub package: Option<String>,
+    /// Linux: the executable and every directory above it are owned by root
+    /// and not writable by group or others. `false` elsewhere.
+    pub root_controlled: bool,
 }
 
 /// Finds the processes listening on an address.
@@ -40,6 +47,19 @@ pub trait PortOwnerProbe: Send + Sync {
     ///
     /// The process table could not be read.
     fn owners(&self, addr: SocketAddr) -> Result<Vec<ProcessIdentity>, ProbeError>;
+
+    /// System accounts of other users listening on `addr`'s port, by name
+    /// (`uid:<n>` for root, login accounts and unnamed uids). Only root can
+    /// create a system account or run a process as one. Empty where the OS
+    /// does not report other users' sockets.
+    ///
+    /// # Errors
+    ///
+    /// The socket table could not be read.
+    fn listening_accounts(&self, addr: SocketAddr) -> Result<Vec<String>, ProbeError> {
+        let _ = addr;
+        Ok(Vec::new())
+    }
 }
 
 /// The process table could not be read.

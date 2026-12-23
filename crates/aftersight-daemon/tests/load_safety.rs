@@ -161,7 +161,10 @@ impl TestHome {
     }
 
     fn data_dir(&self) -> PathBuf {
-        self.data_root.join("Library").join("Application Support").join("Aftersight")
+        aftersight_fs::AppPaths::from_root(&self.data_root)
+            .expect("layout")
+            .data_dir()
+            .to_path_buf()
     }
 
     fn media_dir(&self) -> PathBuf {

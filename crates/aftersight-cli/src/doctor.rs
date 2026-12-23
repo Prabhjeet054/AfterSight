@@ -93,17 +93,35 @@ pub async fn run(args: DoctorArgs, json: bool) -> Result<(), Failure> {
     if let Some(dir) = socket.parent() {
         check_dir(&mut found, dir);
     }
-    check_socket(&mut found, &socket);
+    let socket_exists = check_socket(&mut found, &socket);
     if service::answers().await {
         found.push("daemon", CheckStatus::Ok, "The daemon answers on its socket.".to_owned(), None);
         daemon_checks(&mut found).await;
     } else {
-        found.push(
-            "daemon",
-            CheckStatus::Fail,
-            "The daemon does not answer on its socket.".to_owned(),
-            Some("Run `aftersight start`."),
-        );
+        // No socket at all is what a stopped daemon looks like: one finding,
+        // not a second "socket" failure whose fix would contradict a failed
+        // last start.
+        let (summary, fix) = if socket_exists {
+            ("The daemon does not answer on its socket.", "Run `aftersight start`.")
+        } else {
+            (
+                "The daemon is not running: there is no socket.",
+                "Run `aftersight start`. If the daemon runs elsewhere, set AFTERSIGHT_SOCKET.",
+            )
+        };
+        let unlock = aftersight_api::unlock_socket_beside(&socket);
+        if std::fs::symlink_metadata(&unlock).is_ok() {
+            // Linux passphrase mode: running, but locked until the passphrase.
+            found.push(
+                "daemon",
+                CheckStatus::Fail,
+                "The daemon is waiting for the passphrase.".to_owned(),
+                Some("Run `aftersight unlock`."),
+            );
+            found.escalate(Exit::Unavailable);
+            return finish(found, &args, json);
+        }
+        found.push("daemon", CheckStatus::Fail, summary.to_owned(), Some(fix));
         found.fixes.push(Fix::Start);
         found.escalate(Exit::Unavailable);
         if let Some(failure) = socket.parent().and_then(aftersight_api::read_start_failure) {
@@ -112,6 +130,11 @@ pub async fn run(args: DoctorArgs, json: bool) -> Result<(), Failure> {
             found.fixes.retain(|fix| *fix != Fix::Start);
         }
     }
+    finish(found, &args, json)
+}
+
+/// Repairs when asked, prints the report and sets the exit code.
+fn finish(mut found: Findings, args: &DoctorArgs, json: bool) -> Result<(), Failure> {
     if found.checks.iter().any(|check| check.status == "fail") {
         found.escalate(Exit::Error);
     }
@@ -169,15 +192,12 @@ fn check_dir(found: &mut Findings, dir: &Path) {
     }
 }
 
-fn check_socket(found: &mut Findings, socket: &Path) {
+/// Checks the socket file; `false` when there is none (reported by the
+/// daemon check instead).
+fn check_socket(found: &mut Findings, socket: &Path) -> bool {
     let me = aftersight_api::current_uid();
     match std::fs::symlink_metadata(socket) {
-        Err(_) => found.push(
-            "socket",
-            CheckStatus::Fail,
-            format!("There is no socket at {}.", socket.display()),
-            Some("Run `aftersight start`. If the daemon runs elsewhere, set AFTERSIGHT_SOCKET."),
-        ),
+        Err(_) => return false,
         Ok(meta) if !meta.file_type().is_socket() => found.push(
             "socket",
             CheckStatus::Fail,
@@ -204,6 +224,7 @@ fn check_socket(found: &mut Findings, socket: &Path) {
         }
         Ok(_) => found.push("socket", CheckStatus::Ok, "The socket is 0600 and yours.".to_owned(), None),
     }
+    true
 }
 
 async fn daemon_checks(found: &mut Findings) {

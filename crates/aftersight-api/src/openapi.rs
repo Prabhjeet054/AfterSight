@@ -243,7 +243,8 @@ fn add_servers(doc: &mut Value) {
         json!({
             "path": "<runtime_dir>/aftersight.sock",
             "description": "The default transport: HTTP/1.1 over a Unix socket, mode 0600. \
-                            Only a peer with the daemon's uid may connect. Send `Host: localhost`.",
+                            Only a peer with the daemon's uid may connect. Send `Host: localhost`. \
+                            On Linux the socket is `$XDG_RUNTIME_DIR/aftersight/api.sock`.",
         }),
     );
 }

@@ -220,10 +220,25 @@ impl World {
         // A refused oversized request may close the socket mid-write.
         let _ = stream.write_all(request.as_bytes()).await;
         let mut raw = Vec::new();
-        tokio::time::timeout(Duration::from_secs(20), stream.read_to_end(&mut raw))
+        let read = tokio::time::timeout(Duration::from_secs(20), stream.read_to_end(&mut raw))
             .await
-            .expect("response in time")
-            .expect("read");
+            .expect("response in time");
+        match read {
+            // Linux: a server that refuses a request and closes with request
+            // bytes still unread makes the kernel send a reset, which can
+            // discard the response before it is read (macOS returns EOF).
+            // Only a refusal closes early, so this is a refusal, not a 500.
+            Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => {
+                // Whatever arrived before the reset: a full head is parsed,
+                // anything less is a bare refusal.
+                if !raw.windows(4).any(|window| window == b"\r\n\r\n") {
+                    return Reply::reset();
+                }
+            }
+            other => {
+                other.expect("read");
+            }
+        }
         let reply = Reply::parse(&raw);
         assert!(longest_float_run(&reply.text()) <= 32, "{path}: a response carries a float array");
         reply
@@ -362,6 +377,13 @@ struct Reply {
 }
 
 impl Reply {
+    /// The connection was reset before a response arrived (see `request`).
+    const RESET: u16 = 0;
+
+    fn reset() -> Self {
+        Self { status: Self::RESET, headers: Vec::new(), body: Vec::new() }
+    }
+
     fn parse(raw: &[u8]) -> Self {
         let split = raw.windows(4).position(|window| window == b"\r\n\r\n").expect("headers");
         let head = std::str::from_utf8(&raw[..split]).expect("ascii head");
@@ -816,7 +838,14 @@ async fn item_5_hostile_queries(world: &World) {
         [("a\0b".to_owned(), 400), ("!".repeat(600), 400), ("!".repeat(10 * 1024), 431)]
     {
         let reply = world.get(token, &format!("/v1/transcripts/search?q={}", encode(&query))).await;
-        assert_eq!(reply.status, status, "{}", reply.text());
+        // A header-limit refusal may arrive as a reset on Linux (see `request`).
+        let refused_early = status == 431 && reply.status == Reply::RESET;
+        assert!(
+            reply.status == status || refused_early,
+            "{status}: {} {}",
+            reply.status,
+            reply.text()
+        );
         assert!(
             !reply.text().contains("fts5") && !reply.text().contains("SQL"),
             "{}",

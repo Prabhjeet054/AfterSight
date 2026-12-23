@@ -1,79 +1,121 @@
-//! The Linux implementations of the platform traits.
+//! The Linux implementations of the platform traits (P2-08, ADR 0043).
 //!
 //! The only module of this crate, with its siblings for the other operating
 //! systems, where `unsafe` is allowed. Each block has a `// SAFETY:` comment
-//! and a test. Until P2-08 Linux has the shared POSIX permissions and Unix
-//! socket, `/proc` executables, and fail-closed stand-ins for the rest (no
-//! keystore, session reads as locked).
-
+//! and a test (`locked`: the `mlock`ed key page).
+//!
+//! | Trait | Implementation |
+//! |---|---|
+//! | `KeyStore` | [`SecretServiceStore`] (default, `oo7`), or [`PassphraseKeyStore`] (explicit; Argon2id) |
+//! | `SecurePerms` | [`LinuxPerms`]: POSIX `0700`/`0600`, refuses network/FUSE and world-writable locations |
+//! | `IpcTransport` | `UnixIpc` in `$XDG_RUNTIME_DIR/aftersight` (`api.sock`), peer uid from `SO_PEERCRED` |
+//! | `SessionState` | [`LinuxSessionProbe`] (logind, screen saver fallback) polled every second |
+//! | `PowerSource` | [`LinuxPower`] (UPower, power-profiles-daemon, sysfs thermal, logind sleep) |
+//! | `ProcessIdentity` | [`LinuxProcess`] (`/proc`; no code signer; package owner) |
+//! | `Autostart` | [`SystemdUnit`] (daemon) and [`XdgAutostart`] (tray app) |
 #![deny(unsafe_op_in_unsafe_fn)]
+
+mod autostart;
+mod bus;
+mod locked;
+mod passphrase;
+mod perms;
+mod power;
+mod process;
+mod secret_service;
+mod session;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+pub use autostart::{SystemdUnit, XdgAutostart};
+pub use locked::{core_dumps_disabled, disable_core_dumps};
+pub use passphrase::{
+    blob_path as passphrase_blob_path, PassphraseKeyStore, ARGON2_M_COST_KIB, ARGON2_P_COST,
+    ARGON2_T_COST, MIN_PASSPHRASE_CHARS, PASSPHRASE_BLOB, SHORT_PASSPHRASE, WRONG_PASSPHRASE,
+};
+pub use perms::LinuxPerms;
+pub use power::LinuxPower;
+pub use process::LinuxProcess;
+pub use secret_service::{SecretServiceStore, MASTER_KEY_APP, MASTER_KEY_LABEL};
+pub use session::LinuxSessionProbe;
 
 use crate::autostart::{Autostart, AutostartError};
 use crate::ipc::IpcTransport;
 use crate::keystore::KeyStore;
 use crate::perms::SecurePerms;
-use crate::posix::{PosixPerms, UnixIpc};
+use crate::posix::UnixIpc;
 use crate::power::PowerSource;
-use crate::process::{ProcessError, ProcessIdentity, SignerId};
-use crate::session::SessionState;
-use crate::unsupported::Unsupported;
+use crate::process::ProcessIdentity;
+use crate::session::{PolledSession, SessionState, SESSION_POLL_INTERVAL};
 
-const LATER: Unsupported = Unsupported::new("not implemented on Linux yet (Phase 2 Prompt 08)");
+/// Which Linux keystore holds the master key (setting
+/// `platform.linux.keystore`; switching is an explicit re-wrap, never
+/// automatic).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LinuxKeyStoreMode {
+    /// The Secret Service (default).
+    SecretService,
+    /// The passphrase-wrapped blob in the data directory.
+    Passphrase,
+}
 
-/// `statfs.f_type` magic numbers of network and user-space file systems.
-const NETWORK_FS: [i64; 9] = [
-    0x6969,      // NFS
-    0x517B,      // SMB
-    0xFF53_4D42, // CIFS
-    0xFE53_4D42, // SMB2
-    0x6573_5546, // FUSE
-    0x7375_7245, // Coda
-    0x5346_414F, // AFS
-    0x00C3_6400, // Ceph
-    0x0102_1997, // 9P
-];
+impl LinuxKeyStoreMode {
+    /// The mode `data_dir` is in: passphrase when it holds a
+    /// passphrase-wrapped key, else Secret Service.
+    #[must_use]
+    pub fn of(data_dir: &Path) -> Self {
+        if PassphraseKeyStore::exists(data_dir) {
+            Self::Passphrase
+        } else {
+            Self::SecretService
+        }
+    }
+
+    /// The mode the daemon opens for `data_dir` when the user chose
+    /// `preferred`: a passphrase-wrapped key already there always wins (the
+    /// data is keyed with it; switching would orphan it), else `preferred`.
+    #[must_use]
+    pub fn for_data_dir(data_dir: &Path, preferred: Self) -> Self {
+        match Self::of(data_dir) {
+            Self::Passphrase => Self::Passphrase,
+            Self::SecretService => preferred,
+        }
+    }
+
+    /// The key store of this mode for `data_dir`. A passphrase store starts
+    /// locked: every call is `Locked` until the desktop app unlocks it.
+    #[must_use]
+    pub fn store(self, data_dir: &Path) -> Arc<dyn KeyStore> {
+        match self {
+            Self::Passphrase => Arc::new(PassphraseKeyStore::new(data_dir)),
+            Self::SecretService => Arc::new(SecretServiceStore::new()),
+        }
+    }
+}
 
 /// `Some(true)` when `path` is on a network or FUSE file system.
 pub(crate) fn network_mount(path: &Path) -> Option<bool> {
-    let existing = path.ancestors().find(|ancestor| ancestor.exists())?;
-    let stat = rustix::fs::statfs(existing).ok()?;
-    #[allow(clippy::useless_conversion, clippy::unnecessary_cast)]
-    let kind = stat.f_type as i64;
-    Some(NETWORK_FS.contains(&kind))
+    aftersight_fs::network_mount(path)
 }
 
 /// The executable of `pid`, from `/proc/<pid>/exe`.
 pub(crate) fn exe_path(pid: u32) -> Option<PathBuf> {
-    std::fs::read_link(PathBuf::from("/proc").join(pid.to_string()).join("exe")).ok()
+    process::exe_path(pid)
 }
 
-/// `/proc` executables; no code signer on Linux; listeners in P2-08.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct LinuxProcess;
-
-impl ProcessIdentity for LinuxProcess {
-    fn exe_path(&self, pid: u32) -> Result<PathBuf, ProcessError> {
-        exe_path(pid).ok_or(ProcessError::NotFound)
-    }
-
-    fn code_signer(&self, _pid: u32) -> Option<SignerId> {
-        None
-    }
-
-    fn tcp_listeners(&self, _addr: std::net::SocketAddr) -> Result<Vec<u32>, ProcessError> {
-        Err(ProcessError::Unsupported)
-    }
+/// The store for `data_dir`'s mode ([`LinuxKeyStoreMode::of`]). A daemon in
+/// passphrase mode builds a [`PassphraseKeyStore`] itself, to unlock it.
+pub(crate) fn keystore(data_dir: &Path) -> Arc<dyn KeyStore> {
+    LinuxKeyStoreMode::of(data_dir).store(data_dir)
 }
 
-pub(crate) fn keystore(_data_dir: &Path) -> Arc<dyn KeyStore> {
-    Arc::new(LATER)
+pub(crate) fn passphrase_key_exists(data_dir: &Path) -> bool {
+    PassphraseKeyStore::exists(data_dir)
 }
 
 pub(crate) fn secure_perms() -> Arc<dyn SecurePerms> {
-    Arc::new(PosixPerms)
+    Arc::new(LinuxPerms)
 }
 
 pub(crate) fn ipc(dir: &Path) -> Arc<dyn IpcTransport> {
@@ -81,11 +123,11 @@ pub(crate) fn ipc(dir: &Path) -> Arc<dyn IpcTransport> {
 }
 
 pub(crate) fn session_state() -> Arc<dyn SessionState> {
-    Arc::new(LATER)
+    Arc::new(PolledSession::new(LinuxSessionProbe::new(), SESSION_POLL_INTERVAL))
 }
 
 pub(crate) fn power_source() -> Arc<dyn PowerSource> {
-    Arc::new(LATER)
+    Arc::new(LinuxPower::new())
 }
 
 pub(crate) fn process_identity() -> Arc<dyn ProcessIdentity> {
@@ -93,11 +135,16 @@ pub(crate) fn process_identity() -> Arc<dyn ProcessIdentity> {
 }
 
 pub(crate) fn autostart(
-    _label: &str,
-    _program: &Path,
-    _method: crate::AutostartMethod,
+    label: &str,
+    program: &Path,
+    method: crate::AutostartMethod,
 ) -> Result<Arc<dyn Autostart>, AutostartError> {
-    Ok(Arc::new(LATER))
+    match method {
+        crate::AutostartMethod::LoginItem => Ok(Arc::new(SystemdUnit::new(label, program)?)),
+        crate::AutostartMethod::LogonTask => {
+            Err(AutostartError::Unsupported("a logon task exists only on Windows"))
+        }
+    }
 }
 
 pub(crate) fn current_user() -> Option<crate::ipc::UserId> {
@@ -117,5 +164,17 @@ mod tests {
         );
         let dir = tempfile::tempdir().expect("temp");
         assert_eq!(network_mount(dir.path()), Some(false));
+    }
+
+    #[test]
+    fn the_mode_follows_the_blob() {
+        let dir = tempfile::tempdir().expect("temp");
+        assert_eq!(LinuxKeyStoreMode::of(dir.path()), LinuxKeyStoreMode::SecretService);
+        assert_eq!(keystore(dir.path()).kind(), crate::KeyStoreKind::SecretService);
+        let blob = passphrase::blob_path(dir.path());
+        std::fs::create_dir_all(blob.parent().expect("dir")).expect("dir");
+        std::fs::write(&blob, b"x").expect("blob");
+        assert_eq!(LinuxKeyStoreMode::of(dir.path()), LinuxKeyStoreMode::Passphrase);
+        assert_eq!(keystore(dir.path()).kind(), crate::KeyStoreKind::Passphrase);
     }
 }

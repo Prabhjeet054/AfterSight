@@ -169,8 +169,8 @@ fn new_screen_commands_validate_before_the_daemon() {
         ("forget_range", json!({ "from": 0, "to": day + 1 })),
         ("forget_range", json!({ "from": 5, "to": 4 })),
         ("revoke_token", json!({ "id": 0 })),
-        ("delete_all_data", json!({ "confirm": "delete all" })),
-        ("delete_all_data", json!({ "confirm": "DELETE ALL DATA" })),
+        ("delete_all_data", json!({ "confirm": "delete all", "removeModels": false })),
+        ("delete_all_data", json!({ "confirm": "DELETE ALL DATA", "removeModels": false })),
         ("update_privacy", json!({ "update": {}, "confirmWeaken": false })),
         ("update_privacy", json!({ "update": { "keep_days": 0 }, "confirmWeaken": false })),
         (
@@ -305,7 +305,11 @@ impl TestDaemon {
     }
 
     fn socket(&self) -> PathBuf {
-        self.root.join("Library/Application Support/Aftersight/run/aftersight.sock")
+        // The test daemon runs with `--data-root`; on macOS its runtime
+        // folder is `<root>/Library/Application Support/Aftersight/run`.
+        self.root
+            .join("Library/Application Support/Aftersight/run")
+            .join(aftersight_api::SOCKET_NAME)
     }
 }
 

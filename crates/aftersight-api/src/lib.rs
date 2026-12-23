@@ -8,7 +8,8 @@
 //!
 //! # Invariants
 //!
-//! - The default listener is a Unix domain socket at `runtime_dir/aftersight.sock`,
+//! - The default listener is a Unix domain socket at `runtime_dir/aftersight.sock`
+//!   (`api.sock` on Linux),
 //!   created mode `0600` under a mode `0700` directory. The peer uid must match
 //!   this process.
 //! - Optional TCP binds to `127.0.0.1` only. A `Host` other than `127.0.0.1:<port>`
@@ -56,6 +57,7 @@ mod settings_handle;
 mod start_failure;
 mod state;
 mod token;
+mod unlock;
 mod wire;
 mod write_routes;
 
@@ -69,6 +71,7 @@ pub use aftersight_config::{
 /// NFKC plus hidden-character stripping, the same pass the chat engine uses
 /// before it wraps captured text.
 pub use aftersight_llm::ask::normalize as normalize_captured;
+pub use aftersight_platform::{ExposeSecret, SecretString};
 pub use audio_routes::{
     recording_possible, AudioConsentRequest, AudioConsentWindow, AudioControls, AudioGrants,
     AudioModeRequest, AudioPermissionKind, AudioPermissionRequest, AudioPlatform, AudioPreviewBody,
@@ -137,6 +140,11 @@ pub use start_failure::{
 };
 pub use state::{ApiDeps, AppState};
 pub use token::{issue_token, mac_matches, parse_token, token_hmac, IssuedToken};
+pub use unlock::{
+    passphrase_is_set, read_passphrase, send_passphrase, unlock_socket_beside, write_reply,
+    UnlockError, UnlockReply, MAX_PASSPHRASE_BYTES, UNLOCK_SOCKET_NAME, UNLOCK_TIMEOUT,
+    WRONG_DELAY,
+};
 pub use wire::{
     AppCount, AppList, AudioPatch, CapturePatch, CheckStatus, CreateTokenRequest, CreatedToken,
     DoctorCheck, DoctorCheckId, DoctorReport, ExportRequest, ExportStarted, ForgetLast,

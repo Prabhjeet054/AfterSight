@@ -63,6 +63,10 @@ pub enum Command {
     Doctor(DoctorArgs),
     /// Start the MCP server on stdio.
     Mcp,
+    /// Linux passphrase mode: type the passphrase the daemon is waiting for.
+    /// It is read from the terminal with echo off, never from arguments or
+    /// the environment, and never remembered.
+    Unlock(UnlockArgs),
     /// Write a decrypted, unencrypted copy of a time range to a directory.
     Export(ExportArgs),
     /// Audio capture: status, enable, disable, mute, unmute.
@@ -429,4 +433,14 @@ mod tests {
         assert!(parse(&["export", "--from", "1h ago", "--to", "now", "--out", "x"]).is_ok());
         assert!(parse(&["export", "--from", "1h ago", "--out", "x"]).is_err());
     }
+}
+
+/// `aftersight unlock`.
+#[derive(Debug, clap::Args)]
+pub struct UnlockArgs {
+    /// Read the passphrase from stdin instead of the terminal (one line).
+    /// For scripted setups only; anything that stores the passphrase
+    /// defeats passphrase mode.
+    #[arg(long)]
+    pub stdin: bool,
 }

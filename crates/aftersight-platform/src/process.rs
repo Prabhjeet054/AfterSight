@@ -5,7 +5,7 @@
 //! what is acceptable; implementations only report.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A verified code signer.
 ///
@@ -65,4 +65,39 @@ pub trait ProcessIdentity: Send + Sync {
     ///
     /// The process table could not be read.
     fn tcp_listeners(&self, addr: SocketAddr) -> Result<Vec<u32>, ProcessError>;
+
+    /// The system package that installed the executable `path`, as
+    /// `manager:package` (`dpkg:ollama`, `rpm:ollama`, `pacman:ollama`).
+    ///
+    /// Linux only, where there is no code signer: reported only when the file
+    /// and every directory above it are owned by root and not writable by
+    /// group or others, so no process of this user can have replaced it.
+    /// `None` on macOS and Windows, which report [`code_signer`](Self::code_signer).
+    fn package_owner(&self, path: &Path) -> Option<String> {
+        let _ = path;
+        None
+    }
+
+    /// `path` is a file that only root can have put there: it and every
+    /// directory above it are owned by root and not writable by group or
+    /// others. Always `false` on macOS and Windows.
+    fn root_controlled(&self, path: &Path) -> bool {
+        let _ = path;
+        false
+    }
+
+    /// System accounts other than this user's that hold a TCP socket
+    /// listening on `addr`'s port (bound to `addr`'s address or a wildcard),
+    /// by account name. A system account (uid below the login UID_MIN, not
+    /// root) can only be created and run as by root, so its name says who
+    /// started the listener even though the process cannot be inspected.
+    /// Empty on macOS and Windows.
+    ///
+    /// # Errors
+    ///
+    /// The socket table could not be read.
+    fn tcp_listener_accounts(&self, addr: SocketAddr) -> Result<Vec<String>, ProcessError> {
+        let _ = addr;
+        Ok(Vec::new())
+    }
 }

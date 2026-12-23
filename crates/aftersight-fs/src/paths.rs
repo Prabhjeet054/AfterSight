@@ -21,8 +21,42 @@ const SYNCED_LOCATION: &str = "data directory must not live in Documents or Desk
 #[cfg(windows)]
 const ONEDRIVE_LOCATION: &str =
     "data directory must not live in a OneDrive folder; use %LOCALAPPDATA%\\Aftersight";
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 const NETWORK_LOCATION: &str = "data directory must be on a local disk, not a network share";
+#[cfg(target_os = "linux")]
+const FUSE_LOCATION: &str =
+    "data directory must not be on a FUSE file system (sshfs, rclone, a sync client); \
+     use ~/.local/share/aftersight on a local disk";
+#[cfg(target_os = "linux")]
+const WORLD_WRITABLE_LOCATION: &str =
+    "data directory must not be under a directory other users can write to";
+
+/// The API socket's file name in [`AppPaths::runtime_dir`]: `api.sock` in
+/// `$XDG_RUNTIME_DIR/aftersight` on Linux (ADR 0043 As built), the Phase 0
+/// `aftersight.sock` elsewhere.
+#[cfg(target_os = "linux")]
+pub const API_SOCKET_NAME: &str = "api.sock";
+/// The API socket's file name in [`AppPaths::runtime_dir`]: `api.sock` in
+/// `$XDG_RUNTIME_DIR/aftersight` on Linux (ADR 0043 As built), the Phase 0
+/// `aftersight.sock` elsewhere.
+#[cfg(not(target_os = "linux"))]
+pub const API_SOCKET_NAME: &str = "aftersight.sock";
+
+/// `statfs.f_type` magic numbers of network file systems (Linux).
+#[cfg(target_os = "linux")]
+const NETWORK_FS_MAGIC: [i64; 8] = [
+    0x6969,      // NFS
+    0x517B,      // SMB
+    0xFF53_4D42, // CIFS
+    0xFE53_4D42, // SMB2
+    0x7375_7245, // Coda
+    0x5346_414F, // AFS
+    0x00C3_6400, // Ceph
+    0x0102_1997, // 9P
+];
+/// `statfs.f_type` of FUSE (sshfs, rclone, gocryptfs, sync clients).
+#[cfg(target_os = "linux")]
+const FUSE_MAGIC: i64 = 0x6573_5546;
 
 /// Resolved Aftersight directories.
 ///
@@ -45,6 +79,14 @@ impl AppPaths {
     /// `~/Library/Logs/Aftersight`. Fails when `HOME` is unset or when the data
     /// directory would sit inside `~/Documents` or `~/Desktop`.
     ///
+    /// On Linux `data_dir` is `$XDG_DATA_HOME/aftersight` (only when that is
+    /// an absolute path, as the XDG spec requires), else
+    /// `~/.local/share/aftersight`; `logs_dir` is `<data_dir>/logs`; and
+    /// `runtime_dir` (the API socket) is `$XDG_RUNTIME_DIR/aftersight`, or
+    /// `<data_dir>/run` when the session has no runtime directory (a
+    /// headless login without `pam_systemd`). Network, FUSE and
+    /// world-writable locations are refused ([`reject_synced_location`]).
+    ///
     /// On Windows `data_dir` is `%LOCALAPPDATA%\Aftersight` (never roaming)
     /// and `logs_dir` is `<data_dir>\logs`.
     pub fn system() -> Result<Self, CoreError> {
@@ -58,7 +100,26 @@ impl AppPaths {
             reject_synced_location(&paths.data_dir)?;
             Ok(paths)
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        {
+            let absolute_env = |name: &str| {
+                std::env::var_os(name)
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute())
+                    .map(|path| normalize(&path))
+            };
+            let data_home = match absolute_env("XDG_DATA_HOME") {
+                Some(data_home) => data_home,
+                None => home_dir()?.join(".local").join("share"),
+            };
+            let mut paths = Self::linux_layout(&data_home);
+            if let Some(runtime) = absolute_env("XDG_RUNTIME_DIR") {
+                paths.runtime_dir = runtime.join("aftersight");
+            }
+            reject_synced_location(&paths.data_dir)?;
+            Ok(paths)
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             let home = std::env::var_os("HOME").filter(|value| !value.is_empty());
             let Some(home) = home else {
@@ -137,7 +198,27 @@ impl AppPaths {
         }
     }
 
-    #[cfg(not(windows))]
+    /// `root` is a home directory: `<root>/.local/share/aftersight`, with the
+    /// runtime directory inside it (tests; [`system`](Self::system) moves it
+    /// to `$XDG_RUNTIME_DIR`).
+    #[cfg(target_os = "linux")]
+    fn layout(root: PathBuf) -> Self {
+        Self::linux_layout(&root.join(".local").join("share"))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn linux_layout(data_home: &Path) -> Self {
+        let data_dir = data_home.join("aftersight");
+        Self {
+            config_dir: data_dir.clone(),
+            media_dir: data_dir.join("media"),
+            runtime_dir: data_dir.join("run"),
+            logs_dir: data_dir.join("logs"),
+            data_dir,
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
     fn layout(root: PathBuf) -> Self {
         let data_dir = root.join("Library").join("Application Support").join("Aftersight");
         let logs_dir = root.join("Library").join("Logs").join("Aftersight");
@@ -160,6 +241,8 @@ pub fn reject_synced_location(data_dir: &Path) -> Result<(), CoreError> {
     let absolute = lexical_absolute(data_dir)?;
     #[cfg(windows)]
     reject_windows_location(&absolute)?;
+    #[cfg(target_os = "linux")]
+    reject_linux_location(&absolute)?;
     if location_is_synced(&absolute)? {
         return Err(CoreError::io(SYNCED_LOCATION));
     }
@@ -237,6 +320,57 @@ fn reject_windows_location(absolute: &Path) -> Result<(), CoreError> {
         }
     }
     Ok(())
+}
+
+/// Linux: network and FUSE file systems (`statfs` magic of the nearest
+/// existing ancestor), and any existing ancestor that other users can write
+/// to without the sticky bit (they could rename the data directory away and
+/// put their own in its place). `/tmp` (sticky) is allowed: the directory
+/// itself is still created `0700` and owner-checked.
+#[cfg(target_os = "linux")]
+fn reject_linux_location(absolute: &Path) -> Result<(), CoreError> {
+    match statfs_magic(absolute) {
+        Some(FUSE_MAGIC) => return Err(CoreError::io(FUSE_LOCATION)),
+        Some(magic) if NETWORK_FS_MAGIC.contains(&magic) => {
+            return Err(CoreError::io(NETWORK_LOCATION));
+        }
+        _ => {}
+    }
+    if world_writable_ancestor(absolute).is_some() {
+        return Err(CoreError::io(WORLD_WRITABLE_LOCATION));
+    }
+    Ok(())
+}
+
+/// The `statfs` type of the nearest existing ancestor of `path`.
+#[cfg(target_os = "linux")]
+fn statfs_magic(path: &Path) -> Option<i64> {
+    let existing = path.ancestors().find(|ancestor| ancestor.exists())?;
+    let stat = rustix::fs::statfs(existing).ok()?;
+    #[allow(clippy::useless_conversion, clippy::unnecessary_cast)]
+    Some(stat.f_type as i64)
+}
+
+/// `Some(true)` when `path` (or its nearest existing ancestor) is on a
+/// network or FUSE file system. `None` when nothing could be read.
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn network_mount(path: &Path) -> Option<bool> {
+    let magic = statfs_magic(path)?;
+    Some(magic == FUSE_MAGIC || NETWORK_FS_MAGIC.contains(&magic))
+}
+
+/// The nearest existing ancestor of `path` (symlinks resolved) that group or
+/// other can write to without the sticky bit.
+#[cfg(target_os = "linux")]
+fn world_writable_ancestor(path: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let existing = path.ancestors().find(|ancestor| ancestor.exists())?;
+    let resolved = existing.canonicalize().ok()?;
+    resolved.ancestors().find_map(|ancestor| {
+        let mode = std::fs::metadata(ancestor).ok()?.permissions().mode();
+        (mode & 0o002 != 0 && mode & 0o1000 == 0).then(|| ancestor.to_path_buf())
+    })
 }
 
 fn home_dir() -> Result<PathBuf, CoreError> {

@@ -41,6 +41,10 @@ pub(crate) fn keystore(data_dir: &Path) -> Arc<dyn KeyStore> {
     Arc::new(WindowsKeyStore::new(data_dir))
 }
 
+pub(crate) fn passphrase_key_exists(_data_dir: &Path) -> bool {
+    false
+}
+
 pub(crate) fn secure_perms() -> Arc<dyn SecurePerms> {
     Arc::new(WindowsPerms::new())
 }

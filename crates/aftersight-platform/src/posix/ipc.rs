@@ -11,8 +11,6 @@ use std::io::ErrorKind;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use rustix::fs::Mode;
-use rustix::process::umask;
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::ipc::{
@@ -95,23 +93,26 @@ fn clear_stale(path: &Path) -> Result<(), IpcError> {
 impl IpcTransport for UnixIpc {
     fn bind(&self, name: &str) -> Result<IpcListener, IpcError> {
         let path = self.path(name)?;
-        // `umask` applies to the whole process. Overlapping binds would restore
-        // it before the other `bind` and create a socket that is not `0600`.
-        static UMASK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _umask_guard = UMASK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         aftersight_fs::ensure_private_dir(&self.dir)
             .map_err(|_| IpcError::Unsafe("the endpoint directory could not be made private"))?;
         clear_stale(&path)?;
-        let previous = umask(Mode::from_raw_mode(0o177));
-        let bound = UnixListener::bind(&path);
-        let _ = umask(previous);
-        let listener = bound.map_err(|err| match err.kind() {
+        let listener = UnixListener::bind(&path).map_err(|err| match err.kind() {
             // Another process bound between the check and the bind.
             ErrorKind::AddrInUse => IpcError::InUse,
             _ => io(err),
         })?;
+        // `chmod` after the bind, not a `umask` around it: `umask` is
+        // process-wide, and other threads creating directories meanwhile
+        // would get them without the search bit. Until the chmod the socket
+        // is reachable only through the `0700` directory checked above, so
+        // only this user can connect (and the accept loop checks the uid).
         let meta = fs::symlink_metadata(&path).map_err(io)?;
-        if meta.permissions().mode() & 0o777 != 0o600 {
+        if !meta.file_type().is_socket() || meta.uid() != me() {
+            return Err(IpcError::Unsafe("the endpoint changed during the bind"));
+        }
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(io)?;
+        let meta = fs::symlink_metadata(&path).map_err(io)?;
+        if !meta.file_type().is_socket() || meta.permissions().mode() & 0o777 != 0o600 {
             let _ = fs::remove_file(&path);
             return Err(IpcError::Unsafe("the socket was not created mode 0600"));
         }

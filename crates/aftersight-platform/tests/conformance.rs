@@ -149,6 +149,14 @@ const CHILD_MODE: &str = "AFTERSIGHT_CONFORMANCE_MODE";
 const CHILD_WINDOWS_DIR: &str = "AFTERSIGHT_CONFORMANCE_WINDOWS_DIR";
 #[cfg(windows)]
 const CHILD_WINDOWS_BACKEND: &str = "AFTERSIGHT_CONFORMANCE_WINDOWS_BACKEND";
+/// Linux: the data dir of a `PassphraseKeyStore` (unlocked with
+/// [`TEST_PASSPHRASE`]), or the `app` attribute of a `SecretServiceStore`.
+#[cfg(target_os = "linux")]
+const CHILD_PASSPHRASE_DIR: &str = "AFTERSIGHT_CONFORMANCE_PASSPHRASE_DIR";
+#[cfg(target_os = "linux")]
+const CHILD_SECRET_APP: &str = "AFTERSIGHT_CONFORMANCE_SECRET_APP";
+#[cfg(target_os = "linux")]
+const TEST_PASSPHRASE: &str = "conformance passphrase, not a real one";
 
 /// Runs the child half of the restart test in a new process and returns its
 /// one result line.
@@ -181,6 +189,19 @@ fn keystore_child_process() {
                 Path::new(&dir),
                 std::env::var(CHILD_WINDOWS_BACKEND).as_deref() == Ok("dpapi"),
             ))
+        }
+        #[cfg(target_os = "linux")]
+        _ if std::env::var_os(CHILD_PASSPHRASE_DIR).is_some() => {
+            let dir = std::env::var_os(CHILD_PASSPHRASE_DIR).expect("dir");
+            let store = aftersight_platform::PassphraseKeyStore::new(Path::new(&dir));
+            let passphrase = aftersight_platform::SecretString::from(TEST_PASSPHRASE.to_owned());
+            store.unlock(&passphrase, soon()).expect("unlock");
+            Box::new(store)
+        }
+        #[cfg(target_os = "linux")]
+        _ if std::env::var_os(CHILD_SECRET_APP).is_some() => {
+            let app = std::env::var(CHILD_SECRET_APP).expect("app");
+            Box::new(aftersight_platform::SecretServiceStore::with_app(&app))
         }
         _ => return,
     };
@@ -221,6 +242,101 @@ fn the_master_key_survives_a_process_restart() {
     let store = FileKeyStore::new(dir.path());
     restart_contract(&[(CHILD_DIR, &path)], &|| store.delete_master().expect("delete"));
     assert_eq!(store.created(), 1, "one key over four processes");
+}
+
+/// Linux passphrase mode: the contract once unlocked, Locked (never a new
+/// key) while locked, and the key across processes.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_passphrase_keystore_meets_the_contract_and_survives_a_restart() {
+    use aftersight_platform::{KeyStoreKind, PassphraseKeyStore, SecretString};
+    let passphrase = || SecretString::from(TEST_PASSPHRASE.to_owned());
+    let dir = tempfile::tempdir().expect("temp");
+    let store = PassphraseKeyStore::new(dir.path());
+    assert_eq!(store.kind(), KeyStoreKind::Passphrase);
+    store.unlock(&passphrase(), soon()).expect("unlock");
+    keystore_contract(&store);
+
+    let dir = tempfile::tempdir().expect("temp");
+    let store = PassphraseKeyStore::new(dir.path());
+    let blob = aftersight_platform::passphrase_blob_path(dir.path());
+    let created = || u32::from(blob.exists());
+    locked_contract(
+        &store,
+        &|locked| {
+            if locked {
+                store.lock();
+            } else {
+                store.unlock(&passphrase(), soon()).expect("unlock");
+            }
+        },
+        &created,
+    );
+
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().to_str().expect("utf-8 temp dir").to_owned();
+    let store = PassphraseKeyStore::new(dir.path());
+    store.unlock(&passphrase(), soon()).expect("unlock");
+    restart_contract(&[(CHILD_PASSPHRASE_DIR, &path)], &|| store.delete_master().expect("delete"));
+}
+
+/// Linux: the Secret Service (gnome-keyring, KWallet, KeePassXC) on the
+/// session bus, under a conformance-only `app` attribute. Needs an unlocked
+/// default collection; `docs/testing/linux-platform.md` runs it headless
+/// with `dbus-run-session` and `gnome-keyring-daemon --unlock`.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs a Secret Service with an unlocked default collection"]
+fn the_secret_service_meets_the_contract_and_survives_a_restart() {
+    use aftersight_platform::{KeyStoreKind, SecretServiceStore};
+    let app = format!("aftersight-conformance-{}", std::process::id());
+    let store = SecretServiceStore::with_app(&app);
+    assert!(store.service_present(), "no Secret Service on this session bus");
+    assert_eq!(store.kind(), KeyStoreKind::SecretService);
+    struct Cleanup<'a>(&'a SecretServiceStore);
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            let _ = self.0.delete_master();
+        }
+    }
+    let _cleanup = Cleanup(&store);
+    keystore_contract(&store);
+    restart_contract(&[(CHILD_SECRET_APP, &app)], &|| store.delete_master().expect("delete"));
+}
+
+/// Linux: a locked default collection is Locked; load, create and delete
+/// fail closed; the store asks the service to unlock (a headless
+/// gnome-keyring has no prompter and dismisses it: still Locked). Leaves the
+/// collection locked, so it runs last, in a throwaway session.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "locks the default Secret Service collection; run in a throwaway session"]
+fn a_locked_secret_service_collection_never_gets_a_new_key() {
+    let app = format!("aftersight-conformance-locked-{}", std::process::id());
+    let store = aftersight_platform::SecretServiceStore::with_app(&app);
+    let key = store.load_or_create_master(soon()).expect("create while unlocked");
+    store.lock_collection().expect("lock");
+    assert_eq!(store.is_available(), Availability::Locked);
+    assert_eq!(store.load_master(soon()).err(), Some(KeyStoreError::Locked));
+    assert_eq!(store.load_or_create_master(soon()).err(), Some(KeyStoreError::Locked));
+    assert_eq!(store.delete_master(), Err(KeyStoreError::Locked));
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(store.is_available(), Availability::Locked, "still locked: no prompt answered");
+    assert_eq!(store.load_or_create_master(soon()).err(), Some(KeyStoreError::Locked));
+    drop(key);
+}
+
+/// Linux without a Secret Service: Missing, and nothing is created.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs a session with no Secret Service (DBUS_SESSION_BUS_ADDRESS unset)"]
+fn no_secret_service_is_missing_and_creates_nothing() {
+    let store = aftersight_platform::SecretServiceStore::with_app("aftersight-conformance-absent");
+    assert!(!store.service_present());
+    assert_eq!(store.is_available(), Availability::Missing);
+    assert_eq!(store.load_master(soon()).err(), Some(KeyStoreError::Missing));
+    assert!(matches!(store.load_or_create_master(soon()), Err(KeyStoreError::Unsupported(_))));
+    assert_eq!(store.is_available(), Availability::Missing);
 }
 
 #[cfg(target_os = "macos")]
@@ -333,6 +449,10 @@ fn perms_contract(perms: &dyn SecurePerms) {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).expect("chmod");
     };
     let root = tempfile::tempdir().expect("temp");
+    // The temporary root follows the umask: with Debian's `002` for users
+    // with their own group it is group-writable, which `verify` rightly
+    // reports. Pin it, so the checks below see only what secure_dir made.
+    set(root.path(), 0o700);
 
     // New nested directories: owner-only, verified secure.
     let data = root.path().join("data/nested");
@@ -487,6 +607,27 @@ fn network_and_onedrive_data_dirs_are_refused_with_guidance() {
     let data = aftersight_platform::local_data_dir().expect("LocalAppData");
     assert!(data.ends_with("Aftersight"));
     assert!(!data.to_string_lossy().to_lowercase().contains("roaming"), "{}", data.display());
+}
+
+/// Linux: data directories under a world-writable (not sticky) directory are
+/// refused with guidance; a network or FUSE mount is refused the same way
+/// (statfs magic; exercised on a real mount in docs/testing/linux-platform.md).
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_refuses_world_writable_and_network_locations() {
+    use std::os::unix::fs::PermissionsExt;
+    let perms = aftersight_platform::secure_perms();
+    let temp = tempfile::tempdir().expect("temp");
+    let open = temp.path().join("shared");
+    std::fs::create_dir(&open).expect("dir");
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).expect("chmod");
+    let refused = perms.secure_dir(&open.join("aftersight")).expect_err("refused");
+    assert!(matches!(refused, aftersight_platform::PermError::Location(_)), "{refused:?}");
+    assert!(refused.to_string().contains("other users can write"), "{refused}");
+    if let Ok(mount) = std::env::var("AFTERSIGHT_CONFORMANCE_NETWORK_DIR") {
+        let refused = perms.secure_dir(&Path::new(&mount).join("aftersight")).expect_err("network");
+        assert!(refused.to_string().contains("network or FUSE"), "{refused}");
+    }
 }
 
 #[test]
@@ -795,7 +936,7 @@ fn this_process_is_identified() {
         std::fs::canonicalize(std::env::current_exe().expect("exe")).expect("exe")
     );
     assert_eq!(identity.code_signer(me), None, "a test binary has no Developer ID");
-    if cfg!(any(target_os = "macos", windows)) {
+    if cfg!(any(target_os = "macos", windows, target_os = "linux")) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let pids = identity.tcp_listeners(listener.local_addr().expect("addr")).expect("table");
         assert_eq!(pids, vec![me]);
@@ -831,6 +972,59 @@ fn a_launch_agent_installs_and_uninstalls_without_launchctl() {
 
 /// Testing 05 item 7: the Run-key item leaves nothing behind. Uses a test key
 /// under HKCU\Software\Aftersight\Test, never the real Run key.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_systemd_unit_and_an_xdg_entry_install_and_uninstall_without_systemctl() {
+    use aftersight_platform::{Autostart, SystemdUnit, XdgAutostart};
+    let dir = tempfile::tempdir().expect("temp");
+    let units = dir.path().join("systemd/user");
+    let data = dir.path().join("data/aftersight");
+    let unit = SystemdUnit::in_dirs(
+        "com.aftersight.conformance",
+        Path::new("/opt/Aftersight/aftersightd"),
+        &units,
+        &data,
+        false,
+    )
+    .expect("unit");
+    assert!(!unit.is_installed());
+    unit.install().expect("install");
+    assert!(unit.is_installed());
+    assert!(data.is_dir(), "ReadWritePaths= needs the data dir to exist");
+    let text = std::fs::read_to_string(unit.unit_path()).expect("unit");
+    assert!(text.contains("ProtectSystem=strict") && text.contains("NoNewPrivileges=yes"));
+    unit.install().expect("install again replaces");
+    unit.uninstall().expect("uninstall");
+    assert!(!unit.is_installed());
+    unit.uninstall().expect("uninstalling nothing is success");
+
+    let autostart = dir.path().join("autostart");
+    let tray = XdgAutostart::in_dir(
+        "com.aftersight.tray",
+        "Aftersight",
+        Path::new("/opt/Aftersight/aftersight"),
+        &autostart,
+    )
+    .expect("entry");
+    tray.install().expect("install");
+    let entry = std::fs::read_to_string(tray.entry_path()).expect("entry");
+    assert!(
+        entry.starts_with("[Desktop Entry]\n")
+            && entry.contains("Exec=\"/opt/Aftersight/aftersight\"")
+    );
+    tray.uninstall().expect("uninstall");
+    assert!(!tray.is_installed());
+    assert_eq!(std::fs::read_dir(&autostart).expect("dir").count(), 0, "no temp files left");
+    assert!(matches!(
+        aftersight_platform::autostart_with(
+            "com.aftersight.x",
+            Path::new("/x"),
+            aftersight_platform::AutostartMethod::LogonTask
+        ),
+        Err(aftersight_platform::AutostartError::Unsupported(_))
+    ));
+}
+
 #[cfg(windows)]
 #[test]
 fn a_run_key_item_installs_and_uninstalls_without_residue() {

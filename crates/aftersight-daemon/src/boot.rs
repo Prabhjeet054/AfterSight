@@ -44,6 +44,10 @@ pub async fn run(paths: &AppPaths) -> Result<(), CoreError> {
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
+        #[cfg(target_os = "linux")]
+        if open_linux_key(paths, &settings).await? == KeyOutcome::Stopped {
+            return Ok(());
+        }
         let quality = u8::try_from(settings.capture.jpeg_quality).unwrap_or(70);
         if !settings.capture.enabled {
             let supervisor = Supervisor::new(CaptureState::Stopped(StopReason::Disabled), quality);
@@ -51,6 +55,78 @@ pub async fn run(paths: &AppPaths) -> Result<(), CoreError> {
             return wait_for_stop().await;
         }
         Err(CoreError::config("capture runs on macOS and Windows"))
+    }
+}
+
+/// Whether the Linux key opened or a stop signal came first.
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+enum KeyOutcome {
+    Opened,
+    Stopped,
+}
+
+/// Linux: opens the master key from the store `platform.linux.keystore`
+/// names (an existing passphrase-wrapped key always wins), with the same
+/// fail-closed rules as macOS and Windows: never a new key for a keyed data
+/// directory, nothing created while the store is locked. In passphrase mode
+/// it first waits on `unlock.sock` for the passphrase (`aftersight unlock`
+/// or the desktop app), or for a stop signal. Capture on Linux (ADR 0045)
+/// starts after this.
+#[cfg(target_os = "linux")]
+async fn open_linux_key(paths: &AppPaths, settings: &Settings) -> Result<KeyOutcome, CoreError> {
+    use aftersight_config::LinuxKeystore;
+    use aftersight_platform::{LinuxKeyStoreMode, PassphraseKeyStore};
+
+    let preferred = match settings.platform.linux.keystore {
+        LinuxKeystore::SecretService => LinuxKeyStoreMode::SecretService,
+        LinuxKeystore::Passphrase => LinuxKeyStoreMode::Passphrase,
+    };
+    let data_dir = paths.data_dir();
+    let mode = LinuxKeyStoreMode::for_data_dir(data_dir, preferred);
+    let store: std::sync::Arc<dyn aftersight_platform::KeyStore> = match mode {
+        LinuxKeyStoreMode::Passphrase => {
+            if !PassphraseKeyStore::exists(data_dir) && has_keyed_data(data_dir) {
+                // A new passphrase would make a new key for keyed data.
+                record_start_failure(
+                    paths.runtime_dir(),
+                    aftersight_api::StartFailureKind::KeyMissing,
+                    None,
+                );
+                return Err(CoreError::crypto(
+                    "the master key is missing and the data directory holds encrypted data; \
+                     no new key was created",
+                ));
+            }
+            let store = PassphraseKeyStore::new(data_dir);
+            tokio::select! {
+                waited = crate::unlock::wait_for_passphrase(paths.runtime_dir(), &store) => waited?,
+                stopped = wait_for_stop() => {
+                    stopped?;
+                    return Ok(KeyOutcome::Stopped);
+                }
+            }
+            std::sync::Arc::new(store)
+        }
+        LinuxKeyStoreMode::SecretService => mode.store(data_dir),
+    };
+    let deadline = std::time::Instant::now() + KEYSTORE_DEADLINE;
+    // The stores block (D-Bus round trips, Argon2id): off the async workers.
+    let owned_dir = data_dir.to_path_buf();
+    let loaded = tokio::task::spawn_blocking(move || {
+        master_key(&owned_dir, &*store, deadline).map(|_master| ())
+    })
+    .await
+    .map_err(|_| CoreError::crypto("the key store did not answer"))?;
+    match loaded {
+        Ok(()) => {
+            clear_start_failure(paths.runtime_dir());
+            Ok(KeyOutcome::Opened)
+        }
+        Err((kind, err)) => {
+            record_start_failure(paths.runtime_dir(), kind, None);
+            Err(err)
+        }
     }
 }
 
@@ -115,8 +191,8 @@ pub(crate) fn record_start_failure(
     }
 }
 
-/// Removes the record once the API serves.
-#[cfg(any(target_os = "macos", windows, feature = "test-keystore"))]
+/// Removes the record once the API serves (Linux: once the key opens).
+#[cfg(any(target_os = "macos", windows, target_os = "linux", feature = "test-keystore"))]
 pub(crate) fn clear_start_failure(runtime_dir: &Path) {
     let path = runtime_dir.join(aftersight_api::START_FAILURE_FILE);
     if let Ok(meta) = std::fs::symlink_metadata(&path) {
