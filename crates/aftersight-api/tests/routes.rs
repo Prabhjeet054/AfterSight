@@ -15,7 +15,6 @@ use aftersight_db::{
     CaptureDb, FrameWrite, NopMediaCleanup, TextSource, WriterSecrets, DEFAULT_READER_COUNT,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::UnixStream;
 
 #[tokio::test]
 async fn routes_validate_tokens_settings_and_frames() {
@@ -314,7 +313,7 @@ async fn uds(path: &std::path::Path, request: &str) -> String {
 }
 
 async fn uds_bytes(path: &std::path::Path, request: &str) -> Vec<u8> {
-    let mut stream = UnixStream::connect(path).await.expect("uds");
+    let mut stream = connect_ipc(path).await;
     stream.write_all(request.as_bytes()).await.expect("write");
     let mut buf = Vec::new();
     let _ = stream.read_to_end(&mut buf).await;
@@ -333,7 +332,7 @@ async fn events_upgrade(path: &std::path::Path, token: &str) -> Vec<u8> {
     let request = format!(
         "GET /v1/events HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: aftersight, {token}\r\n\r\n"
     );
-    let mut stream = UnixStream::connect(path).await.expect("uds");
+    let mut stream = connect_ipc(path).await;
     stream.write_all(request.as_bytes()).await.expect("write");
     let mut buf = vec![0_u8; 2048];
     let n = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut buf))
@@ -352,4 +351,12 @@ fn json_string(response: &str, key: &str) -> String {
     } else {
         value[key].as_str().unwrap_or("").to_owned()
     }
+}
+
+/// Connects to the API endpoint `socket` through the platform transport: the
+/// Unix socket on macOS and Linux, the named pipe derived from it on Windows.
+async fn connect_ipc(socket: &std::path::Path) -> aftersight_platform::IpcStream {
+    let dir = socket.parent().expect("runtime dir");
+    let name = socket.file_name().and_then(|name| name.to_str()).expect("endpoint name");
+    aftersight_platform::ipc(dir).connect(name).await.expect("connect")
 }

@@ -7,9 +7,7 @@
 //!
 //! Layout: `manifest.json`, and `frames/<id>.json` with `frames/<id>.jpg`.
 
-use std::fs::{DirBuilder, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::time::Duration;
 
@@ -20,6 +18,7 @@ use crate::auth;
 use crate::cli::ExportArgs;
 use crate::exit::Failure;
 use crate::output::{self, JSON_VERSION};
+use crate::private_fs;
 use crate::time::{format_utc, now_ms};
 
 const WARNING: &str = "warning: the export is NOT encrypted. Anyone who can read the output \
@@ -55,9 +54,7 @@ pub async fn run(args: ExportArgs, json: bool) -> Result<(), Failure> {
     let client = auth::client(Scope::Admin).await?;
     prepare_dir(&args.out)?;
     let frames_dir = args.out.join("frames");
-    DirBuilder::new()
-        .mode(0o700)
-        .create(&frames_dir)
+    private_fs::make_private_dir(&frames_dir)
         .map_err(|_| Failure::error("the frames directory could not be created"))?;
     eprintln!("{WARNING}");
     if args.include_audio {
@@ -178,7 +175,7 @@ async fn copy_transcripts(
                 Some(path) => path.clone(),
                 None => {
                     let path = args.out.join("transcripts");
-                    DirBuilder::new().mode(0o700).create(&path).map_err(|_| {
+                    private_fs::make_private_dir(&path).map_err(|_| {
                         Failure::error("the transcripts directory could not be created")
                     })?;
                     dir = Some(path.clone());
@@ -208,7 +205,7 @@ async fn copy_transcripts(
                         Ok(ogg) => {
                             let audio = args.out.join("audio");
                             if !audio.exists() {
-                                DirBuilder::new().mode(0o700).create(&audio).map_err(|_| {
+                                private_fs::make_private_dir(&audio).map_err(|_| {
                                     Failure::error("the audio directory could not be created")
                                 })?;
                             }
@@ -251,15 +248,16 @@ where
 /// Creates `dir` with mode 0700, or accepts an empty directory we own and sets it to 0700.
 fn prepare_dir(dir: &Path) -> Result<(), Failure> {
     match std::fs::symlink_metadata(dir) {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            DirBuilder::new().mode(0o700).create(dir).map_err(|_| {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => private_fs::make_private_dir(dir)
+            .map_err(|_| {
                 Failure::error("the output directory could not be created")
                     .with_fix("Check that its parent exists and is writable.")
-            })
-        }
+            }),
         Err(_) => Err(Failure::error("the output directory could not be read")),
-        Ok(meta) => {
-            if !meta.is_dir() || meta.uid() != aftersight_api::current_uid() {
+        Ok(_) => {
+            let mine = private_fs::inspect(dir, 0o077)
+                .is_some_and(|entry| entry.kind == private_fs::Kind::Dir && entry.mine);
+            if !mine {
                 return Err(Failure::usage(
                     "--out must be a new directory, or an empty directory you own",
                 ));
@@ -271,7 +269,7 @@ fn prepare_dir(dir: &Path) -> Result<(), Failure> {
             if !empty {
                 return Err(Failure::usage("--out is not empty; export never overwrites files"));
             }
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            private_fs::tighten(dir, true)
                 .map_err(|_| Failure::error("the output directory mode could not be set to 0700"))
         }
     }
@@ -279,11 +277,7 @@ fn prepare_dir(dir: &Path) -> Result<(), Failure> {
 
 /// Mode 0600 from creation, and never over an existing file.
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
+    let mut file = private_fs::create_private_file(path)
         .map_err(|_| Failure::error("an export file could not be created"))?;
     file.write_all(bytes)
         .and_then(|()| file.sync_all())
@@ -292,30 +286,35 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use super::{prepare_dir, write_private};
+    use crate::private_fs;
+
+    fn owner_only(path: &std::path::Path, loose_bits: u32) -> bool {
+        private_fs::inspect(path, loose_bits).is_some_and(|entry| entry.mine && !entry.loose)
+    }
 
     #[test]
-    fn files_are_0600_in_a_0700_directory_and_never_overwritten() {
+    fn files_are_owner_only_in_an_owner_only_directory_and_never_overwritten() {
         let root = tempfile::tempdir().expect("temp");
         let out = root.path().join("export");
         prepare_dir(&out).expect("create");
-        let mode = |path: &std::path::Path| {
-            std::fs::metadata(path).expect("meta").permissions().mode() & 0o777
-        };
-        assert_eq!(mode(&out), 0o700);
+        assert!(owner_only(&out, 0o077));
         let file = out.join("a.json");
         write_private(&file, b"{}").expect("write");
-        assert_eq!(mode(&file), 0o600);
+        assert!(owner_only(&file, 0o177));
         assert!(write_private(&file, b"[]").is_err(), "an existing file was overwritten");
         assert_eq!(std::fs::read(&file).expect("read"), b"{}");
         assert!(prepare_dir(&out).is_err(), "a non-empty directory was accepted");
         let empty = root.path().join("empty");
         std::fs::create_dir(&empty).expect("mkdir");
-        std::fs::set_permissions(&empty, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&empty, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+        }
         prepare_dir(&empty).expect("empty dir");
-        assert_eq!(mode(&empty), 0o700);
+        assert!(owner_only(&empty, 0o077));
         assert!(prepare_dir(&file).is_err(), "a file was accepted as --out");
     }
 }

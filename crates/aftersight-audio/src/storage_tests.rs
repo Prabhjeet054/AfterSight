@@ -17,7 +17,6 @@
 #![allow(clippy::case_sensitive_file_extension_comparisons)] // Only lowercase `.asm` is allowed.
 
 use std::io::Read;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -672,8 +671,10 @@ fn an_hour_of_continuous_speech_is_under_12_mb_on_disk() {
     }
     let sealed = files(&env.media);
     let bytes: u64 = sealed.iter().map(|path| std::fs::metadata(path).expect("meta").len()).sum();
-    let allocated: u64 =
-        sealed.iter().map(|path| std::fs::metadata(path).expect("meta").blocks() * 512).sum();
+    let allocated: u64 = sealed
+        .iter()
+        .map(|path| aftersight_fs::allocated_bytes(&std::fs::metadata(path).expect("meta")))
+        .sum();
     let database: u64 = files(&env.data)
         .iter()
         .filter(|path| !path.starts_with(&env.media))

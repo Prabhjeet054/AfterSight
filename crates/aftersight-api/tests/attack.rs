@@ -7,7 +7,6 @@
 
 use std::fs;
 use std::net::SocketAddr;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -28,7 +27,7 @@ use aftersight_db::{
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpStream, UnixStream};
+use tokio::net::TcpStream;
 
 const SAMPLES: usize = 1_000;
 const PACE: Duration = Duration::from_millis(60);
@@ -201,12 +200,13 @@ async fn a_65kb_body_is_413_and_the_burst_ends_in_429() {
 #[tokio::test]
 async fn the_socket_is_0600_and_another_uid_is_rejected() {
     let lab = Lab::open("uds", 0).await;
-    let mode = fs::metadata(&lab.socket).expect("sock").permissions().mode() & 0o777;
-    let parent =
-        fs::metadata(lab.socket.parent().expect("parent")).expect("dir").permissions().mode()
-            & 0o777;
-    assert_eq!(mode, 0o600);
-    assert_eq!(parent, 0o700);
+    // Owner-only (POSIX: 0600 socket in a 0700 directory, pinned by the
+    // platform conformance suite; Windows: the pipe's owner-only DACL).
+    let perms = aftersight_platform::secure_perms();
+    let socket = perms.verify(&lab.socket);
+    let parent = perms.verify(lab.socket.parent().expect("parent"));
+    assert!(socket.owner_only && socket.owned_by_current_user, "{socket:?}");
+    assert!(parent.owner_only && parent.owned_by_current_user, "{parent:?}");
     assert_eq!(lab.socket.file_name().and_then(|name| name.to_str()), Some(SOCKET_NAME));
     let transport = aftersight_platform::ipc(lab.socket.parent().expect("runtime dir"));
     let client = transport.connect(SOCKET_NAME).await.expect("connect");
@@ -241,68 +241,18 @@ async fn tcp_cannot_be_configured_to_bind_every_interface() {
     assert!(require_loopback(v6_loop).is_err());
 
     let lab = Lab::open("loopback", 0).await;
-    let listening = listening_addresses(lab.port);
-    assert!(listening.contains(&format!("127.0.0.1:{}", lab.port)), "{listening:?}");
-    assert!(listening.iter().all(|addr| addr.starts_with("127.0.0.1:")), "{listening:?}");
+    // `tcp_listeners` lists a socket bound to the address asked for or to a
+    // wildcard: listed for loopback and not for a TEST-NET address means
+    // bound to 127.0.0.1 only (a `0.0.0.0` or `[::]` bind would match both).
+    let identity = aftersight_platform::process_identity();
+    let me = std::process::id();
+    let loopback = SocketAddr::from(([127, 0, 0, 1], lab.port));
+    let elsewhere = SocketAddr::from(([192, 0, 2, 1], lab.port));
+    let on_loopback = identity.tcp_listeners(loopback).expect("listeners");
+    let on_elsewhere = identity.tcp_listeners(elsewhere).expect("listeners");
+    assert!(on_loopback.contains(&me), "{on_loopback:?}");
+    assert!(!on_elsewhere.contains(&me), "{on_elsewhere:?}");
     lab.shutdown().await;
-}
-
-/// Every TCP socket listening on `port`, as the kernel reports it. A wildcard
-/// bind shows as `0.0.0.0:port` or `[::]:port`.
-#[cfg(target_os = "macos")]
-fn listening_addresses(port: u16) -> Vec<String> {
-    let listed = std::process::Command::new("lsof")
-        .args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-Fn"])
-        .output()
-        .expect("lsof");
-    // `-Fn` prints one `n<address>` line per socket; `*` is the wildcard.
-    String::from_utf8_lossy(&listed.stdout)
-        .lines()
-        .filter_map(|line| line.strip_prefix('n'))
-        .map(|addr| addr.replacen('*', "0.0.0.0", 1))
-        .collect()
-}
-
-/// Every TCP socket listening on `port`, read from `/proc/net/tcp{,6}` so the
-/// check needs no external tool. A wildcard bind shows as `0.0.0.0:port` or
-/// `[::]:port`.
-#[cfg(target_os = "linux")]
-fn listening_addresses(port: u16) -> Vec<String> {
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-
-    // The kernel prints each 32-bit word of the address as the number it reads
-    // from memory, so its native-endian bytes are the address bytes.
-    fn address(hex: &str) -> IpAddr {
-        let words: Vec<[u8; 4]> = hex
-            .as_bytes()
-            .chunks(8)
-            .map(|word| {
-                let word = std::str::from_utf8(word).expect("hex");
-                u32::from_str_radix(word, 16).expect("hex").to_ne_bytes()
-            })
-            .collect();
-        if let [one] = words.as_slice() {
-            IpAddr::V4(Ipv4Addr::from(*one))
-        } else {
-            let bytes: [u8; 16] = words.concat().try_into().expect("16 bytes");
-            IpAddr::V6(Ipv6Addr::from(bytes))
-        }
-    }
-
-    const LISTEN: &str = "0A";
-    let mut found = Vec::new();
-    for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
-        let Ok(text) = fs::read_to_string(table) else { continue };
-        for row in text.lines().skip(1) {
-            let fields: Vec<&str> = row.split_whitespace().collect();
-            let (Some(local), Some(state)) = (fields.get(1), fields.get(3)) else { continue };
-            let Some((host, port_hex)) = local.split_once(':') else { continue };
-            if *state == LISTEN && u16::from_str_radix(port_hex, 16) == Ok(port) {
-                found.push(SocketAddr::new(address(host), port).to_string());
-            }
-        }
-    }
-    found
 }
 
 #[tokio::test]
@@ -487,12 +437,12 @@ impl Lab {
     }
 
     async fn uds(&self, request: &str) -> String {
-        let mut stream = UnixStream::connect(&self.socket).await.expect("uds");
+        let mut stream = connect_ipc(&self.socket).await;
         exchange(&mut stream, request.as_bytes()).await
     }
 
     async fn uds_timed(&self, request: &str) -> (Duration, String) {
-        let mut stream = UnixStream::connect(&self.socket).await.expect("uds");
+        let mut stream = connect_ipc(&self.socket).await;
         let started = Instant::now();
         let body = exchange(&mut stream, request.as_bytes()).await;
         (started.elapsed(), body)
@@ -588,4 +538,12 @@ fn relative_gap(means: &[f64]) -> f64 {
     let low = means.iter().copied().fold(f64::MAX, f64::min);
     let high = means.iter().copied().fold(0.0_f64, f64::max);
     (high - low) / low
+}
+
+/// Connects to the API endpoint `socket` through the platform transport: the
+/// Unix socket on macOS and Linux, the named pipe derived from it on Windows.
+async fn connect_ipc(socket: &std::path::Path) -> aftersight_platform::IpcStream {
+    let dir = socket.parent().expect("runtime dir");
+    let name = socket.file_name().and_then(|name| name.to_str()).expect("endpoint name");
+    aftersight_platform::ipc(dir).connect(name).await.expect("connect")
 }

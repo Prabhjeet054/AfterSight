@@ -56,6 +56,12 @@ pub(crate) fn keystore(_data_dir: &Path) -> Arc<dyn KeyStore> {
     Arc::new(MacKeychain::new())
 }
 
+/// `testing::make_symlink`.
+#[cfg(feature = "testing")]
+pub(crate) fn make_file_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
 pub(crate) fn passphrase_key_exists(_data_dir: &Path) -> bool {
     false
 }

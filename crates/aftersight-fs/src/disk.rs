@@ -20,3 +20,19 @@ pub fn disk_free_bytes(path: &Path) -> Result<u64, CoreError> {
     }
     free_bytes(path)
 }
+
+/// Bytes `meta`'s file occupies on disk: allocated 512-byte blocks on POSIX
+/// (a sparse or compressed file can be smaller than its length); the length
+/// on Windows.
+#[must_use]
+pub fn allocated_bytes(meta: &fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        meta.blocks().saturating_mul(512)
+    }
+    #[cfg(not(unix))]
+    {
+        meta.len()
+    }
+}

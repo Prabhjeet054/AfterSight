@@ -1,7 +1,6 @@
 //! The listeners, auth, and browser defenses against a temporary database.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 
 use aftersight_api::{current_uid, issue_token, serve, ApiConfig, ApiDeps, Scope, SOCKET_NAME};
@@ -13,7 +12,7 @@ use aftersight_db::{
     verify_audit_chain, CaptureDb, NopMediaCleanup, WriterSecrets, DEFAULT_READER_COUNT,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpStream, UnixStream};
+use tokio::net::TcpStream;
 use tokio::sync::watch;
 
 #[tokio::test]
@@ -69,10 +68,13 @@ async fn listeners_enforce_auth_host_and_the_audit_chain() {
     let socket = running.socket_path().expect("socket").to_path_buf();
     let port = running.tcp_port().expect("port");
 
-    let sock_mode = fs::metadata(&socket).expect("sock meta").permissions().mode() & 0o777;
-    let dir_mode = fs::metadata(&runtime).expect("dir meta").permissions().mode() & 0o777;
-    assert_eq!(sock_mode, 0o600);
-    assert_eq!(dir_mode, 0o700);
+    // Owner-only; the exact POSIX modes are pinned by the platform
+    // conformance suite.
+    let perms = aftersight_platform::secure_perms();
+    let sock = perms.verify(&socket);
+    let dir = perms.verify(&runtime);
+    assert!(sock.owner_only && sock.owned_by_current_user, "{sock:?}");
+    assert!(dir.owner_only && dir.owned_by_current_user, "{dir:?}");
     assert_eq!(socket.file_name().and_then(|name| name.to_str()), Some(SOCKET_NAME));
 
     let transport = aftersight_platform::ipc(socket.parent().expect("runtime dir"));
@@ -217,7 +219,7 @@ fn sample_health() -> HealthReport {
 }
 
 async fn uds(path: &std::path::Path, request: &str) -> String {
-    let mut stream = UnixStream::connect(path).await.expect("uds");
+    let mut stream = connect_ipc(path).await;
     exchange(&mut stream, request).await
 }
 
@@ -234,4 +236,12 @@ async fn exchange(
     let mut buf = Vec::new();
     let _ = stream.read_to_end(&mut buf).await;
     String::from_utf8_lossy(&buf).into_owned()
+}
+
+/// Connects to the API endpoint `socket` through the platform transport: the
+/// Unix socket on macOS and Linux, the named pipe derived from it on Windows.
+async fn connect_ipc(socket: &std::path::Path) -> aftersight_platform::IpcStream {
+    let dir = socket.parent().expect("runtime dir");
+    let name = socket.file_name().and_then(|name| name.to_str()).expect("endpoint name");
+    aftersight_platform::ipc(dir).connect(name).await.expect("connect")
 }

@@ -212,7 +212,9 @@ mod tests {
         std::fs::write(media.join("1.asm"), vec![0_u8; 300]).expect("frame");
         let outside = temp.path().join("outside");
         std::fs::write(&outside, vec![0_u8; 50_000]).expect("outside");
-        std::os::unix::fs::symlink(&outside, data.join("link")).expect("link");
+        // Windows refuses a symlink without Developer Mode: then the walk is
+        // checked without one.
+        let _ = aftersight_platform::testing::make_symlink(&outside, &data.join("link"));
         let storage = measure(&data, &data.join("media"));
         assert_eq!((storage.used_bytes, storage.media_bytes), (1_300, 300));
         assert!(!storage.partial);

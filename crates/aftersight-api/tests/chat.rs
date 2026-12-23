@@ -21,7 +21,6 @@ use aftersight_llm::ask::testing::{EchoProvider, MemoryFrame, MemoryHistory, Mem
 use aftersight_llm::{AnswerEngine, AskConfig};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::UnixStream;
 
 const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -503,7 +502,7 @@ async fn call(
     }
     request.push_str("Connection: close\r\n\r\n");
     request.push_str(body);
-    let mut stream = UnixStream::connect(socket).await.expect("connect");
+    let mut stream = connect_ipc(socket).await;
     stream.write_all(request.as_bytes()).await.expect("write");
     let mut raw = Vec::new();
     tokio::time::timeout(Duration::from_secs(30), stream.read_to_end(&mut raw))
@@ -562,4 +561,12 @@ fn health() -> tokio::sync::watch::Receiver<HealthReport> {
             recovery: None,
         }));
     receiver
+}
+
+/// Connects to the API endpoint `socket` through the platform transport: the
+/// Unix socket on macOS and Linux, the named pipe derived from it on Windows.
+async fn connect_ipc(socket: &std::path::Path) -> aftersight_platform::IpcStream {
+    let dir = socket.parent().expect("runtime dir");
+    let name = socket.file_name().and_then(|name| name.to_str()).expect("endpoint name");
+    aftersight_platform::ipc(dir).connect(name).await.expect("connect")
 }

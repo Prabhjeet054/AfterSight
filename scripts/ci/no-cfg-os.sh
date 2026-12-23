@@ -33,7 +33,6 @@ GRANDFATHERED=(
     "crates/aftersight-audio/Cargo.toml|1|P1: macOS-only ort (CoreML) and whisper-rs (Metal) build features; dependency selection, no code"
     "crates/aftersight-embed/Cargo.toml|1|P1: macOS-only ort (CoreML) build feature; dependency selection, no code"
     "crates/aftersight-embed/src/onnx.rs|3|P1: CoreML execution provider on Apple silicon (ADR 0036)"
-    "crates/aftersight-api/tests/attack.rs|2|P1 test helper: lists listening sockets with lsof (macOS) or /proc (Linux)"
 )
 
 pattern='target_os|target_family|(cfg!?|not|any|all)\((unix|windows)\b'

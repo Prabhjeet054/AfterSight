@@ -160,8 +160,15 @@ impl RawListener for UnixRaw {
                     Some(peer) if peer.user == UserId::Uid(self.uid) => {
                         return Ok(IpcStream::new(stream, Some(peer)));
                     }
-                    _ => drop(stream),
+                    Some(PeerIdentity { user: UserId::Uid(uid), pid, .. }) => {
+                        // Recorded for audit; nothing was read from it.
+                        tracing::warn!(peer_uid = uid, peer_pid = ?pid, "refused a connection from another user");
+                    }
+                    _ => {
+                        tracing::warn!("refused a connection whose peer the kernel did not report")
+                    }
                 }
+                drop(stream);
             }
         })
     }

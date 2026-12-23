@@ -41,6 +41,12 @@ pub(crate) fn keystore(data_dir: &Path) -> Arc<dyn KeyStore> {
     Arc::new(WindowsKeyStore::new(data_dir))
 }
 
+/// `testing::make_symlink`. Needs Developer Mode or the symlink privilege.
+#[cfg(feature = "testing")]
+pub(crate) fn make_file_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_file(target, link)
+}
+
 pub(crate) fn passphrase_key_exists(_data_dir: &Path) -> bool {
     false
 }

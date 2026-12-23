@@ -49,6 +49,17 @@ pub(crate) async fn wait_for_passphrase(
     );
     loop {
         let Ok(mut stream) = listener.accept().await else { continue };
+        // SO_PEERCRED (Linux): who asked, for the log. Never the passphrase.
+        if let Ok(peer) = aftersight_platform::ipc(runtime_dir).peer_identity(&stream) {
+            tracing::info!(
+                peer_user = ?peer.user,
+                peer_pid = ?peer.pid,
+                peer_exe = ?peer.exe_path,
+                "unlock connection"
+            );
+        } else {
+            tracing::info!("unlock connection; the peer was not reported");
+        }
         let reply = match read_passphrase(&mut stream).await {
             Ok(Some(passphrase)) => {
                 let worker = store.clone();

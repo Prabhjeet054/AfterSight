@@ -21,6 +21,10 @@ pub enum StartFailureKind {
     Settings,
     /// The keychain did not return the master key.
     Keychain,
+    /// There is no key store to keep the master key in (Linux: no Secret
+    /// Service on the session bus, and passphrase mode is not chosen). No
+    /// key was created.
+    NoKeyStore,
     /// Neither `secrets.db` nor the capture database opens with the master key.
     KeyMismatch,
     /// The keystore holds no master key but the data directory holds
@@ -76,7 +80,14 @@ impl StartFailure {
         let base = match self.kind {
             StartFailureKind::Settings => "The last start failed: settings.toml is invalid",
             StartFailureKind::Keychain => {
-                "The last start failed: the master key could not be read from the login keychain"
+                "The last start failed: the master key could not be read from the key store \
+                 (the login keychain on macOS, the Secret Service keyring on Linux); it is \
+                 locked or access was refused"
+            }
+            StartFailureKind::NoKeyStore => {
+                "The last start failed: there is no Secret Service in this session (no keyring \
+                 such as GNOME Keyring or KWallet is running), so the master key has nowhere to \
+                 be kept; no key was created"
             }
             StartFailureKind::KeyMismatch => {
                 "The last start failed: the master key in the keychain opens neither secrets.db \
@@ -116,8 +127,16 @@ impl StartFailure {
                  directory (unknown keys are refused, not ignored), then run `aftersight start`."
             }
             StartFailureKind::Keychain => {
-                "Unlock the login keychain and allow Aftersight to read the item \
-                 com.aftersight.master, then run `aftersight start`."
+                "macOS: unlock the login keychain and allow Aftersight to read the item \
+                 com.aftersight.master, then run `aftersight start`. Linux: unlock the login \
+                 keyring (the prompt the daemon asked for, or Passwords and Keys / KWallet \
+                 Manager); a waiting daemon continues by itself, with no new key."
+            }
+            StartFailureKind::NoKeyStore => {
+                "Start a Secret Service (GNOME Keyring, KWallet or KeePassXC with its Secret \
+                 Service on) and run `aftersight restart`; or set `keystore = \"passphrase\"` \
+                 under `[platform.linux]` in settings.toml, run `aftersight restart`, then \
+                 `aftersight unlock`."
             }
             StartFailureKind::KeyMismatch => {
                 "Restore the original com.aftersight.master item to the login keychain from a \
@@ -193,6 +212,7 @@ mod tests {
         for kind in [
             StartFailureKind::Settings,
             StartFailureKind::Keychain,
+            StartFailureKind::NoKeyStore,
             StartFailureKind::KeyMismatch,
             StartFailureKind::KeyMissing,
             StartFailureKind::KeyUnavailable,

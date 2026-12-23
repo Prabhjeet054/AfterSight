@@ -9,7 +9,6 @@
 //! tighten the runtime directory to 0700, tighten the socket to 0600, start
 //! the daemon, restart the daemon. None of them deletes anything.
 
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use aftersight_api::{CheckStatus, DoctorCheckId, Scope};
@@ -18,6 +17,7 @@ use crate::auth;
 use crate::cli::DoctorArgs;
 use crate::exit::{Exit, Failure};
 use crate::output::{self, Check, Repair, JSON_VERSION};
+use crate::private_fs::{self, Kind};
 use crate::service;
 use crate::term::clean;
 
@@ -153,15 +153,14 @@ fn finish(mut found: Findings, args: &DoctorArgs, json: bool) -> Result<(), Fail
 }
 
 fn check_dir(found: &mut Findings, dir: &Path) {
-    let me = aftersight_api::current_uid();
-    match std::fs::symlink_metadata(dir) {
-        Err(_) => found.push(
+    match private_fs::inspect(dir, 0o077) {
+        None => found.push(
             "runtime_dir",
             CheckStatus::Fail,
             format!("The runtime directory {} does not exist.", dir.display()),
             Some("Run `aftersight start`; the daemon creates it."),
         ),
-        Ok(meta) if !meta.is_dir() || meta.uid() != me => {
+        Some(entry) if entry.kind != Kind::Dir || !entry.mine => {
             found.push(
                 "runtime_dir",
                 CheckStatus::Fail,
@@ -170,20 +169,20 @@ fn check_dir(found: &mut Findings, dir: &Path) {
             );
             found.escalate(Exit::Permission);
         }
-        Ok(meta) if meta.mode() & 0o077 != 0 => {
+        Some(entry) if entry.loose => {
             found.push(
                 "runtime_dir",
                 CheckStatus::Fail,
                 format!(
-                    "{} has mode {:04o}; other users can reach the socket.",
+                    "{} has {}; other users can reach the socket.",
                     dir.display(),
-                    meta.mode() & 0o7777
+                    entry.describe()
                 ),
                 Some("Run `aftersight doctor --repair` to set it to 0700."),
             );
             found.fixes.push(Fix::ChmodDir(dir.to_path_buf()));
         }
-        Ok(_) => found.push(
+        Some(_) => found.push(
             "runtime_dir",
             CheckStatus::Ok,
             "The runtime directory is 0700 and yours.".to_owned(),
@@ -195,16 +194,16 @@ fn check_dir(found: &mut Findings, dir: &Path) {
 /// Checks the socket file; `false` when there is none (reported by the
 /// daemon check instead).
 fn check_socket(found: &mut Findings, socket: &Path) -> bool {
-    let me = aftersight_api::current_uid();
-    match std::fs::symlink_metadata(socket) {
-        Err(_) => return false,
-        Ok(meta) if !meta.file_type().is_socket() => found.push(
+    match private_fs::inspect(socket, 0o177) {
+        // Windows serves a named pipe: there is never a socket file.
+        None => return false,
+        Some(entry) if entry.kind != Kind::Socket => found.push(
             "socket",
             CheckStatus::Fail,
             format!("{} is not a socket.", socket.display()),
             Some("Move the file aside by hand, then run `aftersight restart`. Doctor will not remove it."),
         ),
-        Ok(meta) if meta.uid() != me => {
+        Some(entry) if !entry.mine => {
             found.push(
                 "socket",
                 CheckStatus::Fail,
@@ -213,16 +212,16 @@ fn check_socket(found: &mut Findings, socket: &Path) -> bool {
             );
             found.escalate(Exit::Permission);
         }
-        Ok(meta) if meta.mode() & 0o177 != 0 => {
+        Some(entry) if entry.loose => {
             found.push(
                 "socket",
                 CheckStatus::Fail,
-                format!("The socket has mode {:04o}, not 0600.", meta.mode() & 0o7777),
+                format!("The socket has {}, not 0600.", entry.describe()),
                 Some("Run `aftersight doctor --repair`, or `aftersight restart`."),
             );
             found.fixes.push(Fix::ChmodSocket(socket.to_path_buf()));
         }
-        Ok(_) => found.push("socket", CheckStatus::Ok, "The socket is 0600 and yours.".to_owned(), None),
+        Some(_) => found.push("socket", CheckStatus::Ok, "The socket is 0600 and yours.".to_owned(), None),
     }
     true
 }
@@ -295,16 +294,16 @@ fn ask(action: &str) -> Result<bool, ()> {
 
 fn apply(fix: &Fix) -> Result<(), Failure> {
     match fix {
-        Fix::ChmodDir(path) => chmod(path, 0o700),
-        Fix::ChmodSocket(path) => chmod(path, 0o600),
+        Fix::ChmodDir(path) => chmod(path, true),
+        Fix::ChmodSocket(path) => chmod(path, false),
         Fix::Start => service::start(),
         Fix::Restart => service::restart(),
     }
 }
 
-fn chmod(path: &Path, mode: u32) -> Result<(), Failure> {
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
-        .map_err(|_| Failure::error("the mode could not be changed"))
+/// `0700` for a directory, `0600` for the socket (Windows: owner-only DACL).
+fn chmod(path: &Path, dir: bool) -> Result<(), Failure> {
+    private_fs::tighten(path, dir).map_err(|_| Failure::error("the mode could not be changed"))
 }
 
 fn print_report(checks: &[Check], repairs: &[Repair], repairing: bool, no_fixes: bool) {
@@ -338,23 +337,33 @@ fn print_report(checks: &[Check], repairs: &[Repair], repairing: bool, no_fixes:
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
-    use super::{check_dir, Findings, Fix};
+    use super::{check_dir, Findings};
     use crate::exit::Exit;
+    use crate::private_fs;
 
     #[test]
+    fn a_tightened_runtime_dir_passes_with_no_fix() {
+        let dir = tempfile::tempdir().expect("temp");
+        private_fs::tighten(dir.path(), true).expect("tighten");
+        let mut found = Findings { checks: Vec::new(), fixes: Vec::new(), exit: Exit::Ok };
+        check_dir(&mut found, dir.path());
+        assert_eq!(found.checks[0].status, "ok");
+        assert!(found.fixes.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_loose_runtime_dir_fails_and_offers_only_a_chmod() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("temp");
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755))
             .expect("chmod");
         let mut found = Findings { checks: Vec::new(), fixes: Vec::new(), exit: Exit::Ok };
         check_dir(&mut found, dir.path());
         assert_eq!(found.checks[0].status, "fail");
-        assert_eq!(found.fixes, [Fix::ChmodDir(dir.path().to_path_buf())]);
+        assert_eq!(found.fixes, [super::Fix::ChmodDir(dir.path().to_path_buf())]);
         super::apply(&found.fixes[0]).expect("apply");
-        let mode = std::fs::metadata(dir.path()).expect("meta").permissions().mode() & 0o777;
-        assert_eq!(mode, 0o700);
+        assert!(!private_fs::inspect(dir.path(), 0o077).expect("entry").loose);
         let mut again = Findings { checks: Vec::new(), fixes: Vec::new(), exit: Exit::Ok };
         check_dir(&mut again, dir.path());
         assert_eq!(again.checks[0].status, "ok");

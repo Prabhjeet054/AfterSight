@@ -15,6 +15,8 @@
 //!   verify <dir>                       refuse or accept <dir> as a data folder
 //!   listeners <port>                   this user's processes and other users' system accounts on 127.0.0.1:<port>
 //!   autostart <label> <program> unit|install|uninstall|status   the systemd user unit
+//!   ipc-serve <dir> <name> <seconds>   bind <name> in <dir> (0700); print each accepted peer (SO_PEERCRED)
+//!   ipc-connect <dir> <name>           connect and print the server's line, or the refusal
 //! ```
 //!
 //! Exit codes: 0 success, 1 failure, 2 usage, 3 refused, locked or missing
@@ -88,6 +90,11 @@ mod probe {
                 Err(_) => usage(),
             },
             ["autostart", label, program, action] => autostart(label, Path::new(program), action),
+            ["ipc-serve", dir, name, secs] => match secs.parse() {
+                Ok(secs) => ipc_serve(Path::new(dir), name, Duration::from_secs(secs)).await,
+                Err(_) => usage(),
+            },
+            ["ipc-connect", dir, name] => ipc_connect(Path::new(dir), name).await,
             _ => usage(),
         }
     }
@@ -207,6 +214,73 @@ mod probe {
             Err(err) => {
                 println!("refused: {err}");
                 3
+            }
+        }
+    }
+
+    /// Serves `name` for `secs`: every accepted peer is printed with its
+    /// uid, pid and executable and sent one line. Refused peers (another
+    /// uid) are logged by the platform layer to stderr and never accepted.
+    async fn ipc_serve(dir: &Path, name: &str, secs: Duration) -> i32 {
+        let _ = tracing_subscriber::fmt().with_writer(std::io::stderr).try_init();
+        let ipc = aftersight_platform::ipc(dir);
+        let listener = match ipc.bind(name) {
+            Ok(listener) => listener,
+            Err(err) => {
+                println!("bind: {err}");
+                return 3;
+            }
+        };
+        println!("{} listening on {}", now(), listener.endpoint());
+        let until = tokio::time::Instant::now() + secs;
+        loop {
+            let Ok(accepted) = tokio::time::timeout_at(until, listener.accept()).await else {
+                println!("{} done", now());
+                return 0;
+            };
+            let Ok(mut stream) = accepted else { continue };
+            match ipc.peer_identity(&stream) {
+                Ok(peer) => println!(
+                    "{} accepted peer user={:?} pid={:?} exe={:?} same_user={}",
+                    now(),
+                    peer.user,
+                    peer.pid,
+                    peer.exe_path,
+                    peer.is_current_user()
+                ),
+                Err(err) => println!("{} accepted peer: {err}", now()),
+            }
+            let _ = tokio::io::AsyncWriteExt::write_all(&mut stream, b"hello\n").await;
+        }
+    }
+
+    async fn ipc_connect(dir: &Path, name: &str) -> i32 {
+        let ipc = aftersight_platform::ipc(dir);
+        let mut stream = match ipc.connect(name).await {
+            Ok(stream) => stream,
+            Err(err) => {
+                println!("connect: {err}");
+                return 3;
+            }
+        };
+        let mut line = Vec::new();
+        let read = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut line),
+        )
+        .await;
+        match read {
+            Ok(Ok(_)) if !line.is_empty() => {
+                println!("server said: {}", String::from_utf8_lossy(&line).trim());
+                0
+            }
+            Ok(_) => {
+                println!("closed by the server with nothing sent (refused)");
+                3
+            }
+            Err(_) => {
+                println!("no answer in 5 s");
+                1
             }
         }
     }

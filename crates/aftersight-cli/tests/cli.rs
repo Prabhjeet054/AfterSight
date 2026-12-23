@@ -2,6 +2,12 @@
 //!
 //! The fake answers fixed JSON and records every request, so these tests pin
 //! exit codes, token selection, `--json` shapes, confirmation, and export modes.
+//!
+//! Unix only: the fake daemon listens on a Unix socket. On Windows the CLI
+//! reaches the daemon over the named pipe, covered by the platform's pipe
+//! conformance tests; the CLI's own unit tests run on every OS.
+
+#![cfg(unix)]
 
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;

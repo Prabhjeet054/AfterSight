@@ -8,7 +8,6 @@
 )] // Test arithmetic on small, known values.
 
 use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -444,6 +443,12 @@ fn chunk(kind: DeviceKind, seconds: f32) -> AudioChunk16k {
     }
 }
 
+/// Owner-only: POSIX `0600` files in `0700` directories (no group or other
+/// bit), a protected owner-only DACL on Windows.
+fn assert_private(path: &Path) {
+    assert!(aftersight_fs::is_owner_only(path).expect("meta"), "{}", path.display());
+}
+
 #[test]
 fn a_stored_chunk_is_sealed_private_and_reads_back() {
     let rig = store_rig();
@@ -458,15 +463,10 @@ fn a_stored_chunk_is_sealed_private_and_reads_back() {
         file.strip_prefix(&rig.media).expect("under media").to_string_lossy().into_owned();
     assert!(relative.starts_with("audio/2023/11/14/"), "{relative}");
     assert!(relative.ends_with(&format!("/{}.asm", id.as_raw())), "{relative}");
-    assert_eq!(std::fs::metadata(file).expect("meta").permissions().mode() & 0o777, 0o600);
+    assert_private(file);
     let mut parent = file.parent().expect("parent");
     while parent != rig.media {
-        assert_eq!(
-            std::fs::metadata(parent).expect("meta").permissions().mode() & 0o777,
-            0o700,
-            "{}",
-            parent.display()
-        );
+        assert_private(parent);
         parent = parent.parent().expect("parent");
     }
     let sealed = std::fs::read(file).expect("read");

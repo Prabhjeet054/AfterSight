@@ -33,6 +33,7 @@ mod exit;
 mod export;
 mod mcp;
 mod output;
+mod private_fs;
 mod service;
 mod term;
 mod time;

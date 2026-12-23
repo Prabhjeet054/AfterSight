@@ -59,7 +59,7 @@ mod paths;
 
 pub use atomic::{atomic_write, cleanup_stale_tmp, AtomicWriter};
 pub use dir::{ensure_private_dir, is_owner_only};
-pub use disk::disk_free_bytes;
+pub use disk::{allocated_bytes, disk_free_bytes};
 pub use open::secure_open_read;
 #[cfg(target_os = "linux")]
 pub use paths::network_mount;

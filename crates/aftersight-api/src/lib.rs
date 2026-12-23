@@ -71,7 +71,9 @@ pub use aftersight_config::{
 /// NFKC plus hidden-character stripping, the same pass the chat engine uses
 /// before it wraps captured text.
 pub use aftersight_llm::ask::normalize as normalize_captured;
-pub use aftersight_platform::{ExposeSecret, SecretString};
+pub use aftersight_platform::{
+    secure_perms, ExposeSecret, PermError, PermReport, SecretString, SecurePerms,
+};
 pub use audio_routes::{
     recording_possible, AudioConsentRequest, AudioConsentWindow, AudioControls, AudioGrants,
     AudioModeRequest, AudioPermissionKind, AudioPermissionRequest, AudioPlatform, AudioPreviewBody,

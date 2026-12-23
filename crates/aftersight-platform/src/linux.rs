@@ -110,6 +110,12 @@ pub(crate) fn keystore(data_dir: &Path) -> Arc<dyn KeyStore> {
     LinuxKeyStoreMode::of(data_dir).store(data_dir)
 }
 
+/// `testing::make_symlink`.
+#[cfg(feature = "testing")]
+pub(crate) fn make_file_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
 pub(crate) fn passphrase_key_exists(data_dir: &Path) -> bool {
     PassphraseKeyStore::exists(data_dir)
 }

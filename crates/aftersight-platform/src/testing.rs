@@ -7,6 +7,7 @@
 //!   conformance suite can prove "survives a process restart" in CI.
 //! - [`ScriptedProbe`]: a session probe the test flips.
 //! - [`FixedPower`]: fixed power and thermal readings.
+//! - [`make_symlink`]: a file symlink, for tests that must not follow one.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -21,6 +22,16 @@ use crate::keystore::{
 };
 use crate::power::{PowerSnapshot, PowerSource, ThermalState};
 use crate::session::SessionProbe;
+
+/// Creates a symlink at `link` pointing to the file `target`.
+///
+/// # Errors
+///
+/// The OS refused: on Windows creating a symlink needs Developer Mode or
+/// the `SeCreateSymbolicLinkPrivilege`, so callers skip on an error there.
+pub fn make_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    crate::sys::make_file_symlink(target, link)
+}
 
 #[derive(Clone, Copy)]
 enum Slot {

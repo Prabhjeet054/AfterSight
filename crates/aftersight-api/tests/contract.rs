@@ -41,7 +41,7 @@ use aftersight_db::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpStream, UnixStream};
+use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
 const IMAGE: &[u8] = b"jpeg-bytes-contract";
@@ -1330,7 +1330,7 @@ async fn call(
         request.push_str("Content-Type: application/json\r\n");
     }
     request.push_str(&format!("Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()));
-    let mut stream = UnixStream::connect(socket).await.expect("uds");
+    let mut stream = connect_ipc(socket).await;
     exchange(&mut stream, &request).await
 }
 
@@ -1350,7 +1350,7 @@ async fn install_progress(socket: &Path, token: &str, path: &str) -> Value {
     let request = format!(
         "POST {path} HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
     );
-    let mut stream = UnixStream::connect(socket).await.expect("uds");
+    let mut stream = connect_ipc(socket).await;
     stream.write_all(request.as_bytes()).await.expect("write");
     let mut raw = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -1379,7 +1379,7 @@ async fn websocket_first_message(socket: &Path, token: &str) -> Value {
     let request = format!(
         "GET /v1/events HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: aftersight, {token}\r\n\r\n"
     );
-    let mut stream = UnixStream::connect(socket).await.expect("uds");
+    let mut stream = connect_ipc(socket).await;
     stream.write_all(request.as_bytes()).await.expect("write");
     let mut raw = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -1806,4 +1806,12 @@ impl LlmCatalog for ContractLlm {
             }])
         })
     }
+}
+
+/// Connects to the API endpoint `socket` through the platform transport: the
+/// Unix socket on macOS and Linux, the named pipe derived from it on Windows.
+async fn connect_ipc(socket: &std::path::Path) -> aftersight_platform::IpcStream {
+    let dir = socket.parent().expect("runtime dir");
+    let name = socket.file_name().and_then(|name| name.to_str()).expect("endpoint name");
+    aftersight_platform::ipc(dir).connect(name).await.expect("connect")
 }

@@ -488,7 +488,7 @@ async fn a_private_key_keeps_scrubbed_text_and_drops_the_image() {
     );
     rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
     quiet().await;
-    rig.pipeline.settled().await;
+    settled_after_ocr(&rig.pipeline).await;
     assert_eq!(rig.sealer.frames(), 0);
     let stored = rig.sink.frames();
     assert_eq!(stored.len(), 1);
@@ -540,7 +540,7 @@ async fn title_and_url_are_scrubbed_before_the_row_is_stored() {
     );
     rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
     quiet().await;
-    rig.pipeline.settled().await;
+    settled_after_ocr(&rig.pipeline).await;
     let stored = rig.sink.frames();
     assert_eq!(stored.len(), 1);
     let title = stored[0].window_title.as_deref().unwrap_or("");
@@ -590,7 +590,7 @@ async fn an_accessibility_hit_is_painted_over_before_encoding() {
     );
     rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
     quiet().await;
-    rig.pipeline.settled().await;
+    settled_after_ocr(&rig.pipeline).await;
     let stored = rig.sink.frames();
     assert_eq!(stored.len(), 1);
     assert!(stored[0].media_path.is_some(), "a placed hit keeps the painted image");
@@ -646,7 +646,7 @@ async fn a_hit_that_cannot_be_placed_stores_text_only_and_is_counted() {
         );
         rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
         quiet().await;
-        rig.pipeline.settled().await;
+        settled_after_ocr(&rig.pipeline).await;
         assert_eq!(rig.sealer.frames(), 0, "no image is sealed");
         let stored = rig.sink.frames();
         assert_eq!(stored.len(), 1, "the text is still stored");
@@ -675,7 +675,7 @@ async fn a_hit_on_another_display_needs_no_paint() {
     );
     rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
     quiet().await;
-    rig.pipeline.settled().await;
+    settled_after_ocr(&rig.pipeline).await;
     let stored = rig.sink.frames();
     assert!(stored[0].media_path.is_some());
     assert_eq!(rig.sealer.last_jpeg().expect("sealed"), painted_jpeg(40, 20, 20, &[]));
@@ -920,7 +920,7 @@ async fn a_failed_insert_deletes_the_media_file() {
     );
     rig.pipeline.push(Trigger::all(TriggerKind::WindowFocus, 1));
     quiet().await;
-    rig.pipeline.settled().await;
+    settled_after_ocr(&rig.pipeline).await;
     assert_eq!(sink.accepted(), 0);
     assert_eq!(rig.sealer.frames(), 1);
     assert_eq!(rig.sealer.discarded().len(), 1);

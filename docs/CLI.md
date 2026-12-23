@@ -23,7 +23,7 @@ The CLI never accepts a token as an argument.
 | Code | Meaning |
 | --- | --- |
 | 0 | Success. |
-| 1 | Error: a `doctor` check failed, a 404 or 500, `forget` was declined, launchctl failed, or a file could not be written. |
+| 1 | Error: a `doctor` check failed, a 404 or 500, `forget` was declined, launchctl or systemctl failed, or a file could not be written. |
 | 2 | Usage: bad arguments, a 400, 413, or 415 from the daemon, a malformed `AFTERSIGHT_TOKEN`, a missing `--yes` with no terminal, or an `--out` that is not empty. |
 | 3 | Daemon unavailable: no socket, connection refused, timeout, or a 503. |
 | 4 | Permission: a 401 or 403, or a socket owned by another user. |
@@ -34,7 +34,7 @@ The CLI never accepts a token as an argument.
 | Command | Notes |
 | --- | --- |
 | `status [--json]` | State, health, reasons, last frame time and age, disk, and permissions. |
-| `start`, `stop`, `restart` | Run `launchctl kickstart`, `bootstrap`, `bootout`, and `kickstart -k` on `gui/<uid>/com.aftersight.daemon`. `start` first kicks the agent if launchd has it loaded, which covers the app's login-item registration. Otherwise it loads `~/Library/LaunchAgents/com.aftersight.daemon.plist`, and exits 1 when that file is missing. Each waits up to 30 s for the daemon to answer or go quiet (longer than launchd's 10 s throttle between starts). `stop` lasts until the next login or start; to keep it from starting at login, stop the service in the app. |
+| `start`, `stop`, `restart` | Run `launchctl kickstart`, `bootstrap`, `bootout`, and `kickstart -k` on `gui/<uid>/com.aftersight.daemon`. `start` first kicks the agent if launchd has it loaded, which covers the app's login-item registration. Otherwise it loads `~/Library/LaunchAgents/com.aftersight.daemon.plist`, and exits 1 when that file is missing. Each waits up to 30 s for the daemon to answer or go quiet (longer than launchd's 10 s throttle between starts). `stop` lasts until the next login or start; to keep it from starting at login, stop the service in the app. Linux: `systemctl --user start`, `stop` and `restart` on `com.aftersight.daemon.service`, and "running" is the unit being active (the Linux daemon has no API socket until Linux capture, ADR 0045, so a daemon waiting for its passphrase or keyring counts as running); a missing unit file exits 1 with where it belongs. |
 | `pause [--minutes N]`, `resume` | N is 1 to 10080. Without `--minutes`, capture stays paused until `resume`. |
 | `reindex` | Drops every chunk and vector of the semantic index (`POST /v1/index/rebuild`, audited). The daemon rebuilds it in the background, newest content first. Captured text is kept, and search uses keywords alone until vectors exist again. `status` shows progress. |
 | `forget --last 15m` or `forget --from T --to T` | Deletes permanently. Asks you to type `forget`; `--yes` skips the prompt. With no terminal and no `--yes`, it exits 2 without deleting. `--last` is at most 24h, in whole minutes. |

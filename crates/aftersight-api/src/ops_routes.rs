@@ -273,6 +273,11 @@ fn keychain_check(
             KeyStoreKind::Dpapi => {
                 "Sign in as the Windows user who created the data, then run `aftersight restart`."
             }
+            KeyStoreKind::SecretService => {
+                "Unlock the login keyring (Passwords and Keys, or KWallet Manager), then run \
+                 `aftersight restart`."
+            }
+            KeyStoreKind::Passphrase => "Run `aftersight restart`, then `aftersight unlock`.",
             _ => "Unlock the login keychain, then run `aftersight restart`.",
         };
         return check(

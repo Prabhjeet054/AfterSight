@@ -44,10 +44,14 @@ pub async fn run(paths: &AppPaths) -> Result<(), CoreError> {
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
+        // Held until the daemon stops: in passphrase mode the unlocked
+        // store keeps its key-encryption key in an `mlock`ed,
+        // `MADV_DONTDUMP` page (ADR 0043).
         #[cfg(target_os = "linux")]
-        if open_linux_key(paths, &settings).await? == KeyOutcome::Stopped {
-            return Ok(());
-        }
+        let _key_store = match open_linux_key(paths, &settings).await? {
+            KeyOutcome::Opened(store) => store,
+            KeyOutcome::Stopped => return Ok(()),
+        };
         let quality = u8::try_from(settings.capture.jpeg_quality).unwrap_or(70);
         if !settings.capture.enabled {
             let supervisor = Supervisor::new(CaptureState::Stopped(StopReason::Disabled), quality);
@@ -58,11 +62,11 @@ pub async fn run(paths: &AppPaths) -> Result<(), CoreError> {
     }
 }
 
-/// Whether the Linux key opened or a stop signal came first.
+/// Whether the Linux key opened (with the unlocked store) or a stop signal
+/// came first.
 #[cfg(target_os = "linux")]
-#[derive(Debug, PartialEq, Eq)]
 enum KeyOutcome {
-    Opened,
+    Opened(std::sync::Arc<dyn aftersight_platform::KeyStore>),
     Stopped,
 }
 
@@ -108,24 +112,92 @@ async fn open_linux_key(paths: &AppPaths, settings: &Settings) -> Result<KeyOutc
             }
             std::sync::Arc::new(store)
         }
-        LinuxKeyStoreMode::SecretService => mode.store(data_dir),
+        LinuxKeyStoreMode::SecretService => {
+            // No Secret Service at all is not a missing key: the item may
+            // be fine in a keyring that is not running. Say so, create nothing.
+            let present = tokio::task::spawn_blocking(|| {
+                aftersight_platform::SecretServiceStore::new().service_present()
+            })
+            .await
+            .unwrap_or(false);
+            if !present {
+                record_start_failure(
+                    paths.runtime_dir(),
+                    aftersight_api::StartFailureKind::NoKeyStore,
+                    None,
+                );
+                return Err(CoreError::crypto(
+                    "there is no Secret Service in this session; no key was created",
+                ));
+            }
+            mode.store(data_dir)
+        }
     };
-    let deadline = std::time::Instant::now() + KEYSTORE_DEADLINE;
-    // The stores block (D-Bus round trips, Argon2id): off the async workers.
-    let owned_dir = data_dir.to_path_buf();
-    let loaded = tokio::task::spawn_blocking(move || {
-        master_key(&owned_dir, &*store, deadline).map(|_master| ())
+    loop {
+        let deadline = std::time::Instant::now() + KEYSTORE_DEADLINE;
+        // The stores block (D-Bus round trips, Argon2id): off the async workers.
+        let owned_dir = data_dir.to_path_buf();
+        let attempt = std::sync::Arc::clone(&store);
+        let loaded = tokio::task::spawn_blocking(move || {
+            master_key(&owned_dir, &*attempt, deadline).map(|_master| ())
+        })
+        .await
+        .map_err(|_| CoreError::crypto("the key store did not answer"))?;
+        let (kind, err) = match loaded {
+            Ok(()) => {
+                clear_start_failure(paths.runtime_dir());
+                return Ok(KeyOutcome::Opened(store));
+            }
+            Err(failed) => failed,
+        };
+        record_start_failure(paths.runtime_dir(), kind, None);
+        // A locked keyring: the store has asked the service for its unlock
+        // prompt, which needs this process alive to appear. Wait for the
+        // unlock (by that prompt or any other way) instead of exiting into
+        // a restart loop; nothing is created meanwhile.
+        if kind != aftersight_api::StartFailureKind::Keychain
+            || mode != LinuxKeyStoreMode::SecretService
+            || !is_locked(&store).await
+        {
+            return Err(err);
+        }
+        tracing::warn!(
+            "the Secret Service keyring is locked; waiting for it to be unlocked \
+             (no key is created meanwhile)"
+        );
+        tokio::select! {
+            () = wait_until_unlocked(&store) => {
+                tracing::info!("the keyring was unlocked; opening the master key");
+            }
+            stopped = wait_for_stop() => {
+                stopped?;
+                return Ok(KeyOutcome::Stopped);
+            }
+        }
+    }
+}
+
+/// How often a locked keyring is checked again.
+#[cfg(target_os = "linux")]
+const UNLOCK_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[cfg(target_os = "linux")]
+async fn is_locked(store: &std::sync::Arc<dyn aftersight_platform::KeyStore>) -> bool {
+    let store = std::sync::Arc::clone(store);
+    tokio::task::spawn_blocking(move || {
+        store.is_available() == aftersight_platform::Availability::Locked
     })
     .await
-    .map_err(|_| CoreError::crypto("the key store did not answer"))?;
-    match loaded {
-        Ok(()) => {
-            clear_start_failure(paths.runtime_dir());
-            Ok(KeyOutcome::Opened)
-        }
-        Err((kind, err)) => {
-            record_start_failure(paths.runtime_dir(), kind, None);
-            Err(err)
+    .unwrap_or(false)
+}
+
+/// Returns once `store` is no longer locked. Availability probes never prompt.
+#[cfg(target_os = "linux")]
+async fn wait_until_unlocked(store: &std::sync::Arc<dyn aftersight_platform::KeyStore>) {
+    loop {
+        tokio::time::sleep(UNLOCK_POLL).await;
+        if !is_locked(store).await {
+            return;
         }
     }
 }
@@ -237,8 +309,10 @@ pub(crate) fn has_keyed_data(data_dir: &Path) -> bool {
 /// [`StartFailureKind::KeyMissing`](aftersight_api::StartFailureKind::KeyMissing)
 /// with recovery steps, because a new key would make every byte unreadable.
 /// A locked, refused, slow or broken store is
-/// [`StartFailureKind::Keychain`](aftersight_api::StartFailureKind::Keychain).
-/// Neither case creates a key.
+/// [`StartFailureKind::Keychain`](aftersight_api::StartFailureKind::Keychain);
+/// no store at all (an unsupported one) is
+/// [`StartFailureKind::NoKeyStore`](aftersight_api::StartFailureKind::NoKeyStore).
+/// No case creates a key.
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub(crate) fn master_key(
     data_dir: &Path,
@@ -278,6 +352,10 @@ pub(crate) fn master_key(
         Ok(secret) => Ok(aftersight_crypto::MasterKey::from_secret(&secret)),
         Err(KeyStoreError::Missing) => Err(missing()),
         Err(err @ KeyStoreError::Unavailable(_)) => Err(unavailable(&err)),
+        // No store to keep a key in (Linux: no Secret Service). Nothing created.
+        Err(err @ KeyStoreError::Unsupported(_)) => {
+            Err((StartFailureKind::NoKeyStore, aftersight_crypto::keystore_error(&err)))
+        }
         Err(err) => Err((StartFailureKind::Keychain, aftersight_crypto::keystore_error(&err))),
     }
 }
@@ -449,6 +527,18 @@ mod tests {
                 assert_eq!(kind, StartFailureKind::Keychain);
                 assert_eq!(store.created(), 0, "locked never means create");
             }
+        }
+
+        #[test]
+        fn no_key_store_is_its_own_failure_and_creates_nothing() {
+            let dir = tempfile::tempdir().expect("temp");
+            let store = aftersight_platform::Unsupported::new("no Secret Service");
+            let Err((kind, _)) = master_key(dir.path(), &store, soon()) else {
+                panic!("no key store started the daemon");
+            };
+            assert_eq!(kind, StartFailureKind::NoKeyStore);
+            let fix = StartFailure::new(kind, 0, None).fix();
+            assert!(fix.contains("passphrase") && fix.contains("aftersight unlock"), "{fix}");
         }
 
         #[test]
