@@ -14,6 +14,7 @@
 //! | `ProtectSystem=strict` + `ReadWritePaths=<data dir>` | Everything else is read-only; the data directory (settings, database, media, logs, models) stays writable. |
 //! | `RuntimeDirectory=aftersight` (`0700`), `RuntimeDirectoryPreserve=yes` | systemd creates `$XDG_RUNTIME_DIR/aftersight` writable for the API socket. It is kept after a stop, so the start-failure record `aftersight doctor` reads survives a failed start (the folder still goes at logout). The PipeWire, Wayland and D-Bus sockets beside it stay reachable (read-only mounts still allow `connect`). |
 //! | `PrivateTmp=yes` | The daemon uses no shared `/tmp`. |
+//! | `BindReadOnlyPaths=-/tmp/.X11-unix` | The one shared `/tmp` path capture needs: the X server's sockets, for the X11 backend (ADR 0045). Read-only (`connect` still works); skipped when absent (a Wayland session without Xwayland). Not every X server also listens on the abstract socket. |
 //! | `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK` | Unix sockets (API, D-Bus, PipeWire, Wayland), loopback TCP (optional API port, Ollama), netlink (interface and route changes). |
 //! | `LockPersonality=yes` | No `personality(2)` changes. |
 //! | `MemoryDenyWriteExecute=yes` | Unless [`SystemdUnit::allow_jit`]: builds with GPU inference (`vulkan`) load Mesa drivers, whose software fallback (lavapipe, llvmpipe) JIT-compiles CPU code and crashes under this. |
@@ -275,6 +276,7 @@ impl SystemdUnit {
              ProtectSystem=strict\n\
              ReadWritePaths={data}\n\
              PrivateTmp=yes\n\
+             BindReadOnlyPaths=-/tmp/.X11-unix\n\
              RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK\n\
              LockPersonality=yes\n\
              RestrictSUIDSGID=yes\n\
@@ -474,6 +476,7 @@ mod tests {
             "ProtectSystem=strict",
             "ReadWritePaths=\"/home/u/.local/share/aftersight\"",
             "PrivateTmp=yes",
+            "BindReadOnlyPaths=-/tmp/.X11-unix",
             "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK",
             "LockPersonality=yes",
             "RestrictNamespaces=yes",

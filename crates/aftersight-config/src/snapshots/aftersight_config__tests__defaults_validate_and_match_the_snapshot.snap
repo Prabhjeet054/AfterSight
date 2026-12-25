@@ -6,7 +6,7 @@ expression: settings.to_toml().unwrap()
 # There is no setting that disables API authentication. Every route except
 # GET /v1/ping requires a bearer token.
 
-schema_version = 3
+schema_version = 4
 
 [capture]
 enabled = true
@@ -33,6 +33,27 @@ excluded_bundle_ids = [
     "keepass.exe",
     "credentialuibroker.exe",
     "systemsettings.exe",
+    "1password",
+    "bitwarden",
+    "keepassxc",
+    "seahorse",
+    "org.gnome.seahorse.application",
+    "org.gnome.world.secrets",
+    "kwalletmanager5",
+    "org.kde.kwalletmanager5",
+    "org.kde.kwalletmanager",
+    "ksecretd",
+    "org.kde.ksecretd",
+    "kwalletd6",
+    "gcr-prompter",
+    "pinentry-qt",
+    "pinentry-gnome3",
+    "pinentry-gtk",
+    "polkit-kde-authentication-agent-1",
+    "gnome-control-center",
+    "org.gnome.settings",
+    "systemsettings",
+    "org.kde.systemsettings",
     "placeholder.banking.app",
 ]
 excluded_window_title_patterns = []
@@ -193,6 +214,8 @@ index_on_battery = false
 [platform.linux]
 capture_backend = "auto"
 keystore = "secret_service"
+capture_mode = "window"
+skip_while_excluded_visible = true
 
 [platform.windows]
 capture_mode = "window"

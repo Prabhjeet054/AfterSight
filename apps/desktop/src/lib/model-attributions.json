@@ -52,5 +52,11 @@
     "version": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
     "licence": "MIT",
     "notes": "intfloat/multilingual-e5-small, ONNX fp32 from the publisher's repository. 384 dimensions, about 100 languages. Inputs need the 'query: ' or 'passage: ' prefix."
+  },
+  {
+    "id": "tesseract-eng",
+    "version": "87416418657359cb625c412a48b6e1d6d41c29bd",
+    "licence": "Apache-2.0",
+    "notes": "Tesseract 5 LSTM English language data (tessdata_fast) from the tesseract-ocr project, pinned to a commit. Used for OCR on Linux only (libtesseract); macOS and Windows use the OS OCR. Loaded from the verified file's bytes."
   }
 ]

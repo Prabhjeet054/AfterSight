@@ -6,7 +6,14 @@ import { useEffect, useState } from "react";
 import { formatTime } from "../lib/format";
 import { ipc, type Health, type IndexProgress, type Storage } from "../lib/ipc";
 import { IS_WINDOWS } from "../lib/platform";
-import { formatCount, REASON_TEXT, SKIP_REASONS, STATE_TEXT } from "../lib/status";
+import {
+  BACKEND_TEXT,
+  formatCount,
+  PLATFORM_NOTICE_TEXT,
+  REASON_TEXT,
+  SKIP_REASONS,
+  STATE_TEXT,
+} from "../lib/status";
 import { dayBounds } from "../lib/timeline";
 import { useToday } from "../lib/useDebounced";
 import { describe, useApp } from "../store";
@@ -20,6 +27,7 @@ export function StatusScreen() {
   const [storage, setStorage] = useState<Storage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const [bannerClosed, setBannerClosed] = useState(false);
   const ensureDay = useApp((state) => state.ensureDay);
   const dataVersion = useApp((state) => state.dataVersion);
   const todayStart = useToday();
@@ -82,6 +90,21 @@ export function StatusScreen() {
         </Button>
       </div>
       {error !== null && <Notice tone="error">{error}</Notice>}
+      {health?.platform?.new_backend === true &&
+        health.platform.notices.includes("x11_no_isolation") &&
+        !bannerClosed && (
+          <Notice tone="warn">
+            <p>{PLATFORM_NOTICE_TEXT.x11_no_isolation}</p>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setBannerClosed(true);
+              }}
+            >
+              Got it
+            </Button>
+          </Notice>
+        )}
       {health !== null && (
         <>
           <Section id="health" title="Health">
@@ -113,6 +136,9 @@ export function StatusScreen() {
               </ul>
             )}
             {health.recovery !== null && <p className="text-sm text-fg-soft">{health.recovery}</p>}
+            {health.reasons.includes("permission_revoked") && health.platform?.capture_backend === "portal" && (
+              <ShareAgain />
+            )}
             <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
               <dt className="text-muted">Last frame saved</dt>
               <dd className="text-fg">
@@ -124,7 +150,26 @@ export function StatusScreen() {
               <dd className="text-fg">{health.permissions.accessibility ? "Allowed" : "Not allowed"}</dd>
               <dt className="text-muted">Database</dt>
               <dd className="text-fg">{health.db_ok ? "OK" : "Error"}</dd>
+              {health.platform !== undefined && health.platform !== null && (
+                <>
+                  <dt className="text-muted">Capture backend</dt>
+                  <dd className="text-fg">
+                    {health.platform.capture_backend === null
+                      ? "None"
+                      : (BACKEND_TEXT[health.platform.capture_backend] ?? health.platform.capture_backend)}
+                  </dd>
+                </>
+              )}
             </dl>
+            {health.platform !== undefined && health.platform !== null && health.platform.notices.length > 0 && (
+              <ul aria-label="Platform notices" className="flex flex-col gap-2">
+                {health.platform.notices.map((notice) => (
+                  <li key={notice}>
+                    <Notice tone="info">{PLATFORM_NOTICE_TEXT[notice] ?? notice}</Notice>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Section>
           <Section
             id="metrics"
@@ -300,6 +345,34 @@ function MachineSection({ health }: { readonly health: Health }) {
         </p>
       )}
     </Section>
+  );
+}
+
+/** After the portal was refused or stopped: the user's action that runs it
+ * again (its dialog). Capture then waits for an explicit resume. */
+function ShareAgain() {
+  const [state, setState] = useState<"idle" | "asked" | "error">("idle");
+  return (
+    <div className="flex items-center gap-3">
+      <Button
+        onClick={() => {
+          ipc
+            .requestPermission("screen_recording")
+            .then(() => {
+              setState("asked");
+            })
+            .catch(() => {
+              setState("error");
+            });
+        }}
+      >
+        Share the screen again
+      </Button>
+      {state === "asked" && (
+        <span className="text-sm text-muted">Approve the desktop&apos;s dialog, then resume.</span>
+      )}
+      {state === "error" && <span className="text-sm text-danger">The recorder did not answer.</span>}
+    </div>
   );
 }
 

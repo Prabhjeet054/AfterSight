@@ -171,6 +171,11 @@ impl DbReader {
         self.read(crate::speaker_sql::remembered_speakers).await
     }
 
+    /// The latest `platform_info` record.
+    pub async fn platform_info(&self) -> Result<Option<crate::PlatformInfoRow>, DbError> {
+        self.read(|conn| map_statement(crate::write_sql::select_platform_info(conn))).await
+    }
+
     /// Installed model records, by id.
     pub async fn models_installed(&self) -> Result<Vec<crate::ModelInstalledRow>, DbError> {
         self.read(|conn| map_statement(crate::write_sql::select_models_installed(conn))).await

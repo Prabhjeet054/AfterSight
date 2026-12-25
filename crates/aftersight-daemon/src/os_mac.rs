@@ -157,6 +157,30 @@ pub(crate) fn decode_jpeg(jpeg: &[u8]) -> Result<(Vec<u8>, u32, u32), CoreError>
     aftersight_capture_macos::decode_jpeg(jpeg)
 }
 
+/// `ScreenCaptureKit`, no notices.
+pub(crate) fn platform_health(_settings: &Settings) -> aftersight_core::PlatformHealth {
+    aftersight_core::PlatformHealth {
+        os: "macos",
+        capture_backend: Some("sck"),
+        notices: Vec::new(),
+        new_backend: false,
+    }
+}
+
+/// `platform_info.os_version`: `ProductVersion` from `SystemVersion.plist`.
+pub(crate) fn os_version() -> String {
+    let plist = std::fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist")
+        .unwrap_or_default();
+    let version = plist
+        .split("<key>ProductVersion</key>")
+        .nth(1)
+        .and_then(|rest| rest.split("<string>").nth(1))
+        .and_then(|rest| rest.split("</string>").next())
+        .map(str::trim)
+        .filter(|version| !version.is_empty() && version.len() <= 32);
+    version.map_or_else(|| "macOS".to_owned(), |version| format!("macOS {version}"))
+}
+
 /// Core Audio, `AVCaptureDevice` and the process tap.
 pub(crate) fn audio_backend() -> Arc<dyn crate::phase1::AudioBackend> {
     Arc::new(crate::audio_runtime::MacAudioBackend)

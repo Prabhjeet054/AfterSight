@@ -336,6 +336,8 @@ Indexes (P2-03): `entity_mentions(entity_id)`, `entity_mentions(source, source_i
 
 Settings schema 3 (P2-03) adds the sections `egress`, `cloud`, `lenses`, `memory`, `vision`, `mcp` and `platform`. Env and CLI overrides stay stricter-only: they can turn Offline mode on, never off, and can never enable a cloud provider, unsigned lenses, suggestions or `mcp.share_people`. Token scopes add `read_memory` and `chat_cloud`; no existing token gains a scope.
 
+Settings schema 4 (P2-09) adds `platform.linux.capture_mode` (`window` or `monitor`, X11) and `platform.linux.skip_while_excluded_visible` (default on, Wayland), and its migration adds the Linux default exclusions (password managers, keyring and pinentry prompts, the polkit agent, settings apps). Database migration 0011 adds the model kind `ocr`; the daemon now writes `platform_info` (migration 0010) at start, a new row only when the OS, its version, the backend or the key store changed.
+
 ### Phase 2 ADR numbers
 
 The Phase 2 plan names its ADRs 0019–0033, but those numbers were already used by Phases 0 and 1. The Phase 2 ADRs are numbered 0041–0055. When a Phase 2 prompt says "ADR 00NN", use this table. New ADRs written during Phase 2 take the next free number from 0056.

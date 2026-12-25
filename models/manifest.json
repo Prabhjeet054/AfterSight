@@ -128,6 +128,17 @@
           "size_bytes": 17082730
         }
       ]
+    },
+    {
+      "id": "tesseract-eng",
+      "kind": "ocr",
+      "version": "87416418657359cb625c412a48b6e1d6d41c29bd",
+      "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata",
+      "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+      "size_bytes": 4113088,
+      "licence": "Apache-2.0",
+      "min_ram_mb": 150,
+      "notes": "Tesseract 5 LSTM English language data (tessdata_fast) from the tesseract-ocr project, pinned to a commit. Used for OCR on Linux only (libtesseract); macOS and Windows use the OS OCR. Loaded from the verified file's bytes."
     }
   ]
 }

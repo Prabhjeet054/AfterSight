@@ -189,6 +189,10 @@ enum Command {
         row: crate::ModelInstalledRow,
         reply: Reply<()>,
     },
+    RecordPlatform {
+        row: crate::PlatformInfoRow,
+        reply: Reply<bool>,
+    },
     DeleteModel {
         model_id: String,
         reply: Reply<bool>,
@@ -752,6 +756,21 @@ impl DbWriter {
     ) -> Result<(), WriteError> {
         let (reply, rx) = oneshot::channel();
         self.send_wait(Command::RecordModel { row, reply }, rx).await
+    }
+
+    /// Records which OS, capture backend and key store this start uses, unless
+    /// it repeats the latest record. Waits up to 5 seconds for a queue slot.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError`] when a value is outside the table's checks or the
+    /// writer is gone.
+    pub async fn record_platform_info(
+        &self,
+        row: crate::PlatformInfoRow,
+    ) -> Result<bool, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::RecordPlatform { row, reply }, rx).await
     }
 
     /// Deletes the install record for `model_id`. Waits up to 5 seconds for a queue slot.
@@ -1684,6 +1703,9 @@ impl Actor {
                 self.run_sql(reply, move |conn| write_sql::upsert_model_installed(conn, &row))
                     .await;
             }
+            Command::RecordPlatform { row, reply } => {
+                self.run_sql(reply, move |conn| write_sql::record_platform_info(conn, &row)).await;
+            }
             Command::DeleteModel { model_id, reply } => {
                 self.run_sql(reply, move |conn| write_sql::delete_model_installed(conn, &model_id))
                     .await;
@@ -2291,6 +2313,7 @@ fn reject(command: Command) {
         Command::ChatDeleteAll { reply } => fail(reply),
         Command::UpsertApp { reply, .. } => fail(reply),
         Command::RecordModel { reply, .. } => fail(reply),
+        Command::RecordPlatform { reply, .. } => fail(reply),
         Command::DeleteModel { reply, .. } => fail(reply),
         Command::InsertSegment { reply, .. } => fail(reply),
         Command::StartSession { reply, .. } => fail(reply),

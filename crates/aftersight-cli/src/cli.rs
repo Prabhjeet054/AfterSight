@@ -33,11 +33,11 @@ pub struct Cli {
 pub enum Command {
     /// Health, state, reasons, and the age of the last frame.
     Status,
-    /// Start the daemon with launchd.
+    /// Start the daemon (launchd on macOS, the systemd user service on Linux).
     Start,
-    /// Stop the daemon with launchd.
+    /// Stop the daemon (launchd on macOS, the systemd user service on Linux).
     Stop,
-    /// Restart the daemon with launchd.
+    /// Restart the daemon (launchd on macOS, the systemd user service on Linux).
     Restart,
     /// Pause capture, until resume or for N minutes.
     Pause {

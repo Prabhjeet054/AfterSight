@@ -45,6 +45,10 @@ aftersight-capture-macos = { path = "../aftersight-capture-macos" }
 aftersight-audio-windows = { path = "../aftersight-audio-windows" }
 aftersight-capture-windows = { path = "../aftersight-capture-windows", features = ["capture"] }
 
+# The Linux capture adapters (P2-09, ADR 0045) and the governor's Linux sources.
+[target.'cfg(target_os = "linux")'.dependencies]
+aftersight-capture-linux = { path = "../aftersight-capture-linux", features = ["capture"] }
+
 [dev-dependencies]
 aftersight-platform = { path = "../aftersight-platform", features = ["testing"] }
 sha2 = "0.10"

@@ -21,6 +21,9 @@ PACKAGES=(
     cmake
     libclang-dev
     pkg-config
+    # ort-sys's build script fetches ONNX Runtime over TLS (ureq + native-tls),
+    # which links the system OpenSSL on Linux. SQLCipher's OpenSSL is vendored.
+    libssl-dev
     # aftersight-capture-linux / aftersight-audio-linux: portal + PipeWire.
     libpipewire-0.3-dev
     libspa-0.2-dev

@@ -43,8 +43,8 @@ impl Fix {
         match self {
             Self::ChmodDir(path) => format!("set {} to mode 0700", path.display()),
             Self::ChmodSocket(path) => format!("set {} to mode 0600", path.display()),
-            Self::Start => "start the daemon with launchd".to_owned(),
-            Self::Restart => "restart the daemon with launchd (no data is removed)".to_owned(),
+            Self::Start => "start the daemon service".to_owned(),
+            Self::Restart => "restart the daemon service (no data is removed)".to_owned(),
         }
     }
 }

@@ -269,3 +269,35 @@ test("Status shows the semantic index's progress and the vectors the cap dropped
   render(<StatusScreen />);
   expect(await screen.findByText(/Semantic search is off or its model is not installed/)).toBeTruthy();
 });
+
+test("Status names the capture backend, lists platform notices, and shows the X11 notice once", async () => {
+  render(<StatusScreen />);
+  expect(await screen.findByText("ScreenCaptureKit")).toBeTruthy();
+  expect(screen.queryByRole("list", { name: "Platform notices" })).toBeNull();
+  cleanup();
+
+  mock.platform = { os: "linux", capture_backend: "x11", notices: ["x11_no_isolation"], new_backend: true };
+  render(<StatusScreen />);
+  expect(await screen.findByText("X11 (XComposite)")).toBeTruthy();
+  // The banner (first start on X11) and the standing notice.
+  expect(screen.getAllByText(/X11 itself offers no isolation between apps/)).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+  expect(screen.getAllByText(/X11 itself offers no isolation between apps/)).toHaveLength(1);
+  cleanup();
+
+  // A later start on the same backend: the notice stays listed, no banner.
+  mock.platform = { ...mock.platform, new_backend: false };
+  render(<StatusScreen />);
+  expect(await screen.findByText("X11 (XComposite)")).toBeTruthy();
+  expect(screen.getAllByText(/X11 itself offers no isolation between apps/)).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Got it" })).toBeNull();
+});
+
+test("after the portal stopped sharing, Status offers to share again", async () => {
+  mock.platform = { os: "linux", capture_backend: "portal", notices: [], new_backend: false };
+  mock.healthOverride = { state: "faulted", reasons: ["permission_revoked"] };
+  render(<StatusScreen />);
+  fireEvent.click(await screen.findByRole("button", { name: "Share the screen again" }));
+  expect(await screen.findByText(/Approve the desktop/)).toBeTruthy();
+  expect(mock.permissionRequests).toContain("screen_recording");
+});

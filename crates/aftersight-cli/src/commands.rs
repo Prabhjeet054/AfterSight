@@ -31,6 +31,7 @@ pub async fn status(json: bool) -> Result<(), Failure> {
         audio: health.audio,
         llm: health.llm,
         components_healthy: health.components_healthy,
+        platform: health.platform,
     };
     if json {
         return output::json(&status);
@@ -51,6 +52,13 @@ pub async fn status(json: bool) -> Result<(), Failure> {
         None => println!("  disk free:    unknown"),
     }
     println!("  database:     {}", if status.db_ok { "ok" } else { "faulted" });
+    if let Some(platform) = &status.platform {
+        let backend = platform.capture_backend.as_deref().unwrap_or("none");
+        println!("  capture:      {backend} on {}", platform.os);
+        for notice in &platform.notices {
+            println!("  notice:       {notice}");
+        }
+    }
     println!(
         "  permissions:  screen recording {}, accessibility {}",
         granted(status.screen_recording),

@@ -41,7 +41,7 @@ mod tracing_setup;
 
 pub use component_health::{
     AudioDeviceHealth, AudioDeviceKind, AudioHealth, AudioReason, AudioState, LlmHealth, LlmReason,
-    LlmState, HEALTH_VERSION,
+    LlmState, PlatformHealth, PlatformNotice, HEALTH_VERSION,
 };
 pub use error::{CoreError, ErrorKind};
 pub use governor_health::{

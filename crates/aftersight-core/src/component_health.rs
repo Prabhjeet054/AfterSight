@@ -235,6 +235,57 @@ pub struct LlmHealth {
     pub reason: Option<LlmReason>,
 }
 
+/// Something about the platform the user should know once. Fixed set;
+/// the app words each one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PlatformNotice {
+    /// X11: any client can read any other client's windows, so the OS
+    /// gives no isolation between apps (a residual risk, ADR 0045).
+    X11NoIsolation,
+    /// Wayland where only apps with accessibility support are seen (GNOME):
+    /// a non-focused window of another app cannot be seen, so captures
+    /// are skipped while an excluded app runs unseen.
+    WaylandLimitedVisibility,
+    /// The portal returned no restore token (xdg-desktop-portal-wlr): it
+    /// asks again on every start.
+    PortalAsksEachStart,
+    /// No graphical session in the daemon's environment.
+    NoGraphicalSession,
+    /// `capture_backend = "x11"` in a Wayland session: refused.
+    X11OnWayland,
+}
+
+impl PlatformNotice {
+    /// The stable wire name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::X11NoIsolation => "x11_no_isolation",
+            Self::WaylandLimitedVisibility => "wayland_limited_visibility",
+            Self::PortalAsksEachStart => "portal_asks_each_start",
+            Self::NoGraphicalSession => "no_graphical_session",
+            Self::X11OnWayland => "x11_on_wayland",
+        }
+    }
+}
+
+/// The platform section: which capture path runs, and notices. No content.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlatformHealth {
+    /// `macos`, `windows` or `linux`.
+    pub os: &'static str,
+    /// The capture backend (`sck`, `wgc`, `portal`, `x11`); `None` when
+    /// none can run (a notice says why).
+    pub capture_backend: Option<&'static str>,
+    /// Notices, at most one of each. Facts that hold while this backend
+    /// runs; the app lists them on the status screen.
+    pub notices: Vec<PlatformNotice>,
+    /// This start is the first on this backend (or the first after the
+    /// OS, its version or the key store changed): a new `platform_info`
+    /// row was recorded. The app shows the notices once, prominently.
+    pub new_backend: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{AudioHealth, AudioReason, AudioState};

@@ -2302,6 +2302,7 @@ export interface components {
             readonly permissions: components["schemas"]["HealthPermissions"];
             /** @description Pipeline outcomes since start, summed across pipeline restarts. */
             readonly pipeline: components["schemas"]["HealthPipeline"];
+            readonly platform: components["schemas"]["HealthPlatform"] | null;
             /** @description Why the state is degraded, faulted, or stopped. */
             readonly reasons: readonly components["schemas"]["HealthReasonName"][];
             /** @description Recovery command when the database is faulted. */
@@ -2586,6 +2587,23 @@ export interface components {
              */
             readonly unresolved: number;
         };
+        /** @description The platform section of `GET /v1/health`. No content. */
+        readonly HealthPlatform: {
+            /**
+             * @description `sck`, `wgc`, `portal` or `x11`; `null` when no backend can run (a
+             *     notice says why).
+             */
+            readonly capture_backend: string | null;
+            /** @description The first start on this backend: show the notices once. */
+            readonly new_backend?: boolean;
+            /**
+             * @description `x11_no_isolation`, `wayland_limited_visibility`,
+             *     `portal_asks_each_start`, `no_graphical_session` or `x11_on_wayland`.
+             */
+            readonly notices: readonly string[];
+            /** @description `macos`, `windows` or `linux`. */
+            readonly os: string;
+        };
         /**
          * @description Why health is not a plain running capture.
          * @enum {string}
@@ -2677,6 +2695,11 @@ export interface components {
          */
         readonly LinuxCaptureBackend: "auto" | "portal" | "x11";
         /**
+         * @description What the X11 backend grabs (ADR 0045).
+         * @enum {string}
+         */
+        readonly LinuxCaptureMode: "window" | "monitor";
+        /**
          * @description Linux master-key storage (`docs/adr/0043-linux-keystore-and-passphrase-mode.md`).
          * @enum {string}
          */
@@ -2689,10 +2712,25 @@ export interface components {
              */
             readonly capture_backend: components["schemas"]["LinuxCaptureBackend"];
             /**
+             * @description X11 only: `window` grabs the focused window (default); `monitor`
+             *     grabs whole monitors, refused while an excluded or private window is
+             *     on one. The portal always shares whole monitors.
+             * @default window
+             */
+            readonly capture_mode: components["schemas"]["LinuxCaptureMode"];
+            /**
              * @description Where the master key is kept. Changing it re-wraps the key (P2-08).
              * @default secret_service
              */
             readonly keystore: components["schemas"]["LinuxKeystore"];
+            /**
+             * @description Wayland only: skip every capture while an excluded app has a visible
+             *     window, or is running where visibility cannot be seen (GNOME shows
+             *     only apps with accessibility support). Off: only the focused app is
+             *     checked.
+             * @default true
+             */
+            readonly skip_while_excluded_visible: boolean;
         };
         /** @description A pipeline or health event safe to send on `/v1/events`. */
         readonly LiveEvent: {
@@ -3760,7 +3798,9 @@ export interface components {
              * @description Linux.
              * @default {
              *       "capture_backend": "auto",
-             *       "keystore": "secret_service"
+             *       "capture_mode": "window",
+             *       "keystore": "secret_service",
+             *       "skip_while_excluded_visible": true
              *     }
              */
             readonly linux: components["schemas"]["LinuxPlatformSettings"];
@@ -3813,6 +3853,27 @@ export interface components {
              *       "keepass.exe",
              *       "credentialuibroker.exe",
              *       "systemsettings.exe",
+             *       "1password",
+             *       "bitwarden",
+             *       "keepassxc",
+             *       "seahorse",
+             *       "org.gnome.seahorse.application",
+             *       "org.gnome.world.secrets",
+             *       "kwalletmanager5",
+             *       "org.kde.kwalletmanager5",
+             *       "org.kde.kwalletmanager",
+             *       "ksecretd",
+             *       "org.kde.ksecretd",
+             *       "kwalletd6",
+             *       "gcr-prompter",
+             *       "pinentry-qt",
+             *       "pinentry-gnome3",
+             *       "pinentry-gtk",
+             *       "polkit-kde-authentication-agent-1",
+             *       "gnome-control-center",
+             *       "org.gnome.settings",
+             *       "systemsettings",
+             *       "org.kde.systemsettings",
              *       "placeholder.banking.app"
              *     ]
              */
@@ -4251,7 +4312,9 @@ export interface components {
              * @default {
              *       "linux": {
              *         "capture_backend": "auto",
-             *         "keystore": "secret_service"
+             *         "capture_mode": "window",
+             *         "keystore": "secret_service",
+             *         "skip_while_excluded_visible": true
              *       },
              *       "windows": {
              *         "autostart": "run_key",
@@ -4280,6 +4343,27 @@ export interface components {
              *         "keepass.exe",
              *         "credentialuibroker.exe",
              *         "systemsettings.exe",
+             *         "1password",
+             *         "bitwarden",
+             *         "keepassxc",
+             *         "seahorse",
+             *         "org.gnome.seahorse.application",
+             *         "org.gnome.world.secrets",
+             *         "kwalletmanager5",
+             *         "org.kde.kwalletmanager5",
+             *         "org.kde.kwalletmanager",
+             *         "ksecretd",
+             *         "org.kde.ksecretd",
+             *         "kwalletd6",
+             *         "gcr-prompter",
+             *         "pinentry-qt",
+             *         "pinentry-gnome3",
+             *         "pinentry-gtk",
+             *         "polkit-kde-authentication-agent-1",
+             *         "gnome-control-center",
+             *         "org.gnome.settings",
+             *         "systemsettings",
+             *         "org.kde.systemsettings",
              *         "placeholder.banking.app"
              *       ],
              *       "excluded_window_title_patterns": [],
@@ -4312,7 +4396,7 @@ export interface components {
             /**
              * Format: int32
              * @description File shape this build writes. Older files are migrated to 3 on load.
-             * @default 3
+             * @default 4
              */
             readonly schema_version: number;
             /**
@@ -12600,6 +12684,7 @@ export const governorReasonNameValues: ReadonlyArray<FlattenedDeepRequired<compo
 export const healthReasonNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthReasonName"]> = ["stalled", "disk_low", "disk_full", "db_fault", "crash_loop", "permission_revoked", "no_ax", "capture_wedge", "no_ocr_language", "key_unavailable", "stt_fallback"];
 export const healthStateNameValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["HealthStateName"]> = ["stopped", "starting", "running", "paused", "degraded", "faulted"];
 export const linuxCaptureBackendValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["LinuxCaptureBackend"]> = ["auto", "portal", "x11"];
+export const linuxCaptureModeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["LinuxCaptureMode"]> = ["window", "monitor"];
 export const linuxKeystoreValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["LinuxKeystore"]> = ["secret_service", "passphrase"];
 export const liveEventOneOf0KindValues: ReadonlyArray<Extract<FlattenedDeepRequired<components>["schemas"]["LiveEvent"], {
     kind: unknown;

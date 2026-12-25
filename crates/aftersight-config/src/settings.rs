@@ -14,7 +14,8 @@ use crate::phase2::{
 /// Bundle ids excluded before a frame is captured.
 ///
 /// Password managers and the system privacy surfaces are named explicitly,
-/// as macOS bundle ids and Windows image names.
+/// as macOS bundle ids, Windows image names and Linux app ids (desktop file
+/// ids, executable names, `WM_CLASS`; matched without case).
 /// `placeholder.banking.app` matches nothing; replace it in the file with the
 /// banks you use. Removing a default id is a file edit, which the daemon audits.
 pub const DEFAULT_EXCLUDED_BUNDLE_IDS: &[&str] = &[
@@ -36,7 +37,58 @@ pub const DEFAULT_EXCLUDED_BUNDLE_IDS: &[&str] = &[
     "keepass.exe",
     "credentialuibroker.exe",
     "systemsettings.exe",
+    // Linux (`docs/adr/0045-linux-capture-wayland-x11.md`): password
+    // managers, keyring and pinentry prompts, settings. Keep in step with
+    // `LINUX_DEFAULT_EXCLUDED_APPS`. (`com.bitwarden.desktop` and
+    // `org.keepassxc.keepassxc` above are also their Linux desktop ids.)
+    "1password",
+    "bitwarden",
+    "keepassxc",
+    "seahorse",
+    "org.gnome.seahorse.application",
+    "org.gnome.world.secrets",
+    "kwalletmanager5",
+    "org.kde.kwalletmanager5",
+    "org.kde.kwalletmanager",
+    "ksecretd",
+    "org.kde.ksecretd",
+    "kwalletd6",
+    "gcr-prompter",
+    "pinentry-qt",
+    "pinentry-gnome3",
+    "pinentry-gtk",
+    "polkit-kde-authentication-agent-1",
+    "gnome-control-center",
+    "org.gnome.settings",
+    "systemsettings",
+    "org.kde.systemsettings",
     "placeholder.banking.app",
+];
+
+/// The Linux entries of [`DEFAULT_EXCLUDED_BUNDLE_IDS`]. The version 3 to 4
+/// migration adds them to an upgraded file's list.
+pub const LINUX_DEFAULT_EXCLUDED_APPS: &[&str] = &[
+    "1password",
+    "bitwarden",
+    "keepassxc",
+    "seahorse",
+    "org.gnome.seahorse.application",
+    "org.gnome.world.secrets",
+    "kwalletmanager5",
+    "org.kde.kwalletmanager5",
+    "org.kde.kwalletmanager",
+    "ksecretd",
+    "org.kde.ksecretd",
+    "kwalletd6",
+    "gcr-prompter",
+    "pinentry-qt",
+    "pinentry-gnome3",
+    "pinentry-gtk",
+    "polkit-kde-authentication-agent-1",
+    "gnome-control-center",
+    "org.gnome.settings",
+    "systemsettings",
+    "org.kde.systemsettings",
 ];
 
 /// The Windows entries of [`DEFAULT_EXCLUDED_BUNDLE_IDS`]. The version 2 to

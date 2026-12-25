@@ -67,7 +67,7 @@ async fn every_fixture_token_keeps_exactly_its_scopes_after_upgrade() {
         })
         .await
         .expect("schema_meta");
-    assert_eq!(schema, 10, "the fixture was not upgraded to the Phase 2 schema");
+    assert_eq!(schema, 11, "the fixture was not upgraded to the Phase 2 schema");
 
     let expected = [
         (1, "fixture-read", "read"),

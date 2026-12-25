@@ -208,6 +208,7 @@ pub fn health(state: &AppState) -> Response {
         index: report.index.as_ref().map(crate::wire::HealthIndex::from),
         audio: report.audio.as_ref().map(crate::wire::HealthAudio::from),
         llm: report.llm.as_ref().map(crate::wire::HealthLlm::from),
+        platform: report.platform.as_ref().map(crate::wire::HealthPlatform::from),
         components_healthy: report.components_healthy(),
     })
     .into_response()

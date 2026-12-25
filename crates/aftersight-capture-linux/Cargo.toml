@@ -5,10 +5,76 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
-description = "Linux capture backend: portal ScreenCast + PipeWire, X11, AT-SPI2, Tesseract. Empty off Linux."
+description = "Linux capture backend: portal ScreenCast + PipeWire, X11, AT-SPI2, Tesseract. OS calls only on Linux."
 
 [lints]
 workspace = true
 
-# Phase 2 scaffold (P2-01): no dependencies until the crate gains behaviour.
+[features]
+# The `aftersight-capture` trait adapters (ScreenSource, TextSource,
+# OcrEngine, TriggerSource). Off by default so the OS layer and its probe
+# build alone; the daemon turns it on.
+capture = ["dep:aftersight-capture", "dep:aftersight-config", "dep:aftersight-core", "dep:futures-core"]
+
 [dependencies]
+aftersight-capture = { path = "../aftersight-capture", optional = true }
+aftersight-config = { path = "../aftersight-config", optional = true }
+aftersight-core = { path = "../aftersight-core", optional = true }
+futures-core = { version = "0.3", optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# Debug logs from the adapters (grab failures, refusals) and the OS layer.
+tracing = { workspace = true }
+# Pure-Rust JPEG decoding for the stored-image backfill (`jpeg`), the
+# counterpart of ImageIO and WIC. Without the SIMD features the crate is
+# `forbid(unsafe_code)`; the backfill is background work.
+zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
+
+# API names and versions are recorded in ADR 0045 "As built".
+[target.'cfg(target_os = "linux")'.dependencies]
+# The governor's CPU and thread-priority sources (`sys::governor`).
+aftersight-governor = { path = "../aftersight-governor" }
+# xdg-desktop-portal ScreenCast (D-Bus over zbus 6).
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast"] }
+# AT-SPI2 accessibility bus. atspi 0.30 (the latest) is on zbus 5, so the
+# tree carries zbus 5 (atspi, our own calls through `zbus5`) beside zbus 6
+# (ashpd, oo7).
+atspi = { version = "0.30", default-features = false, features = ["connection", "proxies", "tokio"] }
+zbus5 = { package = "zbus", version = "5", default-features = false, features = ["tokio"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "async-await-macro"] }
+# libpipewire (the portal's stream). Needs libpipewire-0.3-dev and clang.
+pipewire = "0.10"
+# mmap for XShm, poll for the X11 and Wayland event loops, process CPU
+# time and thread priority for the governor.
+rustix = { version = "1.1", features = ["event", "fs", "mm", "process", "std", "thread", "time"] }
+# Tesseract 5 (libtesseract + leptonica). Needs libtesseract-dev and
+# libleptonica-dev. `tesseract_5_2`: initialise from the verified bytes.
+tesseract-plumbing = { version = "0.11", features = ["tesseract_5_2"] }
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
+# Wayland: the compositor's window list (wlroots, KDE) and ext-idle-notify-v1.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# X11 fallback: XComposite + XShm grabs, RandR monitors, MIT-SCREEN-SAVER idle.
+x11rb = { version = "0.14", features = ["composite", "randr", "shm", "screensaver"] }
+
+# The adapters' conformance suite runs against a fake OS layer, so it runs
+# on every CI leg.
+[dev-dependencies]
+aftersight-capture-linux = { path = ".", features = ["capture"] }
+aftersight-capture = { path = "../aftersight-capture", features = ["conformance"] }
+aftersight-config = { path = "../aftersight-config" }
+aftersight-core = { path = "../aftersight-core" }
+futures-core = "0.3"
+jpeg-encoder = "0.7"
+tokio = { workspace = true, features = ["test-util"] }
+
+# The live tests on a desktop session (tests/live_linux.rs, all #[ignore]):
+# a real database, media decryption and a trace log to grep.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+aftersight-crypto = { path = "../aftersight-crypto" }
+aftersight-db = { path = "../aftersight-db" }
+tempfile = "3"
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "env-filter"] }

@@ -144,10 +144,10 @@ async fn phase_0_data_dir_upgrades_in_place_with_every_row_intact() {
     let clock = TestClock::new(T0 + 10_000_000);
     let db = open(dir.path(), &clock).expect("upgrade opens");
 
-    // Schema: the three Phase 0 migrations untouched, 0004 to 0010 added.
+    // Schema: the three Phase 0 migrations untouched, 0004 to 0011 added.
     let rows = applied(&db).await;
     let versions: Vec<i64> = rows.iter().map(|row| row.0).collect();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     assert_eq!(rows[3].1, "0004_phase1");
     assert_eq!(rows[4].1, "0005_transcription");
     assert_eq!(rows[5].1, "0006_speakers");
@@ -160,7 +160,8 @@ async fn phase_0_data_dir_upgrades_in_place_with_every_row_intact() {
     assert_eq!(rows[7].1, "0008_image_redaction");
     assert_eq!(rows[8].1, "0009_chat");
     assert_eq!(rows[9].1, "0010_phase2");
-    assert_eq!(scalar_i64(&db, "SELECT schema_version FROM schema_meta WHERE id = 1").await, 10);
+    assert_eq!(rows[10].1, "0011_linux_capture");
+    assert_eq!(scalar_i64(&db, "SELECT schema_version FROM schema_meta WHERE id = 1").await, 11);
     // Phase 0 images are marked for the image-redaction backfill (ADR 0028).
     assert_eq!(
         scalar_i64(&db, "SELECT count(*) FROM frames WHERE image_redaction = 0").await,
@@ -252,7 +253,7 @@ async fn second_open_is_a_no_op() {
     assert_eq!(applied(&second).await, before);
     assert_eq!(
         scalar_i64(&second, "SELECT schema_version FROM schema_meta WHERE id = 1").await,
-        10
+        11
     );
     assert_eq!(scalar_i64(&second, "SELECT count(*) FROM frames").await, 3);
 }

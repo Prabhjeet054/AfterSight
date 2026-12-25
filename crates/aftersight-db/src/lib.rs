@@ -99,8 +99,8 @@ pub use rows::{
     ApiTokenRow, AppRow, AudioChunkWrite, AuditLogRow, AuditWrite, CaptureSessionRow,
     ChunkTranscriptWrite, ForgetOutcome, ForgetRequestRow, FrameRow, FrameTextRow, FrameWrite,
     ImageBacklogFrame, ImageRedactionFinish, ModelInstalledRow, NewAudit, NewFrame, OcrBoxRow,
-    OcrBoxWrite, OpenedAudioChunk, OpenedSegmentKey, RetainPolicy, RetentionReport, SchemaMeta,
-    SegmentRow, ShredOutcome, TextSource, TranscriptWrite,
+    OcrBoxWrite, OpenedAudioChunk, OpenedSegmentKey, PlatformInfoRow, RetainPolicy,
+    RetentionReport, SchemaMeta, SegmentRow, ShredOutcome, TextSource, TranscriptWrite,
 };
 pub use rows::{
     ChunkSpeakerWrite, RememberedSpeaker, SpeakerRef, SpeakerRow, SpeakerSource,
@@ -126,6 +126,8 @@ mod hybrid_tests;
 mod index_tests;
 #[cfg(test)]
 mod lifecycle_tests;
+#[cfg(test)]
+mod linux_capture_schema_tests;
 #[cfg(test)]
 mod phase1_lifecycle;
 #[cfg(test)]

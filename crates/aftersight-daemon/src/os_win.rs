@@ -308,6 +308,22 @@ pub(crate) fn decode_jpeg(jpeg: &[u8]) -> Result<(Vec<u8>, u32, u32), CoreError>
     aftersight_capture_windows::win::decode_jpeg(jpeg).map_err(CoreError::capture)
 }
 
+/// `Windows.Graphics.Capture`, no notices.
+pub(crate) fn platform_health(_settings: &Settings) -> aftersight_core::PlatformHealth {
+    aftersight_core::PlatformHealth {
+        os: "windows",
+        capture_backend: Some("wgc"),
+        notices: Vec::new(),
+        new_backend: false,
+    }
+}
+
+/// `platform_info.os_version`: the build number (`ntoskrnl.exe`'s version).
+pub(crate) fn os_version() -> String {
+    use aftersight_audio_windows::model::AudioOs;
+    format!("Windows build {}", aftersight_audio_windows::win::WinAudioOs.build())
+}
+
 /// The Windows audio backend (`aftersight-audio-windows`): WASAPI
 /// microphone, process loopback, audio-session meeting signals.
 pub(crate) fn audio_backend() -> Arc<dyn crate::phase1::AudioBackend> {

@@ -764,6 +764,53 @@ pub(crate) fn upsert_model_installed(
     Ok(())
 }
 
+/// Appends a `platform_info` row unless it repeats the latest one (same OS,
+/// version, backend and key store). Returns true when a row was written.
+pub(crate) fn record_platform_info(
+    conn: &Connection,
+    row: &crate::PlatformInfoRow,
+) -> Result<bool, StatementError> {
+    require_text(&row.os_version, 1, 128).map_err(StatementError::Db)?;
+    let latest = select_platform_info(conn)?;
+    if latest.as_ref().is_some_and(|last| {
+        last.os == row.os
+            && last.os_version == row.os_version
+            && last.capture_backend == row.capture_backend
+            && last.keystore_kind == row.keystore_kind
+    }) {
+        return Ok(false);
+    }
+    conn.execute(
+        "INSERT INTO platform_info (os, os_version, capture_backend, keystore_kind, recorded_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![row.os, row.os_version, row.capture_backend, row.keystore_kind, row.recorded_at],
+    )
+    .map_err(|err| statement_error(&err))?;
+    Ok(true)
+}
+
+/// The latest `platform_info` row.
+pub(crate) fn select_platform_info(
+    conn: &Connection,
+) -> Result<Option<crate::PlatformInfoRow>, StatementError> {
+    conn.query_row(
+        "SELECT os, os_version, capture_backend, keystore_kind, recorded_at
+         FROM platform_info ORDER BY id DESC LIMIT 1",
+        [],
+        |row| {
+            Ok(crate::PlatformInfoRow {
+                os: row.get(0)?,
+                os_version: row.get(1)?,
+                capture_backend: row.get(2)?,
+                keystore_kind: row.get(3)?,
+                recorded_at: row.get(4)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|err| statement_error(&err))
+}
+
 /// Deletes the install record for `model_id`. The files are the caller's job.
 pub(crate) fn delete_model_installed(
     conn: &Connection,

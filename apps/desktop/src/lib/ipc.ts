@@ -672,6 +672,18 @@ export interface Health {
   readonly audio?: HealthAudio;
   readonly governor?: HealthGovernor;
   readonly llm?: HealthLlm;
+  /** The platform section; absent from older daemons. */
+  readonly platform?: HealthPlatform | null;
+}
+
+/** Which capture path runs, and facts the user should know about it. */
+export interface HealthPlatform {
+  readonly os: string;
+  /** `sck`, `wgc`, `portal` or `x11`; null when none can run. */
+  readonly capture_backend: string | null;
+  readonly notices: readonly string[];
+  /** First start on this backend: show the notices once, prominently. */
+  readonly new_backend: boolean;
 }
 
 export interface HealthAudioDevice {

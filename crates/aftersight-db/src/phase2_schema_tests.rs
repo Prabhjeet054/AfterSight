@@ -70,7 +70,8 @@ fn migration_10_creates_every_phase_2_table_but_not_image_vec() {
     }
     assert!(!names.iter().any(|name| name == "image_vec"), "image_vec belongs to P2-23");
     let conn = db.connection();
-    assert_eq!(count(conn, "SELECT schema_version FROM schema_meta"), 10);
+    // 0011 (P2-09) runs after 0010.
+    assert_eq!(count(conn, "SELECT schema_version FROM schema_meta"), 11);
     assert_eq!(
         count(
             conn,

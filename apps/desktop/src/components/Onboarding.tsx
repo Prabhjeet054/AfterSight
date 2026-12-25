@@ -19,7 +19,7 @@ import {
   type PermissionKind,
   type TestCapture,
 } from "../lib/ipc";
-import { IS_WINDOWS, SETTINGS_APP } from "../lib/platform";
+import { IS_LINUX, IS_WINDOWS, SETTINGS_APP } from "../lib/platform";
 import { CAPTURED, LIMITATION, NEVER_CAPTURED, SCRUBBED, STORED } from "../lib/privacy";
 import { describe, useApp } from "../store";
 import { AudioSetup } from "./Audio";
@@ -372,8 +372,27 @@ export function ExclusionsStep({
 }
 
 type PermissionCopy = Readonly<
-  Record<PermissionKind, { why: string; how: string; link: "screen_recording_settings" | "accessibility_settings" }>
+  Record<
+    PermissionKind,
+    { why: string; how: string; link: "screen_recording_settings" | "accessibility_settings" | null }
+  >
 >;
+
+/** Linux: the desktop's screen sharing dialog (Wayland) or nothing (X11);
+ * accessibility is a desktop switch (aftersight-capture-linux
+ * `NO_AX_GUIDANCE`). */
+const WHY_LINUX: PermissionCopy = {
+  screen_recording: {
+    why: "On Wayland, Aftersight asks the desktop to share your screen through its screen sharing dialog. Choose the screens to share and keep Remember on, so it is not asked again each start. On X11 nothing is asked.",
+    how: "Click Allow and approve the dialog. If you stop sharing from the desktop later, capture stops until you share again and resume.",
+    link: null,
+  },
+  accessibility: {
+    why: "Accessibility lets Aftersight read the text of the window in front, and know when a password field is focused so it can skip that moment. Without it, text comes from on-device recognition of the image, and password fields cannot be detected.",
+    how: "Turn it on with: gsettings set org.gnome.desktop.interface toolkit-accessibility true (GNOME), or System Settings > Accessibility (KDE); then restart your apps.",
+    link: null,
+  },
+};
 
 /** Windows asks nothing for either; the copy says what Windows does instead
  * (aftersight-capture-windows `ONBOARDING_EXPLANATION`). */
@@ -390,7 +409,10 @@ const WHY_WINDOWS: PermissionCopy = {
   },
 };
 
-export function permissionCopy(windows: boolean): PermissionCopy {
+export function permissionCopy(windows: boolean, linux = false): PermissionCopy {
+  if (linux) {
+    return WHY_LINUX;
+  }
   return windows ? WHY_WINDOWS : WHY_MAC;
 }
 
@@ -418,7 +440,8 @@ export function PermissionStep({
   const [message, setMessage] = useState<string | null>(null);
   const [asked, setAsked] = useState(false);
   const granted = grants?.[kind] ?? false;
-  const copy = permissionCopy(IS_WINDOWS)[kind];
+  const copy = permissionCopy(IS_WINDOWS, IS_LINUX)[kind];
+  const link = copy.link;
 
   const check = useCallback(async () => {
     try {
@@ -484,7 +507,7 @@ export function PermissionStep({
             <Button variant="primary" onClick={() => void request()}>
               Allow
             </Button>
-            <Button onClick={() => void ipc.openLink(copy.link)}>Open {SETTINGS_APP}</Button>
+            {link !== null && <Button onClick={() => void ipc.openLink(link)}>Open {SETTINGS_APP}</Button>}
             {asked && <Button onClick={() => void restart()}>Restart the service</Button>}
             {kind === "accessibility" && (
               <Button variant="ghost" onClick={onDone}>

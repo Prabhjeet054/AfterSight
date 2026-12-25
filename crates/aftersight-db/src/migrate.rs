@@ -59,6 +59,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "0010_phase2",
         sql: include_str!("../migrations/0010_phase2.sql"),
     },
+    Migration {
+        version: 11,
+        name: "0011_linux_capture",
+        sql: include_str!("../migrations/0011_linux_capture.sql"),
+    },
 ];
 
 const MIGRATIONS_TABLE: &str = "

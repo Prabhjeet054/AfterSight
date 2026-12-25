@@ -2080,6 +2080,17 @@
             "$ref": "#/components/schemas/HealthPipeline",
             "description": "Pipeline outcomes since start, summed across pipeline restarts."
           },
+          "platform": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HealthPlatform",
+                "description": "The platform: OS, capture backend, notices; `null` until the daemon\nreports it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reasons": {
             "description": "Why the state is degraded, faulted, or stopped.",
             "items": {
@@ -2122,7 +2133,8 @@
           "governor",
           "index",
           "audio",
-          "llm"
+          "llm",
+          "platform"
         ],
         "type": "object"
       },
@@ -2641,6 +2653,43 @@
         ],
         "type": "object"
       },
+      "HealthPlatform": {
+        "additionalProperties": false,
+        "description": "The platform section of `GET /v1/health`. No content.",
+        "properties": {
+          "capture_backend": {
+            "description": "`sck`, `wgc`, `portal` or `x11`; `null` when no backend can run (a\nnotice says why).",
+            "maxLength": 32,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "new_backend": {
+            "description": "The first start on this backend: show the notices once.",
+            "type": "boolean"
+          },
+          "notices": {
+            "description": "`x11_no_isolation`, `wayland_limited_visibility`,\n`portal_asks_each_start`, `no_graphical_session` or `x11_on_wayland`.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          "os": {
+            "description": "`macos`, `windows` or `linux`.",
+            "maxLength": 16,
+            "type": "string"
+          }
+        },
+        "required": [
+          "os",
+          "capture_backend",
+          "notices"
+        ],
+        "type": "object"
+      },
       "HealthReasonName": {
         "description": "Why health is not a plain running capture.",
         "enum": [
@@ -2826,6 +2875,14 @@
         ],
         "type": "string"
       },
+      "LinuxCaptureMode": {
+        "description": "What the X11 backend grabs (ADR 0045).",
+        "enum": [
+          "window",
+          "monitor"
+        ],
+        "type": "string"
+      },
       "LinuxKeystore": {
         "description": "Linux master-key storage (`docs/adr/0043-linux-keystore-and-passphrase-mode.md`).",
         "enum": [
@@ -2843,10 +2900,20 @@
             "default": "auto",
             "description": "`auto` picks the portal on Wayland and X11 on X11."
           },
+          "capture_mode": {
+            "$ref": "#/components/schemas/LinuxCaptureMode",
+            "default": "window",
+            "description": "X11 only: `window` grabs the focused window (default); `monitor`\ngrabs whole monitors, refused while an excluded or private window is\non one. The portal always shares whole monitors."
+          },
           "keystore": {
             "$ref": "#/components/schemas/LinuxKeystore",
             "default": "secret_service",
             "description": "Where the master key is kept. Changing it re-wraps the key (P2-08)."
+          },
+          "skip_while_excluded_visible": {
+            "default": true,
+            "description": "Wayland only: skip every capture while an excluded app has a visible\nwindow, or is running where visibility cannot be seen (GNOME shows\nonly apps with accessibility support). Off: only the focused app is\nchecked.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -5171,7 +5238,9 @@
             "$ref": "#/components/schemas/LinuxPlatformSettings",
             "default": {
               "capture_backend": "auto",
-              "keystore": "secret_service"
+              "capture_mode": "window",
+              "keystore": "secret_service",
+              "skip_while_excluded_visible": true
             },
             "description": "Linux."
           },
@@ -5282,6 +5351,27 @@
               "keepass.exe",
               "credentialuibroker.exe",
               "systemsettings.exe",
+              "1password",
+              "bitwarden",
+              "keepassxc",
+              "seahorse",
+              "org.gnome.seahorse.application",
+              "org.gnome.world.secrets",
+              "kwalletmanager5",
+              "org.kde.kwalletmanager5",
+              "org.kde.kwalletmanager",
+              "ksecretd",
+              "org.kde.ksecretd",
+              "kwalletd6",
+              "gcr-prompter",
+              "pinentry-qt",
+              "pinentry-gnome3",
+              "pinentry-gtk",
+              "polkit-kde-authentication-agent-1",
+              "gnome-control-center",
+              "org.gnome.settings",
+              "systemsettings",
+              "org.kde.systemsettings",
               "placeholder.banking.app"
             ],
             "description": "macOS bundle ids that are never captured.",
@@ -5946,7 +6036,9 @@
             "default": {
               "linux": {
                 "capture_backend": "auto",
-                "keystore": "secret_service"
+                "capture_mode": "window",
+                "keystore": "secret_service",
+                "skip_while_excluded_visible": true
               },
               "windows": {
                 "autostart": "run_key",
@@ -5975,6 +6067,27 @@
                 "keepass.exe",
                 "credentialuibroker.exe",
                 "systemsettings.exe",
+                "1password",
+                "bitwarden",
+                "keepassxc",
+                "seahorse",
+                "org.gnome.seahorse.application",
+                "org.gnome.world.secrets",
+                "kwalletmanager5",
+                "org.kde.kwalletmanager5",
+                "org.kde.kwalletmanager",
+                "ksecretd",
+                "org.kde.ksecretd",
+                "kwalletd6",
+                "gcr-prompter",
+                "pinentry-qt",
+                "pinentry-gnome3",
+                "pinentry-gtk",
+                "polkit-kde-authentication-agent-1",
+                "gnome-control-center",
+                "org.gnome.settings",
+                "systemsettings",
+                "org.kde.systemsettings",
                 "placeholder.banking.app"
               ],
               "excluded_window_title_patterns": [],
@@ -6005,7 +6118,7 @@
             "description": "How long frames are kept."
           },
           "schema_version": {
-            "default": 3,
+            "default": 4,
             "description": "File shape this build writes. Older files are migrated to 3 on load.",
             "format": "int32",
             "minimum": 1,

@@ -396,7 +396,7 @@ pub struct PlatformSettings {
 }
 
 /// Linux capture backend and key storage.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct LinuxPlatformSettings {
@@ -404,6 +404,38 @@ pub struct LinuxPlatformSettings {
     pub capture_backend: LinuxCaptureBackend,
     /// Where the master key is kept. Changing it re-wraps the key (P2-08).
     pub keystore: LinuxKeystore,
+    /// X11 only: `window` grabs the focused window (default); `monitor`
+    /// grabs whole monitors, refused while an excluded or private window is
+    /// on one. The portal always shares whole monitors.
+    pub capture_mode: LinuxCaptureMode,
+    /// Wayland only: skip every capture while an excluded app has a visible
+    /// window, or is running where visibility cannot be seen (GNOME shows
+    /// only apps with accessibility support). Off: only the focused app is
+    /// checked.
+    pub skip_while_excluded_visible: bool,
+}
+
+impl Default for LinuxPlatformSettings {
+    fn default() -> Self {
+        Self {
+            capture_backend: LinuxCaptureBackend::default(),
+            keystore: LinuxKeystore::default(),
+            capture_mode: LinuxCaptureMode::default(),
+            skip_while_excluded_visible: true,
+        }
+    }
+}
+
+/// What the X11 backend grabs (ADR 0045).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LinuxCaptureMode {
+    /// The focused window only (XComposite).
+    #[default]
+    Window,
+    /// Whole monitors (the root window).
+    Monitor,
 }
 
 /// Linux screen capture backend (`docs/adr/0045-linux-capture-wayland-x11.md`).

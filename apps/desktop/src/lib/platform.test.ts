@@ -24,3 +24,17 @@ describe("platform wording", () => {
     expect(permissionCopy(false).screen_recording.how).toContain("System Settings");
   });
 });
+
+describe("Linux wording", () => {
+  it("names the Linux switches and never a settings page Linux lacks", () => {
+    const linux = reasonTexts(false, true);
+    expect(linux.no_ax).toContain("gsettings set org.gnome.desktop.interface toolkit-accessibility true");
+    expect(linux.permission_revoked).toContain("Share the screen again");
+    expect(linux.permission_revoked).not.toContain("System Settings");
+    expect(linux.key_unavailable).toContain("Secret Service");
+    const copy = permissionCopy(false, true);
+    expect(copy.screen_recording.link).toBeNull();
+    expect(copy.accessibility.link).toBeNull();
+    expect(copy.accessibility.how).toContain("gsettings");
+  });
+});

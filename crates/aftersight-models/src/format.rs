@@ -18,7 +18,13 @@ pub enum FileFormat {
     Text,
     /// `SentencePiece` model (protobuf).
     SentencePiece,
+    /// Tesseract language data (`.traineddata`): a table of component
+    /// offsets, then the components. Data only; Tesseract parses it.
+    Traineddata,
 }
+
+/// The most components a `traineddata` file has (Tesseract 5 defines 24).
+const TRAINEDDATA_MAX_ENTRIES: i32 = 64;
 
 /// Extensions that can execute code when loaded. Always refused.
 const EXECUTABLE_EXTENSIONS: &[&str] =
@@ -47,6 +53,7 @@ impl FileFormat {
             Some("json") => Self::Json,
             Some("txt") => Self::Text,
             Some("model") => Self::SentencePiece,
+            Some("traineddata") if kind == ModelKind::Ocr => Self::Traineddata,
             _ => return Err(ModelError::Manifest("model file extension is not allowed")),
         };
         Ok(format)
@@ -54,7 +61,7 @@ impl FileFormat {
 
     /// True when a model's main weights may use this format.
     pub(crate) fn is_weights(self) -> bool {
-        matches!(self, Self::Onnx | Self::Ggml | Self::Gguf)
+        matches!(self, Self::Onnx | Self::Ggml | Self::Gguf | Self::Traineddata)
     }
 
     /// Checks the first bytes of a file against the format.
@@ -76,6 +83,9 @@ impl FileFormat {
             Self::Onnx => head.first() == Some(&0x08),
             // SentencePiece ModelProto starts with field 1 (pieces), length-delimited: 0x0a.
             Self::SentencePiece => head.first() == Some(&0x0a),
+            // Little-endian i32 component count, then i64 offsets: the first
+            // is absent (-1) or points past the offset table.
+            Self::Traineddata => traineddata_header(head),
             Self::Json => head
                 .iter()
                 .find(|b| !b.is_ascii_whitespace())
@@ -96,9 +106,44 @@ impl FileFormat {
     }
 }
 
+/// The `traineddata` header check (needs the first 12 bytes).
+fn traineddata_header(head: &[u8]) -> bool {
+    let (Some(count), Some(first)) = (head.get(0..4), head.get(4..12)) else { return false };
+    let count = i32::from_le_bytes([count[0], count[1], count[2], count[3]]);
+    let first = i64::from_le_bytes([
+        first[0], first[1], first[2], first[3], first[4], first[5], first[6], first[7],
+    ]);
+    (1..=TRAINEDDATA_MAX_ENTRIES).contains(&count)
+        && (first == -1 || first >= 4 + 8 * i64::from(count))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn traineddata_is_ocr_only_and_checked_by_its_header() {
+        assert_eq!(
+            FileFormat::for_name("eng.traineddata", ModelKind::Ocr).unwrap(),
+            FileFormat::Traineddata
+        );
+        assert!(FileFormat::for_name("eng.traineddata", ModelKind::TextEmbed).is_err());
+        // tessdata_fast eng: 24 components, the first absent.
+        let mut real = vec![0x18, 0, 0, 0];
+        real.extend_from_slice(&[0xff; 12]);
+        assert!(FileFormat::Traineddata.check_magic(&real).is_ok());
+        let mut pointed = vec![0x18, 0, 0, 0];
+        pointed.extend_from_slice(&(4_i64 + 8 * 24).to_le_bytes());
+        assert!(FileFormat::Traineddata.check_magic(&pointed).is_ok());
+        let mut inside = vec![0x18, 0, 0, 0];
+        inside.extend_from_slice(&8_i64.to_le_bytes());
+        assert!(FileFormat::Traineddata.check_magic(&inside).is_err(), "offset inside the table");
+        assert!(FileFormat::Traineddata
+            .check_magic(&[0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff])
+            .is_err());
+        assert!(FileFormat::Traineddata.check_magic(b"PK\x03\x04").is_err());
+        assert!(FileFormat::Traineddata.check_magic(&[0x18, 0, 0]).is_err(), "short");
+    }
 
     #[test]
     fn pickle_is_refused_by_name_and_by_content() {

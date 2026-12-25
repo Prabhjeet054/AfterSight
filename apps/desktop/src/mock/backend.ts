@@ -13,6 +13,7 @@ import type {
   DesktopSettings,
   Frame,
   Health,
+  HealthPlatform,
   IndexProgress,
   PrivacySettings,
   PrivacyUpdate,
@@ -739,8 +740,19 @@ export class MockDaemon {
         reasons: [],
       },
       llm: { state: "ready", model: "llama3.2", reason: null },
+      platform: this.platform,
+      ...this.healthOverride,
     };
   }
+
+  /** Health fields tests override (state, reasons). */
+  healthOverride: Partial<Health> = {};
+
+  /** Every permission the app asked for, in order. */
+  readonly permissionRequests: string[] = [];
+
+  /** The platform section the mock reports; tests may replace it. */
+  platform: HealthPlatform | null = { os: "macos", capture_backend: "sck", notices: [], new_backend: false };
 
   /** The semantic index the mock reports; tests may replace it. */
   index: IndexProgress | null = {
@@ -995,8 +1007,10 @@ export class MockDaemon {
       case "set_pause_shortcut":
         this.shortcut = String(args["shortcut"]);
         return this.settings();
-      case "get_permissions":
       case "request_permission":
+        this.permissionRequests.push(String(args["kind"]));
+        return { screen_recording: true, accessibility: true };
+      case "get_permissions":
         return { screen_recording: true, accessibility: true };
       case "run_test_capture":
         return { outcome: "stored", frame_id: this.frames.at(-1)?.id ?? null, reason: null };

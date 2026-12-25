@@ -246,6 +246,11 @@ pub struct Health {
     #[serde(default)]
     #[schema(required = true)]
     pub llm: Option<HealthLlm>,
+    /// The platform: OS, capture backend, notices; `null` until the daemon
+    /// reports it.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub platform: Option<HealthPlatform>,
     /// Every Phase 1 section is healthy (audio running or switched off, the
     /// index neither lagging nor paused). `healthy` is the screen alone.
     #[serde(default = "yes")]
@@ -342,6 +347,37 @@ impl From<&aftersight_core::AudioHealth> for HealthAudio {
                 .collect(),
             transcribe_backlog: audio.transcribe_backlog,
             transcribe_lag_ms: audio.transcribe_lag_ms,
+        }
+    }
+}
+
+/// The platform section of `GET /v1/health`. No content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HealthPlatform {
+    /// `macos`, `windows` or `linux`.
+    #[schema(max_length = 16)]
+    pub os: String,
+    /// `sck`, `wgc`, `portal` or `x11`; `null` when no backend can run (a
+    /// notice says why).
+    #[schema(required = true, max_length = 32)]
+    pub capture_backend: Option<String>,
+    /// `x11_no_isolation`, `wayland_limited_visibility`,
+    /// `portal_asks_each_start`, `no_graphical_session` or `x11_on_wayland`.
+    #[schema(max_items = 8)]
+    pub notices: Vec<String>,
+    /// The first start on this backend: show the notices once.
+    #[serde(default)]
+    pub new_backend: bool,
+}
+
+impl From<&aftersight_core::PlatformHealth> for HealthPlatform {
+    fn from(platform: &aftersight_core::PlatformHealth) -> Self {
+        Self {
+            os: platform.os.to_owned(),
+            capture_backend: platform.capture_backend.map(str::to_owned),
+            notices: platform.notices.iter().map(|notice| notice.as_str().to_owned()).collect(),
+            new_backend: platform.new_backend,
         }
     }
 }

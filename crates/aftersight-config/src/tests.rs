@@ -134,7 +134,7 @@ fn file_may_drop_a_default_exclusion() {
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("settings.toml"),
-        "schema_version = 3\n[privacy]\nexcluded_bundle_ids = [\"com.example.only\"]\n",
+        "schema_version = 4\n[privacy]\nexcluded_bundle_ids = [\"com.example.only\"]\n",
     )
     .unwrap();
     let report = Settings::load_report(&dir, &Env::empty(), &Overrides::default()).unwrap();
@@ -160,6 +160,43 @@ fn an_upgraded_file_gains_the_windows_exclusions_and_reports_nothing_removed() {
     }
     assert!(!report.file_removed_default_bundle_ids.iter().any(|id| id.ends_with(".exe")));
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_version_3_file_gains_the_linux_exclusions_before_the_placeholder() {
+    let dir = temp_dir();
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("settings.toml"),
+        "schema_version = 3\n[privacy]\nexcluded_bundle_ids = [\"com.example.only\", \"seahorse\", \"placeholder.banking.app\"]\n",
+    )
+    .unwrap();
+    let report = Settings::load_report(&dir, &Env::empty(), &Overrides::default()).unwrap();
+    assert_eq!(report.settings.schema_version, 4);
+    let list = &report.settings.privacy.excluded_bundle_ids;
+    assert_eq!(list[..2], ["com.example.only", "seahorse"]);
+    assert_eq!(list.last().map(String::as_str), Some("placeholder.banking.app"));
+    for app in crate::LINUX_DEFAULT_EXCLUDED_APPS {
+        assert_eq!(list.iter().filter(|have| have == app).count(), 1, "{app} once");
+    }
+    assert!(!report
+        .file_removed_default_bundle_ids
+        .iter()
+        .any(|id| crate::LINUX_DEFAULT_EXCLUDED_APPS.contains(&id.as_str())));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_version_3_file_cannot_hold_linux_capture_settings() {
+    let smuggled = "schema_version = 3\n[platform.linux]\ncapture_mode = \"monitor\"\n";
+    assert!(Settings::from_toml(smuggled).is_err());
+    let current = "schema_version = 4\n[platform.linux]\ncapture_mode = \"monitor\"\nskip_while_excluded_visible = false\n";
+    let settings = Settings::from_toml(current).unwrap();
+    assert_eq!(settings.platform.linux.capture_mode, crate::LinuxCaptureMode::Monitor);
+    assert!(!settings.platform.linux.skip_while_excluded_visible);
+    let defaults = Settings::defaults();
+    assert_eq!(defaults.platform.linux.capture_mode, crate::LinuxCaptureMode::Window);
+    assert!(defaults.platform.linux.skip_while_excluded_visible, "safe default: on");
 }
 
 #[test]
@@ -503,17 +540,17 @@ fn weakened(result: Result<Settings, ConfigError>, field: &str) -> bool {
 fn phase_0_settings_file_migrates_to_v3_with_audio_off() {
     assert!(V1_DEFAULT_FILE.contains("schema_version = 1"));
     let migrated = Settings::from_toml(V1_DEFAULT_FILE).unwrap();
-    assert_eq!(migrated.schema_version, 3);
+    assert_eq!(migrated.schema_version, 4);
     assert!(!migrated.audio.enabled);
     assert!(!migrated.llm.enabled);
     assert_eq!(migrated.consent.jurisdiction, "unset");
     assert!(migrated.validate().is_empty());
     // Every Phase 0 field is unchanged, and Phase 1 and 2 sections are the defaults.
     assert_eq!(migrated, Settings::defaults());
-    // Saving and loading again is stable at v3.
+    // Saving and loading again is stable at the current version (4).
     let again = Settings::from_toml(&migrated.to_toml().unwrap()).unwrap();
     assert_eq!(again, migrated);
-    assert!(migrated.to_toml().unwrap().contains("schema_version = 3"));
+    assert!(migrated.to_toml().unwrap().contains("schema_version = 4"));
 }
 
 #[test]
@@ -899,7 +936,7 @@ const V2_CUSTOM_FILE: &str =
 #[test]
 fn phase_2_defaults_are_private() {
     let settings = Settings::defaults();
-    assert_eq!(settings.schema_version, 3);
+    assert_eq!(settings.schema_version, 4);
     assert!(settings.egress.offline_mode);
     assert_eq!(settings.egress.proxy, ProxySetting::Off(ProxyOff::None));
     assert!(!settings.egress.update_checks);
@@ -935,7 +972,7 @@ fn phase_2_defaults_are_private() {
 #[test]
 fn a_v0_2_0_settings_file_upgrades_keeping_every_choice() {
     let migrated = Settings::from_toml(V2_CUSTOM_FILE).unwrap();
-    assert_eq!(migrated.schema_version, 3);
+    assert_eq!(migrated.schema_version, 4);
     assert_eq!(migrated.capture.jpeg_quality, 60);
     assert!(migrated.mcp.share_speaker_names);
     assert!(migrated.audio.enabled);
@@ -950,7 +987,7 @@ fn a_v0_2_0_settings_file_upgrades_keeping_every_choice() {
     assert_eq!(migrated.platform, defaults.platform);
     assert!(!migrated.mcp.share_people);
     let saved = migrated.to_toml().unwrap();
-    assert!(saved.contains("schema_version = 3"));
+    assert!(saved.contains("schema_version = 4"));
     assert_eq!(Settings::from_toml(&saved).unwrap(), migrated);
 }
 
@@ -1143,7 +1180,7 @@ fn rejected_for(result: Result<Settings, ConfigError>) -> Vec<Rejection> {
 #[test]
 fn tp2_03_v2_file_migrates_offline_with_no_cloud_provider() {
     let loaded = load_v3(V2_CUSTOM_FILE, &[], &Overrides::default()).unwrap();
-    assert_eq!(loaded.schema_version, 3);
+    assert_eq!(loaded.schema_version, 4);
     assert!(loaded.egress.offline_mode);
     assert_eq!(loaded.cloud.llm_provider, CloudLlmProvider::None);
     assert_eq!(loaded.cloud.stt_provider, CloudSttProvider::None);

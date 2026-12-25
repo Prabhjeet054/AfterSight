@@ -59,16 +59,18 @@ pub use phase1::{
 pub use phase2::{
     valid_clock_time, valid_host_pattern, valid_proxy_url, CloudApproval, CloudLlmProvider,
     CloudSettings, CloudSttProvider, EgressSettings, EpisodeSummaries, ExplicitProxy, LensSettings,
-    LinuxCaptureBackend, LinuxKeystore, LinuxPlatformSettings, MemorySettings, OsNotifications,
-    PlatformSettings, ProxyOff, ProxySetting, QuietHours, VisionSettings, WindowsAutostart,
-    WindowsCaptureMode, WindowsPlatformSettings, DEFAULT_LENS_FUEL, DEFAULT_LENS_MEMORY_MB,
-    DEFAULT_LOCAL_ONLY_BUNDLE_IDS, DEFAULT_LOCAL_ONLY_HOSTS, MAX_LOCAL_ONLY_ENTRIES,
+    LinuxCaptureBackend, LinuxCaptureMode, LinuxKeystore, LinuxPlatformSettings, MemorySettings,
+    OsNotifications, PlatformSettings, ProxyOff, ProxySetting, QuietHours, VisionSettings,
+    WindowsAutostart, WindowsCaptureMode, WindowsPlatformSettings, DEFAULT_LENS_FUEL,
+    DEFAULT_LENS_MEMORY_MB, DEFAULT_LOCAL_ONLY_BUNDLE_IDS, DEFAULT_LOCAL_ONLY_HOSTS,
+    MAX_LOCAL_ONLY_ENTRIES,
 };
 pub use settings::{
     valid_shortcut, ApiSettings, CaptureSettings, McpSettings, Monitors, PrivacySettings,
     RetentionSettings, ScrubLevel, Settings, UiSettings, DEFAULT_EXCLUDED_BUNDLE_IDS,
     DEFAULT_MCP_EXCLUDED_BUNDLE_IDS, DEFAULT_MUTE_AUDIO_SHORTCUT, DEFAULT_OCR_PREFERRED_BUNDLE_IDS,
-    DEFAULT_PAUSE_SHORTCUT, MAX_MCP_EXCLUDED_BUNDLE_IDS, WINDOWS_DEFAULT_EXCLUDED_IMAGES,
+    DEFAULT_PAUSE_SHORTCUT, LINUX_DEFAULT_EXCLUDED_APPS, MAX_MCP_EXCLUDED_BUNDLE_IDS,
+    WINDOWS_DEFAULT_EXCLUDED_IMAGES,
 };
 pub use validate::{
     Violation, JPEG_QUALITY_RANGE, KEEP_AUDIO_DAYS_RANGE, KEEP_DAYS_RANGE, MAX_STORAGE_GB_RANGE,

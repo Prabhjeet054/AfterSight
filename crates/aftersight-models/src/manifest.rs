@@ -42,6 +42,8 @@ pub enum ModelKind {
     TextEmbed,
     /// Search result reranker.
     Reranker,
+    /// OCR language data (Tesseract `traineddata`, Linux).
+    Ocr,
 }
 
 impl ModelKind {
@@ -55,6 +57,7 @@ impl ModelKind {
             Self::SpeakerEmbed => "speaker_embed",
             Self::TextEmbed => "text_embed",
             Self::Reranker => "reranker",
+            Self::Ocr => "ocr",
         }
     }
 }
@@ -289,6 +292,11 @@ fn entry(raw: RawEntry) -> Result<ModelEntry, ModelError> {
     }
     if files[0].format == FileFormat::Ggml && raw.kind != ModelKind::Stt {
         return Err(ModelError::Manifest("ggml weights are allowed only for speech to text"));
+    }
+    if (raw.kind == ModelKind::Ocr) != (files[0].format == FileFormat::Traineddata) {
+        return Err(ModelError::Manifest(
+            "OCR models are Tesseract traineddata, and only they are",
+        ));
     }
     Ok(ModelEntry {
         id: raw.id,

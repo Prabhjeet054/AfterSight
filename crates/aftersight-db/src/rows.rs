@@ -861,6 +861,22 @@ impl std::fmt::Debug for ShredOutcome {
     }
 }
 
+/// One row of `platform_info`: what this install runs on, recorded at each
+/// start of capture. Names only, never captured content.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlatformInfoRow {
+    /// `macos`, `windows` or `linux`.
+    pub os: String,
+    /// The OS version string (at most 128 characters).
+    pub os_version: String,
+    /// `sck`, `wgc`, `portal` or `x11`.
+    pub capture_backend: String,
+    /// `keychain`, `tpm`, `dpapi`, `secret_service` or `passphrase`.
+    pub keystore_kind: String,
+    /// Unix milliseconds.
+    pub recorded_at: i64,
+}
+
 /// One row of `models_installed`: a model the daemon installed and verified.
 ///
 /// Written by the daemon after `aftersight-models` verified the files. Holds
@@ -869,7 +885,8 @@ impl std::fmt::Debug for ShredOutcome {
 pub struct ModelInstalledRow {
     /// Manifest model id.
     pub model_id: String,
-    /// `vad`, `stt`, `diarize_seg`, `speaker_embed`, `text_embed`, or `reranker`.
+    /// `vad`, `stt`, `diarize_seg`, `speaker_embed`, `text_embed`, `reranker`
+    /// or `ocr`.
     pub kind: String,
     /// Manifest version.
     pub version: String,

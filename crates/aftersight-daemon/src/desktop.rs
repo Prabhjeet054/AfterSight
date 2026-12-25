@@ -1,10 +1,11 @@
-//! The desktop daemon (macOS and Windows): every component started in
+//! The desktop daemon (macOS, Windows and Linux): every component started in
 //! [`crate::startup_plan`] order, one supervisor loop over screen and audio,
 //! and the shutdown in [`crate::shutdown_plan`] order (Phase 1 Prompt 23).
 //!
-//! What differs by OS is in `crate::os` (`os_mac.rs`, `os_win.rs`): the
-//! trigger source and session state, the screen, text and OCR sources, the
-//! permission sample, the backfill decoder and the audio backend.
+//! What differs by OS is in `crate::os` (`os_mac.rs`, `os_win.rs`,
+//! `os_linux.rs`): the trigger source and session state, the screen, text
+//! and OCR sources, the permission sample, the backfill decoder, the audio
+//! backend and the platform section of health.
 //!
 //! Screen capture is Phase 0's, unchanged. Each Phase 1 component (model
 //! store, governor, audio, meeting detector, indexer, LLM) can fail without
@@ -45,27 +46,40 @@ use crate::supervisor::{Adjustments, Effect, Sample, Supervisor};
 /// or stopped at any time.
 const LLM_EVERY: u32 = 60;
 
+/// A key store and the master key it opened, when the caller opened them
+/// first (Linux waits for a passphrase or a locked keyring before this).
+pub(crate) type OpenedKey = (Arc<dyn aftersight_platform::KeyStore>, aftersight_crypto::MasterKey);
+
 /// Runs the daemon until a stop signal (SIGTERM or SIGINT; on Windows
 /// Ctrl+C, console close, logoff or shutdown).
 ///
 /// One function on purpose: the phases read top to bottom in start order.
 #[allow(clippy::too_many_lines)]
-pub(crate) async fn run(paths: &AppPaths, settings: &Settings) -> Result<(), CoreError> {
+pub(crate) async fn run(
+    paths: &AppPaths,
+    settings: &Settings,
+    opened: Option<OpenedKey>,
+) -> Result<(), CoreError> {
     let clock = SystemClock;
     let mut boot = Boot::new();
 
     // 1. Keys. An existing data directory never gets a new key (P2-04).
-    let keystore = crate::os::keystore(paths.data_dir());
-    let deadline = std::time::Instant::now() + crate::boot::KEYSTORE_DEADLINE;
-    let master = match crate::boot::master_key(paths.data_dir(), &*keystore, deadline) {
-        Ok(master) => {
-            boot.record(StartPhase::Keys, PhaseOutcome::Started);
-            master
-        }
-        Err((kind, err)) => {
-            record_start_failure(paths.runtime_dir(), kind, None);
-            boot.record(StartPhase::Keys, PhaseOutcome::Failed);
-            return Err(err);
+    let (keystore, master) = if let Some(opened) = opened {
+        boot.record(StartPhase::Keys, PhaseOutcome::Started);
+        opened
+    } else {
+        let keystore = crate::os::keystore(paths.data_dir());
+        let deadline = std::time::Instant::now() + crate::boot::KEYSTORE_DEADLINE;
+        match crate::boot::master_key(paths.data_dir(), &*keystore, deadline) {
+            Ok(master) => {
+                boot.record(StartPhase::Keys, PhaseOutcome::Started);
+                (keystore, master)
+            }
+            Err((kind, err)) => {
+                record_start_failure(paths.runtime_dir(), kind, None);
+                boot.record(StartPhase::Keys, PhaseOutcome::Failed);
+                return Err(err);
+            }
         }
     };
 
@@ -82,6 +96,10 @@ pub(crate) async fn run(paths: &AppPaths, settings: &Settings) -> Result<(), Cor
     let sessions = ensure_cli_sessions(&secrets, &writer, db.reader(), &token_key, &clock)
         .await?
         .with_desktop(desktop);
+    // Linux keeps `secrets.db` open for the portal's restore token.
+    #[cfg(target_os = "linux")]
+    let secrets = Arc::new(secrets);
+    #[cfg(not(target_os = "linux"))]
     drop(secrets);
     boot.record(StartPhase::Database, PhaseOutcome::Started);
     let initial = if settings.capture.enabled {
@@ -99,6 +117,9 @@ pub(crate) async fn run(paths: &AppPaths, settings: &Settings) -> Result<(), Cor
         StartPhase::ModelStore,
         if models.is_some() { PhaseOutcome::Started } else { PhaseOutcome::Failed },
     );
+    #[cfg(target_os = "linux")]
+    crate::os::adopt(settings, secrets, models.clone());
+    record_platform(settings, &writer, keystore.kind()).await;
 
     // 4. Governor.
     let governor = start_governor(settings, &metrics);
@@ -331,6 +352,54 @@ pub(crate) async fn run(paths: &AppPaths, settings: &Settings) -> Result<(), Cor
     Ok(())
 }
 
+/// A new `platform_info` row was recorded at this start.
+static NEW_BACKEND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Publishes the platform section of health as the OS reports it now.
+fn publish_platform(settings: &Settings) {
+    let mut platform = crate::os::platform_health(settings);
+    platform.new_backend = NEW_BACKEND.load(std::sync::atomic::Ordering::Acquire);
+    if let Some(sender) = health_sender() {
+        sender.send_modify(|report| report.platform = Some(platform));
+    }
+}
+
+/// Records a `platform_info` row when the OS, its version, the capture
+/// backend or the key store changed since the last one, then publishes the
+/// platform section of health. A failed write is logged; start goes on.
+async fn record_platform(
+    settings: &Settings,
+    writer: &DbWriter,
+    keystore: aftersight_platform::KeyStoreKind,
+) {
+    use aftersight_platform::KeyStoreKind;
+    let platform = crate::os::platform_health(settings);
+    // Test key stores are not recorded (the table names the real ones).
+    let real = matches!(
+        keystore,
+        KeyStoreKind::Keychain
+            | KeyStoreKind::Tpm
+            | KeyStoreKind::Dpapi
+            | KeyStoreKind::SecretService
+            | KeyStoreKind::Passphrase
+    );
+    if let (Some(backend), true) = (platform.capture_backend, real) {
+        let row = aftersight_db::PlatformInfoRow {
+            os: platform.os.to_owned(),
+            os_version: crate::os::os_version(),
+            capture_backend: backend.to_owned(),
+            keystore_kind: keystore.as_str().to_owned(),
+            recorded_at: SystemClock.now_ms(),
+        };
+        if let Ok(inserted) = writer.record_platform_info(row).await {
+            NEW_BACKEND.store(inserted, std::sync::atomic::Ordering::Release);
+        } else {
+            tracing::warn!("the platform could not be recorded");
+        }
+    }
+    publish_platform(settings);
+}
+
 fn start_governor(settings: &Settings, metrics: &Arc<Metrics>) -> Option<GovernorRuntime> {
     let Ok(mut runtime) = GovernorRuntime::start(
         &settings.governor,
@@ -416,6 +485,10 @@ impl Screen {
         events: broadcast::Sender<aftersight_api::LiveEvent>,
     ) -> Self {
         let mut config = PipelineConfig::from_settings(settings);
+        #[cfg(target_os = "linux")]
+        {
+            config.ax_deadline = config.ax_deadline.max(crate::os::AX_DEADLINE);
+        }
         // The app shows captured history; capturing it would copy history into itself.
         config.excluded_bundles.extend(crate::os::own_app_ids());
         let kit = Arc::new(ScreenKit::new(settings));
@@ -509,6 +582,10 @@ impl World<'_> {
                             &pause_indexer,
                         )
                         .await;
+                    if tick.is_multiple_of(LLM_EVERY) {
+                        // Notices can change (the portal's answer).
+                        publish_platform(&settings);
+                    }
                     let idle = llm.as_ref().is_none_or(tokio::task::JoinHandle::is_finished);
                     if tick.is_multiple_of(LLM_EVERY) && idle {
                         let chat = Arc::clone(self.chat);

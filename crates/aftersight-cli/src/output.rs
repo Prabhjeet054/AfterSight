@@ -42,6 +42,9 @@ pub struct Status {
     pub audio: Option<aftersight_api::HealthAudio>,
     pub llm: Option<aftersight_api::HealthLlm>,
     pub components_healthy: bool,
+    /// Added in 0.3.0 (additive): the OS, the capture backend and platform
+    /// notices.
+    pub platform: Option<aftersight_api::HealthPlatform>,
 }
 
 /// `reindex --json`.

@@ -50,6 +50,7 @@ use crate::service::Action;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
+    quiet_on_closed_stdout();
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(err) => {
@@ -111,4 +112,25 @@ fn report(failure: &Failure, json: bool) {
     if let Some(fix) = failure.fix {
         eprintln!("  fix: {fix}");
     }
+}
+
+/// `aftersight status | head` closes stdout early; `println!` then panics
+/// with a broken pipe. Exit as a program killed by SIGPIPE would (128 + 13),
+/// silently, and leave every other panic to the default hook.
+fn quiet_on_closed_stdout() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        if message.starts_with("failed printing to stdout")
+            && message.to_ascii_lowercase().contains("broken pipe")
+        {
+            std::process::exit(141);
+        }
+        default(info);
+    }));
 }

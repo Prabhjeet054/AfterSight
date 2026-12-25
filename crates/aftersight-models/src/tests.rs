@@ -196,6 +196,7 @@ fn the_committed_manifest_lists_the_phase_1_models_with_allowed_licences() {
         ModelKind::DiarizeSeg,
         ModelKind::SpeakerEmbed,
         ModelKind::TextEmbed,
+        ModelKind::Ocr,
     ] {
         assert!(kinds.contains(&kind), "{}", kind.as_str());
     }
@@ -205,6 +206,7 @@ fn the_committed_manifest_lists_the_phase_1_models_with_allowed_licences() {
         "whisper-small",
         "whisper-small.en",
         "whisper-large-v3-turbo-q5",
+        "tesseract-eng",
     ] {
         assert!(manifest.get(&ModelId::parse(id).unwrap()).is_some(), "{id}");
     }
@@ -222,6 +224,11 @@ fn the_committed_manifest_lists_the_phase_1_models_with_allowed_licences() {
     let e5 = manifest.get(&ModelId::parse("multilingual-e5-small").unwrap()).unwrap();
     assert_eq!(e5.files().len(), 2);
     assert_eq!(e5.files()[1].name(), "tokenizer.json");
+    // Linux OCR (P2-09): one pinned traineddata file.
+    let tesseract = manifest.get(&ModelId::parse("tesseract-eng").unwrap()).unwrap();
+    assert_eq!(tesseract.kind(), ModelKind::Ocr);
+    assert_eq!(tesseract.files()[0].name(), "eng.traineddata");
+    assert_eq!(tesseract.files()[0].format(), crate::FileFormat::Traineddata);
 }
 
 // ---------------------------------------------------------------------------

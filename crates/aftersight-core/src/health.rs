@@ -180,6 +180,8 @@ pub struct HealthReport {
     pub audio: Option<crate::AudioHealth>,
     /// The local LLM, once the daemon reports it (Phase 1).
     pub llm: Option<crate::LlmHealth>,
+    /// The platform: OS, capture backend, notices (Phase 2).
+    pub platform: Option<crate::PlatformHealth>,
     healthy: bool,
 }
 
@@ -206,6 +208,7 @@ impl HealthReport {
             index: None,
             audio: None,
             llm: None,
+            platform: None,
             healthy,
         }
     }

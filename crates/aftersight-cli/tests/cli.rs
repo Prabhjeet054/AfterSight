@@ -306,6 +306,7 @@ async fn status_uses_the_read_session_and_prints_stable_json() {
             "metrics",
             "paused",
             "pipeline",
+            "platform",
             "reasons",
             "recovery",
             "screen_recording",

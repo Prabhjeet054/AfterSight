@@ -4,7 +4,7 @@
 use crate::error::ConfigError;
 
 /// Schema version this build reads and writes.
-pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+pub const CURRENT_SCHEMA_VERSION: u32 = 4;
 
 /// One step from `from_version` to `to_version`.
 pub struct Migration {
@@ -29,6 +29,7 @@ impl Migrator {
             steps: vec![
                 Migration { from_version: 1, to_version: 2, apply: v1_to_v2 },
                 Migration { from_version: 2, to_version: 3, apply: v2_to_v3 },
+                Migration { from_version: 3, to_version: 4, apply: v3_to_v4 },
             ],
         }
     }
@@ -214,10 +215,43 @@ fn v2_to_v3(mut document: toml::Value) -> Result<toml::Value, ConfigError> {
     Ok(document)
 }
 
-/// Version 3 adds Windows image names to the default exclusions. A file
-/// that lists its exclusions gains the ones it lacks, before the banking
-/// placeholder when it has one, so the upgrade keeps the default order.
+/// Linux capture keys that did not exist in version 3.
+const LINUX_CAPTURE_KEYS: [&str; 2] = ["capture_mode", "skip_while_excluded_visible"];
+
+/// Version 4 (P2-09, Linux capture) adds Linux app ids to the default
+/// exclusions and two Linux capture keys, which take their defaults. A
+/// version 3 file could not hold those keys, so one that does is refused.
+fn v3_to_v4(mut document: toml::Value) -> Result<toml::Value, ConfigError> {
+    let Some(table) = document.as_table_mut() else {
+        return Err(ConfigError::Schema {
+            found: Some(3),
+            message: "settings document must be a table",
+        });
+    };
+    let smuggled = table
+        .get("platform")
+        .and_then(|platform| platform.get("linux"))
+        .and_then(toml::Value::as_table)
+        .is_some_and(|linux| LINUX_CAPTURE_KEYS.iter().any(|key| linux.contains_key(*key)));
+    if smuggled {
+        return Err(ConfigError::Schema {
+            found: Some(3),
+            message: "a version 3 file cannot contain Linux capture settings",
+        });
+    }
+    add_exclusions(table, crate::settings::LINUX_DEFAULT_EXCLUDED_APPS);
+    Ok(document)
+}
+
+/// Version 3 adds Windows image names to the default exclusions.
 fn add_windows_exclusions(table: &mut toml::map::Map<String, toml::Value>) {
+    add_exclusions(table, crate::settings::WINDOWS_DEFAULT_EXCLUDED_IMAGES);
+}
+
+/// A file that lists its exclusions gains the `defaults` it lacks, before
+/// the banking placeholder when it has one, so the upgrade keeps the
+/// default order and is not reported as the file dropping defaults.
+fn add_exclusions(table: &mut toml::map::Map<String, toml::Value>, defaults: &[&str]) {
     let Some(list) = table
         .get_mut("privacy")
         .and_then(toml::Value::as_table_mut)
@@ -226,7 +260,7 @@ fn add_windows_exclusions(table: &mut toml::map::Map<String, toml::Value>) {
     else {
         return;
     };
-    let missing: Vec<toml::Value> = crate::settings::WINDOWS_DEFAULT_EXCLUDED_IMAGES
+    let missing: Vec<toml::Value> = defaults
         .iter()
         .filter(|image| !list.iter().any(|have| have.as_str() == Some(**image)))
         .map(|image| toml::Value::String((*image).to_owned()))
@@ -270,15 +304,15 @@ mod tests {
     #[test]
     fn a_gap_and_a_future_version_are_rejected() {
         let current =
-            Migrator::migrate_current(toml::from_str("schema_version = 3").unwrap()).unwrap();
-        assert_eq!(current["schema_version"].as_integer(), Some(3));
+            Migrator::migrate_current(toml::from_str("schema_version = 4").unwrap()).unwrap();
+        assert_eq!(current["schema_version"].as_integer(), Some(4));
 
         let missing = Migrator::migrate_current(toml::from_str("schema_version = 0").unwrap());
         assert!(missing.is_err());
 
-        let newer = Migrator::migrate_current(toml::from_str("schema_version = 4").unwrap());
+        let newer = Migrator::migrate_current(toml::from_str("schema_version = 5").unwrap());
         let display = newer.unwrap_err().to_string();
-        assert!(display.contains('4'), "{display}");
+        assert!(display.contains('5'), "{display}");
         assert!(display.contains("newer"), "{display}");
     }
 
@@ -304,7 +338,7 @@ mod tests {
     fn version_1_walks_through_version_2_to_3() {
         let v1 = toml::from_str("schema_version = 1\n[capture]\njpeg_quality = 40\n").unwrap();
         let v3 = Migrator::migrate_current(v1).unwrap();
-        assert_eq!(v3["schema_version"].as_integer(), Some(3));
+        assert_eq!(v3["schema_version"].as_integer(), Some(4));
         assert_eq!(v3["audio"]["enabled"].as_bool(), Some(false));
         assert_eq!(v3["egress"]["offline_mode"].as_bool(), Some(true));
     }
@@ -316,7 +350,7 @@ mod tests {
         )
         .unwrap();
         let v3 = Migrator::migrate_current(v2).unwrap();
-        assert_eq!(v3["schema_version"].as_integer(), Some(3));
+        assert_eq!(v3["schema_version"].as_integer(), Some(4));
         assert_eq!(v3["llm"]["enabled"].as_bool(), Some(true));
         assert_eq!(v3["mcp"]["share_speaker_names"].as_bool(), Some(true));
         assert_eq!(v3["mcp"]["share_people"].as_bool(), Some(false));

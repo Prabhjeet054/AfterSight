@@ -212,6 +212,34 @@ exempted as `safe-to-deploy`, and is next in the audit backlog after
 Vetting Succeeded (129 fully audited, 9 partially audited, 383 exempted)
 ```
 
+Phase 2 Prompts 05–09 (Windows and Linux platform and capture) added the
+platform crates, all exempted as `safe-to-deploy` with `cargo vet regenerate
+exemptions` after the audit imports were refreshed:
+
+- **Windows** ([ADR 0042](adr/0042-windows-keystore.md) onward): the `windows`
+  0.6x family (`windows-core`, `-implement`, `-interface`, `-result`,
+  `-strings`, `-collections`, `-future`, `-numerics`, `-threading`, `-time`,
+  `-reference`, `-link`, `-sys`). These are Microsoft's generated bindings.
+- **Linux secrets and D-Bus** ([ADR 0043](adr/0043-linux-keystore-and-passphrase-mode.md)): `oo7`
+  and its crypto (`aes`, `cbc`, `cipher`, `hkdf`, `hmac`, `pbkdf2`, `md-5`,
+  `num-bigint-dig`); `argon2` and `blake2` for passphrase mode; `zbus` 5 and 6
+  with `zvariant`, `zbus_names` and the smol `async-*` runtime crates they use.
+- **Linux capture** ([ADR 0045](adr/0045-linux-capture-wayland-x11.md)): `ashpd`,
+  `atspi*`, `pipewire`/`libspa` (+ `-sys`), `wayland-*`, `x11rb`,
+  `tesseract-plumbing`/`-sys`, `leptonica-plumbing`/`-sys` and `zune-jpeg`.
+  The build-time crates are `system-deps`, `cfg-expr`, `version-compare` and
+  `target-lexicon` (allowed in `deny.toml` by a scoped license exception).
+
+`hermit-abi`, `num-bigint` and `proc-macro-crate` moved from `safe-to-run` to
+`safe-to-deploy`, because the Linux build now ships them. The FFI crates go
+first in the audit backlog: `pipewire`/`libspa`, `tesseract-sys`/`leptonica-sys`
+and `x11rb`. Each binding takes data from a system library, never from the
+network.
+
+```
+Vetting Succeeded (138 fully audited, 11 partially audited, 500 exempted)
+```
+
 ## SBOMs
 
 `scripts/release/sbom.sh` writes CycloneDX 1.5 JSON for each shipped binary

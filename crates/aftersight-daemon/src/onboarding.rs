@@ -66,6 +66,10 @@ impl DesktopOnboarding {
         // Continuous capture may still be off; this one frame is asked for.
         config.enabled = true;
         config.min_interval_ms = 0;
+        #[cfg(target_os = "linux")]
+        {
+            config.ax_deadline = config.ax_deadline.max(crate::os::AX_DEADLINE);
+        }
         config.excluded_bundles.extend(crate::os::own_app_ids());
         let kit = crate::os::ScreenKit::new(&settings);
         let sink = Arc::new(RecordingSink::new(DbWriterSink::new(self.writer.clone())));

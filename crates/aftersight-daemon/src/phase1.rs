@@ -16,7 +16,7 @@ use aftersight_config::Settings;
 use aftersight_core::{Clock, HealthReport, Metrics};
 use aftersight_db::{DbReader, DbWriter};
 use aftersight_governor::Governor;
-use aftersight_models::{Manifest, ModelStore};
+use aftersight_models::{Manifest, ModelError, ModelStore};
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
@@ -68,19 +68,23 @@ pub(crate) async fn verify_models(
     data_dir: PathBuf,
     clock: Arc<dyn Clock>,
 ) -> Option<Arc<ModelStore>> {
-    let verified = tokio::task::spawn_blocking(move || {
-        let manifest = Manifest::bundled().ok()?;
-        let store = ModelStore::new(&data_dir, manifest, clock).ok()?;
-        Some(Arc::new(store))
+    let opened = tokio::task::spawn_blocking(move || {
+        let Ok(manifest) = Manifest::bundled() else {
+            return Err("the model manifest does not verify");
+        };
+        ModelStore::new(&data_dir, manifest, clock).map(Arc::new).map_err(|err| match err {
+            ModelError::Network(why) | ModelError::Manifest(why) | ModelError::Io(why) => why,
+            _ => "the model store cannot open its folder",
+        })
     })
     .await
-    .ok()
-    .flatten();
-    if let Some(store) = verified {
-        Some(verify_installed(store).await)
-    } else {
-        tracing::warn!("the model manifest does not verify; ML features stay off");
-        None
+    .unwrap_or(Err("the model store task failed"));
+    match opened {
+        Ok(store) => Some(verify_installed(store).await),
+        Err(reason) => {
+            tracing::warn!(reason, "the model store is unavailable; ML features stay off");
+            None
+        }
     }
 }
 

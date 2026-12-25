@@ -3,8 +3,8 @@
 //!
 //! Linux: the unit is `com.aftersight.daemon.service` in
 //! `~/.config/systemd/user` (ADR 0043), driven with `systemctl --user` from
-//! its absolute path. The Linux daemon does not serve the API until Linux
-//! capture lands (ADR 0045), so there "running" means the unit is active,
+//! its absolute path. The Linux daemon serves the API only once its key is
+//! open, so there "running" means the unit is active or the API answers,
 //! which includes a daemon waiting for its passphrase or for the keyring.
 //!
 //! macOS:
