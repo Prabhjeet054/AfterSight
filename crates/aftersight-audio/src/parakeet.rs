@@ -136,10 +136,17 @@ impl ParakeetEngine {
         let path = self.model.file(name).ok_or(AudioError::Engine("a Parakeet file is missing"))?;
         let environment = environment()?;
         let threads = usize::from(self.config.threads);
+        // The CPU, except in a Linux build with ONNX Runtime's CUDA provider
+        // (the `onnx-cuda` feature, off by default): CUDA first, then the CPU
+        // for anything it does not take. DirectML builds keep the CPU (the
+        // int8 graph runs no faster there, P2-07).
+        let providers = if aftersight_models::has_cuda() {
+            aftersight_models::gpu_then_cpu()
+        } else {
+            vec![ort::ep::cpu::CPU::default().build()]
+        };
         Session::builder(&environment)
-            .and_then(|builder| {
-                Ok(builder.with_execution_providers([ort::ep::cpu::CPU::default().build()])?)
-            })
+            .and_then(|builder| Ok(builder.with_execution_providers(providers)?))
             .and_then(|builder| Ok(builder.with_intra_threads(threads)?))
             .and_then(
                 |builder| Ok(builder.with_optimization_level(GraphOptimizationLevel::Level3)?),

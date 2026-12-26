@@ -102,6 +102,16 @@ dependencies = [
 [[package]]
 name = "aftersight-audio-linux"
 version = "0.2.0"
+dependencies = [
+ "aftersight-audio",
+ "aftersight-capture",
+ "aftersight-capture-linux",
+ "aftersight-core",
+ "aftersight-platform",
+ "pipewire",
+ "serde_json",
+ "tracing",
+]
 
 [[package]]
 name = "aftersight-audio-macos"
@@ -308,6 +318,7 @@ version = "0.2.0"
 dependencies = [
  "aftersight-api",
  "aftersight-audio",
+ "aftersight-audio-linux",
  "aftersight-audio-macos",
  "aftersight-audio-windows",
  "aftersight-capture",

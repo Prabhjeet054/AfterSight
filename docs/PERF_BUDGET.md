@@ -268,3 +268,31 @@ cargo bench -p aftersight-embed --features directml
 ```
 
 Record the CPU, the GPU model, the driver version and the Windows build next to each number; the script prints them.
+
+### Linux inference backends
+
+Same method and eval sets as the Windows table: RTF is processing time ÷ audio duration, after one warm-up clip, with the `eval` profile. Linux builds use whisper.cpp on the CPU by default, with optional `vulkan` and `cuda` daemon features, and ONNX Runtime on the CPU for Parakeet, diarization and embeddings. The CUDA execution provider is optional and off by default (`onnx-cuda`), and it falls back to the CPU without an NVIDIA device. The same rule holds: `whisper-small` under 0.5 on the CPU on the reference class of hardware, or the miss goes in [ADR 0045, "As built (P2-10)"](adr/0045-linux-capture-wayland-x11.md#as-built-p2-10).
+
+**Measured on the Fedora 45 test VM only (P2-10, 2026-12-25), not on reference hardware.** QEMU/HVF on an Apple M-series Mac, aarch64, 4 virtual CPUs, kernel 7.2.11. The VM has no GPU: Vulkan ran on llvmpipe (Mesa's CPU rasterizer), which shows the Vulkan build works and falls back cleanly, not what a GPU gives. Shipped builds pin `GGML_NATIVE=OFF` (`.cargo/config.toml`, ADR 0032), so whisper.cpp targets the baseline CPU of the target triple. On aarch64 that means no dot-product or FP16 kernels. On x86_64, ggml still enables AVX2, FMA and F16C by default. The CPU row is that shipped configuration; the native row shows what the same CPU gives with the VM's own instructions.
+
+| Stage | Backend | Daemon feature | Target RTF | Measured RTF (VM, aarch64, 4 vCPU) |
+| --- | --- | --- | --- | --- |
+| STT, `whisper-small` (default) | CPU, baseline build (shipped) | none (default) | under 0.5 | **1.354, over the target**; LibriSpeech WER 3.67%, meetings WER 0.81%, load 255 ms |
+| STT, `whisper-small` (default) | CPU, `GGML_NATIVE=ON` (comparison, not shipped) | none | under 0.5 | 0.765, over the target; WER 3.67% / 0.81% |
+| STT, `whisper-small` (default) | Vulkan on llvmpipe (no GPU in the VM) | `vulkan` | under 0.5 | 0.989 (meetings set, 263.8 s of audio); `gpu: true`, load 403 ms |
+| STT, `whisper-small` (default) | CUDA (NVIDIA) | `cuda` | under 0.5 | Not measured: the VM has no NVIDIA device |
+| STT, `parakeet-tdt-0.6b-v3` (int8) | ONNX Runtime CPU | none | under 0.5 | 0.026; LibriSpeech WER 2.50%, meetings WER 0.94%, load 1583 ms |
+| STT, `parakeet-tdt-0.6b-v3` (int8) | ONNX Runtime CUDA EP, then CPU | `onnx-cuda` | under 0.5 | Not measured (no NVIDIA device). The feature compiles and lints clean on Linux aarch64 |
+| Diarization, VAD, embeddings | CPU | none | as in the Windows table | Not measured on Linux |
+
+The CPU miss is on a 4-vCPU virtual machine, not on the reference class (a current x86_64 laptop CPU with AVX2). It is recorded in ADR 0045. The decision waits for a run on reference hardware. Parakeet on ONNX Runtime runs about 38 times faster than real time on the same VM.
+
+**Measure.** One script builds `stt_eval` per backend into `target/stt-rtf-<backend>` and prints the rows:
+
+```sh
+python3 -I evals/stt/fetch_models.py whisper-small parakeet-tdt-0.6b-v3
+# copy evals/stt/.cache/fixtures/ from a Mac (fixtures.py needs macOS)
+scripts/bench/linux-stt-rtf.sh cpu vulkan onnx-cpu        # add cuda and onnx-cuda on an NVIDIA machine
+```
+
+The script prints the CPU, the Vulkan device and the kernel; record them next to each number. For the native comparison row, build with `GGML_NATIVE=ON` in the environment (it overrides the config) and run `evals/stt/evaluate.py --cpu whisper-small` with `AFTERSIGHT_STT_EVAL` pointing at that binary.

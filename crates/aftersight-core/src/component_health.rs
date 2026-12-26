@@ -77,6 +77,9 @@ pub enum AudioReason {
     TranscriptionLag,
     /// Parakeet was chosen but Whisper runs (never a cloud engine).
     SttFallback,
+    /// No audio server to record from: Linux without `PipeWire` (a
+    /// PulseAudio-only system, or none). The guidance says what to install.
+    NoAudioServer,
 }
 
 impl AudioReason {
@@ -98,6 +101,7 @@ impl AudioReason {
             Self::DiskFull => "disk_full",
             Self::TranscriptionLag => "transcription_lag",
             Self::SttFallback => "stt_fallback",
+            Self::NoAudioServer => "no_audio_server",
         }
     }
 }

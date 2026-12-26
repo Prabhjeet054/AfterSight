@@ -207,7 +207,16 @@ fn mic_grant() -> MicGrant {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+/// Linux desktops have no microphone permission for host apps: `PipeWire`
+/// grants the stream (a refused one is caught by the supervisor). Without
+/// `PipeWire` nothing can record, which the start reports as
+/// `no_audio_server`, not as a missing permission.
+#[cfg(target_os = "linux")]
+const fn mic_grant() -> MicGrant {
+    MicGrant::Authorized
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 const fn mic_grant() -> MicGrant {
     MicGrant::Denied
 }
@@ -227,7 +236,13 @@ fn system_supported() -> bool {
     .is_ok()
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+/// A `PipeWire` server answers (per-app capture needs its graph).
+#[cfg(target_os = "linux")]
+fn system_supported() -> bool {
+    crate::os::pipewire_server()
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 const fn system_supported() -> bool {
     false
 }
@@ -285,13 +300,14 @@ fn ask_system_audio(wait: std::time::Duration) -> bool {
     started
 }
 
-/// Process loopback asks nothing: the user's choice is just recorded.
-#[cfg(windows)]
+/// Process loopback (Windows) and `PipeWire` links (Linux) ask nothing: the
+/// user's choice is just recorded.
+#[cfg(any(windows, target_os = "linux"))]
 const fn ask_system_audio(_wait: std::time::Duration) -> bool {
     true
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 fn ask_system_audio(_wait: std::time::Duration) -> bool {
     false
 }

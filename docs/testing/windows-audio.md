@@ -16,7 +16,7 @@ The design and the verified API list are in [ADR 0044 "As built (P2-07)"](../adr
 - **The portable tests pass on macOS** (`cargo test -p aftersight-audio-windows`):
   - 13 rule tests;
   - 12 adapter tests against a fake OS, including the shared audio conformance suite for both streams;
-  - 3 tests of the live tests' tone analysis (`tests/tone_analysis.rs`). A 1 kHz tone in noise peaks at 1 kHz, and a 40 dB gap between two tones measures within 1.5 dB, so the analyser can be trusted to pass or fail a live run.
+  - 3 tests of the live tests' tone analysis (`aftersight-audio/tests/tone_analysis.rs`, shared with the Linux backend since P2-10). A 1 kHz tone in noise peaks at 1 kHz, and a 40 dB gap between two tones measures within 1.5 dB, so the analyser can be trusted to pass or fail a live run.
 - **A gap found while writing item 6, now fixed.** Turning microphone privacy off while recording gave `Faulted(PermissionRevoked)`, not the specified `Faulted(PermissionDenied)`. The Windows adapter now reports `PermissionDenied` (`MicPlatform::lost_permission`), and the fake-OS test `turning_microphone_privacy_off_while_recording_faults_as_permission_denied` covers it.
 
 ## How the tests map to the request

@@ -602,33 +602,91 @@ pub(crate) fn decode_jpeg(jpeg: &[u8]) -> Result<(Vec<u8>, u32, u32), CoreError>
     aftersight_capture_linux::jpeg::decode_jpeg(jpeg).map_err(CoreError::capture)
 }
 
-/// No Linux audio yet (a later prompt): no permission, no devices, so the
-/// audio section reports why and screen capture runs on.
+/// The Linux audio backend (`aftersight-audio-linux`): a `PipeWire` capture
+/// stream for the microphone, per-app system audio from links to app
+/// streams, meeting signals from the graph. Without `PipeWire` audio is
+/// `no_audio_server`, with guidance; screen capture runs on.
 pub(crate) fn audio_backend() -> Arc<dyn crate::phase1::AudioBackend> {
-    Arc::new(NoAudio)
+    Arc::new(LinuxAudio)
 }
 
-struct NoAudio;
+/// The process's one `PipeWire` client, started on first use (its thread
+/// reconnects on its own, so installing `PipeWire` later is picked up).
+fn pipewire() -> Option<Arc<aftersight_audio_linux::sys::PipeWireOs>> {
+    static OS: std::sync::OnceLock<Option<Arc<aftersight_audio_linux::sys::PipeWireOs>>> =
+        std::sync::OnceLock::new();
+    OS.get_or_init(|| aftersight_audio_linux::sys::PipeWireOs::start().ok()).clone()
+}
 
-impl crate::phase1::AudioBackend for NoAudio {
+/// A `PipeWire` server answers now.
+pub(crate) fn pipewire_server() -> bool {
+    use aftersight_audio_linux::model::AudioOs;
+    pipewire().is_some_and(|os| os.server() == aftersight_audio_linux::Server::PipeWire)
+}
+
+struct LinuxAudio;
+
+impl crate::phase1::AudioBackend for LinuxAudio {
     fn microphone_authorized(&self) -> bool {
-        false
+        crate::audio_consent::microphone_authorized()
     }
 
     fn engines(
         &self,
-        _models: Option<&ModelStore>,
-        _settings: &Settings,
+        models: Option<&ModelStore>,
+        settings: &Settings,
     ) -> Result<AudioEngines, StartBlock> {
-        Err(StartBlock::StartFailed)
+        let models = models.ok_or(StartBlock::ModelsUnavailable)?;
+        crate::audio_boot::load_engines(models, settings)
     }
 
     fn devices(
         &self,
-        _data_dir: &Path,
-        _settings: &Settings,
-        _urls: BrowserUrls,
+        data_dir: &Path,
+        settings: &Settings,
+        urls: BrowserUrls,
     ) -> Option<BootDevices> {
-        None
+        use aftersight_audio::engine::mic::Wake;
+        use aftersight_audio::engine::signals::PlatformSignals;
+        use aftersight_audio_linux::{LinuxMeetingPlatform, LinuxMicrophone, LinuxSystemAudio};
+
+        let os = pipewire()?;
+        let mic_wake = Arc::new(Wake::default());
+        let system_wake = Arc::new(Wake::default());
+        let mic = LinuxMicrophone::new(Arc::clone(&os)).ok()?;
+        let capture = LinuxSystemAudio::new(Arc::clone(&os)).ok()?;
+        let with_system = crate::audio_consent::system_audio_wanted(data_dir, settings);
+        os.set_wakes(Some(Arc::clone(&mic_wake)), with_system.then(|| Arc::clone(&system_wake)));
+        let apps = aftersight_audio::MeetingApps::builtin();
+        let signals = PlatformSignals::new(LinuxMeetingPlatform::new(os), apps, urls);
+        let system = with_system.then(|| crate::audio_runtime::SystemAudio {
+            source: Arc::new(capture.clone()),
+            platform: Arc::new(capture),
+            wake: system_wake,
+        });
+        Some(BootDevices {
+            platform: crate::audio_runtime::AudioPlatform {
+                mic_source: Arc::new(mic.clone()),
+                mic_platform: Arc::new(mic),
+                mic_wake,
+                system,
+            },
+            signals: Box::new(signals),
+        })
+    }
+
+    /// No `PipeWire`: nothing can record. The guidance (install
+    /// `pipewire-pulse`, or grant a Flatpak the `PipeWire` socket) is logged
+    /// once per start attempt; `aftersight doctor` shows it for the
+    /// `no_audio_server` reason.
+    fn unavailable(&self) -> Option<StartBlock> {
+        use aftersight_audio_linux::model::AudioOs;
+        let Some(os) = pipewire() else {
+            return Some(StartBlock::StartFailed);
+        };
+        let server = os.server();
+        let guidance = aftersight_audio_linux::server_guidance(server, os.sandboxed())?;
+        tracing::warn!(?server, guidance, "audio is unavailable");
+        Some(StartBlock::NoAudioServer)
     }
 }

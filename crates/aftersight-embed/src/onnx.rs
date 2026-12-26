@@ -44,20 +44,23 @@ pub enum Provider {
     /// tokens, the CPU for longer ones. Falls back to the CPU when `CoreML`
     /// cannot open the model.
     CoreMl,
-    /// `DirectML` (`DirectX` 12 GPUs, Windows builds with the `directml`
-    /// feature) with the same fixed shapes as `CoreML`, the CPU for longer
-    /// texts. Falls back to the CPU when `DirectML` cannot open the model (no
-    /// `DirectX` 12 device), and is the CPU in builds without the feature.
+    /// The build's opt-in GPU provider with the same fixed shapes as
+    /// `CoreML`, the CPU for longer texts: `DirectML` (`DirectX` 12 GPUs,
+    /// Windows builds with the `directml` feature) or CUDA (Linux builds with
+    /// the `onnx-cuda` feature, off by default). Falls back to the CPU when
+    /// the provider cannot open the model, and is the CPU in builds without
+    /// either feature.
     DirectMl,
 }
 
 impl Default for Provider {
     /// `CoreML` on Apple silicon, `DirectML` on Windows builds with the
-    /// `directml` feature, the CPU elsewhere.
+    /// `directml` feature, CUDA on Linux builds with `onnx-cuda`, the CPU
+    /// elsewhere.
     fn default() -> Self {
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             Self::CoreMl
-        } else if aftersight_models::has_directml() {
+        } else if aftersight_models::has_directml() || aftersight_models::has_cuda() {
             Self::DirectMl
         } else {
             Self::Cpu
@@ -378,7 +381,7 @@ fn coreml_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
 /// `DirectML` on every `DirectX` 12 adapter it picks (device 0), the CPU for any
 /// node it does not take. The CPU alone in builds without the feature.
 fn directml_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
-    aftersight_models::directml_then_cpu()
+    aftersight_models::gpu_then_cpu()
 }
 
 fn engine_error(_: ort::Error) -> EmbedError {

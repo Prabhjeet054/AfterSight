@@ -1,10 +1,8 @@
-//! Checks the live tests' tone analysis on synthetic signals, on every
+//! Checks the backends' live-test tone analysis
+//! (`aftersight_audio::conformance::tone`) on synthetic signals, on every
 //! platform: a broken analyser must not pass or fail a live run.
 
-#[path = "support/tone.rs"]
-mod tone;
-
-use tone::{first_channel, sine, spectrum};
+use aftersight_audio::conformance::tone::{self, first_channel, sine, spectrum};
 
 fn lcg_noise(count: usize, amp: f32) -> Vec<f32> {
     let mut state: u32 = 0x1234_5678;

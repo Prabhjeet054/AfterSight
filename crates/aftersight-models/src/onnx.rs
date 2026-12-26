@@ -35,17 +35,34 @@ pub const fn has_directml() -> bool {
     cfg!(all(windows, feature = "directml"))
 }
 
-/// `DirectML` when this build has it, then the CPU: for a session that opts
-/// in (diarization, embeddings). `DirectML` that cannot register (no `DirectX` 12
-/// device) is skipped by ONNX Runtime and the CPU runs the graph.
+/// Whether this build has ONNX Runtime's CUDA provider (Linux, `cuda`
+/// feature; off by default).
 #[must_use]
-pub fn directml_then_cpu() -> Vec<ort::ep::ExecutionProviderDispatch> {
+pub const fn has_cuda() -> bool {
+    cfg!(all(target_os = "linux", feature = "cuda"))
+}
+
+/// The opt-in GPU provider of this build, then the CPU: for sessions that
+/// opt in (diarization, embeddings). `DirectML` on Windows with the
+/// `directml` feature; CUDA on Linux with the `cuda` feature (off by
+/// default: it needs pyke's CUDA build of ONNX Runtime and an NVIDIA driver
+/// with CUDA 12). A provider that cannot register (no device, no driver) is
+/// skipped by ONNX Runtime and the CPU runs the graph.
+#[must_use]
+pub fn gpu_then_cpu() -> Vec<ort::ep::ExecutionProviderDispatch> {
     let cpu = ort::ep::cpu::CPU::default().build();
     #[cfg(all(windows, feature = "directml"))]
     {
         vec![ort::ep::directml::DirectML::default().build(), cpu]
     }
-    #[cfg(not(all(windows, feature = "directml")))]
+    #[cfg(all(target_os = "linux", feature = "cuda"))]
+    {
+        vec![ort::ep::cuda::CUDA::default().build(), cpu]
+    }
+    #[cfg(not(any(
+        all(windows, feature = "directml"),
+        all(target_os = "linux", feature = "cuda")
+    )))]
     {
         vec![cpu]
     }

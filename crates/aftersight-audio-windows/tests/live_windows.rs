@@ -26,9 +26,6 @@
     clippy::too_many_lines
 )]
 
-#[path = "support/tone.rs"]
-mod tone;
-
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -36,7 +33,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use aftersight_audio::conformance::{audio_source, locked_session_keeps_no_audio};
+use aftersight_audio::conformance::{audio_source, locked_session_keeps_no_audio, tone};
 use aftersight_audio::engine::mic::{
     MicConfig, MicParts, MicPlatform, MicReason, MicSupervisor, Wake,
 };

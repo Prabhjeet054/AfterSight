@@ -36,6 +36,8 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["coreml"
 # DirectML for the embedding model on Windows (fixed shapes, like CoreML).
 # Opt-in, for the Windows release build. ADR 0044 (As built, P2-07).
 directml = ["aftersight-models/directml"]
+# ONNX Runtime's CUDA provider on Linux. Off by default.
+onnx-cuda = ["aftersight-models/cuda"]
 
 [dev-dependencies]
 aftersight-crypto = { path = "../aftersight-crypto" }

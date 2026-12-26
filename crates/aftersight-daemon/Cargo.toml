@@ -45,8 +45,10 @@ aftersight-capture-macos = { path = "../aftersight-capture-macos" }
 aftersight-audio-windows = { path = "../aftersight-audio-windows" }
 aftersight-capture-windows = { path = "../aftersight-capture-windows", features = ["capture"] }
 
-# The Linux capture adapters (P2-09, ADR 0045) and the governor's Linux sources.
+# The Linux capture adapters (P2-09, ADR 0045), the governor's Linux sources
+# and the PipeWire audio backend (P2-10).
 [target.'cfg(target_os = "linux")'.dependencies]
+aftersight-audio-linux = { path = "../aftersight-audio-linux" }
 aftersight-capture-linux = { path = "../aftersight-capture-linux", features = ["capture"] }
 
 [dev-dependencies]
@@ -77,6 +79,10 @@ local-only = ["aftersight-llm/local-only"]
 vulkan = ["aftersight-audio/vulkan"]
 cuda = ["aftersight-audio/cuda"]
 directml = ["aftersight-audio/directml", "aftersight-embed/directml"]
+# ONNX Runtime's CUDA provider on Linux (diarization, embeddings). Off by
+# default and not in a release build: pyke ships it for x86_64 only, and it
+# needs an NVIDIA driver with CUDA 12 (ADR 0045, As built (P2-10)).
+onnx-cuda = ["aftersight-audio/onnx-cuda", "aftersight-embed/onnx-cuda"]
 # Forwards to aftersight-crypto. A release build with this feature does not compile.
 # rusqlite is only linked for the mock load-test process, which cannot ship in release.
 test-keystore = ["aftersight-crypto/test-keystore", "dep:rusqlite", "dep:zeroize"]

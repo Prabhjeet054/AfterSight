@@ -58,6 +58,11 @@ pub(crate) trait AudioBackend: Send + Sync {
         settings: &Settings,
         urls: BrowserUrls,
     ) -> Option<BootDevices>;
+    /// Why the platform cannot record at all, checked after the other
+    /// preconditions pass (Linux without `PipeWire`). Never prompts. Blocking.
+    fn unavailable(&self) -> Option<StartBlock> {
+        None
+    }
 }
 
 /// Opens the model store with the bundled signed manifest and hashes every
@@ -239,13 +244,19 @@ impl AudioHost {
             && tokio::task::spawn_blocking(move || backend.microphone_authorized())
                 .await
                 .unwrap_or(false);
-        let block = start_block(AudioPreconditions {
+        let mut block = start_block(AudioPreconditions {
             enabled,
             crash,
             consented,
             permitted,
             ml_ok: self.parts.governor.is_some(),
         });
+        if block.is_none() {
+            let backend = Arc::clone(&self.parts.backend);
+            block = tokio::task::spawn_blocking(move || backend.unavailable())
+                .await
+                .unwrap_or(Some(StartBlock::StartFailed));
+        }
         if block == Some(StartBlock::CrashLoop) {
             tracing::error!(
                 "audio stayed off: the last three crashes were in the audio or ML stack"

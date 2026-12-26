@@ -1,6 +1,7 @@
 //! System-audio supervisor: what the computer plays (the other side of a
-//! call, videos), captured with a Core Audio process tap on macOS or WASAPI
-//! process loopback on Windows. "Tap" below means either.
+//! call, videos), captured with a Core Audio process tap on macOS, WASAPI
+//! process loopback on Windows, or links to individual application streams
+//! in the `PipeWire` graph on Linux. "Tap" below means any of them.
 //!
 //! Portable: the OS part is a [`SystemPlatform`], so these rules are tested
 //! with mocks on every platform. One tick, in order:
@@ -54,14 +55,18 @@ use aftersight_core::{AudioDropReason, Clock, HealthState};
 
 use super::mic::Wake;
 
-/// Our own app ids, never captured: the macOS bundle ids and the Windows
-/// image names (the Windows app id is the lowercase image name).
-pub const OWN_APP_IDS: [&str; 5] = [
+/// Our own app ids, never captured: the macOS bundle ids, the Windows image
+/// names (the Windows app id is the lowercase image name) and the Linux
+/// executable names (the desktop id is `com.aftersight.app` there too).
+pub const OWN_APP_IDS: [&str; 8] = [
     "com.aftersight.app",
     "com.aftersight.daemon",
     "aftersight-desktop.exe",
     "aftersightd.exe",
     "aftersight.exe",
+    "aftersight-desktop",
+    "aftersightd",
+    "aftersight",
 ];
 
 /// Output time with only zero samples before a tap counts as denied (ms).
@@ -99,7 +104,25 @@ pub enum Unavailable {
         /// Running build number.
         build: u32,
     },
+    /// Linux without a `PipeWire` server. Capturing single apps needs the
+    /// `PipeWire` graph; a `PulseAudio` sink monitor would mix every app,
+    /// excluded ones included, so there is no fallback.
+    NoPipeWire {
+        /// A `PulseAudio` server answers instead (`pipewire-pulse` replaces it).
+        pulseaudio: bool,
+    },
+    /// Linux: the session manager refused to link other apps' streams to us
+    /// (a sandbox without access to the graph, such as a restricted
+    /// Flatpak). The microphone is not affected.
+    AppAudioRefused,
 }
+
+/// What to tell the user when Linux has no `PipeWire`: the microphone and
+/// system audio both need it.
+pub const NO_PIPEWIRE_GUIDANCE: &str = "Audio recording needs PipeWire. This computer runs PulseAudio instead: install pipewire-pulse (it replaces PulseAudio and keeps your apps working), then log out and back in. Screen capture is not affected.";
+
+/// What to tell the user when Linux has no audio server at all.
+pub const NO_AUDIO_SERVER_GUIDANCE: &str = "Audio recording needs PipeWire, and no audio server answers. Install pipewire and pipewire-pulse, then log out and back in. Screen capture is not affected.";
 
 /// A process the HAL knows as an audio client.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -332,6 +355,17 @@ impl SystemHealth {
             }
             Some(SystemReason::Unavailable(Unavailable::WindowsBuildTooOld { .. })) => Some(
                 "Recording system audio needs Windows 11, or Windows 10 build 20348 or later. \
+Your microphone keeps recording.",
+            ),
+            Some(SystemReason::Unavailable(Unavailable::NoPipeWire { pulseaudio: true })) => {
+                Some(NO_PIPEWIRE_GUIDANCE)
+            }
+            Some(SystemReason::Unavailable(Unavailable::NoPipeWire { pulseaudio: false })) => {
+                Some(NO_AUDIO_SERVER_GUIDANCE)
+            }
+            Some(SystemReason::Unavailable(Unavailable::AppAudioRefused)) => Some(
+                "The desktop's audio session manager does not let Aftersight record other apps \
+(this happens in a restricted sandbox). Install Aftersight from your distribution's package. \
 Your microphone keeps recording.",
             ),
             Some(SystemReason::ExcludedAppActive) => Some(

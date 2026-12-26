@@ -16,6 +16,8 @@
 #   title    any window whose title contains this text (case ignored), when
 #            its app uses the microphone.
 #
+# Linux ids are described above the Linux entries below.
+#
 # Windows ids are lowercase image names (`zoom.exe`), the app id screen
 # capture and the Windows audio backend use (P2-06, P2-07). Packaged apps
 # (new Teams is MSIX, AUMID MSTeams_8wekyb3d8bbwe!MSTeams) are matched by
@@ -63,6 +65,35 @@ browser  brave.exe
 browser  opera.exe
 browser  vivaldi.exe
 browser  arc.exe
+
+# Linux: lowercase ids, as screen capture (P2-09) and the PipeWire backend
+# (P2-10) both report them: the desktop id from the app's systemd scope
+# (`app-gnome-org.mozilla.firefox-1234.scope` -> org.mozilla.firefox), the
+# Flatpak id, else the executable name. Flatpak ids under an entry above
+# already match it (us.zoom.zoom is in the us.zoom family; org.mozilla.firefox
+# is listed).
+app      zoom                         Zoom (native package)
+app      teams-for-linux              Teams for Linux
+app      com.github.ismaelmartinez.teams_for_linux Teams for Linux (Flatpak)
+app      slack                        strict Slack
+app      com.slack.slack              strict Slack (Flatpak)
+app      discord                      strict Discord
+app      com.discordapp.discord       strict Discord (Flatpak)
+browser  firefox
+browser  google-chrome
+browser  chrome
+browser  com.google.chrome
+browser  chromium-browser
+browser  chromium
+browser  org.chromium.chromium
+browser  microsoft-edge
+browser  msedge
+browser  com.microsoft.edge
+browser  brave-browser
+browser  brave
+browser  com.brave.browser
+browser  vivaldi-stable
+browser  vivaldi-bin
 
 host     meet.google.com
 host     teams.microsoft.com

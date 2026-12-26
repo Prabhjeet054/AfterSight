@@ -62,7 +62,7 @@ pub use manifest::{
     MAX_FILE_BYTES,
 };
 #[cfg(feature = "onnx")]
-pub use onnx::{directml_then_cpu, gpu_providers, has_directml, onnx_environment};
+pub use onnx::{gpu_providers, gpu_then_cpu, has_cuda, has_directml, onnx_environment};
 pub use policy::{
     manifest_url_allowed, redirect_allowed, MANIFEST_HOSTS, MAX_REDIRECTS, REDIRECT_HOSTS,
     REDIRECT_HOST_SUFFIXES,

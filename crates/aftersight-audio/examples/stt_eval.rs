@@ -142,7 +142,10 @@ fn main() {
     let report = serde_json::json!({
         "engine": engine,
         "model": model,
-        "gpu": gpu && engine == "whisper",
+        // Whisper asked for its GPU backend; Parakeet built with ONNX
+        // Runtime's CUDA provider (`onnx-cuda`, Linux) asks for CUDA. A
+        // provider that cannot register falls back to the CPU silently.
+        "gpu": (gpu && engine == "whisper") || (engine == "parakeet" && aftersight_models::has_cuda()),
         "verify_ms": verify.as_millis() as u64,
         "load_ms": load.as_millis() as u64,
         "warm_up_ms": warm_up.as_millis() as u64,

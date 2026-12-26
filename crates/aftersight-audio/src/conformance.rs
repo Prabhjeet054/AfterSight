@@ -15,6 +15,8 @@
 //!   the pipeline over the source under test with a VAD that keeps every
 //!   frame, so the result never depends on what the microphone hears.
 
+pub mod tone;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

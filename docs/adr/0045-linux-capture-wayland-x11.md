@@ -95,4 +95,69 @@ Code: `crates/aftersight-capture-linux` (portable decisions in `backend`, `exclu
 - `target-lexicon` (Apache-2.0 WITH LLVM-exception), a build-time dependency of `system-deps` for `libspa`/`pipewire`, is allowed by a scoped exception in `deny.toml`.
 - The new Linux crates are exempted, not audited, in `supply-chain/` (`cargo vet regenerate exemptions`, 2026-12-24; see `docs/SUPPLY_CHAIN.md`); audits replace the exemptions over time.
 - The model manifest with `tesseract-eng` must be re-signed by the maintainer (`sign-models` workflow) before any model installs again.
-- Linux audio (P2-10). The desktop app on Linux (tray, passphrase prompt) is not built yet.
+- Linux audio is built; see "As built (P2-10)" below. The desktop app on Linux (tray, passphrase prompt) is not built yet.
+
+## As built (P2-10)
+
+`aftersight-audio-linux` implements the shared engine's `MicPlatform`, `SystemPlatform` and `MeetingPlatform` on PipeWire. It has no unsafe code and adds no new crate: `pipewire` 0.10 was already in the tree for screen capture. The run sheet and results are in [docs/testing/linux-audio.md](../testing/linux-audio.md).
+
+### Layout
+
+- `model.rs`: the plain graph model (nodes, ports, links, clients, metadata) and the `AudioOs` trait between the adapters and PipeWire, so the rules and adapters run in tests against a fake graph.
+- `rules.rs`: every decision as pure functions over a graph snapshot: the default source, device ids, app ids, which nodes to link, the system plan, meeting signals and server availability.
+- `mix.rs`: the pre-allocated downmixer.
+- `adapters.rs`: `LinuxMicrophone`, `LinuxSystemAudio`, `LinuxMeetingPlatform`.
+- `sys/`: the one PipeWire thread (`graph.rs`: registry, metadata, streams, links, reconnect) and the `/proc` scan (`procs.rs`).
+
+### PipeWire use (docs.pipewire.org, PipeWire 1.6)
+
+- **One connection, one thread.** It holds a registry listener and keeps the whole graph: nodes with their `info` (for the running state), ports, links, clients, devices (for `device.serial`), and the `default` and `settings` metadata objects. The thread reports ready only after two core sync round trips, so the first snapshot already holds every global. When the connection is lost (EPIPE), it reconnects with a backoff that starts at 1 s and doubles up to 30 s.
+- **Microphone:** a `pw_stream` with `AUTOCONNECT | MAP_BUFFERS | RT_PROCESS | DONT_RECONNECT`, `target.object` set to the source's `node.name`, and `node.dont-fallback`, so it never moves to another device without us knowing. Format: F32LE mono at 48 kHz (PipeWire converts). The RT callback copies into the SPSC ring only. The default source comes from `default.audio.source` in the `default` metadata object (a JSON `{"name": …}`), or from the only `Audio/Source` when no default is set. A metadata change wakes the supervisor, and its single-fire guard does the restart. `uid_hash` is SHA-256 of `node.name` + U+001F + `device.serial` when the device has one.
+- **System audio, per app.** We never link the sink monitor. A capture stream with `node.autoconnect = false` (F32LE stereo, FL/FR, at the graph rate from the `settings` metadata) is linked port by port to each chosen `Stream/Output/Audio` node. A mono app is linked to both channels. PipeWire's port mixer sums the links on each input port inside our process. The RT callback downmixes to mono into a pre-allocated buffer (8192 frames), turns NaN into 0, clamps to ±1 and pushes to the ring. No allocation, lock or log happens on the RT thread.
+- **App identity:** `pipewire.access.portal.app_id`, then `application.process.binary`, then `application.name`, then the client's same properties, then the desktop id from the process's cgroup (`app-<id>-<n>.scope`, the same parser as screen capture). Ids are compared lowercased. Our own nodes are skipped by pid, by the `aftersight` node-name prefix, and by `OWN_APP_IDS`.
+- **Live linking.** `SystemPlatform::plan()` pushes a `LinkPolicy` to the PipeWire thread: `Only(ids)` for `meetings_only`, `GlobalExcluding(ids)` for `always`. The thread reconciles links on every registry event: new app nodes are linked and removed ones unlinked, with no stream restart. Plans are stable per scope, so the supervisor's "plan changed" restart fires only when the scope changes. A `meetings_only` plan is `None` (no capture) while no meeting app has a process or a stream.
+- **Close order:** our links are destroyed, then the stream is disconnected and dropped, then a core sync. The close replies only when the sync's `done` arrives, so the node is gone from the graph before `stop` returns. The deadline is 2 s; a stream not closed within 5 s is reported as abandoned.
+
+### Decisions made while building
+
+- **Lock and pause destroy both streams** (the engine's `must_pause` is false). The live test checks with `pw-cli ls Node` that the nodes are gone. On GNOME 51.2 (Fedora 45) the top-bar microphone indicator was on while our microphone stream ran and went off within one screenshot interval of `stop`. The system-audio capture stream is also a `Stream/Input/Audio` node, so **GNOME shows the microphone indicator while system audio is captured, even with no microphone in use.** That is GNOME's own behaviour and errs toward telling the user. We keep it and document it; there is no way to opt out of it from a client. The lock screen shows the indicator too: in the P2-10 testing run it was off 2 s after the lock, while a control recorder kept it on. Our nodes left the graph 467 ms after `LockedHint`. GNOME Shell locks only in a GDM session.
+- **PulseAudio-only systems:** connecting fails, and `$XDG_RUNTIME_DIR/pulse/native` exists, so the server is `PulseAudioOnly`. Both streams are `Unavailable(NoPipeWire { pulseaudio: true })`, with guidance to install pipewire-pulse and WirePlumber. With no server at all the guidance is different. The daemon maps both to `Degraded(no_audio_server)`, and the doctor's check names the fix. The PipeWire thread keeps retrying, so audio recovers without a restart once PipeWire runs.
+- **Microphone permission:** Linux has no per-app microphone permission outside Flatpak, so `MicPermission` is `Authorized` and `detects_denial` is false. A refused link or stream inside Flatpak gives `Faulted(PermissionDenied)`.
+- **Meeting signals:** known apps come from `meeting_apps.txt`, by process binary or Flatpak app id, from running processes and from audio nodes. The data file now lists Zoom, Teams for Linux, Slack, Discord and the Linux browser binaries and Flatpak ids. Browser hosts come from the AT-SPI URL reader (P2-09). "Mic in use by others" means another client's `Stream/Input/Audio` node is running and linked to the default source; our own nodes don't count. Wayland gives no frontmost app and no window list, so those signals are empty.
+- **Logs** never contain node names, device names or app ids; counters and states only.
+
+### Flatpak
+
+There is no audio portal. Inside Flatpak (detected by `/.flatpak-info`) access goes through the PipeWire socket that the sandbox permits, and WirePlumber's access rules decide what the client sees. Limits:
+
+- the manifest must grant `--filesystem=xdg-run/pipewire-0` (`--socket=pulseaudio` alone gives only the pulse protocol);
+- WirePlumber may hide other apps' nodes from a sandboxed client, so per-app capture may see nothing;
+- a refused link is detected only when one is attempted (EPERM or EACCES). It sets a sticky flag, and system audio becomes `Unavailable(AppAudioRefused)` with guidance, while the microphone keeps running;
+- the Flatpak build has not been made or run yet (P2-30).
+
+### Inference backends (item 5)
+
+- whisper.cpp: CPU by default, with `vulkan` and `cuda` daemon features; each falls back to the CPU at run time.
+- ONNX Runtime: CPU. `onnx-cuda` (off by default) adds the CUDA execution provider before the CPU for Parakeet, diarization and embeddings (`aftersight_models::gpu_then_cpu`, `has_cuda`).
+- RTF on the Fedora VM (aarch64, 4 vCPU, no GPU; full table in [PERF_BUDGET](../PERF_BUDGET.md#linux-inference-backends)):
+
+| Backend | `whisper-small` RTF |
+| --- | --- |
+| CPU, shipped baseline build | 1.354 |
+| CPU, `GGML_NATIVE=ON` | 0.765 |
+| Vulkan on llvmpipe | 0.989 |
+| `parakeet-tdt-0.6b-v3` (ONNX CPU) | 0.026 |
+
+- **Deviation from the CPU rule (RTF under 0.5): recorded, decision open.** The miss is on a virtual machine, which is not the reference class. Decide after a run on an x86_64 reference laptop. The options:
+  - keep `whisper-small`, if x86_64 with AVX2 meets 0.5;
+  - pick Parakeet as the default on Linux, since it met the rule here with lower WER;
+  - for aarch64 packages, raise the baseline with `GGML_CPU_ARM_ARCH`, at the cost of older ARM boards.
+
+### Open
+
+- No real PulseAudio-only machine was tested. The probe was run with `PIPEWIRE_REMOTE` pointed at a missing socket, with and without a pulse socket.
+- No real microphone, Bluetooth device or USB hot-plug was tested. The P2-10 testing run simulated them: an `snd-aloop` kernel card was unbound and rebound as a USB unplug, and a `pw-loopback` source sat at headset priority. Over 12 changes, at most one restart per device per 10 s held.
+- A real Google Meet call (testing item 7) was not run. The test, `tests/live_meeting.rs`, needs a Google account and a second participant.
+- The full daemon audio path with real models was not run on Linux; the daemon's Linux wiring is covered by unit tests and lints.
+- CUDA (whisper.cpp and ONNX Runtime) was not run: no NVIDIA machine.
+- Flatpak build and in-sandbox conformance: P2-30.

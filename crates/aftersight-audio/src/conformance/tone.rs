@@ -1,8 +1,10 @@
-//! Tone analysis for the live tests: a radix-2 FFT over Hann-windowed
-//! frames, averaged (Welch), then the peak and band levels. No dependencies,
-//! so `tests/tone_analysis.rs` checks it on every platform.
+//! Tone analysis for the backends' live tests: a radix-2 FFT over
+//! Hann-windowed frames, averaged (Welch), then the peak and band levels. No
+//! dependencies, so `tests/tone_analysis.rs` checks it on every platform: a
+//! broken analyser must not pass or fail a live run.
 
-#![allow(dead_code, clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+// Frequencies, rates and durations here are small and positive.
+#![allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 
 /// FFT size: 2^15 samples, under 1.5 Hz per bin at 48 kHz.
 pub const FFT_SIZE: usize = 1 << 15;

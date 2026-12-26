@@ -95,6 +95,8 @@ impl SttEngine for PanicStt {
 /// The platform side of audio over mocks.
 struct MockBackend {
     authorized: bool,
+    /// Why the platform cannot record (Linux without `PipeWire`).
+    unavailable: Option<StartBlock>,
     /// Engines from the model store through the real loader (to see a
     /// missing model), or the mock engines.
     real_models: bool,
@@ -126,6 +128,10 @@ impl AudioBackend for MockBackend {
             diarizer: None,
             stt_fallback: false,
         })
+    }
+
+    fn unavailable(&self) -> Option<StartBlock> {
+        self.unavailable
     }
 
     fn devices(&self, _: &Path, _: &Settings, _: BrowserUrls) -> Option<BootDevices> {
@@ -250,6 +256,7 @@ struct Daemon {
 struct Options {
     settings: Settings,
     authorized: bool,
+    unavailable: Option<StartBlock>,
     real_models: bool,
     models: Option<Arc<ModelStore>>,
     stt: Arc<dyn SttEngine>,
@@ -268,6 +275,7 @@ impl Options {
         Self {
             settings: audio_on(AudioMode::Always),
             authorized: true,
+            unavailable: None,
             real_models: false,
             models: None,
             stt,
@@ -296,6 +304,7 @@ impl Daemon {
         let source = Arc::new(MockAudioSource::new(vec![device.clone()]));
         let backend = Arc::new(MockBackend {
             authorized: options.authorized,
+            unavailable: options.unavailable,
             real_models: options.real_models,
             stt: options.stt,
             source: Arc::clone(&source),
@@ -540,6 +549,7 @@ fn llm_on(settings: &mut Settings) {
 enum Failure {
     NoAudioModel,
     NoMicPermission,
+    NoAudioServer,
     OllamaDown,
     EmbedModelCorrupt,
 }
@@ -559,6 +569,7 @@ async fn boot_with(failures: &[Failure]) -> HealthReport {
     let mut options = Options::always(Arc::new(CannedStt::new(&[SPOKEN])));
     options.settings = settings.clone();
     options.authorized = !has(Failure::NoMicPermission);
+    options.unavailable = has(Failure::NoAudioServer).then_some(StartBlock::NoAudioServer);
     options.real_models = has(Failure::NoAudioModel);
     options.models = Some(Arc::clone(&corrupt_store));
     let mut daemon = Daemon::start(&machine, options).await;
@@ -591,7 +602,8 @@ async fn boot_with(failures: &[Failure]) -> HealthReport {
         Arc::clone(&machine.clock) as Arc<dyn Clock>,
     );
     let _ = crate::phase1::publish_llm(&chat, &settings, Some(&daemon.health)).await;
-    if !has(Failure::NoAudioModel) && !has(Failure::NoMicPermission) {
+    if !has(Failure::NoAudioModel) && !has(Failure::NoMicPermission) && !has(Failure::NoAudioServer)
+    {
         daemon.wait_until("the microphone to open", |d| d.source.is_started(&d.mic())).await;
     }
     // A few supervisor ticks, as the daemon runs them.
@@ -629,6 +641,17 @@ async fn each_phase1_failure_at_start_degrades_only_its_component() {
         (audio.state, audio.reasons.clone()),
         (AudioState::Degraded, vec![AudioReason::NoPermission])
     );
+
+    // No audio server (Linux with PulseAudio only): checked last, never
+    // prompts, and no device is built.
+    let report = boot_with(&[Failure::NoAudioServer]).await;
+    assert_screen_running(&report);
+    let audio = report.audio.as_ref().expect("audio");
+    assert_eq!(
+        (audio.state, audio.reasons.clone()),
+        (AudioState::Degraded, vec![AudioReason::NoAudioServer])
+    );
+    assert!(!report.components_healthy());
 
     // Ollama down.
     let report = boot_with(&[Failure::OllamaDown]).await;

@@ -42,6 +42,11 @@ onnx = ["dep:ort"]
 # build of ONNX Runtime. Opt-in, for the Windows release build; ONNX Runtime
 # falls back to the CPU on a machine without a DirectX 12 device. ADR 0044 (As built, P2-07).
 directml = ["onnx", "ort/directml"]
+# CUDA (NVIDIA) for the same opt-in ONNX sessions on Linux: pyke's CUDA build
+# of ONNX Runtime (x86_64 only) and a CUDA 12 driver at run time. Off by
+# default and in every release build; ONNX Runtime falls back to the CPU
+# without a device. ADR 0045 (As built, P2-10).
+cuda = ["onnx", "ort/cuda"]
 # Lets tests outside this crate verify manifests signed with a throwaway key.
 # Never enabled by the daemon or the CLI.
 test-manifest-key = []

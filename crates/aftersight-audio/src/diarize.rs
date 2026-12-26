@@ -190,7 +190,7 @@ impl LocalDiarizer {
         let threads = usize::from(self.config.threads);
         Session::builder(&environment)
             .and_then(|builder| {
-                Ok(builder.with_execution_providers(aftersight_models::directml_then_cpu())?)
+                Ok(builder.with_execution_providers(aftersight_models::gpu_then_cpu())?)
             })
             // DirectML takes neither memory patterns nor parallel execution.
             .and_then(|builder| Ok(builder.with_memory_pattern(!aftersight_models::has_directml())?))

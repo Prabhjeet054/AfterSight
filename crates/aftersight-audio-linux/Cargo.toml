@@ -5,10 +5,31 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
-description = "Linux audio backend: PipeWire microphone and per-app capture. Empty off Linux."
+description = "Linux audio backend: PipeWire microphone and per-app system audio. The OS layer is empty off Linux; the adapters and rules build everywhere."
 
 [lints]
 workspace = true
 
-# Phase 2 scaffold (P2-01): no dependencies until the crate gains behaviour.
 [dependencies]
+aftersight-audio = { version = "0.2.0", path = "../aftersight-audio" }
+tracing.workspace = true
+
+# libpipewire through pipewire-rs, the version screen capture already uses
+# (no new crate in the tree). Needs libpipewire-0.3-dev and clang to build.
+# API names are recorded in ADR 0045, "As built (P2-10)".
+[target.'cfg(target_os = "linux")'.dependencies]
+pipewire = "0.10"
+
+[dev-dependencies]
+aftersight-audio = { path = "../aftersight-audio", features = ["conformance"] }
+aftersight-core = { path = "../aftersight-core" }
+
+# The live tests only (`tests/live_linux.rs`, `tests/live_meeting.rs`): an
+# in-process playback stream, the real lock signal, and the AT-SPI browser
+# URL reader. All already in the workspace; no new crate.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+pipewire = "0.10"
+aftersight-platform = { path = "../aftersight-platform" }
+aftersight-capture = { path = "../aftersight-capture" }
+aftersight-capture-linux = { path = "../aftersight-capture-linux", features = ["capture"] }
+serde_json.workspace = true

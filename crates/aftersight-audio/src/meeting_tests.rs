@@ -65,6 +65,54 @@ fn builtin_list_parses() {
 }
 
 #[test]
+fn linux_ids_are_detected_like_bundle_ids() {
+    let apps = MeetingApps::builtin();
+    let meeting = |running: &[&str], mic: &[&str], url: Option<(&str, &str)>| {
+        let signals = MeetingSignals {
+            running: strings(running),
+            mic_in_use_by_others: true,
+            mic_users: strings(mic),
+            browser_urls: url
+                .map(|(bundle, url)| BrowserUrl { bundle: bundle.to_owned(), url: url.to_owned() })
+                .into_iter()
+                .collect(),
+            ..MeetingSignals::default()
+        };
+        classify(&apps, &signals).map(|context| (context.app, context.reason))
+    };
+    // The native package (executable `zoom`) and the Flatpak (us.zoom.zoom,
+    // in the macOS entry's family).
+    assert_eq!(
+        meeting(&["zoom", "gnome-shell"], &["zoom"], None),
+        Some((Some("zoom".to_owned()), MeetingReason::App))
+    );
+    assert_eq!(
+        meeting(&["us.zoom.zoom"], &["us.zoom.zoom"], None),
+        Some((Some("us.zoom.zoom".to_owned()), MeetingReason::App))
+    );
+    // Firefox by its desktop id, on a meeting site; Chromium by its executable.
+    assert_eq!(
+        meeting(
+            &["org.mozilla.firefox"],
+            &["org.mozilla.firefox"],
+            Some(("org.mozilla.firefox", "https://meet.google.com/abc-defg-hij"))
+        ),
+        Some((Some("org.mozilla.firefox".to_owned()), MeetingReason::Browser))
+    );
+    assert_eq!(
+        meeting(
+            &["chromium-browser"],
+            &["chromium-browser"],
+            Some(("chromium-browser", "https://whereby.com/room"))
+        ),
+        Some((Some("chromium-browser".to_owned()), MeetingReason::Browser))
+    );
+    // Slack is open all day: running is not enough. Neither is an unrelated app.
+    assert_eq!(meeting(&["slack"], &["pipewire"], None), None);
+    assert_eq!(meeting(&["zoomer"], &["zoomer"], None), None);
+}
+
+#[test]
 fn windows_image_names_are_detected_like_bundle_ids() {
     let apps = MeetingApps::builtin();
     let meeting = |running: &[&str], mic: &[&str], url: Option<(&str, &str)>| {

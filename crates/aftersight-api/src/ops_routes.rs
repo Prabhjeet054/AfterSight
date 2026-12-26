@@ -376,7 +376,15 @@ async fn phase1_checks(
     let audio = state.audio.clone();
     let grants = tokio::task::spawn_blocking(move || audio.grants()).await.ok().flatten();
     let mut checks = Vec::with_capacity(7);
-    checks.push(microphone_check(grants, settings.audio.enabled));
+    let no_server = report
+        .audio
+        .as_ref()
+        .is_some_and(|audio| audio.reasons.contains(&aftersight_core::AudioReason::NoAudioServer));
+    checks.push(if no_server {
+        no_audio_server_check()
+    } else {
+        microphone_check(grants, settings.audio.enabled)
+    });
     checks.push(system_audio_check(grants, settings.audio.enabled));
     checks.push(consent_check(state, &settings).await);
     checks.push(model_hash_check(state).await);
@@ -384,6 +392,20 @@ async fn phase1_checks(
     checks.push(index_check(report));
     checks.push(governor_check(report));
     checks
+}
+
+/// Linux without `PipeWire`: nothing can record, whatever the grants say.
+fn no_audio_server_check() -> DoctorCheck {
+    check(
+        DoctorCheckId::Microphone,
+        CheckStatus::Fail,
+        "Audio is on but no PipeWire server answers.".to_owned(),
+        Some(
+            "Install pipewire-pulse (it replaces PulseAudio and keeps your apps working), log out \
+             and back in, then run `aftersight restart`. In a Flatpak, grant the PipeWire socket: \
+             flatpak override --user --filesystem=xdg-run/pipewire-0 com.aftersight.app",
+        ),
+    )
 }
 
 fn microphone_check(grants: Option<crate::AudioGrants>, audio_on: bool) -> DoctorCheck {

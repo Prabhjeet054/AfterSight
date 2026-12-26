@@ -71,6 +71,10 @@ pub enum StartBlock {
     CrashLoop,
     /// The stack could not be built.
     StartFailed,
+    /// No audio server (Linux without `PipeWire`). Re-checked on every
+    /// start attempt, so installing `PipeWire` is picked up.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    NoAudioServer,
 }
 
 impl StartBlock {
@@ -81,6 +85,7 @@ impl StartBlock {
             Self::NoPermission => AudioReason::NoPermission,
             Self::ModelsUnavailable => AudioReason::ModelsUnavailable,
             Self::CrashLoop => AudioReason::CrashLoopAudio,
+            Self::NoAudioServer => AudioReason::NoAudioServer,
             Self::StartFailed => AudioReason::StartFailed,
         }
     }
@@ -543,6 +548,7 @@ mod tests {
             (StartBlock::NoPermission, AudioState::Degraded, AudioReason::NoPermission),
             (StartBlock::ModelsUnavailable, AudioState::Degraded, AudioReason::ModelsUnavailable),
             (StartBlock::StartFailed, AudioState::Degraded, AudioReason::StartFailed),
+            (StartBlock::NoAudioServer, AudioState::Degraded, AudioReason::NoAudioServer),
         ] {
             let mut audio = AudioSupervisor::new(AudioMode::Always, Some(block), T0);
             assert!(!audio.capture_allowed());
