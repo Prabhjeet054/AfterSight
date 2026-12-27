@@ -4,8 +4,16 @@
 //! It calls `check_for_update` and `install_update` below, which add rules on
 //! top of the plugin's own:
 //!
-//! - The manifest comes from [`ENDPOINT`] over HTTPS (the plugin refuses a
-//!   non-HTTPS endpoint in a release build).
+//! - The manifest comes from [`ENDPOINT`] over HTTPS, and so does the package.
+//!   Since P2-11 the app makes neither request itself: the daemon fetches both
+//!   through its egress broker (`POST /v1/update/manifest` and
+//!   `/v1/update/package`, purpose `update_check`), so they are ledgered, obey
+//!   the kill switch, and are pinned to `github.com` and GitHub's release CDN.
+//!   The app then parses the manifest with `Updater::restore_update` and
+//!   checks the bytes with `Update::verify`: the same checks as before, on
+//!   bytes that came through the broker. The test-only `updater-local-test`
+//!   build keeps the plugin's own requests, because the broker refuses
+//!   loopback hosts by design.
 //! - The package URL must be HTTPS on `github.com`. The plugin only warns
 //!   about a plain-HTTP package URL; this module refuses it.
 //! - Only a strictly newer version is offered ([`is_upgrade`]), so a validly
@@ -27,6 +35,8 @@ use std::time::Duration;
 
 use semver::Version;
 use serde::Serialize;
+#[cfg(not(feature = "updater-local-test"))]
+use tauri::Manager;
 use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::sync::Mutex;
@@ -195,8 +205,43 @@ fn running_version<R: Runtime>(app: &AppHandle<R>) -> Version {
     app.package_info().version.clone()
 }
 
-/// Asks the release server whether a newer version exists. Makes one HTTPS
-/// request; installs nothing.
+/// The release manifest, fetched by the daemon through the egress broker.
+#[cfg(not(feature = "updater-local-test"))]
+async fn daemon_manifest<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<serde_json::Value, CommandError> {
+    let daemon = app
+        .try_state::<std::sync::Arc<crate::daemon::Daemon>>()
+        .ok_or_else(|| refused("The background service is not running."))?;
+    let manifest = daemon
+        .call(|client| async move { client.update_manifest().await })
+        .await
+        .map_err(|_| refused("The release server could not be reached or sent a bad answer."))?;
+    Ok(manifest.manifest)
+}
+
+/// Package bytes from the release server, fetched by the daemon through the
+/// egress broker. Not trusted until [`fetch_verified`] checks them.
+#[cfg(not(feature = "updater-local-test"))]
+async fn daemon_package<R: Runtime>(
+    app: &AppHandle<R>,
+    url: &tauri::Url,
+) -> Result<Vec<u8>, CommandError> {
+    let daemon = app
+        .try_state::<std::sync::Arc<crate::daemon::Daemon>>()
+        .ok_or_else(|| refused("The background service is not running."))?;
+    let url = url.as_str().to_owned();
+    daemon
+        .call(|client| {
+            let url = url.clone();
+            async move { client.update_package(&url).await }
+        })
+        .await
+        .map_err(|_| refused("The update could not be downloaded or its signature is not valid."))
+}
+
+/// Asks the release server, through the daemon's egress broker, whether a
+/// newer version exists. Makes one HTTPS request; installs nothing.
 #[tauri::command]
 pub async fn check_for_update<R: Runtime>(
     app: AppHandle<R>,
@@ -214,6 +259,11 @@ pub async fn check_for_update<R: Runtime>(
         .timeout(TIMEOUT)
         .build()
         .map_err(|_| refused("Updates are not set up in this build."))?;
+    #[cfg(not(feature = "updater-local-test"))]
+    let found = updater
+        .restore_update(daemon_manifest(&app).await?)
+        .map_err(|_| refused("The release server could not be reached or sent a bad answer."))?;
+    #[cfg(feature = "updater-local-test")]
     let found = updater
         .check()
         .await
@@ -301,7 +351,18 @@ pub async fn fetch_verified<R: Runtime>(
     announced: &Version,
 ) -> Result<Vec<u8>, CommandError> {
     check_package_url(&update.download_url)?;
+    #[cfg(not(feature = "updater-local-test"))]
+    let package = {
+        let package = daemon_package(app, &update.download_url).await?;
+        // The Ed25519 signature and the signed version. `restore_update`
+        // forces `requireSignedVersion` on.
+        update.verify(&package).map_err(|_| {
+            refused("The update could not be downloaded or its signature is not valid.")
+        })?;
+        package
+    };
     // `download` verifies the Ed25519 signature and the signed version.
+    #[cfg(feature = "updater-local-test")]
     let package = update.download(|_, _| {}, || {}).await.map_err(|_| {
         refused("The update could not be downloaded or its signature is not valid.")
     })?;

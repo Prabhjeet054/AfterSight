@@ -61,9 +61,9 @@ pub use phase2::{
     CloudSettings, CloudSttProvider, EgressSettings, EpisodeSummaries, ExplicitProxy, LensSettings,
     LinuxCaptureBackend, LinuxCaptureMode, LinuxKeystore, LinuxPlatformSettings, MemorySettings,
     OsNotifications, PlatformSettings, ProxyOff, ProxySetting, QuietHours, VisionSettings,
-    WindowsAutostart, WindowsCaptureMode, WindowsPlatformSettings, DEFAULT_LENS_FUEL,
-    DEFAULT_LENS_MEMORY_MB, DEFAULT_LOCAL_ONLY_BUNDLE_IDS, DEFAULT_LOCAL_ONLY_HOSTS,
-    MAX_LOCAL_ONLY_ENTRIES,
+    WindowsAutostart, WindowsCaptureMode, WindowsPlatformSettings, DEFAULT_EGRESS_BYTES_PER_HOUR,
+    DEFAULT_LENS_FUEL, DEFAULT_LENS_MEMORY_MB, DEFAULT_LOCAL_ONLY_BUNDLE_IDS,
+    DEFAULT_LOCAL_ONLY_HOSTS, EGRESS_BYTES_PER_HOUR_RANGE, MAX_LOCAL_ONLY_ENTRIES,
 };
 pub use settings::{
     valid_shortcut, ApiSettings, CaptureSettings, McpSettings, Monitors, PrivacySettings,

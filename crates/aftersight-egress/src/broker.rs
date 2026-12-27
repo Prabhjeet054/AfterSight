@@ -1,0 +1,985 @@
+//! [`EgressBroker`]: the one place a request leaves the device.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::Instant;
+
+use aftersight_core::Clock;
+use bytes::Bytes;
+use http::header::{self, HeaderMap, HeaderName, HeaderValue};
+use http::{Method, StatusCode};
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
+use url::Url;
+
+use crate::approval::{ApprovalKind, ApprovalToken, Initiator};
+use crate::body::{DataClasses, OutboundBody};
+use crate::error::EgressError;
+use crate::ledger::{hex, LedgerRecord, LedgerSink, Outcome};
+use crate::limits::{ByteCeiling, RateLimiter};
+use crate::policy::{domain, Endpoint, HostRegistry};
+use crate::purpose::{Purpose, PurposeClass, MAX_REDIRECTS};
+use crate::resolve::{AddrRefusal, BoxFuture, Gate, Resolver, SystemResolver};
+use crate::transport::{Clients, ProxyConfig, Trust};
+
+/// Default global ceiling on bytes sent per hour (`egress.max_bytes_per_hour`).
+pub const DEFAULT_MAX_BYTES_PER_HOUR: u64 = 256 * 1024 * 1024;
+
+/// Most request headers a caller may set.
+const MAX_HEADERS: usize = 32;
+/// Most bytes of header names and values a caller may set.
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+
+/// Headers the broker owns or that route, identify or track: a caller may
+/// never set them.
+const FORBIDDEN_HEADERS: &[&str] = &[
+    "accept-encoding",
+    "connection",
+    "content-length",
+    "cookie",
+    "cookie2",
+    "forwarded",
+    "host",
+    "keep-alive",
+    "origin",
+    "proxy-authorization",
+    "proxy-connection",
+    "referer",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+    "user-agent",
+    "via",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
+];
+
+/// Headers a model download or update check may set. Nothing else: those
+/// requests carry no credentials and no user data.
+const DOWNLOAD_HEADERS: &[&str] = &["accept", "range"];
+
+/// How the broker starts.
+#[derive(Debug, Clone)]
+pub struct EgressConfig {
+    /// `settings.egress.offline_mode`.
+    pub offline: bool,
+    /// `settings.egress.proxy`, with credentials from the secrets store.
+    pub proxy: Option<ProxyConfig>,
+    /// `settings.egress.max_bytes_per_hour`.
+    pub max_bytes_per_hour: u64,
+    /// A file whose presence means "Stop all network activity" is in force,
+    /// so the kill switch survives a restart. `None` keeps it in memory only.
+    pub stop_marker: Option<PathBuf>,
+}
+
+impl Default for EgressConfig {
+    /// Offline, no proxy, the default ceiling, no marker.
+    fn default() -> Self {
+        Self {
+            offline: true,
+            proxy: None,
+            max_bytes_per_hour: DEFAULT_MAX_BYTES_PER_HOUR,
+            stop_marker: None,
+        }
+    }
+}
+
+/// Offline mode and kill switch state, for the tray and health.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EgressStatus {
+    /// Offline mode is on.
+    pub offline: bool,
+    /// "Stop all network activity" is in force.
+    pub stopped: bool,
+}
+
+/// Proof that the caller holds the admin scope. The API builds it only after
+/// checking the token; the daemon's own tray action uses `actor_token_id: None`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AdminAction {
+    /// The API token that asked, when it came through the API.
+    pub actor_token_id: Option<i64>,
+}
+
+/// Where Offline mode and kill switch changes are audited. The daemon's
+/// implementation appends to the HMAC-chained `audit_log`.
+pub trait AdminAudit: Send + Sync {
+    /// Records one admin action. `action` and `result` are short labels.
+    fn record<'a>(
+        &'a self,
+        action: &'a str,
+        actor: Option<i64>,
+        result: &'a str,
+    ) -> BoxFuture<'a, ()>;
+}
+
+/// An in-memory audit log for tests and the test model host.
+#[derive(Default)]
+pub struct MemoryAudit {
+    entries: Mutex<Vec<(String, Option<i64>, String)>>,
+}
+
+impl MemoryAudit {
+    /// `(action, actor, result)` for every record so far.
+    #[must_use]
+    pub fn entries(&self) -> Vec<(String, Option<i64>, String)> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl AdminAudit for MemoryAudit {
+    fn record<'a>(
+        &'a self,
+        action: &'a str,
+        actor: Option<i64>,
+        result: &'a str,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            self.entries.lock().unwrap_or_else(PoisonError::into_inner).push((
+                action.to_owned(),
+                actor,
+                result.to_owned(),
+            ));
+        })
+    }
+}
+
+/// Which kind of cloud provider a base URL is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloudKind {
+    /// [`Purpose::CloudLlm`].
+    Llm,
+    /// [`Purpose::CloudStt`].
+    Stt,
+}
+
+/// One request. Every field is required; see [`EgressBroker::request`].
+pub struct EgressRequest {
+    /// Why it is made.
+    pub purpose: Purpose,
+    /// `GET` or `POST` (`GET` only for downloads).
+    pub method: Method,
+    /// `https` on a host the purpose allows.
+    pub url: Url,
+    /// Caller headers. Routing, cookie and encoding headers are refused.
+    pub headers: HeaderMap,
+    /// The body; see [`OutboundBody`] for who can build one.
+    pub body: OutboundBody,
+    /// What the body holds.
+    pub data_classes: DataClasses,
+    /// Single-use approval bound to the body.
+    pub approval: ApprovalToken,
+}
+
+impl std::fmt::Debug for EgressRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EgressRequest")
+            .field("purpose", &self.purpose)
+            .field("method", &self.method)
+            .field("body", &self.body)
+            .field("data_classes", &self.data_classes)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Test-only network: one CA, host pins, an injected resolver.
+#[cfg(any(test, feature = "test-network"))]
+#[derive(Clone, Default)]
+pub struct TestNetwork {
+    /// The only CA the clients trust (DER).
+    pub ca_der: Vec<u8>,
+    /// Host names sent to these addresses, unchecked (the test server is on
+    /// loopback). Every other name goes through `resolver` and the check.
+    pub pins: Vec<(String, std::net::SocketAddr)>,
+    /// Replaces the system resolver for names that are not pinned.
+    pub resolver: Option<Arc<dyn Resolver>>,
+}
+
+/// State shared with response bodies, which write their ledger record when
+/// they finish or are dropped.
+struct Shared {
+    ledger: Arc<dyn LedgerSink>,
+    state: watch::Sender<EgressStatus>,
+    stop_marker: Option<PathBuf>,
+}
+
+impl Shared {
+    /// Appends a record. A failed append stops the broker: nothing more
+    /// leaves until an admin clears it.
+    async fn record(&self, record: LedgerRecord) -> Result<(), EgressError> {
+        if self.ledger.append(record).await.is_err() {
+            tracing::error!("the egress ledger failed; stopping all network activity");
+            self.halt();
+            return Err(EgressError::Ledger);
+        }
+        Ok(())
+    }
+
+    fn halt(&self) {
+        self.state.send_modify(|status| {
+            status.offline = true;
+            status.stopped = true;
+        });
+        if let Some(marker) = &self.stop_marker {
+            if aftersight_fs::atomic_write(marker, b"stopped\n").is_err() {
+                tracing::warn!("the kill switch marker could not be written");
+            }
+        }
+    }
+}
+
+/// The one outbound network path. Build one per daemon and share it.
+pub struct EgressBroker {
+    clients: Clients,
+    gate: Arc<Gate>,
+    hosts: RwLock<HostRegistry>,
+    shared: Arc<Shared>,
+    cancel: Mutex<CancellationToken>,
+    rate: RateLimiter,
+    ceiling: ByteCeiling,
+    audit: Arc<dyn AdminAudit>,
+    clock: Arc<dyn Clock>,
+    used: Mutex<HashSet<u64>>,
+}
+
+impl std::fmt::Debug for EgressBroker {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EgressBroker")
+            .field("status", &self.status())
+            .finish_non_exhaustive()
+    }
+}
+
+impl EgressBroker {
+    /// The production broker: OS and Mozilla trust roots, the system resolver.
+    ///
+    /// # Errors
+    ///
+    /// [`EgressError::Config`] when TLS or the proxy cannot be set up.
+    pub fn new(
+        config: EgressConfig,
+        ledger: Arc<dyn LedgerSink>,
+        audit: Arc<dyn AdminAudit>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, EgressError> {
+        Self::build(
+            config,
+            &Trust::Platform,
+            Arc::new(SystemResolver),
+            HashMap::new(),
+            ledger,
+            audit,
+            clock,
+        )
+    }
+
+    /// A broker for tests: trusts only `test.ca_der`, sends pinned names to
+    /// their addresses, resolves the rest with `test.resolver`. Every other
+    /// rule is the production one.
+    ///
+    /// # Errors
+    ///
+    /// When the CA is not a certificate or a client cannot be built.
+    #[cfg(any(test, feature = "test-network"))]
+    pub fn for_test_network(
+        config: EgressConfig,
+        test: TestNetwork,
+        ledger: Arc<dyn LedgerSink>,
+        audit: Arc<dyn AdminAudit>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, EgressError> {
+        let resolver = test.resolver.unwrap_or_else(|| Arc::new(SystemResolver));
+        let pins = test.pins.into_iter().collect();
+        Self::build(config, &Trust::TestCa(test.ca_der), resolver, pins, ledger, audit, clock)
+    }
+
+    fn build(
+        config: EgressConfig,
+        trust: &Trust,
+        resolver: Arc<dyn Resolver>,
+        pins: HashMap<String, std::net::SocketAddr>,
+        ledger: Arc<dyn LedgerSink>,
+        audit: Arc<dyn AdminAudit>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, EgressError> {
+        let proxy_host = config.proxy.as_ref().and_then(ProxyConfig::host).map(str::to_owned);
+        let gate = Arc::new(Gate::new(resolver, pins, proxy_host));
+        let clients = Clients::build(trust, &gate, config.proxy.as_ref())?;
+        let stopped = config.stop_marker.as_ref().is_some_and(|marker| marker.exists());
+        let (state, _) =
+            watch::channel(EgressStatus { offline: config.offline || stopped, stopped });
+        Ok(Self {
+            clients,
+            gate,
+            hosts: RwLock::new(HostRegistry::default()),
+            shared: Arc::new(Shared { ledger, state, stop_marker: config.stop_marker }),
+            cancel: Mutex::new(CancellationToken::new()),
+            rate: RateLimiter::default(),
+            ceiling: ByteCeiling::new(config.max_bytes_per_hour),
+            audit,
+            clock,
+            used: Mutex::new(HashSet::new()),
+        })
+    }
+
+    /// Offline mode and kill switch state now.
+    #[must_use]
+    pub fn status(&self) -> EgressStatus {
+        *self.shared.state.borrow()
+    }
+
+    /// Follows [`Self::status`], for the tray and health.
+    #[must_use]
+    pub fn subscribe(&self) -> watch::Receiver<EgressStatus> {
+        self.shared.state.subscribe()
+    }
+
+    /// Turns Offline mode on (anyone) or off (admin only, and not while the
+    /// kill switch is in force). Audited either way.
+    ///
+    /// # Errors
+    ///
+    /// [`EgressError::NotAdmin`] to turn it off without `admin`;
+    /// [`EgressError::Stopped`] to turn it off while stopped.
+    pub async fn set_offline(
+        &self,
+        on: bool,
+        admin: Option<AdminAction>,
+    ) -> Result<(), EgressError> {
+        let actor = admin.and_then(|admin| admin.actor_token_id);
+        if on {
+            self.shared.state.send_modify(|status| status.offline = true);
+            self.audit.record("egress.offline_on", actor, "ok").await;
+            return Ok(());
+        }
+        if admin.is_none() {
+            self.audit.record("egress.offline_off", actor, "refused").await;
+            return Err(EgressError::NotAdmin);
+        }
+        if self.status().stopped {
+            self.audit.record("egress.offline_off", actor, "stopped").await;
+            return Err(EgressError::Stopped);
+        }
+        self.shared.state.send_modify(|status| status.offline = false);
+        self.audit.record("egress.offline_off", actor, "ok").await;
+        Ok(())
+    }
+
+    /// "Stop all network activity": cancels every request in flight, turns
+    /// Offline mode on and refuses everything, model downloads and update
+    /// checks included, until an admin calls [`Self::clear_stop`]. Survives a
+    /// restart when the config named a stop marker.
+    pub async fn panic_stop(&self, actor_token_id: Option<i64>) {
+        // Refuse new requests first, then cancel the ones in flight.
+        self.shared.halt();
+        let previous = {
+            let mut slot = self.cancel.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::replace(&mut *slot, CancellationToken::new())
+        };
+        previous.cancel();
+        tracing::warn!("all network activity stopped");
+        self.audit.record("egress.panic_stop", actor_token_id, "ok").await;
+    }
+
+    /// Clears the kill switch. Offline mode stays on.
+    ///
+    /// # Errors
+    ///
+    /// [`EgressError::Config`] when the stop marker cannot be removed; the
+    /// switch then stays in force.
+    pub async fn clear_stop(&self, admin: AdminAction) -> Result<(), EgressError> {
+        if let Some(marker) = &self.shared.stop_marker {
+            match std::fs::remove_file(marker) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => {
+                    self.audit.record("egress.stop_cleared", admin.actor_token_id, "failed").await;
+                    return Err(EgressError::Config("the kill switch marker could not be removed"));
+                }
+            }
+        }
+        self.shared.state.send_modify(|status| {
+            status.stopped = false;
+            status.offline = true;
+        });
+        self.audit.record("egress.stop_cleared", admin.actor_token_id, "ok").await;
+        Ok(())
+    }
+
+    /// Cancels every request in flight without changing Offline mode
+    /// (daemon shutdown). Their ledger outcome is `cancelled`.
+    pub fn cancel_all(&self) {
+        let previous = {
+            let mut slot = self.cancel.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::replace(&mut *slot, CancellationToken::new())
+        };
+        previous.cancel();
+    }
+
+    /// Allows a cloud provider's base host (and port) for its purpose.
+    ///
+    /// # Errors
+    ///
+    /// [`EgressError::HostNotAllowed`] unless the URL is `https` on a domain
+    /// name with no user info.
+    pub fn set_cloud_endpoint(
+        &self,
+        kind: CloudKind,
+        provider_id: i64,
+        base_url: &Url,
+    ) -> Result<(), EgressError> {
+        let endpoint = Endpoint::from_base_url(base_url).ok_or(EgressError::HostNotAllowed)?;
+        let mut hosts = self.hosts.write().unwrap_or_else(PoisonError::into_inner);
+        match kind {
+            CloudKind::Llm => hosts.set_llm(provider_id, endpoint),
+            CloudKind::Stt => hosts.set_stt(provider_id, endpoint),
+        }
+        Ok(())
+    }
+
+    /// Forgets a cloud provider's host.
+    pub fn remove_cloud_provider(&self, provider_id: i64) {
+        self.hosts.write().unwrap_or_else(PoisonError::into_inner).remove_provider(provider_id);
+    }
+
+    /// Allows a lens the hosts it both declared and was granted.
+    pub fn set_lens_hosts(&self, lens_id: i64, declared: &[String], granted: &[String]) {
+        self.hosts
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_lens(lens_id, declared, granted);
+    }
+
+    /// Forgets a lens's hosts.
+    pub fn remove_lens(&self, lens_id: i64) {
+        self.hosts.write().unwrap_or_else(PoisonError::into_inner).remove_lens(lens_id);
+    }
+
+    /// Sends one request, or refuses it. Either way exactly one ledger record
+    /// is written per hop (a followed redirect is a hop).
+    ///
+    /// Checked in this order, before anything is sent: the kill switch; the
+    /// approval (unused, bound to this body, the right kind for the purpose);
+    /// Offline mode; data classes; the host allowlist; method and headers;
+    /// body size; the purpose's rate; the global bytes-per-hour ceiling; DNS
+    /// (no private, loopback or link-local answer); for user content, that
+    /// the ledger can be written.
+    ///
+    /// # Errors
+    ///
+    /// The [`EgressError`] for the first rule that fails, or the transport
+    /// failure.
+    pub async fn request(&self, request: EgressRequest) -> Result<Response, EgressError> {
+        let EgressRequest { purpose, method, url, headers, body, data_classes, approval } = request;
+        let pending = PendingRecord {
+            ts: self.clock.now_ms(),
+            purpose: purpose.label(),
+            host: host_label(&url),
+            data_classes,
+            redactions: body.redaction_count(),
+            pseudonyms: body.pseudonym_count(),
+            payload_sha256: hex(&body.sha256()),
+            approval: approval.kind().label(),
+        };
+        if let Err((outcome, error)) =
+            self.admit(purpose, &method, &url, &headers, &body, data_classes, &approval)
+        {
+            self.shared.record(pending.finish(outcome, 0, 0)).await?;
+            return Err(error);
+        }
+        if let Err((outcome, error)) = self.check_address(&url).await {
+            self.shared.record(pending.finish(outcome, 0, 0)).await?;
+            return Err(error);
+        }
+        if purpose.carries_user_content() && !self.shared.ledger.ready().await {
+            self.shared.halt();
+            return Err(EgressError::Ledger);
+        }
+        self.send(purpose, method, url, headers, body.into_bytes(), pending).await
+    }
+
+    /// Every check that needs no network. `Err` carries the ledger outcome.
+    #[allow(clippy::too_many_arguments)]
+    fn admit(
+        &self,
+        purpose: Purpose,
+        method: &Method,
+        url: &Url,
+        headers: &HeaderMap,
+        body: &OutboundBody,
+        data_classes: DataClasses,
+        approval: &ApprovalToken,
+    ) -> Result<(), (Outcome, EgressError)> {
+        let status = self.status();
+        if status.stopped {
+            return Err((Outcome::RefusedStopped, EgressError::Stopped));
+        }
+        self.check_approval(purpose, body, data_classes, approval)?;
+        if status.offline
+            && (purpose.carries_user_content() || approval.initiator() == Initiator::Background)
+        {
+            return Err((Outcome::RefusedOffline, EgressError::Offline));
+        }
+        let allowed =
+            self.hosts.read().unwrap_or_else(PoisonError::into_inner).request_allowed(purpose, url);
+        if !allowed {
+            return Err((Outcome::RefusedHost, EgressError::HostNotAllowed));
+        }
+        check_method(purpose, method)?;
+        check_headers(purpose, headers)?;
+        let limits = purpose.limits();
+        if body.len() as u64 > limits.max_request_bytes {
+            return Err((
+                Outcome::RefusedRequest,
+                EgressError::RequestRefused("the body is too large"),
+            ));
+        }
+        let now = Instant::now();
+        if !self.rate.try_take(purpose, now) {
+            return Err((Outcome::RefusedRate, EgressError::RateLimited));
+        }
+        if !self.ceiling.try_reserve(body.len() as u64, now) {
+            return Err((Outcome::RefusedCeiling, EgressError::Ceiling));
+        }
+        Ok(())
+    }
+
+    fn check_approval(
+        &self,
+        purpose: Purpose,
+        body: &OutboundBody,
+        data_classes: DataClasses,
+        approval: &ApprovalToken,
+    ) -> Result<(), (Outcome, EgressError)> {
+        let refused = (Outcome::RefusedApproval, EgressError::Approval);
+        // Seen once, refused forever, whatever happens next.
+        if !self.used.lock().unwrap_or_else(PoisonError::into_inner).insert(approval.serial()) {
+            return Err(refused);
+        }
+        if approval.payload_sha256() != &body.sha256() {
+            return Err(refused);
+        }
+        match (purpose.carries_user_content(), approval.kind()) {
+            // Downloads: system approval, no user content, no data classes.
+            (false, ApprovalKind::System) => {
+                if body.is_pipeline() || !data_classes.is_empty() {
+                    return Err((
+                        Outcome::RefusedRequest,
+                        EgressError::RequestRefused("a download carries no user data"),
+                    ));
+                }
+            }
+            // User content: a preview or a grant, and a pipeline body with
+            // its classes named (an empty body needs none).
+            (true, ApprovalKind::Preview | ApprovalKind::Grant { .. }) => {
+                if !body.is_empty() && (!body.is_pipeline() || data_classes.is_empty()) {
+                    return Err((
+                        Outcome::RefusedRequest,
+                        EgressError::RequestRefused(
+                            "the body did not come from the outbound pipeline",
+                        ),
+                    ));
+                }
+            }
+            _ => return Err(refused),
+        }
+        Ok(())
+    }
+
+    async fn check_address(&self, url: &Url) -> Result<(), (Outcome, EgressError)> {
+        let Some(host) = domain(url) else {
+            return Err((Outcome::RefusedHost, EgressError::HostNotAllowed));
+        };
+        match self.gate.check(host).await {
+            Ok(_) => Ok(()),
+            // Through a proxy the proxy resolves the name; a local failure is
+            // not a refusal. A private answer still is.
+            Err(AddrRefusal::Unresolved) if self.gate.has_proxy() => Ok(()),
+            Err(_) => Err((Outcome::RefusedAddress, EgressError::AddressRefused)),
+        }
+    }
+
+    fn cancel_token(&self) -> CancellationToken {
+        self.cancel.lock().unwrap_or_else(PoisonError::into_inner).child_token()
+    }
+
+    async fn send(
+        &self,
+        purpose: Purpose,
+        method: Method,
+        first: Url,
+        mut headers: HeaderMap,
+        body: Bytes,
+        mut pending: PendingRecord,
+    ) -> Result<Response, EgressError> {
+        let limits = purpose.limits();
+        let deadline = tokio::time::Instant::now() + limits.total;
+        let cancel = self.cancel_token();
+        let client = self.clients.get(purpose.class());
+        let mut current = first.clone();
+        let mut hops = 0_usize;
+        loop {
+            let sent_body = if body.is_empty() { 0 } else { body.len() as u64 };
+            let mut builder = client
+                .request(method.clone(), current.clone())
+                .headers(headers.clone())
+                .header(header::ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+            if !body.is_empty() {
+                builder = builder.body(body.clone());
+            }
+            let sent = tokio::select! {
+                biased;
+                () = cancel.cancelled() => Err((Outcome::Cancelled, EgressError::Cancelled, sent_body)),
+                () = tokio::time::sleep_until(deadline) => Err((Outcome::Timeout, EgressError::Timeout, sent_body)),
+                result = builder.send() => result.map_err(|err| {
+                    let (outcome, error) = classify(&err);
+                    (outcome, error, if err.is_connect() { 0 } else { sent_body })
+                }),
+            };
+            let response = match sent {
+                Ok(response) => response,
+                Err((outcome, error, bytes_out)) => {
+                    self.shared.record(pending.finish(outcome, bytes_out, 0)).await?;
+                    return Err(error);
+                }
+            };
+            let status = response.status();
+            if status.is_redirection() {
+                let next = response
+                    .headers()
+                    .get(header::LOCATION)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|location| current.join(location).ok());
+                drop(response);
+                let follow = matches!(method, Method::GET | Method::HEAD)
+                    && hops < MAX_REDIRECTS
+                    && next.as_ref().is_some_and(|next| {
+                        self.hosts
+                            .read()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .redirect_allowed(purpose, &first, next)
+                    });
+                let Some(next) = next.filter(|_| follow) else {
+                    self.shared
+                        .record(pending.finish(Outcome::RefusedRedirect, sent_body, 0))
+                        .await?;
+                    return Err(EgressError::Redirect);
+                };
+                self.shared.record(pending.finish(Outcome::Redirect, sent_body, 0)).await?;
+                pending.ts = self.clock.now_ms();
+                pending.host = host_label(&next);
+                if let Err((outcome, error)) = self.check_address(&next).await {
+                    self.shared.record(pending.finish(outcome, 0, 0)).await?;
+                    return Err(error);
+                }
+                if domain(&next) != domain(&current) {
+                    headers.remove(header::AUTHORIZATION);
+                }
+                current = next;
+                hops += 1;
+                continue;
+            }
+            let cap = limits.max_response_bytes;
+            if response.content_length().is_some_and(|len| len > cap) {
+                self.shared.record(pending.finish(Outcome::TooLarge, sent_body, 0)).await?;
+                return Err(EgressError::TooLarge);
+            }
+            return Ok(Response {
+                status,
+                headers: response.headers().clone(),
+                url: current,
+                content_length: response.content_length(),
+                body: Some(response),
+                read: 0,
+                cap,
+                deadline,
+                cancel,
+                record: Some(pending.with_bytes_out(sent_body)),
+                shared: Arc::clone(&self.shared),
+            });
+        }
+    }
+}
+
+fn check_method(purpose: Purpose, method: &Method) -> Result<(), (Outcome, EgressError)> {
+    let ok = match purpose.class() {
+        PurposeClass::Models | PurposeClass::Updates => *method == Method::GET,
+        PurposeClass::Cloud | PurposeClass::Lens => matches!(*method, Method::GET | Method::POST),
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err((Outcome::RefusedRequest, EgressError::RequestRefused("the method is not allowed")))
+    }
+}
+
+fn check_headers(purpose: Purpose, headers: &HeaderMap) -> Result<(), (Outcome, EgressError)> {
+    let refuse = |why| Err((Outcome::RefusedRequest, EgressError::RequestRefused(why)));
+    if headers.len() > MAX_HEADERS {
+        return refuse("too many headers");
+    }
+    let mut total = 0_usize;
+    for (name, value) in headers {
+        total += name.as_str().len() + value.len();
+        if forbidden(name) {
+            return refuse("a header is not allowed");
+        }
+        if !purpose.carries_user_content() && !DOWNLOAD_HEADERS.contains(&name.as_str()) {
+            return refuse("a download sends no extra headers");
+        }
+    }
+    if total > MAX_HEADER_BYTES {
+        return refuse("the headers are too large");
+    }
+    Ok(())
+}
+
+fn forbidden(name: &HeaderName) -> bool {
+    let name = name.as_str();
+    FORBIDDEN_HEADERS.contains(&name) || name.starts_with("proxy-") || name.starts_with("sec-")
+}
+
+fn classify(err: &reqwest::Error) -> (Outcome, EgressError) {
+    if err.is_timeout() {
+        (Outcome::Timeout, EgressError::Timeout)
+    } else if err.is_connect() {
+        // A refused address at connect time (DNS rebinding) lands here too.
+        (Outcome::NetworkError, EgressError::Network("could not connect"))
+    } else {
+        (Outcome::NetworkError, EgressError::Network("the request failed"))
+    }
+}
+
+fn host_label(url: &Url) -> String {
+    match url.host_str() {
+        Some(host) if !host.is_empty() && host.len() <= crate::policy::MAX_HOST_LEN => {
+            host.to_ascii_lowercase()
+        }
+        _ => "-".to_owned(),
+    }
+}
+
+/// A ledger record waiting for its outcome.
+#[derive(Clone)]
+struct PendingRecord {
+    ts: i64,
+    purpose: String,
+    host: String,
+    data_classes: DataClasses,
+    redactions: u32,
+    pseudonyms: u32,
+    payload_sha256: String,
+    approval: String,
+}
+
+impl PendingRecord {
+    fn finish(&self, outcome: Outcome, bytes_out: u64, bytes_in: u64) -> LedgerRecord {
+        LedgerRecord {
+            ts: self.ts,
+            purpose: self.purpose.clone(),
+            host: self.host.clone(),
+            bytes_out,
+            bytes_in,
+            data_classes: self.data_classes.bits(),
+            redaction_count: self.redactions,
+            pseudonym_count: self.pseudonyms,
+            payload_sha256: self.payload_sha256.clone(),
+            approval: self.approval.clone(),
+            outcome: outcome.label(),
+        }
+    }
+
+    fn with_bytes_out(self, bytes_out: u64) -> SentRecord {
+        SentRecord { pending: self, bytes_out }
+    }
+}
+
+struct SentRecord {
+    pending: PendingRecord,
+    bytes_out: u64,
+}
+
+/// A response. Read the body with [`Self::chunk`] or [`Self::bytes`]; the
+/// ledger record is written when the body ends, fails or is dropped.
+pub struct Response {
+    status: StatusCode,
+    headers: HeaderMap,
+    url: Url,
+    content_length: Option<u64>,
+    body: Option<reqwest::Response>,
+    read: u64,
+    cap: u64,
+    deadline: tokio::time::Instant,
+    cancel: CancellationToken,
+    record: Option<SentRecord>,
+    shared: Arc<Shared>,
+}
+
+impl std::fmt::Debug for Response {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Response")
+            .field("status", &self.status)
+            .field("read", &self.read)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Response {
+    /// The status code.
+    #[must_use]
+    pub fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    /// The response headers.
+    #[must_use]
+    pub fn headers(&self) -> &HeaderMap {
+        &self.headers
+    }
+
+    /// The URL of the last hop.
+    #[must_use]
+    pub fn url(&self) -> &Url {
+        &self.url
+    }
+
+    /// `Content-Length`, when the server sent it.
+    #[must_use]
+    pub fn content_length(&self) -> Option<u64> {
+        self.content_length
+    }
+
+    /// The next piece of the body, or `None` at the end.
+    ///
+    /// # Errors
+    ///
+    /// [`EgressError::Cancelled`] (kill switch, shutdown),
+    /// [`EgressError::Timeout`], [`EgressError::TooLarge`],
+    /// [`EgressError::Network`], or [`EgressError::Ledger`] when the final
+    /// record cannot be written.
+    pub async fn chunk(&mut self) -> Result<Option<Bytes>, EgressError> {
+        let Some(body) = self.body.as_mut() else {
+            return Ok(None);
+        };
+        let next = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => Err((Outcome::Cancelled, EgressError::Cancelled)),
+            () = tokio::time::sleep_until(self.deadline) => Err((Outcome::Timeout, EgressError::Timeout)),
+            chunk = body.chunk() => chunk.map_err(|err| classify(&err)),
+        };
+        match next {
+            Ok(Some(bytes)) => {
+                self.read = self.read.saturating_add(bytes.len() as u64);
+                if self.read > self.cap {
+                    self.finish(Outcome::TooLarge).await?;
+                    return Err(EgressError::TooLarge);
+                }
+                Ok(Some(bytes))
+            }
+            Ok(None) => {
+                let outcome = if self.status.is_success() {
+                    Outcome::Ok
+                } else {
+                    Outcome::Http(self.status.as_u16())
+                };
+                self.finish(outcome).await?;
+                Ok(None)
+            }
+            Err((outcome, error)) => {
+                self.finish(outcome).await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// The whole body, at most the purpose's size limit.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::chunk`].
+    pub async fn bytes(mut self) -> Result<Vec<u8>, EgressError> {
+        let mut out = Vec::new();
+        while let Some(chunk) = self.chunk().await? {
+            out.extend_from_slice(&chunk);
+        }
+        Ok(out)
+    }
+
+    async fn finish(&mut self, outcome: Outcome) -> Result<(), EgressError> {
+        self.body = None;
+        if let Some(sent) = self.record.take() {
+            let record = sent.pending.finish(outcome, sent.bytes_out, self.read);
+            self.shared.record(record).await?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Response {
+    /// A body dropped before its end is `cancelled` in the ledger.
+    fn drop(&mut self) {
+        let Some(sent) = self.record.take() else {
+            return;
+        };
+        let record = sent.pending.finish(Outcome::Cancelled, sent.bytes_out, self.read);
+        let shared = Arc::clone(&self.shared);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let _ = shared.record(record).await;
+            });
+        } else {
+            tracing::error!("a dropped response could not be ledgered; stopping network activity");
+            shared.halt();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routing_and_tracking_headers_are_refused() {
+        let cloud = Purpose::CloudLlm { provider_id: 1 };
+        for name in [
+            "host",
+            "cookie",
+            "proxy-authorization",
+            "x-forwarded-for",
+            "user-agent",
+            "sec-fetch-mode",
+            "accept-encoding",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(HeaderName::from_static(name), HeaderValue::from_static("x"));
+            assert!(check_headers(cloud, &headers).is_err(), "{name}");
+        }
+        let mut ok = HeaderMap::new();
+        ok.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer k"));
+        ok.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        assert!(check_headers(cloud, &ok).is_ok());
+        assert!(
+            check_headers(Purpose::ModelDownload, &ok).is_err(),
+            "downloads carry no credentials"
+        );
+        let mut range = HeaderMap::new();
+        range.insert(header::RANGE, HeaderValue::from_static("bytes=10-"));
+        assert!(check_headers(Purpose::ModelDownload, &range).is_ok());
+    }
+
+    #[test]
+    fn downloads_are_get_only() {
+        assert!(check_method(Purpose::ModelDownload, &Method::GET).is_ok());
+        assert!(check_method(Purpose::ModelDownload, &Method::POST).is_err());
+        assert!(check_method(Purpose::UpdateCheck, &Method::PUT).is_err());
+        assert!(check_method(Purpose::Lens { lens_id: 1 }, &Method::POST).is_ok());
+        assert!(check_method(Purpose::Lens { lens_id: 1 }, &Method::DELETE).is_err());
+    }
+}

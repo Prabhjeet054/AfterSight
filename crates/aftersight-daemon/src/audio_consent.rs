@@ -61,18 +61,26 @@ pub struct DaemonAudio {
     clock: Arc<dyn Clock>,
     store: Mutex<Option<Arc<ModelStore>>>,
     system_requested: AtomicBool,
+    /// Model downloads go through the egress broker; `None` refuses them.
+    broker: Option<Arc<aftersight_egress::EgressBroker>>,
 }
 
 impl DaemonAudio {
     /// Creates nothing and asks nothing until a route calls it.
     #[must_use]
-    pub fn new(data_dir: std::path::PathBuf, writer: DbWriter, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(
+        data_dir: std::path::PathBuf,
+        writer: DbWriter,
+        clock: Arc<dyn Clock>,
+        broker: Option<Arc<aftersight_egress::EgressBroker>>,
+    ) -> Self {
         Self {
             writer,
             clock,
             store: Mutex::new(None),
             system_requested: AtomicBool::new(system_audio_requested(&data_dir)),
             data_dir,
+            broker,
         }
     }
 
@@ -83,7 +91,14 @@ impl DaemonAudio {
         let mut slot = self.store.lock().unwrap_or_else(PoisonError::into_inner);
         if slot.is_none() {
             let manifest = Manifest::bundled().ok()?;
-            let store = ModelStore::new(&self.data_dir, manifest, Arc::clone(&self.clock)).ok()?;
+            let transport = crate::egress::model_transport(self.broker.as_ref());
+            let store = ModelStore::with_transport(
+                &self.data_dir,
+                manifest,
+                Arc::clone(&self.clock),
+                transport,
+            )
+            .ok()?;
             *slot = Some(Arc::new(store));
         }
         slot.clone()
@@ -458,7 +473,8 @@ mod tests {
 
         // What boot does: build the platform. Then what `GET /v1/audio` and
         // `GET /v1/audio/permissions` read without prompting.
-        let audio = DaemonAudio::new(data.clone(), db.writer().clone(), Arc::new(SystemClock));
+        let audio =
+            DaemonAudio::new(data.clone(), db.writer().clone(), Arc::new(SystemClock), None);
         assert!(!audio.models_ready(DEFAULT_STT_MODEL), "no speech model on a fresh install");
         assert!(!audio.models_ready(VAD_MODEL), "no VAD on a fresh install");
         assert_ne!(audio.system_grant(), SystemAudioGrant::Requested, "system audio not asked");

@@ -469,6 +469,74 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/v1/egress/ledger": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /v1/egress/ledger`: what left, oldest first. */
+        readonly get: operations["egressLedger"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/egress/offline": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /v1/egress/offline`: turn Offline mode on or off. */
+        readonly post: operations["setEgressOffline"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/egress/panic-stop": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /v1/egress/panic-stop`: stop all network activity. */
+        readonly post: operations["egressPanicStop"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/egress/status": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /v1/egress/status`: Offline mode and the kill switch. */
+        readonly get: operations["egressStatus"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/v1/events": {
         readonly parameters: {
             readonly query?: never;
@@ -1246,6 +1314,40 @@ export interface paths {
         readonly get: operations["searchTranscripts"];
         readonly put?: never;
         readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/update/manifest": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /v1/update/manifest`: fetch the release manifest. */
+        readonly post: operations["fetchUpdateManifest"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/update/package": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /v1/update/package`: download an update package. */
+        readonly post: operations["fetchUpdatePackage"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -2036,8 +2138,83 @@ export interface components {
             /** @description Every check, in a fixed order. */
             readonly checks: readonly components["schemas"]["DoctorCheck"][];
         };
+        /** @description One ledger row. Never a payload, URL path or header value. */
+        readonly EgressLedgerEntry: {
+            /** @description `system`, `preview` or `grant:<id>`. Absent when refused first. */
+            readonly approval?: string | null;
+            /**
+             * Format: int64
+             * @description Response bytes received.
+             */
+            readonly bytes_in: number;
+            /**
+             * Format: int64
+             * @description Request body bytes sent.
+             */
+            readonly bytes_out: number;
+            /**
+             * Format: int32
+             * @description Data-class bitmask: 1 screen text, 2 transcript, 4 entity names,
+             *     8 chat history, 16 audio, 32 lens data.
+             */
+            readonly data_classes: number;
+            /** @description Host name only. */
+            readonly host: string;
+            /**
+             * Format: int64
+             * @description Row id.
+             */
+            readonly id: number;
+            /**
+             * @description `ok`, `http_<code>`, `redirect`, `refused_*`, `too_large`, `timeout`,
+             *     `cancelled` or `network_error`.
+             */
+            readonly outcome: string;
+            /**
+             * @description SHA-256 of the exact bytes sent, lowercase hex. Absent when refused
+             *     before a body existed.
+             */
+            readonly payload_sha256?: string | null;
+            /**
+             * Format: int32
+             * @description Names the outbound pipeline replaced with pseudonyms.
+             */
+            readonly pseudonym_count: number;
+            /** @description `model_download`, `update_check`, `cloud_llm`, `cloud_stt` or `lens:<id>`. */
+            readonly purpose: string;
+            /**
+             * Format: int32
+             * @description Items the outbound pipeline redacted.
+             */
+            readonly redaction_count: number;
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            readonly ts: number;
+        };
+        /** @description `GET /v1/egress/ledger`. */
+        readonly EgressLedgerList: {
+            /** @description Rows in the range, oldest first. Page by passing the last `ts` as `from`. */
+            readonly entries: readonly components["schemas"]["EgressLedgerEntry"][];
+        };
+        /** @description `POST /v1/egress/offline`. */
+        readonly EgressOfflineRequest: {
+            /**
+             * @description `true` turns Offline mode on. `false` turns it off and, when the kill
+             *     switch is set, clears that too.
+             */
+            readonly on: boolean;
+        };
         /** @description Network policy. Offline mode is on until the user turns it off in the app. */
         readonly EgressSettings: {
+            /**
+             * Format: int64
+             * @description Backstop: the most request-body bytes every purpose together may send
+             *     in a sliding hour. Model downloads and update checks send none.
+             * @default 268435456
+             */
+            readonly max_bytes_per_hour: number;
             /**
              * @description When true, the broker refuses every request except a model download or
              *     an update check the user started. Environment and CLI can turn it on,
@@ -2058,6 +2235,19 @@ export interface components {
              * @default false
              */
             readonly update_checks: boolean;
+        };
+        /** @description `GET /v1/egress/status`. */
+        readonly EgressState: {
+            /**
+             * @description Offline mode: only model downloads and update checks the user
+             *     started may leave.
+             */
+            readonly offline: boolean;
+            /**
+             * @description "Stop all network activity" is set: nothing leaves until an admin
+             *     turns Offline mode off.
+             */
+            readonly stopped: boolean;
         };
         /**
          * @description Who writes episode summaries.
@@ -4234,6 +4424,7 @@ export interface components {
             /**
              * @description Network policy (Phase 2). Offline mode is on by default.
              * @default {
+             *       "max_bytes_per_hour": 268435456,
              *       "offline_mode": true,
              *       "proxy": "none",
              *       "update_checks": false
@@ -4790,6 +4981,19 @@ export interface components {
          * @enum {boolean}
          */
         readonly Untrusted: true;
+        /** @description `POST /v1/update/manifest`. */
+        readonly UpdateManifest: {
+            /**
+             * @description The release manifest exactly as served: untrusted until the app
+             *     verifies the package signature against it.
+             */
+            readonly manifest: Record<string, never>;
+        };
+        /** @description `POST /v1/update/package` request. */
+        readonly UpdatePackageRequest: {
+            /** @description The package URL from the manifest. `https` on the updater host. */
+            readonly url: string;
+        };
         /** @description One model `verify` checked. */
         readonly VerifiedModel: {
             readonly code?: components["schemas"]["ModelErrorCode"] | null;
@@ -7674,6 +7878,432 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["DoctorReport"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly egressLedger: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Unix milliseconds, inclusive. */
+                readonly from?: number;
+                /** @description Unix milliseconds, inclusive. */
+                readonly to?: number;
+                /** @description `model_download`, `update_check`, `cloud_llm`, `cloud_stt` or `lens:<id>`. */
+                readonly purpose?: string;
+                /** @description Rows. Default 100. */
+                readonly limit?: number;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Ledger rows. Never a payload. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["EgressLedgerList"];
+                };
+            };
+            /** @description A parameter is not valid. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly setEgressOffline: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["EgressOfflineRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The new state. Audited as `egress.offline` and by the broker as `egress.offline_on`, `egress.offline_off` or `egress.stop_cleared`. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["EgressState"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The broker refused the change. */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConflictError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly egressPanicStop: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Every request in flight was cancelled; Offline mode and the kill switch are on. Turning Offline mode off reverses it. Audited as `egress.panic_stop`. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["EgressState"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly egressStatus: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Offline mode and the kill switch. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["EgressState"];
                 };
             };
             /** @description The request is invalid, or it put a token in the query string. */
@@ -12637,6 +13267,212 @@ export interface operations {
                 };
             };
             /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly fetchUpdateManifest: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The release manifest, through the egress broker (purpose `update_check`, ledgered). Audited as `update.check`. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UpdateManifest"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The broker refused, the server could not be reached (the kill switch, a refused redirect, a timeout), or it sent something that is not a JSON object. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly fetchUpdatePackage: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["UpdatePackageRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The package bytes, through the egress broker (purpose `update_check`, ledgered). Not verified here: the app checks the signature before installing. Audited as `update.download`. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/octet-stream": string;
+                };
+            };
+            /** @description The URL is not an https URL. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The broker refused (host not allowed, kill switch) or the download failed. */
             readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;

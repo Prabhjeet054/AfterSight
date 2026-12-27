@@ -1,0 +1,10 @@
+error[E0624]: associated function `no_user_content` is private
+ --> tests/ui/body_no_user_content.rs:4:31
+  |
+4 |     let _body = OutboundBody::no_user_content(b"frame text".to_vec());
+  |                               ^^^^^^^^^^^^^^^ private associated function
+  |
+ ::: src/body.rs
+  |
+  |     pub(crate) fn no_user_content(bytes: impl Into<Bytes>) -> Self {
+  |     -------------------------------------------------------------- private associated function defined here

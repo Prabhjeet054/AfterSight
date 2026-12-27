@@ -157,7 +157,7 @@ There is no audio portal. Inside Flatpak (detected by `/.flatpak-info`) access g
 
 - No real PulseAudio-only machine was tested. The probe was run with `PIPEWIRE_REMOTE` pointed at a missing socket, with and without a pulse socket.
 - No real microphone, Bluetooth device or USB hot-plug was tested. The P2-10 testing run simulated them: an `snd-aloop` kernel card was unbound and rebound as a USB unplug, and a `pw-loopback` source sat at headset priority. Over 12 changes, at most one restart per device per 10 s held.
-- A real Google Meet call (testing item 7) was not run. The test, `tests/live_meeting.rs`, needs a Google account and a second participant.
+- A real Google Meet call (testing item 7) was not run. The test, `aftersight-daemon/tests/live_linux_meeting.rs`, needs a Google account and a second participant.
 - The full daemon audio path with real models was not run on Linux; the daemon's Linux wiring is covered by unit tests and lints.
 - CUDA (whisper.cpp and ONNX Runtime) was not run: no NVIDIA machine.
 - Flatpak build and in-sandbox conformance: P2-30.

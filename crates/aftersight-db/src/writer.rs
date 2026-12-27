@@ -254,6 +254,13 @@ enum Command {
     VerifyAudit {
         reply: Reply<Option<i64>>,
     },
+    AppendEgress {
+        row: crate::EgressLedgerWrite,
+        reply: Reply<i64>,
+    },
+    VerifyEgress {
+        reply: Reply<Option<i64>>,
+    },
     AppendAudit {
         ts: i64,
         actor: Option<TokenId>,
@@ -959,6 +966,24 @@ impl DbWriter {
     pub async fn verify_audit_chain(&self) -> Result<Option<i64>, WriteError> {
         let (reply, rx) = oneshot::channel();
         self.send_wait(Command::VerifyAudit { reply }, rx).await
+    }
+
+    /// Appends one `egress_ledger` row, chained to the previous one with the
+    /// audit key (ADR 0046). Runs on the writer task, so concurrent appends
+    /// stay one chain. The row is metadata only, never a payload.
+    pub async fn append_egress_ledger(
+        &self,
+        row: crate::EgressLedgerWrite,
+    ) -> Result<i64, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::AppendEgress { row, reply }, rx).await
+    }
+
+    /// Checks the whole egress ledger chain with the audit key. `Ok(None)` is
+    /// an intact chain; `Ok(Some(id))` is the first row that does not match.
+    pub async fn verify_egress_chain(&self) -> Result<Option<i64>, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::VerifyEgress { reply }, rx).await
     }
 
     /// Records `last_used_at` for a token that is still active.
@@ -1777,6 +1802,21 @@ impl Actor {
                 })
                 .await;
             }
+            Command::AppendEgress { row, reply } => {
+                self.with_audit(reply, move |conn, key| {
+                    crate::egress_sql::append_chained(conn, key, &row)
+                })
+                .await;
+            }
+            Command::VerifyEgress { reply } => {
+                self.with_audit(reply, |conn, key| {
+                    let rows = crate::egress_sql::list_all(conn)?;
+                    Ok(crate::egress_sql::verify_egress_chain(&rows, key)
+                        .err()
+                        .map(|gap| gap.row_id))
+                })
+                .await;
+            }
             Command::AppendAudit { ts, actor, action, target, result, reply } => {
                 self.with_audit(reply, move |conn, key| {
                     crate::audit::append_chained(
@@ -2326,6 +2366,8 @@ fn reject(command: Command) {
         Command::TokenTouch { reply, .. } => fail(reply),
         Command::TokenSetHmac { reply, .. } => fail(reply),
         Command::AppendAudit { reply, .. } => fail(reply),
+        Command::AppendEgress { reply, .. } => fail(reply),
+        Command::VerifyEgress { reply } => fail(reply),
         Command::VerifyAudit { reply } => fail(reply),
         Command::RebuildSearch { reply } => fail(reply),
         Command::IndexChunks { reply, .. } => fail(reply),

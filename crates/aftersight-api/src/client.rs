@@ -291,6 +291,71 @@ impl LocalClient {
         Ok(bytes)
     }
 
+    /// `GET /v1/egress/status`: Offline mode and the kill switch.
+    pub async fn egress_status(&self) -> Result<crate::EgressState, ClientError> {
+        self.json(Method::GET, "/v1/egress/status".to_owned(), Body::None, true).await
+    }
+
+    /// `POST /v1/egress/offline`. Off also clears "Stop all network activity".
+    pub async fn egress_offline(&self, on: bool) -> Result<crate::EgressState, ClientError> {
+        let body = to_body(&crate::EgressOfflineRequest { on })?;
+        self.json(Method::POST, "/v1/egress/offline".to_owned(), body, true).await
+    }
+
+    /// `POST /v1/egress/panic-stop`: stop all network activity now.
+    pub async fn egress_panic_stop(&self) -> Result<crate::EgressState, ClientError> {
+        self.json(Method::POST, "/v1/egress/panic-stop".to_owned(), Body::None, true).await
+    }
+
+    /// `GET /v1/egress/ledger`: what left, oldest first. Never a payload.
+    pub async fn egress_ledger(
+        &self,
+        from: Option<i64>,
+        purpose: Option<&str>,
+        limit: u32,
+    ) -> Result<crate::EgressLedgerList, ClientError> {
+        use std::fmt::Write as _;
+
+        let mut path = format!("/v1/egress/ledger?limit={limit}");
+        if let Some(from) = from {
+            let _ = write!(path, "&from={from}");
+        }
+        if let Some(purpose) = purpose {
+            if !purpose.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b':') {
+                return Err(ClientError::Protocol("the purpose is not valid"));
+            }
+            let _ = write!(path, "&purpose={purpose}");
+        }
+        self.json(Method::GET, path, Body::None, true).await
+    }
+
+    /// `POST /v1/update/manifest`: the release manifest, fetched by the daemon
+    /// through the egress broker. Untrusted until the package verifies.
+    pub async fn update_manifest(&self) -> Result<crate::UpdateManifest, ClientError> {
+        let limit = crate::route::UPDATE_MANIFEST_TIMEOUT + Duration::from_secs(5);
+        self.json_within(limit, Method::POST, "/v1/update/manifest".to_owned(), Body::None, true)
+            .await
+    }
+
+    /// `POST /v1/update/package`: package bytes from the updater host,
+    /// fetched by the daemon through the egress broker. Not verified: the
+    /// caller checks the signature before installing anything.
+    pub async fn update_package(&self, url: &str) -> Result<Vec<u8>, ClientError> {
+        let body = to_body(&crate::UpdatePackageRequest { url: url.to_owned() })?;
+        let limit = crate::route::UPDATE_PACKAGE_TIMEOUT + Duration::from_secs(30);
+        let max = 512 * 1024 * 1024;
+        let (headers, bytes) = tokio::time::timeout(
+            limit,
+            self.exchange_limited(Method::POST, "/v1/update/package".to_owned(), body, true, max),
+        )
+        .await
+        .map_err(|_| ClientError::Unavailable("the daemon did not answer in time"))??;
+        if media_type(&headers) != "application/octet-stream" {
+            return Err(ClientError::Protocol("the daemon did not return a package"));
+        }
+        Ok(bytes)
+    }
+
     /// `POST /v1/capture/pause`.
     pub async fn pause(&self, minutes: Option<u32>) -> Result<PauseState, ClientError> {
         let body = to_body(&PauseRequest { minutes })?;
@@ -646,6 +711,17 @@ impl LocalClient {
         body: Body,
         auth: bool,
     ) -> Result<(http::HeaderMap, Vec<u8>), ClientError> {
+        self.exchange_limited(method, path, body, auth, MAX_RESPONSE_BYTES).await
+    }
+
+    async fn exchange_limited(
+        &self,
+        method: Method,
+        path: String,
+        body: Body,
+        auth: bool,
+        max_bytes: usize,
+    ) -> Result<(http::HeaderMap, Vec<u8>), ClientError> {
         let stream = connect(&self.socket).await?;
         let (mut sender, connection) =
             hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
@@ -680,7 +756,7 @@ impl LocalClient {
             .await
             .map_err(|_| ClientError::Unavailable("the daemon closed the connection"))?;
         let (parts, incoming) = response.into_parts();
-        let limited = http_body_util::Limited::new(incoming, MAX_RESPONSE_BYTES);
+        let limited = http_body_util::Limited::new(incoming, max_bytes);
         let collected = http_body_util::BodyExt::collect(limited)
             .await
             .map_err(|_| ClientError::Protocol("the daemon response was too large or cut short"))?

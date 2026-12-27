@@ -444,7 +444,7 @@ Dev-dependencies follow the same direction. `proptest` is a dev-dependency only.
 Two more CI checks, run on every OS of the matrix (`scripts/ci/`):
 
 - `no-cfg-os.sh`: `aftersight-capture`, `-audio`, `-embed`, `-vision`, `-adapters`, `-memory`, `-llm`, `-lens` and `-api` contain no OS conditional (`target_os`, `target_family`, `cfg(unix)`, `cfg(windows)`) in any `.rs` file or `Cargo.toml`. OS code lives in the `*-macos`, `*-windows` and `*-linux` crates, the per-OS modules of `aftersight-platform`, and the daemon. Four Phase 1 files that predate the rule are listed in the script with their exact hit counts (the CoreML/Metal build features of audio and embed, the CoreML provider choice in `embed/src/onnx.rs`, and an API test helper that lists listening sockets); one more conditional in any of them still fails.
-- `single-egress.sh`: no crate but `aftersight-egress` depends on an HTTP client (`reqwest`, `ureq`, `isahc`, hyper or hyper-util with a client feature, and the rest of the Phase 1 list) or uses an outbound socket API (`TcpStream`, `UdpSocket`, `ToSocketAddrs`, `lookup_host`, hyper's client) in `src/`. Exempt by path: the API listener (`aftersight-api/src/listen.rs`) and the API's Unix-socket client; the loopback-only Ollama client (`aftersight-llm/src/http.rs`, which never goes through the broker); the test-only model host. `aftersight-models` is exempt only until Prompt 11 moves model downloads onto the broker. This replaces the Phase 1 grep test in `aftersight-models/tests/network_boundary.rs`.
+- `single-egress.sh`: no crate but `aftersight-egress` depends on an HTTP client (`reqwest`, `ureq`, `isahc`, hyper or hyper-util with a client feature, and the rest of the Phase 1 list) or uses an outbound socket API (`TcpStream`, `UdpSocket`, `ToSocketAddrs`, `lookup_host`, hyper's client) in `src/`. Exempt by path: the API listener (`aftersight-api/src/listen.rs`) and the API's Unix-socket client; the loopback-only Ollama client (`aftersight-llm/src/http.rs`, which never goes through the broker); the test-only model host. Since Prompt 11 `aftersight-models` has no exemption: model downloads go through the broker. This replaces the Phase 1 grep test in `aftersight-models/tests/network_boundary.rs`.
 
 ## Crates
 
@@ -770,7 +770,7 @@ struct ModelFile { name, url, sha256, size_bytes, format: FileFormat }
 enum ModelKind { Vad, Stt, DiarizeSeg, SpeakerEmbed, TextEmbed, Reranker }
 
 impl ModelStore {
-    fn new(data_dir, Manifest, Arc<dyn Clock>) -> Result<Self, ModelError>; // HttpsTransport; installs nothing on its own
+    fn new(data_dir, Manifest, Arc<dyn Clock>, Arc<EgressBroker>) -> Result<Self, ModelError>; // BrokerTransport (P2-11); installs nothing on its own
     async fn download(&self, &ModelId, InstallReason, &dyn ProgressSink, &CancellationToken)
         -> Result<InstalledModel, ModelError>;   // licence + reason + disk (size + 2 GB) checks, Range resume, full hash, 0444/0500
     fn open(&self, &ModelId) -> Result<VerifiedModelPath, ModelError>; // re-hash unless dev+ino+size+mtime+ctime matched within 7 days
@@ -786,11 +786,11 @@ Progress: `ModelEvent { model: ModelTag, phase, done_bytes, total_bytes }` is de
 
 Install records: `aftersight_daemon::install_model` downloads, re-opens the verified model, and only then writes the `models_installed` row through `DbWriter::record_model_installed`.
 
-Tests: `aftersight-models-testkit` runs the production HTTPS client against a local TLS server whose CA (made per run) only the test client trusts, with the allowlisted host names resolved to it. `HttpsTransport::for_test_ca` exists only with the `test-https` feature, which a release build refuses to compile. `tests/compile_fail.rs` (trybuild) proves `VerifiedModelPath` cannot be built outside the crate.
+Tests: `aftersight-models-testkit` runs the production broker (`EgressBroker::for_test_network`) against a local TLS server whose CA (made per run) only the test broker trusts, with the allowlisted host names pinned to it. That constructor exists only with `aftersight-egress/test-network` (pulled in by `test-https`), which a release build refuses to compile. `tests/compile_fail.rs` (trybuild) proves `VerifiedModelPath` cannot be built outside the crate.
 
-Never: download from a URL not in the signed manifest, follow a redirect off the allowlist, use a proxy, accept a licence outside the allowlist, accept pickle or archive content, read captured data, or download at daemon startup.
+Never: download from a URL not in the signed manifest, follow a redirect off the allowlist, use a proxy other than `settings.egress.proxy` (through the broker), accept a licence outside the allowlist, accept pickle or archive content, read captured data, or download at daemon startup.
 
-Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-fs`, `aftersight-crypto`, and `aftersight-scrub` (the documented chain permits them; Prompt 04 uses only `core` and `fs`). External: `reqwest` (rustls, ring provider, no default features), `rustls`, `rustls-platform-verifier`, `ed25519-dalek`, `sha2`. With the `onnx` feature (audio and embeddings), `ort`, for `onnx_environment()`: ONNX Runtime's one environment per process, shared by every ONNX model.
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-fs`, `aftersight-crypto`, and `aftersight-scrub` (the documented chain permits them; Prompt 04 uses only `core` and `fs`). External: `ed25519-dalek`, `sha2`. Since P2-11 no HTTP or TLS client: downloads go through `aftersight-egress`. With the `onnx` feature (audio and embeddings), `ort`, for `onnx_environment()`: ONNX Runtime's one environment per process, shared by every ONNX model.
 
 Dependencies forbidden: `aftersight-secrets`, `aftersight-db` and everything above it. Install records (`models_installed`) are written by the daemon through `DbWriter`, not by this crate.
 
@@ -1093,24 +1093,35 @@ Dependencies forbidden: every crate at rank 4 and above (`crypto`, `secrets`, `s
 Responsibility: the only outbound network path; broker, per-purpose allowlists, Offline mode, TLS and proxy policy, ledger, kill switch ([ADR 0046](adr/0046-single-egress-broker.md)). Built by P2-11 (P2-12 adds payload and approval types; P2-25 wires it).
 
 ```rust
-struct EgressBroker;
 impl EgressBroker {
-    async fn request(&self, req: EgressRequest) -> Result<EgressResponse, EgressError>;
-    fn set_offline(&self, on: bool, actor: AdminActor);   // audited; tray shows it
-    fn panic_stop(&self);                                  // cancel in flight, Offline on, admin to reverse
-    fn status(&self) -> EgressStatus;                      // offline, last_24h counts by purpose
+    fn new(EgressConfig, Arc<dyn LedgerSink>, Arc<dyn AdminAudit>, Arc<dyn Clock>) -> Result<Self, EgressError>;
+    async fn request(&self, EgressRequest) -> Result<Response, EgressError>;
+    async fn set_offline(&self, on: bool, admin: Option<AdminAction>) -> Result<(), EgressError>; // off needs admin; audited
+    async fn panic_stop(&self, actor: Option<i64>);   // cancel in flight, Offline on, stop marker on disk
+    async fn clear_stop(&self, admin: AdminAction);   // Offline stays on
+    fn status(&self) -> EgressStatus;                 // { offline, stopped }; subscribe() for the tray
+    fn set_cloud_endpoint(&self, CloudKind, id, &Url); fn set_lens_hosts(&self, lens_id, declared, granted);
+    // crate shims, the only System-token minters:
+    async fn model_download(&self, &Url, offset: u64, Initiator) -> Result<Response, EgressError>;
+    async fn update_fetch(&self, &Url, Initiator) -> Result<Response, EgressError>;
 }
-struct EgressRequest { purpose: Purpose, method: Method, url: Url, headers: SafeHeaders,
-                       body: OutboundBody, data_classes: DataClasses, approval: ApprovalToken }
+pub struct EgressRequest { purpose: Purpose, method: Method, url: Url, headers: HeaderMap,
+                           body: OutboundBody, data_classes: DataClasses, approval: ApprovalToken }
 enum Purpose { ModelDownload, UpdateCheck, CloudLlm { provider_id }, CloudStt { provider_id }, Lens { lens_id } }
-enum OutboundBody { NoUserContent(Bytes) /* crate-private ctor */, Approved(OutboundPayload) /* from the pipeline only */ }
-struct ApprovalToken;   // single-use, bound to the payload SHA-256; minted by preview or grant only
-enum EgressError { Offline, HostNotAllowed, PrivateAddress, Redirect, Timeout, TooLarge, RateLimited, Cancelled, Tls, NeedsApproval }
+struct OutboundBody { /* private: Empty | NoUserContent(Bytes) | Pipeline(..) */ } // only empty() is public
+struct ApprovalToken { /* private, not Clone */ }  // System | Preview | Grant{id}; single-use serial; bound to SHA-256
+trait LedgerSink { async fn append(&self, LedgerRecord) -> Result<(), LedgerError>; fn ready(&self) -> bool; }
+enum EgressError { Offline, Stopped, HostNotAllowed, AddressRefused, Approval, RequestRefused, RateLimited, Ceiling,
+                   Redirect, TooLarge, Timeout, Cancelled, Network, Ledger, Config, NotAdmin } // AS-EGRESS-001..016
 ```
 
-Invariants: Offline mode on by default; proxies only from settings, env proxies ignored; loopback, private and link-local answers refused; every request ledgered with the payload hash, never the payload.
+Invariants: Offline mode on by default; proxies only from `settings.egress.proxy` (credentials from the secrets store, `egress.proxy.username` / `egress.proxy.password`), env proxies ignored (`no_proxy()` on every client); every DNS answer outside the public unicast ranges (loopback, RFC 1918, CGNAT, link-local, ULA, documentation, mapped or NAT64-embedded private v4) refuses the request before connecting; redirects are followed by the broker, one hop at a time, each hop checked against the purpose's allowlist and resolved again; every request and every refusal is ledgered with the payload hash, never the payload, URL path or header values; a ledger write failure stops the broker. The daemon implements `LedgerSink` on `DbWriter::append_egress_ledger` (its own HMAC chain under the audit key) and `AdminAudit` on the audit log.
 
-Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-fs`, `aftersight-platform`, `aftersight-crypto` (ledger HMAC chain), `aftersight-secrets` (proxy credentials), `aftersight-scrub` (payload types). External: one HTTP client (reqwest or hyper) with rustls and `rustls-platform-verifier`. The ledger is written through a sink trait the daemon implements with the DB writer, since `aftersight-db` is above this crate.
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-fs`. P2-11 needed nothing more: the proxy credentials are passed in by the daemon, and the ledger and audit are traits. External: `reqwest` (rustls, ring, no default features), `rustls`, `rustls-platform-verifier`, `webpki-root-certs`, `sha2`, `tokio-util`. `test-network` (single test CA, pinned addresses) refuses to compile in a release build.
+
+Routes (admin): `GET /v1/egress/status`, `POST /v1/egress/offline {on}` (off also clears the kill switch), `POST /v1/egress/panic-stop`, `GET /v1/egress/ledger`. The tray shows the network state and has "Stop all network activity".
+
+Model downloads (`aftersight-models::BrokerTransport`) and the updater (`POST /v1/update/manifest` and `/v1/update/package`, which the desktop app's `update.rs` calls and then verifies with the plugin) go through the broker since P2-11.
 
 Dependencies forbidden: `aftersight-models` and everything above it. It is the only crate allowed an HTTP client (`scripts/ci/single-egress.sh`).
 

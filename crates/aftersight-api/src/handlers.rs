@@ -110,6 +110,12 @@ pub async fn dispatch(
         RouteId::DeleteModel => crate::model_routes::delete_model(state, request).await,
         RouteId::LlmModels => crate::model_routes::list_llm_models(state).await,
         RouteId::SelectLlmModel => crate::model_routes::select_llm_model(state, request).await,
+        RouteId::UpdateManifest => crate::update_routes::fetch_manifest(state).await,
+        RouteId::UpdatePackage => crate::update_routes::fetch_package(state, request).await,
+        RouteId::EgressStatus => crate::egress_routes::status(&state),
+        RouteId::EgressOffline => crate::egress_routes::set_offline(state, request).await,
+        RouteId::EgressPanicStop => crate::egress_routes::panic_stop(state, request).await,
+        RouteId::EgressLedger => crate::egress_routes::ledger(state, request).await,
     }
 }
 

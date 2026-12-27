@@ -1,10 +1,9 @@
 //! Network-boundary checks that stay with this crate: the model host for
-//! tests is a dev-dependency only, and downloads use rustls, never native TLS.
+//! tests is a dev-dependency only, and this crate has no HTTP or TLS client
+//! of its own: downloads go through `aftersight-egress` (P2-11).
 //!
 //! The workspace-wide "no HTTP client or outbound socket outside one crate"
-//! grep that lived here in Phase 1 is now `scripts/ci/single-egress.sh`
-//! (Phase 2 Prompt 01), which allows only `aftersight-egress` (and, until
-//! Prompt 11 moves model downloads onto the broker, this crate).
+//! grep is `scripts/ci/single-egress.sh`, which allows only `aftersight-egress`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -57,14 +56,14 @@ fn test_only_crates_are_dev_dependencies_only() {
 }
 
 #[test]
-fn the_models_crate_uses_rustls_and_never_native_tls() {
+fn the_models_crate_has_no_http_or_tls_client() {
     let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
         .expect("Cargo.toml");
-    let reqwest =
-        text.lines().find(|line| line.starts_with("reqwest")).expect("reqwest dependency");
-    assert!(reqwest.contains("default-features = false"), "{reqwest}");
-    assert!(reqwest.contains("rustls-no-provider"), "{reqwest}");
-    for banned in ["native-tls", "default-tls", "system-proxy", "\"rustls\""] {
-        assert!(!reqwest.contains(banned), "{reqwest}");
+    for banned in ["reqwest", "hyper", "rustls", "native-tls", "ureq", "curl"] {
+        assert!(
+            !text.lines().any(|line| line.trim_start().starts_with(banned)),
+            "aftersight-models depends on {banned}; downloads go through aftersight-egress"
+        );
     }
+    assert!(text.contains("aftersight-egress"), "downloads go through aftersight-egress");
 }

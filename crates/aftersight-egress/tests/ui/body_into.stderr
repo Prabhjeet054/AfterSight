@@ -1,0 +1,7 @@
+error[E0277]: the trait bound `OutboundBody: From<&str>` is not satisfied
+ --> tests/ui/body_into.rs:5:42
+  |
+5 |     let _body: OutboundBody = frame_text.into();
+  |                                          ^^^^ the trait `From<&str>` is not implemented for `OutboundBody`
+  |
+  = note: required for `&str` to implement `Into<OutboundBody>`

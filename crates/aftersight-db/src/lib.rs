@@ -49,6 +49,7 @@ mod audio_read;
 mod audio_sql;
 mod audit;
 mod chat_sql;
+mod egress_sql;
 mod error;
 mod guard;
 mod hybrid;
@@ -80,6 +81,9 @@ pub use chat_sql::{
     ChatCitation, ChatExchangeIds, ChatExchangeWrite, ChatForgotten, ChatMessageRow, ChatRole,
     ChatSessionRow, CHAT_ANSWER_MAX_BYTES, CHAT_MAX_CITATIONS, CHAT_QUESTION_MAX_BYTES,
     CHAT_SESSIONS_PAGE_MAX, CHAT_SESSION_MESSAGES_MAX, CHAT_TITLE_MAX_CHARS,
+};
+pub use egress_sql::{
+    verify_egress_chain, EgressChainBreak, EgressLedgerRow, EgressLedgerWrite, EGRESS_GENESIS,
 };
 pub use error::{DbError, FaultKind, WriteError};
 pub use hybrid::{
@@ -120,6 +124,8 @@ mod audio_read_tests;
 mod audio_tests;
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod egress_tests;
 #[cfg(test)]
 mod hybrid_tests;
 #[cfg(test)]

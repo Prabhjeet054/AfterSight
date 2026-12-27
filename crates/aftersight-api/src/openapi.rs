@@ -110,6 +110,12 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         crate::model_routes::delete_model,
         crate::model_routes::list_llm_models,
         crate::model_routes::select_llm_model,
+        crate::update_routes::fetch_manifest,
+        crate::update_routes::fetch_package,
+        crate::egress_routes::status,
+        crate::egress_routes::set_offline,
+        crate::egress_routes::panic_stop,
+        crate::egress_routes::ledger,
     ),
     components(schemas(
         crate::error::ErrorBody,
@@ -121,6 +127,8 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         crate::model_routes::ModelErrorBody,
         crate::model_routes::ModelErrorCode,
         crate::model_routes::ModelInstallEvent,
+        crate::update_routes::UpdateManifest,
+        crate::update_routes::UpdatePackageRequest,
     )),
     tags(
         (name = "system", description = "Liveness, health, and this document."),
@@ -128,6 +136,8 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         (name = "control", description = "Pause, resume, and forget. Needs `control`."),
         (name = "admin", description = "Tokens, settings, and speakers. Needs `admin`."),
         (name = "audio", description = "Meetings, transcripts, and audio playback. Needs `read_audio`, which `read` does not include (ADR 0026)."),
+        (name = "egress", description = "Offline mode, \"Stop all network activity\", and the egress ledger: what left this device, never the content (ADR 0046). Needs `admin`."),
+        (name = "update", description = "The app's update check and package download, fetched by the daemon through the egress broker (ADR 0046). Needs `admin`."),
         (name = "chat", description = "Ask your history, on this Mac only. Needs `chat`; retrieval also needs `read` for screen text and `read_audio` for transcripts (ADR 0026, ADR 0037)."),
     ),
 )]

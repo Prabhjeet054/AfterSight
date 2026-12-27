@@ -24,12 +24,13 @@ pipewire = "0.10"
 aftersight-audio = { path = "../aftersight-audio", features = ["conformance"] }
 aftersight-core = { path = "../aftersight-core" }
 
-# The live tests only (`tests/live_linux.rs`, `tests/live_meeting.rs`): an
-# in-process playback stream, the real lock signal, and the AT-SPI browser
-# URL reader. All already in the workspace; no new crate.
+# The live tests only (`tests/live_linux.rs`): an in-process playback
+# stream and the real lock signal. All already in the workspace; no new
+# crate. The Meet-call test, which also needs capture-linux's AT-SPI URL
+# reader, is `aftersight-daemon/tests/live_linux_meeting.rs`: a sibling OS
+# backend may not be a dependency, even a dev one.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 pipewire = "0.10"
 aftersight-platform = { path = "../aftersight-platform" }
 aftersight-capture = { path = "../aftersight-capture" }
-aftersight-capture-linux = { path = "../aftersight-capture-linux", features = ["capture"] }
 serde_json.workspace = true

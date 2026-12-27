@@ -20,6 +20,8 @@ aftersight-config = { path = "../aftersight-config" }
 aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-db = { path = "../aftersight-db" }
+# The one outbound network path (P2-11): model downloads and the update shim.
+aftersight-egress = { path = "../aftersight-egress" }
 aftersight-embed = { path = "../aftersight-embed" }
 aftersight-fs = { path = "../aftersight-fs" }
 aftersight-governor = { path = "../aftersight-governor" }
@@ -50,6 +52,11 @@ aftersight-capture-windows = { path = "../aftersight-capture-windows", features 
 [target.'cfg(target_os = "linux")'.dependencies]
 aftersight-audio-linux = { path = "../aftersight-audio-linux" }
 aftersight-capture-linux = { path = "../aftersight-capture-linux", features = ["capture"] }
+
+# The live Meet-call test (`tests/live_linux_meeting.rs`, `#[ignore]`): the
+# audio engine's mocks and the WAV-to-text helper's JSON.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+aftersight-audio = { path = "../aftersight-audio", features = ["conformance"] }
 
 [dev-dependencies]
 aftersight-platform = { path = "../aftersight-platform", features = ["testing"] }

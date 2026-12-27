@@ -12,6 +12,11 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 pub const TEST_CAPTURE_TIMEOUT: Duration = Duration::from_secs(20);
 /// An audio permission prompt waits for the user's answer.
 pub const AUDIO_PERMISSION_TIMEOUT: Duration = Duration::from_secs(90);
+/// The update manifest through the egress broker.
+pub const UPDATE_MANIFEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// An update package through the egress broker (the broker's own total for
+/// `update_check` is 15 minutes).
+pub const UPDATE_PACKAGE_TIMEOUT: Duration = Duration::from_mins(15);
 /// An audio stream: a 30 s chunk at most 4 MiB, read by a player.
 pub const AUDIO_STREAM_TIMEOUT: Duration = Duration::from_secs(60);
 /// Search is shorter than the general request timeout.
@@ -174,6 +179,18 @@ pub enum RouteId {
     LlmModels,
     /// `PUT /v1/llm/model`.
     SelectLlmModel,
+    /// `POST /v1/update/manifest`.
+    UpdateManifest,
+    /// `POST /v1/update/package`.
+    UpdatePackage,
+    /// `GET /v1/egress/status`.
+    EgressStatus,
+    /// `POST /v1/egress/offline`.
+    EgressOffline,
+    /// `POST /v1/egress/panic-stop`.
+    EgressPanicStop,
+    /// `GET /v1/egress/ledger`.
+    EgressLedger,
 }
 
 impl RouteId {
@@ -801,6 +818,54 @@ pub const ROUTES: &[RouteSpec] = &[
         scope: Some(Scope::Admin),
         timeout: REQUEST_TIMEOUT,
         audit: Some("llm.model"),
+    },
+    RouteSpec {
+        id: RouteId::UpdateManifest,
+        method: &Method::POST,
+        path: "/v1/update/manifest",
+        scope: Some(Scope::Admin),
+        timeout: UPDATE_MANIFEST_TIMEOUT,
+        audit: Some("update.check"),
+    },
+    RouteSpec {
+        id: RouteId::UpdatePackage,
+        method: &Method::POST,
+        path: "/v1/update/package",
+        scope: Some(Scope::Admin),
+        timeout: UPDATE_PACKAGE_TIMEOUT,
+        audit: Some("update.download"),
+    },
+    RouteSpec {
+        id: RouteId::EgressStatus,
+        method: &Method::GET,
+        path: "/v1/egress/status",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::EgressOffline,
+        method: &Method::POST,
+        path: "/v1/egress/offline",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("egress.offline"),
+    },
+    RouteSpec {
+        id: RouteId::EgressPanicStop,
+        method: &Method::POST,
+        path: "/v1/egress/panic-stop",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("egress.panic_stop"),
+    },
+    RouteSpec {
+        id: RouteId::EgressLedger,
+        method: &Method::GET,
+        path: "/v1/egress/ledger",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
     },
 ];
 

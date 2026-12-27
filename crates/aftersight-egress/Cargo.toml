@@ -10,5 +10,37 @@ description = "The only outbound network path: broker, host allowlist, Offline m
 [lints]
 workspace = true
 
-# Phase 2 scaffold (P2-01): no dependencies until the crate gains behaviour.
 [dependencies]
+aftersight-config = { path = "../aftersight-config" }
+aftersight-core = { path = "../aftersight-core" }
+aftersight-fs = { path = "../aftersight-fs" }
+bytes = "1"
+http = "1"
+# HTTPS only through rustls with the ring provider: no native-tls, no
+# aws-lc (OpenSSL-licensed C), no system proxy support, no decompression.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+secrecy = { workspace = true }
+sha2 = "0.10"
+tokio = { workspace = true }
+tokio-util = { version = "0.7", default-features = false }
+tracing = { workspace = true }
+url = "2"
+# The Mozilla root set, added to the OS trust store (ADR 0046).
+webpki-root-certs = "1"
+
+[features]
+# Exposes `EgressBroker::for_test_network`: trust one test CA, pin host names
+# to a local address, inject a resolver. For aftersight-models-testkit and this
+# crate's own tests. A release build with it does not compile.
+test-network = []
+
+[dev-dependencies]
+# Turns on `test-network` for this crate's integration tests.
+aftersight-egress = { path = ".", features = ["test-network"] }
+proptest = { workspace = true }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+tempfile = "3"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+trybuild = "1"

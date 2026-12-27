@@ -37,7 +37,7 @@ All 13 live tests passed in one run (`tests/live_linux.rs`, 328 s). The portable
 | 4. Our own audio never captured | `t4_our_own_playback_never_reaches_the_capture` | **Pass.** This process played 3.3 kHz from a node carrying only our pid: not our name prefix, not our app ids. Our node was never linked, and 3.3 kHz was 113 dB below the meeting app's 1 kHz (the target was over 60). |
 | 5. New app linked within 1 s; excluded app never | `t5_a_new_app_is_linked_within_1_s_and_an_excluded_app_never` | **Pass.** Five apps started mid-capture in `always` mode. Each was linked 5 to 15 ms after its node appeared, and at most 29 ms after its process started. The excluded app, started twice and watched for 5 s each time, was never linked, and its 2 kHz did not reach the capture. |
 | 6. Lock: indicator off within 2 s; no chunks | `t6_locking_turns_the_mic_indicator_off_within_2_s_and_keeps_nothing`, plus screenshots | **Pass.** See below for the full timings, chunks and screenshots. |
-| 7. Real Meet call in Firefox | `tests/live_meeting.rs`: `t7_a_real_meet_call_is_detected_within_15_s_transcribed_and_ends_within_90_s` | **Not run:** no Google account or second participant was available. The test is written, lints clean on Linux, and is ready to run. |
+| 7. Real Meet call in Firefox | `aftersight-daemon/tests/live_linux_meeting.rs`: `t7_a_real_meet_call_is_detected_within_15_s_transcribed_and_ends_within_90_s` | **Not run:** no Google account or second participant was available. The test is written, lints clean on Linux, and is ready to run. |
 | 8. RTF per backend | `scripts/bench/linux-stt-rtf.sh` | **Recorded** (see [below](#8-rtf-per-backend)). On the VM's CPU, `whisper-small` misses the 0.5 target. |
 
 ### 6. The lock, in detail
@@ -124,7 +124,7 @@ The tests make their own sources and players. Environment:
 
 ```sh
 AFTERSIGHT_STT_EVAL=target/stt-rtf-cpu/eval/examples/stt_eval \
-  cargo test -p aftersight-audio-linux --test live_meeting -- --ignored --nocapture
+  cargo test -p aftersight-daemon --test live_linux_meeting -- --ignored --nocapture
 ```
 
 When `JOIN NOW` prints, join the call in Firefox with the microphone on, with the call's tab focused, and talk. Leave when `LEAVE NOW` prints.

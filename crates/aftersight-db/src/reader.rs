@@ -91,6 +91,21 @@ impl DbReader {
         .await
     }
 
+    /// `egress_ledger` rows with `from <= ts < to`, optionally one purpose,
+    /// oldest first, at most `limit`.
+    pub async fn egress_ledger(
+        &self,
+        from: i64,
+        to: i64,
+        purpose: Option<String>,
+        limit: u32,
+    ) -> Result<Vec<crate::EgressLedgerRow>, DbError> {
+        self.read(move |conn| {
+            map_statement(crate::egress_sql::list(conn, from, to, purpose.as_deref(), limit))
+        })
+        .await
+    }
+
     /// One frame with its scrubbed text, or `None` when the id is absent.
     pub async fn frame_detail(
         &self,

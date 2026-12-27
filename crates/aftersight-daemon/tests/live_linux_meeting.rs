@@ -3,8 +3,12 @@
 //!
 //! ```sh
 //! AFTERSIGHT_STT_EVAL=target/stt-rtf-cpu/eval/examples/stt_eval \
-//!   cargo test -p aftersight-audio-linux --test live_meeting -- --ignored --nocapture
+//!   cargo test -p aftersight-daemon --test live_linux_meeting -- --ignored --nocapture
 //! ```
+//!
+//! It lives in the daemon's tests because it joins two OS backends
+//! (`aftersight-audio-linux` and `aftersight-capture-linux`), which only the
+//! composition root may name together (`scripts/check_deps.py`).
 //!
 //! What the daemon does on Linux, with an in-memory store:
 //! - meeting signals from PipeWire (Firefox's microphone stream on the

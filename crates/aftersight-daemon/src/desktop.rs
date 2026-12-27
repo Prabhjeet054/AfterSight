@@ -96,6 +96,14 @@ pub(crate) async fn run(
     let sessions = ensure_cli_sessions(&secrets, &writer, db.reader(), &token_key, &clock)
         .await?
         .with_desktop(desktop);
+    // The egress broker: the one way anything reaches the network (P2-11).
+    let broker = crate::egress::build_broker(
+        settings,
+        paths.data_dir(),
+        &writer,
+        Arc::new(SystemClock),
+        crate::egress::proxy_credentials(&secrets),
+    );
     // Linux keeps `secrets.db` open for the portal's restore token.
     #[cfg(target_os = "linux")]
     let secrets = Arc::new(secrets);
@@ -112,7 +120,12 @@ pub(crate) async fn run(
     let health = subscribe_health().ok_or(CoreError::api("health was not published"))?;
 
     // 3. Model store: the signed manifest and every installed model's hashes.
-    let models = verify_models(paths.data_dir().to_path_buf(), Arc::new(SystemClock)).await;
+    let models = verify_models(
+        paths.data_dir().to_path_buf(),
+        Arc::new(SystemClock),
+        crate::egress::model_transport(broker.as_ref()),
+    )
+    .await;
     boot.record(
         StartPhase::ModelStore,
         if models.is_some() { PhaseOutcome::Started } else { PhaseOutcome::Failed },
@@ -156,6 +169,7 @@ pub(crate) async fn run(
         paths.data_dir().to_path_buf(),
         writer.clone(),
         Arc::new(SystemClock),
+        broker.clone(),
     ))));
     let mut audio = AudioHost::new(
         AudioHostParts {
@@ -273,6 +287,14 @@ pub(crate) async fn run(
                 )) as Arc<dyn aftersight_api::ModelCatalog>
             }),
             llm: Some(Arc::clone(&chat) as Arc<dyn aftersight_api::LlmCatalog>),
+            updates: broker.as_ref().map(|broker| {
+                Arc::new(crate::egress::BrokerUpdates(Arc::clone(broker)))
+                    as Arc<dyn aftersight_api::UpdateSource>
+            }),
+            egress: broker.as_ref().map(|broker| {
+                Arc::new(crate::egress::BrokerControl(Arc::clone(broker)))
+                    as Arc<dyn aftersight_api::EgressControl>
+            }),
             keystore: Some(keystore_kind),
         },
     )

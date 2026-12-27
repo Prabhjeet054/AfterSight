@@ -905,6 +905,131 @@ async fn every_operation_matches_the_openapi_document() {
     c.expect(socket, "PUT", "/v1/llm/model", "/v1/llm/model", Some(&admin), Some(&wrong), 409)
         .await;
     c.expect(socket, "PUT", "/v1/llm/model", "/v1/llm/model", Some(&admin), Some("{}"), 400).await;
+    let manifest = c
+        .expect(
+            socket,
+            "POST",
+            "/v1/update/manifest",
+            "/v1/update/manifest",
+            Some(&admin),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(manifest.body_json()["manifest"]["version"], "0.0.1");
+    let package = r#"{"url":"https://github.com/o/r/releases/download/v0.0.1/A.app.tar.gz"}"#;
+    let got = c
+        .expect(
+            socket,
+            "POST",
+            "/v1/update/package",
+            "/v1/update/package",
+            Some(&admin),
+            Some(package),
+            200,
+        )
+        .await;
+    assert_eq!(got.body, b"package-bytes");
+    let elsewhere = r#"{"url":"https://evil.example/A.app.tar.gz"}"#;
+    c.expect(
+        socket,
+        "POST",
+        "/v1/update/package",
+        "/v1/update/package",
+        Some(&admin),
+        Some(elsewhere),
+        503,
+    )
+    .await;
+    let plain = r#"{"url":"http://github.com/A.app.tar.gz"}"#;
+    c.expect(
+        socket,
+        "POST",
+        "/v1/update/package",
+        "/v1/update/package",
+        Some(&admin),
+        Some(plain),
+        400,
+    )
+    .await;
+    let status = c
+        .expect(socket, "GET", "/v1/egress/status", "/v1/egress/status", Some(&admin), None, 200)
+        .await;
+    assert_eq!(status.body_json(), serde_json::json!({"offline": true, "stopped": false}));
+    let stopped = c
+        .expect(
+            socket,
+            "POST",
+            "/v1/egress/panic-stop",
+            "/v1/egress/panic-stop",
+            Some(&admin),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(stopped.body_json(), serde_json::json!({"offline": true, "stopped": true}));
+    let online = c
+        .expect(
+            socket,
+            "POST",
+            "/v1/egress/offline",
+            "/v1/egress/offline",
+            Some(&admin),
+            Some(r#"{"on":false}"#),
+            200,
+        )
+        .await;
+    assert_eq!(online.body_json(), serde_json::json!({"offline": false, "stopped": false}));
+    c.expect(
+        socket,
+        "POST",
+        "/v1/egress/offline",
+        "/v1/egress/offline",
+        Some(&admin),
+        Some(r#"{"on":"no"}"#),
+        400,
+    )
+    .await;
+    c.expect(
+        socket,
+        "POST",
+        "/v1/egress/offline",
+        "/v1/egress/offline",
+        Some(&admin),
+        Some(r#"{"on":true}"#),
+        200,
+    )
+    .await;
+    let ledger = c
+        .expect(
+            socket,
+            "GET",
+            "/v1/egress/ledger",
+            "/v1/egress/ledger?purpose=model_download",
+            Some(&admin),
+            None,
+            200,
+        )
+        .await;
+    let entries = ledger.body_json()["entries"].as_array().cloned().unwrap_or_default();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["host"], "huggingface.co");
+    c.expect(
+        socket,
+        "GET",
+        "/v1/egress/ledger",
+        "/v1/egress/ledger?purpose=x",
+        Some(&admin),
+        None,
+        400,
+    )
+    .await;
+    // The update and egress calls above spend most of the admin token's
+    // burst; let it refill so the websocket below is not rate limited.
+    tokio::time::sleep(Duration::from_millis(
+        1_000 * u64::from(aftersight_api::RATE_BURST) / u64::from(RATE_PER_SECOND),
+    ))
+    .await;
     let install = install_progress(socket, &admin, "/v1/models/embed-contract/install").await;
     c.record_upgrade("POST", "/v1/models/{id}/install");
     c.validate_component("ModelInstallEvent", &install, "install progress");
@@ -1469,6 +1594,26 @@ impl World {
         deps.chat = Some(Arc::new(EchoChat));
         deps.models = Some(Arc::new(ContractModels));
         deps.llm = Some(Arc::new(ContractLlm));
+        deps.updates = Some(Arc::new(ContractUpdates));
+        deps.egress = Some(Arc::new(ContractEgress::default()));
+        db.writer()
+            .append_egress_ledger(aftersight_db::EgressLedgerWrite {
+                ts: SystemClock.now_ms(),
+                purpose: "model_download".to_owned(),
+                host: "huggingface.co".to_owned(),
+                bytes_out: 0,
+                bytes_in: 1024,
+                data_classes: 0,
+                redaction_count: 0,
+                pseudonym_count: 0,
+                payload_sha256: Some(
+                    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_owned(),
+                ),
+                approval: Some("system".to_owned()),
+                outcome: "ok".to_owned(),
+            })
+            .await
+            .expect("ledger row");
         let token_key = derive_key(&master, KeyClass::TokenHmac, b"").expect("phase 0 key class");
         let session =
             issue_token(db.writer(), &token_key, &SystemClock, "cli-session-read", Scope::Read)
@@ -1804,6 +1949,71 @@ impl LlmCatalog for ContractLlm {
                 parameter_size: None,
                 quantization: None,
             }])
+        })
+    }
+}
+
+/// Offline mode and the kill switch without a broker.
+#[derive(Default)]
+struct ContractEgress(Mutex<(bool, bool)>);
+
+impl ContractEgress {
+    fn now(&self) -> aftersight_api::EgressState {
+        let (online, stopped) = *self.0.lock().expect("lock");
+        aftersight_api::EgressState { offline: !online, stopped }
+    }
+}
+
+impl aftersight_api::EgressControl for ContractEgress {
+    fn status(&self) -> aftersight_api::EgressState {
+        self.now()
+    }
+
+    fn set_offline(
+        &self,
+        on: bool,
+        _actor: Option<aftersight_core::TokenId>,
+    ) -> CatalogFuture<'_, Result<aftersight_api::EgressState, aftersight_api::EgressControlError>>
+    {
+        Box::pin(async move {
+            *self.0.lock().expect("lock") = (!on, false);
+            Ok(self.now())
+        })
+    }
+
+    fn panic_stop(
+        &self,
+        _actor: Option<aftersight_core::TokenId>,
+    ) -> CatalogFuture<'_, aftersight_api::EgressState> {
+        Box::pin(async move {
+            *self.0.lock().expect("lock") = (false, true);
+            self.now()
+        })
+    }
+}
+
+/// The update shim without a network: a manifest, a package, and the
+/// broker's refusal for any other host.
+struct ContractUpdates;
+
+impl aftersight_api::UpdateSource for ContractUpdates {
+    fn manifest(&self) -> CatalogFuture<'_, Result<Vec<u8>, aftersight_api::UpdateFetchError>> {
+        Box::pin(async { Ok(br#"{"version":"0.0.1","platforms":{}}"#.to_vec()) })
+    }
+
+    fn package(
+        &self,
+        url: String,
+    ) -> CatalogFuture<'_, Result<Vec<u8>, aftersight_api::UpdateFetchError>> {
+        Box::pin(async move {
+            if url.starts_with("https://github.com/") {
+                Ok(b"package-bytes".to_vec())
+            } else {
+                Err(aftersight_api::UpdateFetchError {
+                    code: "AS-EGRESS-003",
+                    message: "the host is not allowed for this purpose",
+                })
+            }
         })
     }
 }

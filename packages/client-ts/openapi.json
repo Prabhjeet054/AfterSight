@@ -1538,10 +1538,140 @@
         ],
         "type": "object"
       },
+      "EgressLedgerEntry": {
+        "additionalProperties": false,
+        "description": "One ledger row. Never a payload, URL path or header value.",
+        "properties": {
+          "approval": {
+            "description": "`system`, `preview` or `grant:<id>`. Absent when refused first.",
+            "maxLength": 32,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bytes_in": {
+            "description": "Response bytes received.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "bytes_out": {
+            "description": "Request body bytes sent.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data_classes": {
+            "description": "Data-class bitmask: 1 screen text, 2 transcript, 4 entity names,\n8 chat history, 16 audio, 32 lens data.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "host": {
+            "description": "Host name only.",
+            "maxLength": 253,
+            "type": "string"
+          },
+          "id": {
+            "description": "Row id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "outcome": {
+            "description": "`ok`, `http_<code>`, `redirect`, `refused_*`, `too_large`, `timeout`,\n`cancelled` or `network_error`.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "payload_sha256": {
+            "description": "SHA-256 of the exact bytes sent, lowercase hex. Absent when refused\nbefore a body existed.",
+            "maxLength": 64,
+            "minLength": 64,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pseudonym_count": {
+            "description": "Names the outbound pipeline replaced with pseudonyms.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "purpose": {
+            "description": "`model_download`, `update_check`, `cloud_llm`, `cloud_stt` or `lens:<id>`.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "redaction_count": {
+            "description": "Items the outbound pipeline redacted.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ts": {
+            "description": "Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "ts",
+          "purpose",
+          "host",
+          "bytes_out",
+          "bytes_in",
+          "data_classes",
+          "redaction_count",
+          "pseudonym_count",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "EgressLedgerList": {
+        "additionalProperties": false,
+        "description": "`GET /v1/egress/ledger`.",
+        "properties": {
+          "entries": {
+            "description": "Rows in the range, oldest first. Page by passing the last `ts` as `from`.",
+            "items": {
+              "$ref": "#/components/schemas/EgressLedgerEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "type": "object"
+      },
+      "EgressOfflineRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/egress/offline`.",
+        "properties": {
+          "on": {
+            "description": "`true` turns Offline mode on. `false` turns it off and, when the kill\nswitch is set, clears that too.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
       "EgressSettings": {
         "additionalProperties": false,
         "description": "Network policy. Offline mode is on until the user turns it off in the app.",
         "properties": {
+          "max_bytes_per_hour": {
+            "default": 268435456,
+            "description": "Backstop: the most request-body bytes every purpose together may send\nin a sliding hour. Model downloads and update checks send none.",
+            "format": "int64",
+            "maximum": 17179869184,
+            "minimum": 1048576,
+            "type": "integer"
+          },
           "offline_mode": {
             "default": true,
             "description": "When true, the broker refuses every request except a model download or\nan update check the user started. Environment and CLI can turn it on,\nnever off.",
@@ -1558,6 +1688,25 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "EgressState": {
+        "additionalProperties": false,
+        "description": "`GET /v1/egress/status`.",
+        "properties": {
+          "offline": {
+            "description": "Offline mode: only model downloads and update checks the user\nstarted may leave.",
+            "type": "boolean"
+          },
+          "stopped": {
+            "description": "\"Stop all network activity\" is set: nothing leaves until an admin\nturns Offline mode off.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "offline",
+          "stopped"
+        ],
         "type": "object"
       },
       "EpisodeSummaries": {
@@ -5958,6 +6107,7 @@
           "egress": {
             "$ref": "#/components/schemas/EgressSettings",
             "default": {
+              "max_bytes_per_hour": 268435456,
               "offline_mode": true,
               "proxy": "none",
               "update_checks": false
@@ -7022,6 +7172,35 @@
           true
         ],
         "type": "boolean"
+      },
+      "UpdateManifest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/update/manifest`.",
+        "properties": {
+          "manifest": {
+            "description": "The release manifest exactly as served: untrusted until the app\nverifies the package signature against it.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "manifest"
+        ],
+        "type": "object"
+      },
+      "UpdatePackageRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/update/package` request.",
+        "properties": {
+          "url": {
+            "description": "The package URL from the manifest. `https` on the updater host.",
+            "maxLength": 2048,
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
       },
       "VerifiedModel": {
         "additionalProperties": false,
@@ -10757,6 +10936,559 @@
           "admin"
         ],
         "x-aftersight-audit": "doctor",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/egress/ledger": {
+      "get": {
+        "operationId": "egressLedger",
+        "parameters": [
+          {
+            "description": "Unix milliseconds, inclusive.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Unix milliseconds, inclusive.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`model_download`, `update_check`, `cloud_llm`, `cloud_stt` or `lens:<id>`.",
+            "in": "query",
+            "name": "purpose",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Rows. Default 100.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EgressLedgerList"
+                }
+              }
+            },
+            "description": "Ledger rows. Never a payload."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "A parameter is not valid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`GET /v1/egress/ledger`: what left, oldest first.",
+        "tags": [
+          "egress"
+        ],
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/egress/offline": {
+      "post": {
+        "operationId": "setEgressOffline",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EgressOfflineRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EgressState"
+                }
+              }
+            },
+            "description": "The new state. Audited as `egress.offline` and by the broker as `egress.offline_on`, `egress.offline_off` or `egress.stop_cleared`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            },
+            "description": "The broker refused the change."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/egress/offline`: turn Offline mode on or off.",
+        "tags": [
+          "egress"
+        ],
+        "x-aftersight-audit": "egress.offline",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/egress/panic-stop": {
+      "post": {
+        "operationId": "egressPanicStop",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EgressState"
+                }
+              }
+            },
+            "description": "Every request in flight was cancelled; Offline mode and the kill switch are on. Turning Offline mode off reverses it. Audited as `egress.panic_stop`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/egress/panic-stop`: stop all network activity.",
+        "tags": [
+          "egress"
+        ],
+        "x-aftersight-audit": "egress.panic_stop",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/egress/status": {
+      "get": {
+        "operationId": "egressStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EgressState"
+                }
+              }
+            },
+            "description": "Offline mode and the kill switch."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`GET /v1/egress/status`: Offline mode and the kill switch.",
+        "tags": [
+          "egress"
+        ],
         "x-aftersight-scope": [
           "admin"
         ],
@@ -17080,6 +17812,263 @@
         ],
         "x-aftersight-timeout-ms": 5000
       }
+    },
+    "/v1/update/manifest": {
+      "post": {
+        "operationId": "fetchUpdateManifest",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateManifest"
+                }
+              }
+            },
+            "description": "The release manifest, through the egress broker (purpose `update_check`, ledgered). Audited as `update.check`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The broker refused, the server could not be reached (the kill switch, a refused redirect, a timeout), or it sent something that is not a JSON object."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/update/manifest`: fetch the release manifest.",
+        "tags": [
+          "update"
+        ],
+        "x-aftersight-audit": "update.check",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 60000
+      }
+    },
+    "/v1/update/package": {
+      "post": {
+        "operationId": "fetchUpdatePackage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePackageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The package bytes, through the egress broker (purpose `update_check`, ledgered). Not verified here: the app checks the signature before installing. Audited as `update.download`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The URL is not an https URL."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The broker refused (host not allowed, kill switch) or the download failed."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/update/package`: download an update package.",
+        "tags": [
+          "update"
+        ],
+        "x-aftersight-audit": "update.download",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 900000
+      }
     }
   },
   "servers": [
@@ -17120,6 +18109,14 @@
     {
       "description": "Meetings, transcripts, and audio playback. Needs `read_audio`, which `read` does not include (ADR 0026).",
       "name": "audio"
+    },
+    {
+      "description": "Offline mode, \"Stop all network activity\", and the egress ledger: what left this device, never the content (ADR 0046). Needs `admin`.",
+      "name": "egress"
+    },
+    {
+      "description": "The app's update check and package download, fetched by the daemon through the egress broker (ADR 0046). Needs `admin`.",
+      "name": "update"
     },
     {
       "description": "Ask your history, on this Mac only. Needs `chat`; retrieval also needs `read` for screen text and `read_audio` for transcripts (ADR 0026, ADR 0037).",

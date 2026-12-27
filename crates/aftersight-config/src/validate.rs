@@ -436,6 +436,13 @@ impl Settings {
                 "background update checks cannot be on while Offline mode is on",
             ));
         }
+        if !crate::phase2::EGRESS_BYTES_PER_HOUR_RANGE.contains(&self.egress.max_bytes_per_hour) {
+            violations.push(Violation::new(
+                "egress.max_bytes_per_hour",
+                "AS-CONFIG-069",
+                "the hourly network ceiling must be between 1 MiB and 16 GiB",
+            ));
+        }
         if let ProxySetting::Explicit(proxy) = &self.egress.proxy {
             if !valid_proxy_url(&proxy.url) {
                 violations.push(Violation::new(

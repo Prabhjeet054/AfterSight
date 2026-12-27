@@ -1,0 +1,21 @@
+error[E0624]: associated function `preview` is private
+ --> tests/ui/approval_mint.rs:5:35
+  |
+5 |     let _preview = ApprovalToken::preview(&body);
+  |                                   ^^^^^^^ private associated function
+  |
+ ::: src/approval.rs
+  |
+  |     pub(crate) fn preview(body: &OutboundBody) -> Self {
+  |     -------------------------------------------------- private associated function defined here
+
+error[E0624]: associated function `system` is private
+ --> tests/ui/approval_mint.rs:6:34
+  |
+6 |     let _system = ApprovalToken::system(aftersight_egress::Initiator::User, &body);
+  |                                  ^^^^^^ private associated function
+  |
+ ::: src/approval.rs
+  |
+  |     pub(crate) fn system(initiator: Initiator, body: &OutboundBody) -> Self {
+  |     ----------------------------------------------------------------------- private associated function defined here

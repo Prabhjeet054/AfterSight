@@ -1,59 +1,34 @@
-//! Which hosts a manifest URL, and a redirect, may name.
+//! Which hosts a manifest URL, and a redirect, may name. The lists and checks
+//! live in `aftersight-egress`, which enforces them on every request
+//! (purpose `ModelDownload`); manifest validation uses the same functions.
 
-use reqwest::Url;
+use url::Url;
 
 /// Hosts a manifest `url` may name: the upstream publishers' own sites.
-pub const MANIFEST_HOSTS: &[&str] = &["huggingface.co", "github.com", "raw.githubusercontent.com"];
+pub const MANIFEST_HOSTS: &[&str] = aftersight_egress::MODEL_HOSTS;
 
 /// Download hosts a redirect from a manifest host may reach, beside
-/// [`MANIFEST_HOSTS`]. Hugging Face serves files from its own `hf.co` CDN
-/// subdomains; GitHub serves release assets from these two hosts.
-pub const REDIRECT_HOSTS: &[&str] =
-    &["release-assets.githubusercontent.com", "objects.githubusercontent.com"];
+/// [`MANIFEST_HOSTS`].
+pub const REDIRECT_HOSTS: &[&str] = aftersight_egress::MODEL_REDIRECT_HOSTS;
 
 /// Subdomain suffixes a redirect may reach.
-pub const REDIRECT_HOST_SUFFIXES: &[&str] = &[".hf.co"];
+pub const REDIRECT_HOST_SUFFIXES: &[&str] = aftersight_egress::MODEL_REDIRECT_HOST_SUFFIXES;
 
 /// Most redirects one download may follow.
-pub const MAX_REDIRECTS: usize = 5;
+pub const MAX_REDIRECTS: usize = aftersight_egress::MAX_REDIRECTS;
 
 /// True when `url` may appear in the manifest: `https`, default port, no user
 /// info, query, or fragment, and a host in [`MANIFEST_HOSTS`].
 #[must_use]
 pub fn manifest_url_allowed(url: &Url) -> bool {
-    https_shape(url)
-        && url.query().is_none()
-        && url.fragment().is_none()
-        && domain(url).is_some_and(|host| MANIFEST_HOSTS.contains(&host))
+    aftersight_egress::model_url_allowed(url)
 }
 
 /// True when a download may follow a redirect to `url`. Redirect targets carry
 /// signed query strings, so a query is allowed here.
 #[must_use]
 pub fn redirect_allowed(url: &Url) -> bool {
-    https_shape(url)
-        && domain(url).is_some_and(|host| {
-            MANIFEST_HOSTS.contains(&host)
-                || REDIRECT_HOSTS.contains(&host)
-                || REDIRECT_HOST_SUFFIXES
-                    .iter()
-                    .any(|suffix| host.len() > suffix.len() && host.ends_with(suffix))
-        })
-}
-
-fn https_shape(url: &Url) -> bool {
-    url.scheme() == "https"
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.port().is_none()
-}
-
-/// The host when it is a domain name. IP literals are never allowed.
-fn domain(url: &Url) -> Option<&str> {
-    match url.host()? {
-        url::Host::Domain(name) => Some(name),
-        url::Host::Ipv4(_) | url::Host::Ipv6(_) => None,
-    }
+    aftersight_egress::model_redirect_allowed(url)
 }
 
 /// The last path segment, which must equal the file name the manifest gives.

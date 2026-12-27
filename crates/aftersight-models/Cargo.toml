@@ -14,11 +14,9 @@ workspace = true
 aftersight-core = { path = "../aftersight-core" }
 aftersight-fs = { path = "../aftersight-fs" }
 ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
-# HTTPS only through rustls with the ring provider: no native-tls, no
-# aws-lc (OpenSSL-licensed C), no system proxy support.
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-platform-verifier = "0.7"
+# Every download goes through the egress broker (P2-11, ADR 0046): no HTTP
+# client in this crate.
+aftersight-egress = { path = "../aftersight-egress" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.10"
@@ -50,10 +48,11 @@ cuda = ["onnx", "ort/cuda"]
 # Lets tests outside this crate verify manifests signed with a throwaway key.
 # Never enabled by the daemon or the CLI.
 test-manifest-key = []
-# Exposes `HttpsTransport::for_test_ca` to aftersight-models-testkit, the
-# dev-only crate with the local HTTPS model host. Adds no dependency. A release
-# build with either test feature does not compile.
-test-https = ["test-manifest-key"]
+# For aftersight-models-testkit, the dev-only crate with the local HTTPS model
+# host: the test manifest key plus the egress broker's test network (one test
+# CA, pinned host names). A release build with either test feature does not
+# compile.
+test-https = ["test-manifest-key", "aftersight-egress/test-network"]
 
 [dev-dependencies]
 proptest = { workspace = true }

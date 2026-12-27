@@ -72,15 +72,18 @@ pub(crate) trait AudioBackend: Send + Sync {
 pub(crate) async fn verify_models(
     data_dir: PathBuf,
     clock: Arc<dyn Clock>,
+    transport: Arc<dyn aftersight_models::Transport>,
 ) -> Option<Arc<ModelStore>> {
     let opened = tokio::task::spawn_blocking(move || {
         let Ok(manifest) = Manifest::bundled() else {
             return Err("the model manifest does not verify");
         };
-        ModelStore::new(&data_dir, manifest, clock).map(Arc::new).map_err(|err| match err {
-            ModelError::Network(why) | ModelError::Manifest(why) | ModelError::Io(why) => why,
-            _ => "the model store cannot open its folder",
-        })
+        ModelStore::with_transport(&data_dir, manifest, clock, transport).map(Arc::new).map_err(
+            |err| match err {
+                ModelError::Network(why) | ModelError::Manifest(why) | ModelError::Io(why) => why,
+                _ => "the model store cannot open its folder",
+            },
+        )
     })
     .await
     .unwrap_or(Err("the model store task failed"));

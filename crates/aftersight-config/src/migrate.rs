@@ -193,6 +193,12 @@ fn v2_to_v3(mut document: toml::Value) -> Result<toml::Value, ConfigError> {
             ("offline_mode", toml::Value::Boolean(true)),
             ("proxy", none.clone()),
             ("update_checks", off.clone()),
+            (
+                "max_bytes_per_hour",
+                toml::Value::Integer(
+                    i64::try_from(crate::phase2::DEFAULT_EGRESS_BYTES_PER_HOUR).unwrap_or(i64::MAX),
+                ),
+            ),
         ]),
     );
     table.insert(

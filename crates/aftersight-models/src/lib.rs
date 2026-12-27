@@ -12,9 +12,11 @@
 //!
 //! - The manifest is parsed only after its Ed25519 signature verifies with the
 //!   public key compiled into the binary (`models/manifest.pub`).
-//! - A download goes only to a URL in the signed manifest, over HTTPS with
-//!   rustls (TLS 1.2+), without a proxy, and follows redirects only to the
-//!   publishers' own hosts ([`MANIFEST_HOSTS`], [`REDIRECT_HOSTS`]).
+//! - A download goes only to a URL in the signed manifest, through the egress
+//!   broker (`aftersight-egress`, purpose `ModelDownload`): HTTPS with rustls
+//!   (TLS 1.2+), no proxy unless the settings name one, redirects only to the
+//!   publishers' own hosts ([`MANIFEST_HOSTS`], [`REDIRECT_HOSTS`]), and a
+//!   ledger record per request.
 //! - A file is installed only after its size and full SHA-256 match, into
 //!   `models/<id>/<version>/` with files `0444` and the folder `0500`.
 //! - [`ModelStore::open`] re-hashes unless the same file passed within 7 days.
@@ -30,7 +32,8 @@
 //! - Read captured frames, audio, or text, or open the credential store.
 //! - Put a URL, path, or file content in an error or a progress event.
 //!
-//! This crate and the API's loopback listener are the daemon's only network code.
+//! This crate has no network code of its own: it reaches the network only
+//! through `aftersight-egress`.
 
 #![forbid(unsafe_code)]
 #![warn(clippy::pedantic)]
@@ -73,7 +76,7 @@ pub use store::{
     FULL_RECHECK_MS,
 };
 pub use tokio_util::sync::CancellationToken;
-pub use transport::{BoxFuture, FetchBody, FetchResponse, HttpsTransport, Transport};
+pub use transport::{BoxFuture, BrokerTransport, FetchBody, FetchResponse, Transport};
 
 #[cfg(test)]
 mod tests;
