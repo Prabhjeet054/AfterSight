@@ -157,6 +157,25 @@ fn known_seed_phrase_is_redacted() {
     assert!(!scrubbed.text.contains("abandon"));
 }
 
+/// TP2-13 item 4: list words next to a phrase ("my wallet seed ...") no
+/// longer hide it; a long run of list-word prose still is not a phrase.
+#[test]
+fn a_seed_phrase_beside_list_words_is_redacted() {
+    let phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    for text in [
+        format!("seed {phrase}"),
+        format!("my wallet seed {phrase} again"),
+        format!("{phrase} above"),
+    ] {
+        let scrubbed = scrub(&text, ScrubLevel::Standard);
+        assert!(scrubbed.text.contains("[REDACTED:SEEDPHRASE]"), "{}", scrubbed.text);
+        assert!(!scrubbed.text.contains("abandon"), "{}", scrubbed.text);
+    }
+    // 36 list words: prose, never searched for windows.
+    let long = format!("{phrase} {phrase} {phrase}");
+    assert_eq!(scrub(&long, ScrubLevel::Standard).text, long);
+}
+
 #[test]
 fn glued_email_and_card_stay_redacted() {
     let raw = [

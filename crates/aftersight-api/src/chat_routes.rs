@@ -14,6 +14,13 @@
 //! - Each question appends one audit row: token id (actor), session id, hit
 //!   count, and model digest. Never the question.
 //! - `llm.enabled = false`, or no model chosen, answers 409 with a `hint`.
+//! - A session is answered by `local` (the default) or `cloud:<id>`, a
+//!   configured cloud provider (P2-13, ADR 0047). A cloud session needs the
+//!   `chat_cloud` scope, `cloud.llm_provider` set to that provider's kind,
+//!   a key and a model, and Offline mode off; each question goes through the
+//!   outbound pipeline and the egress broker, and `done` says who answered
+//!   and what was sent. A cloud failure ends with an `error` whose
+//!   `retry_local` offers the local model; nothing falls back on its own.
 
 #![allow(clippy::result_large_err)]
 
@@ -40,6 +47,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 use utoipa::ToSchema;
 
+use crate::cloud_provider_routes::{failure as provider_failure, provider_message};
 use crate::error::{
     bad_request, internal, invalid, json_error, json_error_hint, missing, payload_too_large,
     unavailable, ErrorCode, ErrorHint,
@@ -88,9 +96,25 @@ pub struct ChatSessionCreated {
     pub id: i64,
     /// Unix milliseconds.
     pub created_at: i64,
-    /// The model chosen in settings when it was created.
+    /// The model chosen in settings (or the cloud provider's model) when it
+    /// was created.
     #[schema(max_length = 200)]
     pub model: String,
+    /// Who answers: `local` or `cloud:<provider id>`.
+    #[schema(max_length = 25, pattern = "^(local|cloud:[1-9][0-9]*)$")]
+    pub provider: String,
+}
+
+/// `POST /v1/chat/sessions`. The body is optional: no body is `local`.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatSessionCreate {
+    /// `local` (default) or `cloud:<provider id>`. A cloud provider needs
+    /// `chat_cloud`, `cloud.llm_provider`, a key and a model, and Offline
+    /// mode off.
+    #[serde(default)]
+    #[schema(max_length = 25, pattern = "^(local|cloud:[1-9][0-9]*)$")]
+    pub provider: Option<String>,
 }
 
 /// One session in the list.
@@ -109,6 +133,9 @@ pub struct ChatSessionSummary {
     /// The model the session was created with.
     #[schema(max_length = 200)]
     pub model: String,
+    /// Who answers: `local` or `cloud:<provider id>`.
+    #[schema(max_length = 25)]
+    pub provider: String,
     /// Questions and answers in it.
     pub messages: u64,
     /// The latest message, Unix milliseconds.
@@ -193,6 +220,10 @@ pub struct ChatAskRequest {
     #[serde(default)]
     #[schema(minimum = -840, maximum = 840)]
     pub utc_offset_minutes: i32,
+    /// Answer this question with the local model even in a cloud session:
+    /// the "retry with local model" button after a cloud failure.
+    #[serde(default)]
+    pub local: bool,
 }
 
 /// `DELETE /v1/chat/sessions/{id}`.
@@ -250,6 +281,41 @@ pub struct ChatDoneEvent {
     pub links_neutralized: u64,
     /// Secrets redacted from the answer.
     pub redactions: u64,
+    /// Set when a cloud provider answered: who, and what was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_by: Option<ChatAnsweredBy>,
+}
+
+/// Who answered a cloud question and what was sent (counts, never content).
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatAnsweredBy {
+    /// `cloud:<provider id>`.
+    #[schema(max_length = 25)]
+    pub provider_id: String,
+    /// `anthropic`, `openai` or `openai_compat`.
+    #[schema(max_length = 32)]
+    pub provider: String,
+    /// The model asked.
+    #[schema(max_length = 200)]
+    pub model: String,
+    /// Context items sent.
+    pub items_sent: u64,
+    /// Items the outbound policy kept on this device.
+    pub items_withheld: u64,
+    /// Redactions in what was sent.
+    pub redactions: u64,
+    /// Pseudonyms in what was sent.
+    pub pseudonyms: u64,
+    /// SHA-256 of the bytes sent: the egress ledger row's `payload_sha256`
+    /// ("View in ledger"). Absent when nothing was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(min_length = 64, max_length = 64)]
+    pub payload_sha256: Option<String>,
+    /// "Answered by <provider>/<model>. Sent: N items, M redactions, K
+    /// pseudonyms. View in ledger."
+    #[schema(max_length = 400)]
+    pub summary: String,
 }
 
 /// SSE `error`: no answer was saved. The last event.
@@ -257,12 +323,20 @@ pub struct ChatDoneEvent {
 pub struct ChatErrorEvent {
     /// `invalid_question`, `search_failed`, `timeout`, `cancelled`,
     /// `model_changed`, `model_missing`, `not_ollama`,
-    /// `ollama_unavailable`, `model_failed`, or `save_failed`.
+    /// `ollama_unavailable`, `model_failed`, `save_failed`, or a cloud code:
+    /// `cloud_offline`, `cloud_budget`, `cloud_not_approved`,
+    /// `cloud_rate_limited`, `cloud_timeout`, `cloud_auth`, `cloud_rejected`,
+    /// `cloud_provider_error`, `cloud_protocol`, `cloud_refused`,
+    /// `cloud_no_price`, `cloud_not_configured`, `cloud_nothing_to_send`.
     #[schema(value_type = String, max_length = 32)]
     pub code: &'static str,
     /// Fixed sentence. Never the question or any captured text.
     #[schema(value_type = String, max_length = 128)]
     pub message: &'static str,
+    /// A cloud answer failed and the local model is set up: offer "retry
+    /// with local model" (ask again with `local: true`). Never automatic.
+    #[serde(default)]
+    pub retry_local: bool,
 }
 
 /// The SSE event schemas, for the `OpenAPI` document.
@@ -357,6 +431,7 @@ fn summary(row: &aftersight_db::ChatSessionRow) -> ChatSessionSummary {
         // Scrubbed when saved; again here, as any title read back is.
         title: row.title.as_deref().map(aftersight_scrub::scrub_title),
         model: row.model_id.clone(),
+        provider: row.provider.clone(),
         messages: row.messages,
         last_message_at: row.last_message_at,
     }
@@ -387,30 +462,113 @@ fn message(row: ChatMessageRow, caller: Caller) -> ChatMessage {
 
 // ---------------------------------------------------------------- routes
 
-/// Starts a chat session for the model chosen in settings. The title is set
-/// by the first question.
+/// Starts a chat session: answered by the local model chosen in settings,
+/// or by a configured cloud provider (`{"provider":"cloud:<id>"}`). The
+/// title is set by the first question.
 #[utoipa::path(
     post,
     path = "/v1/chat/sessions",
     tag = "chat",
     operation_id = "createChatSession",
+    request_body(content = Option<ChatSessionCreate>, description = "Optional. No body starts a local session."),
     responses(
         (status = 200, description = "The new session.", body = ChatSessionCreated),
-        (status = 409, description = "Chat is turned off, or no model is chosen. `hint` says which."),
+        (status = 403, description = "A cloud provider needs the `chat_cloud` scope."),
+        (status = 409, description = "Chat is turned off, no model is chosen (`hint` says which), or the cloud provider is not set up or Offline mode is on."),
+        (status = 503, description = "Cloud providers are not part of this build."),
     ),
 )]
-pub async fn create_session(state: AppState) -> Response {
+pub async fn create_session(state: AppState, request: Request<Body>) -> Response {
+    let Some(caller) = caller(&request) else {
+        return internal();
+    };
     let settings = state.settings.get();
-    if let Err(response) = availability(&settings) {
-        return response;
-    }
-    let model = settings.llm.model.unwrap_or_default();
+    let create: ChatSessionCreate =
+        match axum::body::to_bytes(request.into_body(), CHAT_BODY_LIMIT).await {
+            Ok(bytes) if bytes.is_empty() => ChatSessionCreate::default(),
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(create) => create,
+                Err(_) => return bad_request(),
+            },
+            Err(_) => return payload_too_large(),
+        };
+    let provider = create.provider.unwrap_or_else(|| "local".to_owned());
+    let model = match session_provider(&provider) {
+        Some(SessionProvider::Local) => {
+            if let Err(response) = availability(&settings) {
+                return response;
+            }
+            settings.llm.model.clone().unwrap_or_default()
+        }
+        Some(SessionProvider::Cloud(id)) => match cloud_engine(&state, caller, &settings, id).await
+        {
+            Ok((_, model)) => model,
+            Err(response) => return response,
+        },
+        None => return invalid("provider must be local or cloud:<id>"),
+    };
     let now = state.clock.now_ms();
-    match state.writer.create_chat_session(now, &model).await {
-        Ok(id) => Json(ChatSessionCreated { id, created_at: now, model }).into_response(),
+    match state.writer.create_chat_session_for(now, &model, &provider).await {
+        Ok(id) => Json(ChatSessionCreated { id, created_at: now, model, provider }).into_response(),
         Err(WriteError::Db(aftersight_db::DbError::Invalid)) => bad_request(),
         Err(_err) => unavailable(),
     }
+}
+
+/// Who answers a session's questions.
+#[derive(Clone, Copy)]
+enum SessionProvider {
+    /// The local model.
+    Local,
+    /// Cloud provider `<id>`.
+    Cloud(i64),
+}
+
+/// `local` or `cloud:<id>`; `None` for anything else.
+fn session_provider(provider: &str) -> Option<SessionProvider> {
+    if provider == "local" {
+        return Some(SessionProvider::Local);
+    }
+    let id = parse_positive(provider.strip_prefix("cloud:")?)?;
+    Some(SessionProvider::Cloud(id))
+}
+
+/// The engine for a cloud session, after the checks P2-13 requires: the
+/// `chat_cloud` scope, `cloud.llm_provider` set, Offline mode off, and the
+/// provider's key and model (checked by the backend).
+async fn cloud_engine(
+    state: &AppState,
+    caller: Caller,
+    settings: &Settings,
+    id: i64,
+) -> Result<(Arc<AnswerEngine>, String), Response> {
+    if !caller.grant.permits(Scope::ChatCloud) {
+        return Err(json_error(
+            ErrorCode::Forbidden,
+            "a cloud provider needs a token with the chat_cloud scope",
+        ));
+    }
+    let Some(providers) = state.cloud_providers.clone() else {
+        return Err(json_error(
+            ErrorCode::Unavailable,
+            "cloud providers are not part of this build",
+        ));
+    };
+    if settings.cloud.llm_provider == aftersight_config::CloudLlmProvider::None {
+        return Err(crate::error::json_error_cloud(
+            ErrorCode::Conflict,
+            "no cloud chat provider is chosen; set cloud.llm_provider in settings",
+            "cloud_not_configured",
+        ));
+    }
+    if state.egress.as_ref().is_none_or(|egress| egress.status().offline) {
+        return Err(crate::error::json_error_cloud(
+            ErrorCode::Conflict,
+            "Offline mode is on; cloud chat is off",
+            "cloud_offline",
+        ));
+    }
+    providers.engine(settings.clone(), id).await.map_err(provider_failure)
 }
 
 /// Chat sessions, newest first. Titles are scrubbed. Works while chat is off,
@@ -572,9 +730,6 @@ pub async fn ask(state: AppState, request: Request<Body>) -> Response {
         return internal();
     };
     let settings = state.settings.get();
-    if let Err(response) = availability(&settings) {
-        return response;
-    }
     let id = match session_id(request.uri().path()) {
         Ok(id) => id,
         Err(response) => return response,
@@ -591,10 +746,21 @@ pub async fn ask(state: AppState, request: Request<Body>) -> Response {
     {
         return invalid("the question is invalid");
     }
-    match state.reader.chat_session(id).await {
-        Ok(Some(_)) => {}
+    let provider = match state.reader.chat_session(id).await {
+        Ok(Some((session, _))) => session.provider,
         Ok(None) => return missing("the session was not found"),
         Err(_err) => return unavailable(),
+    };
+    let cloud_id = match session_provider(&provider) {
+        Some(_) if body.local => None,
+        Some(SessionProvider::Local) => None,
+        Some(SessionProvider::Cloud(id)) => Some(id),
+        None => return unavailable(),
+    };
+    if cloud_id.is_none() {
+        if let Err(response) = availability(&settings) {
+            return response;
+        }
     }
     if state.chat_limiter.check_key(&caller.id.as_raw()).is_err() {
         return json_error(ErrorCode::RateLimited, "too many questions; wait a minute");
@@ -602,9 +768,22 @@ pub async fn ask(state: AppState, request: Request<Body>) -> Response {
     let Some(permit) = generation_slot(&state, caller.id) else {
         return json_error(ErrorCode::RateLimited, "an answer is already in progress");
     };
-    let Some(engine) = state.chat.as_ref().and_then(|backend| backend.engine(&settings)) else {
-        return unavailable();
+    let (engine, cloud) = match cloud_id {
+        None => {
+            let Some(engine) = state.chat.as_ref().and_then(|backend| backend.engine(&settings))
+            else {
+                return unavailable();
+            };
+            (engine, None)
+        }
+        Some(cloud_id) => match cloud_engine(&state, caller, &settings, cloud_id).await {
+            Ok((engine, model)) => (engine, Some((cloud_id, model))),
+            Err(response) => return response,
+        },
     };
+    // "Retry with local model" is offered after a cloud failure only when
+    // the local model is set up.
+    let retry_local = cloud.is_some() && availability(&settings).is_ok();
     let scopes = scopes_of(caller, &settings);
     let ask = AskRequest {
         question: question.clone(),
@@ -622,6 +801,8 @@ pub async fn ask(state: AppState, request: Request<Body>) -> Response {
         asked_at: 0,
         scopes,
         settings,
+        cloud,
+        retry_local,
         tx,
         _permit: permit,
     };
@@ -662,6 +843,9 @@ struct Generation {
     asked_at: i64,
     scopes: AskScopes,
     settings: Settings,
+    /// The cloud provider id and model, for a cloud answer.
+    cloud: Option<(i64, String)>,
+    retry_local: bool,
     tx: mpsc::Sender<Bytes>,
     _permit: OwnedSemaphorePermit,
 }
@@ -691,7 +875,8 @@ impl Generation {
                     if hits.is_none() {
                         self.audit(0, code).await;
                     }
-                    self.send("error", &ChatErrorEvent { code, message }).await;
+                    let retry_local = self.retry_local && matches!(error, AskError::Cloud(_));
+                    self.send("error", &ChatErrorEvent { code, message, retry_local }).await;
                     return;
                 }
             }
@@ -720,6 +905,7 @@ impl Generation {
                 let event = ChatErrorEvent {
                     code: "save_failed",
                     message: "the answer could not be saved",
+                    retry_local: false,
                 };
                 self.send("error", &event).await;
                 return;
@@ -746,6 +932,7 @@ impl Generation {
             invalid_citations: u64::try_from(answer.invalid_citations).unwrap_or(u64::MAX),
             links_neutralized: u64::try_from(answer.links_neutralized).unwrap_or(u64::MAX),
             redactions: u64::try_from(answer.redactions).unwrap_or(u64::MAX),
+            answered_by: answer.cloud.as_ref().map(answered_by),
         };
         self.send("done", &done).await;
     }
@@ -763,14 +950,21 @@ impl Generation {
     /// One `chat.ask` row: the token is the actor; the target holds the
     /// session, the hit count, and the model digest. Never the question.
     async fn audit(&self, hits: usize, result: &str) {
-        let digest = self.settings.llm.model_digest.as_deref().unwrap_or("none");
         let mut target = String::with_capacity(96);
         target.push_str("session=");
         target.push_str(&self.session.to_string());
         target.push_str(" hits=");
         target.push_str(&hits.to_string());
-        target.push_str(" model=sha256:");
-        target.push_str(digest);
+        if let Some((provider, model)) = &self.cloud {
+            target.push_str(" provider=cloud:");
+            target.push_str(&provider.to_string());
+            target.push_str(" model=");
+            target.push_str(model);
+        } else {
+            let digest = self.settings.llm.model_digest.as_deref().unwrap_or("none");
+            target.push_str(" model=sha256:");
+            target.push_str(digest);
+        }
         let _ = self
             .state
             .writer
@@ -798,8 +992,27 @@ impl Generation {
     }
 }
 
+fn answered_by(usage: &aftersight_llm::CloudUsage) -> ChatAnsweredBy {
+    let summary = format!(
+        "Answered by {}/{}. Sent: {} items, {} redactions, {} pseudonyms. View in ledger.",
+        usage.provider, usage.model, usage.items_sent, usage.redactions, usage.pseudonyms
+    );
+    ChatAnsweredBy {
+        provider_id: format!("cloud:{}", usage.provider_id),
+        provider: usage.provider.to_owned(),
+        model: usage.model.clone(),
+        items_sent: u64::try_from(usage.items_sent).unwrap_or(u64::MAX),
+        items_withheld: u64::try_from(usage.items_withheld).unwrap_or(u64::MAX),
+        redactions: u64::from(usage.redactions),
+        pseudonyms: u64::from(usage.pseudonyms),
+        payload_sha256: (!usage.payload_sha256.is_empty()).then(|| usage.payload_sha256.clone()),
+        summary,
+    }
+}
+
 const fn error_event(error: &AskError) -> (&'static str, &'static str) {
     match error {
+        AskError::Cloud(code) => (code, provider_message(code)),
         AskError::Invalid(_) => ("invalid_question", "the question is invalid"),
         AskError::Search => ("search_failed", "your history could not be searched"),
         AskError::Timeout => ("timeout", "the answer took too long"),

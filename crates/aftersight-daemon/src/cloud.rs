@@ -423,6 +423,8 @@ mod tests {
                 secret_ref: "cloud.anthropic".to_owned(),
                 enabled: true,
                 created_at: 1_000,
+                private_gateway: false,
+                auth_header: "bearer".to_owned(),
             })
             .await
             .expect("provider");

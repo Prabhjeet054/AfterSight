@@ -66,3 +66,93 @@ Local models on a laptop are slower and weaker than hosted ones. Some users will
 - **Prices**: `aftersight_config::PriceTable` reads `data/prices.toml`, which ships **empty** until P2-13 verifies each price on the provider's page. A user `prices.toml` in the config directory overrides it. An unknown price gives no estimate, which P2-13 must refuse as over budget. Estimate: one token per 3 input bytes plus the output limit, rounded up.
 - **Evals**: `evals/outbound` holds 300 payloads and 50 QA cases. Result: 0 secrets leaked, PII at most 0.33% in every category, 50/50 answers correct. Names the pipeline cannot know leak, and the report shows that. See `evals/outbound/report.md`. Fuzz target: `outbound_scrub`.
 - **Not in P2-12**: the desktop preview and grant UI (P2-27), provider request formats and calling `send_payload` from chat (P2-13), lens payloads (P2-16).
+
+## As built (P2-13)
+
+Cloud chat providers, behind the `cloud-providers` feature of `aftersight-llm` (default on; the `local-only` flavor compiles them out, ADR 0055).
+
+### Provider facts, checked 2026-12-28
+
+Each row was read from the provider's own documentation on 2026-12-28. Recheck them for every release, the same way as `prices.toml`.
+
+- **Anthropic, Messages API.**
+  - `POST https://api.anthropic.com/v1/messages`, headers `x-api-key`, `anthropic-version: 2026-10-21`, `content-type: application/json`.
+  - Body: `model`, `max_tokens`, `system`, `messages: [{role: "user", content}]`, `stream: true`. No `temperature`: version `2026-10-21` refuses sampling parameters.
+  - Stream: server-sent events with named events `message_start`, `content_block_start`, `content_block_delta` (`text_delta`; thinking deltas are ignored), `content_block_stop`, `message_delta` (`stop_reason`), `message_stop`, `ping`, `error`.
+  - Models: `GET /v1/models?limit=1000`, `{"data": [{"id": ...}]}`.
+- **OpenAI, Responses API.** OpenAI recommends it over Chat Completions for new text generation.
+  - `POST https://api.openai.com/v1/responses`, `Authorization: Bearer`.
+  - Body: `model`, `instructions`, `input: [{role: "user", content: [{type: "input_text", text}]}]`, `max_output_tokens`, `stream: true`, `store: false`.
+  - Stream: `response.output_text.delta`, `response.completed`, `response.incomplete` (`incomplete_details.reason = "max_output_tokens"`), `response.failed`, `error`.
+  - Models: `GET /v1/models`, `{"data": [{"id": ...}]}`.
+  - **Not confirmed in the docs**: whether the stream ends with `data: [DONE]`, and the exact error envelope. The parser accepts the stream with or without `[DONE]`, and reads an error's `code` from `response.error`, `error` or the event itself. No message text is kept.
+- **OpenAI-compatible (Chat Completions)**, for Azure OpenAI and self-hosted gateways.
+  - `POST <base>/chat/completions`, `GET <base>/models`.
+  - Stream: `data:` lines with `choices[0].delta.content` and `finish_reason`, ending with `data: [DONE]`.
+  - Azure OpenAI's v1 API: base `https://<resource>.openai.azure.com/openai/v1`, header `api-key`, no `api-version` parameter. The provider's `auth_header` is `bearer` or `api_key`.
+  - The output limit is sent as `max_completion_tokens`. This is a choice, not a verified fact for every gateway: some older gateways only know `max_tokens`.
+- **Retention and training policies** are in `data/cloud-providers.toml`:
+  - Anthropic: `platform.claude.com/docs/en/manage-claude/api-and-data-retention` and the privacy-centre article on how long organization data is stored.
+  - OpenAI: `developers.openai.com/api/docs/guides/your-data`.
+  - An OpenAI-compatible gateway has no URL: its policy is whoever runs it. Settings shows the links and makes no claim of its own.
+- **Prices**: `data/prices.toml` now holds 22 prices, each checked on the provider's pricing page on 2026-12-28. OpenAI-compatible gateways have none. A user adds one to their own `prices.toml`, and until then an unpriced model is refused (`cloud_no_price`) before anything is sent.
+
+### Design
+
+- **Its own trait.** `aftersight_llm::cloud::CloudLlm` is a sibling of `LlmProvider`, not an implementation of it.
+  - Its input is the approved `OutboundPayload`, through the provider's `PayloadFormat` (`anthropic-messages`, `openai-responses`, `openai-chat-completions`).
+  - It has no access to the DB, the read pool or captured text. A source-scan test fails if a provider file names `aftersight_db`, `DbReader`, `HistorySource`, `ContextHit`, `rusqlite`, an HTTP client or `tracing::`.
+  - It sends only through `CloudTransport`, which the broker implements: `send_payload` for answers, and `cloud_account_get` for the key check and the model list.
+- **No tools.** A unit test serializes each provider's request and fails on any field that enables tools, function calling, web search, file upload, code execution, `tool_choice`, `parallel_tool_calls`, `include` or `attachments`, at any depth. It also pins the exact top-level fields. OpenAI requests carry `store: false`.
+- **Same engine as Phase 1.** `AnswerEngine::cloud` runs the same retrieval, the same answer validation (citations checked against what was sent, links and images made inert, scrubbing on output) and the same versioned system prompt, plus `prompts/ask_cloud_addendum_v1.txt`. The prompt version is `ask-v1+cloud-v1`.
+- **Ids.**
+  - Block ids are local to the request (`F1`, `T1`, `C1`), so no history id leaves the device. The engine maps cited ids back to frame and transcript ids.
+  - Text is cut into pieces that never split a bracket. Each piece has its pseudonyms restored and its citations mapped before validation.
+  - The output limit is `CLOUD_MAX_OUTPUT_TOKENS = 4096`.
+- **What leaves.**
+  - Each item is the item's header (time, app, meeting, speaker) and its normalized, scrubbed text, wrapped in an escaped `untrusted_*` block.
+  - A frame whose URL cannot be read stays local, because the host rule cannot be checked.
+  - A transcript leaves only when `cloud.send_audio_transcripts` and the caller's `read_audio` both allow it.
+  - With nothing left to send, the answer is "not found" and nothing is sent.
+  - Speaker names the user gave are known names for pseudonymization.
+- **Errors are stable codes and never fall back.**
+  - The codes are `cloud_offline`, `cloud_budget`, `cloud_not_approved`, `cloud_rate_limited` (HTTP 429), `cloud_timeout`, `cloud_auth` (401 and 403), `cloud_rejected` (400, 404, 413, 422), `cloud_provider_error` (5xx), `cloud_protocol`, `cloud_refused`, `cloud_no_price`, `cloud_not_configured` and `cloud_nothing_to_send`.
+  - Each failure is one attempt. There is no retry and no other provider. The chat error event carries `retry_local: true` when the local model is available, and the client may then ask again with `local: true`.
+- **Keys.**
+  - Keys are entered through `PUT /v1/cloud/providers/{id}/key` (admin; the desktop UI, or `aftersight cloud set-key`, which reads the terminal with echo off or one line of stdin with `--stdin`, never argv or the environment).
+  - A key is 8 to 512 printable ASCII characters, held in `CloudKey` (zeroized, `Debug` prints `CloudKey(..)`). Header values built from it are marked sensitive.
+  - The daemon stores a key in `secrets.db` under the provider row's `secret_ref` only after the provider's model list accepted it.
+- **The key check and the model list.**
+  - Both are `GET`s with an empty body and no data class, sent as `ApprovalToken::system`.
+  - The broker allows a system approval only for `cloud_llm`, `GET`, an empty body and no data class.
+  - They are ledgered as `cloud_llm` with approval `system` and are not charged against the budget. Offline mode and the kill switch refuse them.
+- **Model choice.**
+  - The chosen model must be in the provider's own list.
+  - No model is hard-coded: `data/cloud-providers.toml` holds a reviewed suggestion per kind, and none for gateways.
+  - `GET …/models` reports which listed models have a price.
+- **Endpoints.**
+  - Anthropic and OpenAI use fixed bases.
+  - An OpenAI-compatible base must be `https`, name a host rather than an IP address, and carry no credentials, query or fragment.
+  - A private host resolves only when the user marked the provider `private_gateway`.
+  - Every request to such a gateway is ledgered with `private_gateway = 1`. The flag is in the ledger chain and shown in `/v1/egress/ledger`.
+  - Endpoints are registered with the broker at start and when a provider is added. Deleting a provider removes its key, its endpoint and (cascade) its grants.
+- **Chat routing.**
+  - `chat_sessions.provider` (migration 0013) is `local` or `cloud:<id>`.
+  - A cloud session is created, and each question in it answered, only with the `chat_cloud` scope (403), `cloud.llm_provider` naming the provider's kind (409), and Offline mode off (409).
+  - The `done` event's `answered_by.summary` is "Answered by <provider>/<model>. Sent: N items, M redactions, K pseudonyms. View in ledger."
+- **Local-only build.**
+  - The provider routes exist and answer 503 ("not part of this build").
+  - `scripts/ci/local-only-strings.sh` (CI job `local-only`) fails if the local-only daemon binary contains a provider host, the Anthropic version header, a payload format name or the cloud addendum.
+
+### Not in P2-13
+
+- **Desktop screens.** The settings screen for providers, keys and retention links, the chat provider picker, the "Answered by" line and the "Retry with local model" button are P2-27. The API they need exists.
+- **Live provider calls.** Nothing in P2-13 or TP2-13 sent a request to a real provider; every test uses a local HTTPS host or a fake transport. The `#[ignore]` live tests (`aftersight-daemon/tests/live_cloud.rs`) and the cloud injection run are written; before a release, run them with real keys.
+
+### TP2-13 changes
+
+The run sheet is [testing/cloud-providers.md](../testing/cloud-providers.md).
+- **Stream ends are read.** After the provider's end event the engine reads the rest of the stream (≤ 64 KiB, ≤ 5 s) before dropping it, so a complete answer is ledgered `ok`, not `cancelled`. An error body is read the same way.
+- **Seed phrases with list words beside them are found.** A run of up to 32 BIP-39 words is searched for any 12- or 24-word window with a valid checksum.
+- **The crash-message redactor covers cloud key shapes:** `sk-ant-`, `sk-svcacct-`, `sk-admin-`, `sk-proj-` with `-`/`_`, `sk_live_`/`sk_test_`.
+- **Chat 409s carry `cloud_code`:** `cloud_offline` and `cloud_not_configured`.

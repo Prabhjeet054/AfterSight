@@ -167,6 +167,7 @@ enum Command {
     ChatCreateSession {
         created_at: i64,
         model_id: String,
+        provider: String,
         reply: Reply<i64>,
     },
     ChatAppend {
@@ -283,6 +284,20 @@ enum Command {
     ProviderInsert {
         provider: crate::CloudProviderWrite,
         reply: Reply<i64>,
+    },
+    ProviderModel {
+        id: i64,
+        model: Option<String>,
+        reply: Reply<bool>,
+    },
+    ProviderEnabled {
+        id: i64,
+        enabled: bool,
+        reply: Reply<bool>,
+    },
+    ProviderDelete {
+        id: i64,
+        reply: Reply<bool>,
     },
     AppendAudit {
         ts: i64,
@@ -721,15 +736,30 @@ impl DbWriter {
         self.send_wait(Command::ForgetMeeting { meeting, at, delete_cited_chats, reply }, rx).await
     }
 
-    /// Starts a chat session for `model_id`. Its title is set by the first question.
+    /// Starts a local chat session for `model_id`. Its title is set by the first question.
     pub async fn create_chat_session(
         &self,
         created_at: i64,
         model_id: &str,
     ) -> Result<i64, WriteError> {
+        self.create_chat_session_for(created_at, model_id, "local").await
+    }
+
+    /// Starts a chat session answered by `provider` (`local` or
+    /// `cloud:<id>`, P2-13) with `model_id`.
+    pub async fn create_chat_session_for(
+        &self,
+        created_at: i64,
+        model_id: &str,
+        provider: &str,
+    ) -> Result<i64, WriteError> {
         let (reply, rx) = oneshot::channel();
-        let command =
-            Command::ChatCreateSession { created_at, model_id: model_id.to_owned(), reply };
+        let command = Command::ChatCreateSession {
+            created_at,
+            model_id: model_id.to_owned(),
+            provider: provider.to_owned(),
+            reply,
+        };
         self.send_wait(command, rx).await
     }
 
@@ -1037,6 +1067,32 @@ impl DbWriter {
     ) -> Result<bool, WriteError> {
         let (reply, rx) = oneshot::channel();
         self.send_wait(Command::SpendReserve { month, micro_usd, limit, reply }, rx).await
+    }
+
+    /// Sets a cloud provider's chosen model. False when the id is absent.
+    pub async fn set_cloud_provider_model(
+        &self,
+        id: i64,
+        model: Option<String>,
+    ) -> Result<bool, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::ProviderModel { id, model, reply }, rx).await
+    }
+
+    /// Turns a cloud provider on or off. False when the id is absent.
+    pub async fn set_cloud_provider_enabled(
+        &self,
+        id: i64,
+        enabled: bool,
+    ) -> Result<bool, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::ProviderEnabled { id, enabled, reply }, rx).await
+    }
+
+    /// Deletes a cloud provider and its grants. False when the id is absent.
+    pub async fn delete_cloud_provider(&self, id: i64) -> Result<bool, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::ProviderDelete { id, reply }, rx).await
     }
 
     /// Adds a configured cloud provider and returns its id.
@@ -1753,9 +1809,9 @@ impl Actor {
                 })
                 .await;
             }
-            Command::ChatCreateSession { created_at, model_id, reply } => {
+            Command::ChatCreateSession { created_at, model_id, provider, reply } => {
                 self.run_sql(reply, move |conn| {
-                    crate::chat_sql::create_session(conn, created_at, &model_id)
+                    crate::chat_sql::create_session(conn, created_at, &model_id, &provider)
                 })
                 .await;
             }
@@ -1888,6 +1944,21 @@ impl Actor {
             Command::ProviderInsert { provider, reply } => {
                 self.run_sql(reply, move |conn| crate::cloud_sql::insert_provider(conn, &provider))
                     .await;
+            }
+            Command::ProviderModel { id, model, reply } => {
+                self.run_sql(reply, move |conn| {
+                    crate::cloud_sql::set_provider_model(conn, id, model.as_deref())
+                })
+                .await;
+            }
+            Command::ProviderEnabled { id, enabled, reply } => {
+                self.run_sql(reply, move |conn| {
+                    crate::cloud_sql::set_provider_enabled(conn, id, enabled)
+                })
+                .await;
+            }
+            Command::ProviderDelete { id, reply } => {
+                self.run_sql(reply, move |conn| crate::cloud_sql::delete_provider(conn, id)).await;
             }
             Command::VerifyEgress { reply } => {
                 self.with_audit(reply, |conn, key| {
@@ -2454,6 +2525,9 @@ fn reject(command: Command) {
         Command::GrantTake { reply, .. } => fail(reply),
         Command::SpendReserve { reply, .. } => fail(reply),
         Command::ProviderInsert { reply, .. } => fail(reply),
+        Command::ProviderModel { reply, .. }
+        | Command::ProviderEnabled { reply, .. }
+        | Command::ProviderDelete { reply, .. } => fail(reply),
         Command::VerifyAudit { reply } => fail(reply),
         Command::RebuildSearch { reply } => fail(reply),
         Command::IndexChunks { reply, .. } => fail(reply),

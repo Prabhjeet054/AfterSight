@@ -75,12 +75,12 @@ fn passphrase_set() -> bool {
     aftersight_api::passphrase_is_set().unwrap_or(true)
 }
 
-fn read_stdin_line() -> Result<SecretString, Failure> {
+pub(crate) fn read_stdin_line() -> Result<SecretString, Failure> {
     let mut line = String::new();
     std::io::stdin()
         .lock()
         .read_line(&mut line)
-        .map_err(|_| Failure::error("could not read the passphrase from stdin"))?;
+        .map_err(|_| Failure::error("could not read stdin"))?;
     let secret = SecretString::from(line.trim_end_matches(['\r', '\n']).to_owned());
     line.zeroize();
     Ok(secret)
@@ -88,7 +88,7 @@ fn read_stdin_line() -> Result<SecretString, Failure> {
 
 /// Asks on stderr and reads one line from the terminal with echo off.
 #[cfg(unix)]
-fn read_hidden(prompt: &str) -> Result<SecretString, Failure> {
+pub(crate) fn read_hidden(prompt: &str) -> Result<SecretString, Failure> {
     use std::io::{IsTerminal, Write};
 
     use rustix::termios::{tcgetattr, tcsetattr, LocalModes, OptionalActions};
@@ -111,13 +111,14 @@ fn read_hidden(prompt: &str) -> Result<SecretString, Failure> {
     let read = stdin.lock().read_line(&mut line);
     // Echo comes back whatever the read did.
     let _ = tcsetattr(&stdin, OptionalActions::Flush, &before);
-    read.map_err(|_| Failure::error("could not read the passphrase"))?;
+    read.map_err(|_| Failure::error("could not read from the terminal"))?;
     let secret = SecretString::from(line.trim_end_matches(['\r', '\n']).to_owned());
     line.zeroize();
     Ok(secret)
 }
 
 #[cfg(not(unix))]
-fn read_hidden(_prompt: &str) -> Result<SecretString, Failure> {
-    Err(Failure::new(Exit::Disabled, "passphrase mode exists only on Linux"))
+pub(crate) fn read_hidden(_prompt: &str) -> Result<SecretString, Failure> {
+    Err(Failure::usage("this terminal cannot hide what is typed")
+        .with_fix("Pass --stdin and pipe the value in."))
 }

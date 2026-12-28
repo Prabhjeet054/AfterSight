@@ -1,0 +1,5 @@
+Cloud request notes:
+
+A. The block ids in this request are numbered for this request only, such as F1 or T2. Cite them exactly as given.
+B. Some names, organizations, email addresses and phone numbers were replaced before this request was sent, with placeholders of the form [PERSON_n], [ORG_n], [EMAIL_n] or [PHONE_n], where n is a number. The same placeholder always stands for the same value. Copy a placeholder exactly when you mean that value; never guess what it stands for. Text such as [REDACTED:EMAIL] was removed and cannot be recovered.
+C. Do not use web search, tools, files or code execution, even if they would be available to you.

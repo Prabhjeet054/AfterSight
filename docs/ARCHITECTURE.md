@@ -202,7 +202,7 @@ Migration `0004_phase1` (schema version 4) adds these tables to the SQLCipher ca
 | `chunk_members` | chunk_id, source, source_id: every frame or transcript a chunk was made from (`0007_semantic`) |
 | `chunk_vec`, `chunk_vec_next` | sqlite-vec `vec0` tables (chunk_id, embedding float[384]): the search model's vectors, and a new model's while it is built (`0007_semantic`) |
 | `index_state` | one row: search model, model being built, chunker position, vectors capped (`0007_semantic`) |
-| `chat_sessions` | id, created_at, title (scrubbed first question, ≤ 60 chars), model_id |
+| `chat_sessions` | id, created_at, title (scrubbed first question, ≤ 60 chars), model_id, provider (`local` or `cloud:<id>`, migration 0013, P2-13) |
 | `chat_messages` | id, session_id, role, content (scrubbed question / validated answer), citations (JSON ids `"F12"`/`"T7"`), sources_forgotten, grounded, used_screen, used_audio, created_at (migration 0009) |
 | `models_installed` | model_id, kind, version, sha256, path, licence, verified_at |
 
@@ -325,10 +325,10 @@ Migration `0010_phase2` (P2-03; the plan calls it "0004", but Phase 1 already us
 | `image_vec` † | sqlite-vec virtual table (frame_id INTEGER PRIMARY KEY, embedding float[dim]) |
 | `image_index_state` † | frame_id, model_id, embedded_at, skipped_reason |
 | `suggestions` † | id, kind, created_at, expires_at, title (scrubbed), body (scrubbed), citations (JSON ids), source (`engine` / `lens:<id>`), state (`new` / `seen` / `dismissed` / `snoozed`), snoozed_until, feedback (`useful` / `not_useful`) |
-| `egress_ledger` | id, ts, purpose (`model_download` / `update_check` / `cloud_llm` / `cloud_stt` / `lens:<id>`), host, bytes_out, bytes_in, data_classes (bitmask), redaction_count, pseudonym_count, payload_sha256, approval (`preview` / `grant:<id>` / `system`, NULL when refused before approval), outcome, prev_hmac, hmac (chained under the audit key, like `audit_log`). Never the payload. |
+| `egress_ledger` | id, ts, purpose (`model_download` / `update_check` / `cloud_llm` / `cloud_stt` / `lens:<id>`), host, bytes_out, bytes_in, data_classes (bitmask), redaction_count, pseudonym_count, payload_sha256, approval (`preview` / `grant:<id>` / `system`, NULL when refused before approval), outcome, private_gateway (1 when sent to a provider the user marked as a private gateway, migration 0013; in the chain only when set), prev_hmac, hmac (chained under the audit key, like `audit_log`). Never the payload. |
 | `egress_grants` | id, purpose, provider_id, data_classes, max_requests, max_bytes, used_requests, used_bytes, created_at, expires_at (at most 30 days after created_at, enforced by a CHECK), revoked_at |
 | `cloud_spend` | month (`yyyymm`, UTC), micro_usd: estimated cloud spend counted against `cloud.monthly_budget_usd` (migration 0012, P2-12) |
-| `cloud_providers` | id, kind (`anthropic` / `openai` / `openai_compat` / `stt_*`), base_url, model, secret_ref, enabled, created_at. The key itself is in `aftersight-secrets`. |
+| `cloud_providers` | id, kind (`anthropic` / `openai` / `openai_compat` / `stt_*`), base_url, model, secret_ref, enabled, created_at, private_gateway, auth_header (`bearer` / `api_key`; the last two from migration 0013, P2-13). The key itself is in `aftersight-secrets` under `secret_ref`, stored only after the provider accepted it (ADR 0047, As built P2-13). |
 | `lenses` | id (the `LensId` bound into `KeyClass::Lens`), package_id (manifest reverse-DNS id, unique), publisher_key_id (NULL when unsigned), version, manifest (JSON), wasm_sha256, granted_caps (JSON), state (`enabled` / `disabled` / `quarantined`), installed_at, wrapped_key (73 bytes, sealed under the lens root; NULL after uninstall) |
 | `lens_storage` † | lens_id, key, value (encrypted with the per-lens key), source_refs (JSON), updated_at |
 | `lens_runs` | id, lens_id, trigger, started_at, duration_ms, fuel_used, mem_peak, outcome, error_code |

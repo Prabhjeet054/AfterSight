@@ -35,3 +35,11 @@ test("the explained kinds match the scrubber's labels", () => {
     expect({ kind, known: describeRedaction(kind).label !== kind.toLowerCase() }).toEqual({ kind, known: true });
   }
 });
+
+test("outbound-only kinds say they were removed from what was sent, not from storage", () => {
+  for (const kind of ["ADDRESS", "NATIONALID", "IP", "INTERNALHOST", "USERPATH", "BLOCKED"]) {
+    const { detail } = describeRedaction(kind);
+    expect(detail).toContain("sent to the cloud provider");
+    expect(detail).not.toContain("before anything was saved");
+  }
+});

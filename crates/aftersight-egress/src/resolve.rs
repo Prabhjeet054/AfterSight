@@ -10,7 +10,7 @@ use std::future::Future;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::policy::is_public;
 
@@ -53,6 +53,10 @@ pub(crate) struct Gate {
     /// The configured proxy host: the user chose it, so it may be on the
     /// local network. Targets reached through it are still checked.
     proxy_host: Option<String>,
+    /// Hosts of cloud providers the user marked "private gateway" (P2-13),
+    /// by provider id: their answers may be private. Every request to one is
+    /// marked in the ledger.
+    private: RwLock<HashMap<i64, String>>,
 }
 
 impl Gate {
@@ -62,7 +66,34 @@ impl Gate {
         proxy_host: Option<String>,
     ) -> Self {
         let pins = pins.into_iter().map(|(host, addr)| (host.to_ascii_lowercase(), addr)).collect();
-        Self { resolver, pins, proxy_host: proxy_host.map(|host| host.to_ascii_lowercase()) }
+        Self {
+            resolver,
+            pins,
+            proxy_host: proxy_host.map(|host| host.to_ascii_lowercase()),
+            private: RwLock::new(HashMap::new()),
+        }
+    }
+
+    /// Marks (or, with `None`, unmarks) a provider's host as a private gateway.
+    pub(crate) fn set_private(&self, provider_id: i64, host: Option<&str>) {
+        let mut private = self.private.write().unwrap_or_else(PoisonError::into_inner);
+        match host {
+            Some(host) => {
+                private.insert(provider_id, host.to_ascii_lowercase());
+            }
+            None => {
+                private.remove(&provider_id);
+            }
+        }
+    }
+
+    /// True when `host` belongs to a provider marked as a private gateway.
+    pub(crate) fn is_private_gateway(&self, host: &str) -> bool {
+        self.private
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .any(|private| private.eq_ignore_ascii_case(host))
     }
 
     /// The addresses to connect to, port 0 unless pinned. Refused when the
@@ -73,7 +104,7 @@ impl Gate {
             return Ok(vec![*addr]);
         }
         let answers = self.resolver.resolve(&host).await.map_err(|_| AddrRefusal::Unresolved)?;
-        if self.proxy_host.as_deref() == Some(host.as_str()) {
+        if self.proxy_host.as_deref() == Some(host.as_str()) || self.is_private_gateway(&host) {
             return non_empty(answers.into_iter().map(|ip| SocketAddr::new(ip, 0)).collect());
         }
         if answers.iter().any(|ip| !is_public(*ip)) {
@@ -153,5 +184,21 @@ mod tests {
         assert_eq!(gate.check("LOOP.example").await, Err(AddrRefusal::NotPublic));
         assert_eq!(gate.check("missing.example").await, Err(AddrRefusal::Unresolved));
         assert!(gate.check("proxy.corp").await.is_ok(), "the configured proxy may be local");
+    }
+
+    #[tokio::test]
+    async fn only_a_marked_private_gateway_may_resolve_privately() {
+        let resolver = MapResolver(HashMap::from([
+            ("llm.corp.example", vec![ip("10.2.3.4")]),
+            ("other.corp.example", vec![ip("10.2.3.5")]),
+        ]));
+        let gate = Gate::new(Arc::new(resolver), HashMap::new(), None);
+        assert_eq!(gate.check("llm.corp.example").await, Err(AddrRefusal::NotPublic));
+        gate.set_private(7, Some("LLM.corp.example"));
+        assert!(gate.check("llm.corp.example").await.is_ok());
+        assert!(gate.is_private_gateway("llm.corp.example"));
+        assert_eq!(gate.check("other.corp.example").await, Err(AddrRefusal::NotPublic));
+        gate.set_private(7, None);
+        assert_eq!(gate.check("llm.corp.example").await, Err(AddrRefusal::NotPublic));
     }
 }

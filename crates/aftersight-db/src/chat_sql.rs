@@ -151,6 +151,8 @@ pub struct ChatSessionRow {
     pub title: Option<String>,
     /// The model name the session was created with.
     pub model_id: String,
+    /// Who answers: `local` or `cloud:<cloud_providers.id>` (P2-13).
+    pub provider: String,
     /// Messages in it, questions and answers.
     pub messages: u64,
     /// The latest message, Unix milliseconds.
@@ -231,12 +233,25 @@ fn title_of(question: &str) -> Option<String> {
     (!cut.is_empty()).then(|| cut.to_owned())
 }
 
+/// `local`, or `cloud:` and a positive id.
+#[must_use]
+pub fn valid_provider(provider: &str) -> bool {
+    provider == "local"
+        || provider.strip_prefix("cloud:").is_some_and(|id| {
+            (1..=19).contains(&id.len())
+                && !id.starts_with('0')
+                && id.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
 pub(crate) fn create_session(
     conn: &Connection,
     created_at: i64,
     model_id: &str,
+    provider: &str,
 ) -> Result<i64, StatementError> {
     if created_at < 0
+        || !valid_provider(provider)
         || model_id.is_empty()
         || model_id.len() > MODEL_MAX_BYTES
         || model_id.chars().any(char::is_control)
@@ -244,8 +259,9 @@ pub(crate) fn create_session(
         return Err(invalid());
     }
     conn.query_row(
-        "INSERT INTO chat_sessions (created_at, title, model_id) VALUES (?1, NULL, ?2) RETURNING id",
-        params![created_at, model_id],
+        "INSERT INTO chat_sessions (created_at, title, model_id, provider)
+         VALUES (?1, NULL, ?2, ?3) RETURNING id",
+        params![created_at, model_id, provider],
         |row| row.get(0),
     )
     .map_err(|err| statement_error(&err))
@@ -478,8 +494,9 @@ fn session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChatSessionRow> {
         created_at: row.get(1)?,
         title: row.get(2)?,
         model_id: row.get(3)?,
-        messages: u64::try_from(row.get::<_, i64>(4)?).unwrap_or(0),
-        last_message_at: row.get(5)?,
+        provider: row.get(4)?,
+        messages: u64::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
+        last_message_at: row.get(6)?,
     })
 }
 
@@ -492,7 +509,7 @@ pub(crate) fn list_sessions(
     let limit = i64::try_from(limit.clamp(1, CHAT_SESSIONS_PAGE_MAX)).unwrap_or(1);
     let mut statement = conn
         .prepare(
-            "SELECT s.id, s.created_at, s.title, s.model_id,
+            "SELECT s.id, s.created_at, s.title, s.model_id, s.provider,
                     (SELECT count(*) FROM chat_messages WHERE session_id = s.id),
                     (SELECT max(created_at) FROM chat_messages WHERE session_id = s.id)
              FROM chat_sessions AS s
@@ -526,7 +543,7 @@ pub(crate) fn session(
 ) -> Result<Option<(ChatSessionRow, Vec<ChatMessageRow>)>, DbError> {
     let row = conn
         .query_row(
-            "SELECT s.id, s.created_at, s.title, s.model_id,
+            "SELECT s.id, s.created_at, s.title, s.model_id, s.provider,
                     (SELECT count(*) FROM chat_messages WHERE session_id = s.id),
                     (SELECT max(created_at) FROM chat_messages WHERE session_id = s.id)
              FROM chat_sessions AS s WHERE s.id = ?1",

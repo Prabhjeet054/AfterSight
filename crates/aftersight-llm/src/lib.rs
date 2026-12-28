@@ -19,17 +19,21 @@
 //! - Depends on `aftersight-db` (read-only types) and `aftersight-embed` only
 //!   among the Phase 1 data crates; never on audio or capture.
 //! - The `cloud` module exists only with the `cloud-providers` feature (on by
-//!   default) and is empty until Phase 2 Prompt 13. A `local-only` build
-//!   (`--no-default-features --features local-only`) has no cloud provider
-//!   code; enabling both features is a compile error.
+//!   default): Anthropic, OpenAI and OpenAI-compatible chat providers (Phase
+//!   2 Prompt 13). Their only input is an approved `OutboundPayload` and
+//!   their only way out is the egress broker; they never see the database or
+//!   captured text. A `local-only` build (`--no-default-features --features
+//!   local-only`) has no cloud provider code; enabling both features is a
+//!   compile error.
 //! - No `unsafe`: the process lookup behind [`OllamaProcessCheck`] is the
 //!   injected `aftersight_core::PortOwnerProbe` ([`PlatformProbe`] over
 //!   `aftersight_platform::ProcessIdentity`).
 //!
 //! # Must never
 //!
-//! - Send any captured data off the device.
-//! - Call a cloud model API.
+//! - Send captured data off the device except as an approved outbound
+//!   payload through the egress broker, for a cloud provider the user set up.
+//! - Fall back from one model or provider to another on its own.
 //! - Write to the capture database.
 
 #![forbid(unsafe_code)]
@@ -38,10 +42,10 @@
 #[cfg(all(feature = "local-only", feature = "cloud-providers"))]
 compile_error!("local-only and cloud-providers are mutually exclusive");
 
-/// Opt-in, redact-first cloud providers (Phase 2, Prompt 13). Empty in the
-/// Phase 2 scaffold; absent from `local-only` builds.
+/// Opt-in, redact-first cloud providers (Phase 2, Prompt 13). Absent from
+/// `local-only` builds.
 #[cfg(feature = "cloud-providers")]
-pub mod cloud {}
+pub mod cloud;
 
 pub mod ask;
 mod endpoint;
@@ -53,9 +57,11 @@ mod ollama;
 mod provider;
 mod types;
 
+#[cfg(feature = "cloud-providers")]
+pub use ask::CloudChat;
 pub use ask::{
     Answer, AnswerEngine, AnswerEvent, AnswerStream, AskConfig, AskError, AskRequest, AskScopes,
-    Citation, DbHistory, HistorySource, MeetingMatch, Retrieval, SourceRef,
+    Citation, CloudUsage, DbHistory, HistorySource, MeetingMatch, Retrieval, SourceRef,
 };
 pub use endpoint::Endpoint;
 pub use error::{LlmError, TimeoutKind};

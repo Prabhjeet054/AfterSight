@@ -196,6 +196,8 @@ pub struct MemoryFrame {
     pub bundle_id: String,
     /// Its text.
     pub text: String,
+    /// The page URL, for a browser frame.
+    pub url: Option<String>,
 }
 
 /// A transcript segment in a [`MemoryHistory`].
@@ -353,6 +355,12 @@ impl HistorySource for MemoryHistory {
     fn frame_text(&self, id: i64) -> BoxFuture<'_, Result<Option<String>, DbError>> {
         Box::pin(async move {
             Ok(self.frames.iter().find(|frame| frame.id == id).map(|frame| frame.text.clone()))
+        })
+    }
+
+    fn frame_url(&self, id: i64) -> BoxFuture<'_, Result<Option<String>, DbError>> {
+        Box::pin(async move {
+            Ok(self.frames.iter().find(|frame| frame.id == id).and_then(|frame| frame.url.clone()))
         })
     }
 }

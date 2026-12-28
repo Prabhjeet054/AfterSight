@@ -26,6 +26,7 @@ fn row(i: u64) -> EgressLedgerWrite {
             "preview".to_owned()
         }),
         outcome: "ok".to_owned(),
+        private_gateway: false,
     }
 }
 
@@ -114,7 +115,8 @@ fn a_tampered_row_breaks_the_chain_there() {
             host TEXT NOT NULL, bytes_out INTEGER NOT NULL, bytes_in INTEGER NOT NULL,
             data_classes INTEGER NOT NULL, redaction_count INTEGER NOT NULL,
             pseudonym_count INTEGER NOT NULL, payload_sha256 TEXT, approval TEXT,
-            outcome TEXT NOT NULL, prev_hmac BLOB, hmac BLOB NOT NULL
+            outcome TEXT NOT NULL, prev_hmac BLOB, hmac BLOB NOT NULL,
+            private_gateway INTEGER NOT NULL DEFAULT 0
         );",
     )
     .expect("schema");
@@ -139,4 +141,31 @@ fn a_tampered_row_breaks_the_chain_there() {
     tx.execute_batch("DELETE FROM egress_ledger WHERE id = 2").expect("delete");
     let gap = list_all(&tx).expect("list");
     assert_eq!(verify_egress_chain(&gap, &key).expect_err("deleted").row_id, 3);
+}
+
+/// P2-13: a row sent to a private gateway is stored marked and verifies;
+/// rows without the mark verify as before, and clearing a stored mark
+/// breaks the chain there.
+#[tokio::test]
+async fn private_gateway_rows_are_marked_and_chained() {
+    let dir = tempfile::tempdir().expect("dir");
+    let master = MasterKey::generate().expect("rng");
+    let db = open(dir.path(), &master);
+    let writer = db.writer();
+    writer.append_egress_ledger(row(0)).await.expect("plain");
+    writer
+        .append_egress_ledger(EgressLedgerWrite { private_gateway: true, ..row(1) })
+        .await
+        .expect("marked");
+    writer.append_egress_ledger(row(2)).await.expect("plain");
+    assert_eq!(writer.verify_egress_chain().await.expect("verify"), None);
+    let rows = db.reader().egress_ledger(0, i64::MAX, None, 10).await.expect("rows");
+    assert_eq!(
+        rows.iter().map(|r| r.row.private_gateway).collect::<Vec<_>>(),
+        [false, true, false]
+    );
+    let key = derive_key(&master, KeyClass::Audit, b"").expect("audit key");
+    let mut tampered = rows.clone();
+    tampered[1].row.private_gateway = false;
+    assert_eq!(verify_egress_chain(&tampered, &key).expect_err("cleared mark").row_id, rows[1].id);
 }

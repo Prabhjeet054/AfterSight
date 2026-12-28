@@ -125,6 +125,12 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         crate::cloud_routes::create_grant,
         crate::cloud_routes::revoke_grant,
         crate::cloud_routes::budget,
+        crate::cloud_provider_routes::list,
+        crate::cloud_provider_routes::create,
+        crate::cloud_provider_routes::delete,
+        crate::cloud_provider_routes::set_key,
+        crate::cloud_provider_routes::models,
+        crate::cloud_provider_routes::set_model,
     ),
     components(schemas(
         crate::error::ErrorBody,
@@ -146,9 +152,9 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         (name = "admin", description = "Tokens, settings, and speakers. Needs `admin`."),
         (name = "audio", description = "Meetings, transcripts, and audio playback. Needs `read_audio`, which `read` does not include (ADR 0026)."),
         (name = "egress", description = "Offline mode, \"Stop all network activity\", and the egress ledger: what left this device, never the content (ADR 0046). Needs `admin`."),
-        (name = "cloud", description = "Cloud request previews, standing grants and the monthly budget: the user sees exactly what would leave before it does (ADR 0047). Needs `admin`; approving, cancelling and creating grants need the desktop app."),
+        (name = "cloud", description = "Cloud chat providers, request previews, standing grants and the monthly budget: the user sees exactly what would leave before it does (ADR 0047). Needs `admin`; approving, cancelling and creating grants need the desktop app. API keys are write-only."),
         (name = "update", description = "The app's update check and package download, fetched by the daemon through the egress broker (ADR 0046). Needs `admin`."),
-        (name = "chat", description = "Ask your history, on this Mac only. Needs `chat`; retrieval also needs `read` for screen text and `read_audio` for transcripts (ADR 0026, ADR 0037)."),
+        (name = "chat", description = "Ask your history. Needs `chat`; retrieval also needs `read` for screen text and `read_audio` for transcripts (ADR 0026, ADR 0037). Answered on this device unless a session names a cloud provider, which needs `chat_cloud`, a configured provider and Offline mode off (ADR 0047)."),
     ),
 )]
 struct ApiDoc;

@@ -22,6 +22,7 @@ fn history() -> MemoryHistory {
                 app: "Safari".to_owned(),
                 bundle_id: "com.apple.Safari".to_owned(),
                 text: "Acme pricing page: enterprise plan 40 dollars per seat".to_owned(),
+                url: None,
             },
             MemoryFrame {
                 id: 2,
@@ -29,6 +30,7 @@ fn history() -> MemoryHistory {
                 app: "Notes".to_owned(),
                 bundle_id: "com.apple.Notes".to_owned(),
                 text: "pricing notes for Globex, draft".to_owned(),
+                url: None,
             },
             MemoryFrame {
                 id: 3,
@@ -36,6 +38,7 @@ fn history() -> MemoryHistory {
                 app: "1Password".to_owned(),
                 bundle_id: "com.1password.1password".to_owned(),
                 text: "Acme admin pricing vault".to_owned(),
+                url: None,
             },
         ],
         transcripts: vec![
@@ -310,6 +313,7 @@ async fn the_context_stays_within_the_budget() {
             app: "Notes".to_owned(),
             bundle_id: "com.apple.Notes".to_owned(),
             text: format!("budget item {id} {}", "filler words ".repeat(200)),
+            url: None,
         })
         .collect();
     let config = AskConfig { max_context_tokens: 4_096, max_hits: 50, ..AskConfig::default() };

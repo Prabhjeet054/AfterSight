@@ -74,6 +74,7 @@ async fn rig(config: EgressConfig) -> Rig {
         ca_der: server.ca_der.clone(),
         pins: HOSTS.iter().map(|host| ((*host).to_owned(), server.addr)).collect(),
         resolver: Some(Arc::new(Dns)),
+        time_divisor: 1,
     };
     let broker = EgressBroker::for_test_network(
         config,
@@ -288,6 +289,7 @@ async fn an_explicit_proxy_carries_the_traffic_with_its_credentials() {
         ca_der: server.ca_der.clone(),
         pins: vec![("api.provider.test".to_owned(), server.addr)],
         resolver: Some(Arc::new(Dns)),
+        time_divisor: 1,
     };
     let broker = EgressBroker::for_test_network(
         config,

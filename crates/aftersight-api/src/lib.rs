@@ -34,6 +34,7 @@ mod audio_routes;
 mod chat_routes;
 mod client;
 mod client_calls;
+mod cloud_provider_routes;
 mod cloud_routes;
 mod control;
 mod data;
@@ -86,16 +87,21 @@ pub use audio_routes::{
     SystemAudioGrant, CONSENT_MESSAGE, CONSENT_WINDOW_MS, MAX_MUTE_MINUTES,
 };
 pub use chat_routes::{
-    ChatAskRequest, ChatBackend, ChatCitationRef, ChatDoneEvent, ChatErrorEvent,
-    ChatHistoryDeleted, ChatMessage, ChatSessionCreated, ChatSessionDeleted, ChatSessionDetail,
-    ChatSessionList, ChatSessionSummary, ChatStreamEvent, ChatTokenEvent, CHAT_AUDIT_ACTION,
-    CHAT_BODY_LIMIT, CHAT_QUESTIONS_PER_MINUTE,
+    ChatAnsweredBy, ChatAskRequest, ChatBackend, ChatCitationRef, ChatDoneEvent, ChatErrorEvent,
+    ChatHistoryDeleted, ChatMessage, ChatSessionCreate, ChatSessionCreated, ChatSessionDeleted,
+    ChatSessionDetail, ChatSessionList, ChatSessionSummary, ChatStreamEvent, ChatTokenEvent,
+    CHAT_AUDIT_ACTION, CHAT_BODY_LIMIT, CHAT_QUESTIONS_PER_MINUTE,
 };
 pub use client::{
     create_token_local, default_socket_path, ClientError, FrameMeta, LocalClient, SearchHit,
     SearchQuery, TokenSummary, CLIENT_TIMEOUT, MAX_RESPONSE_BYTES,
 };
 pub use client_calls::AskEvent;
+pub use cloud_provider_routes::{
+    provider_message as cloud_error_message, CloudKeySet, CloudKeyStored, CloudModelList,
+    CloudModelSet, CloudProviderCreate, CloudProviderDeleted, CloudProviderError,
+    CloudProviderKindInfo, CloudProviderList, CloudProviderView, CloudProviders,
+};
 pub use cloud_routes::{
     CloudApprovalError, CloudApprovals, CloudBudget, GrantCreateRequest, GrantList, GrantRevoked,
     GrantView, PreviewApproveRequest, PreviewDecided, PreviewItemView, PreviewList,

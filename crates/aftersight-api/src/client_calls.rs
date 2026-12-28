@@ -221,6 +221,7 @@ impl LocalClient {
                             .message
                             .unwrap_or_else(|| "the model could not be installed".to_owned()),
                         hint: None,
+                        cloud_code: None,
                     });
                 }
                 if event.phase == "installed" {
@@ -567,6 +568,7 @@ impl SseParser {
                     code: "AS-API-503".to_owned(),
                     message,
                     hint: None,
+                    cloud_code: None,
                 });
             }
             _ => {}

@@ -110,6 +110,9 @@ pub struct EgressLedgerEntry {
     /// `cancelled` or `network_error`.
     #[schema(max_length = 32)]
     pub outcome: String,
+    /// Sent to a cloud provider the user marked as a private gateway (a
+    /// host on their own network).
+    pub private_gateway: bool,
 }
 
 /// `GET /v1/egress/ledger`.
@@ -250,6 +253,7 @@ pub async fn ledger(state: AppState, request: Request<Body>) -> Response {
                     payload_sha256: row.row.payload_sha256,
                     approval: row.row.approval,
                     outcome: row.row.outcome,
+                    private_gateway: row.row.private_gateway,
                 })
                 .collect(),
         })

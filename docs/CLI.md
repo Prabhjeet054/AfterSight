@@ -66,6 +66,15 @@ These commands use the admin CLI session. `read` does not include `read_audio` o
 | `speakers list\|rename <id> <label>\|merge <a> <b> [--yes]\|delete <id> [--yes]` | `merge` and `delete` ask for confirmation. Labels are typed names. |
 | `doctor` | Also reports microphone, system audio, the consent acknowledgement, model hashes, Ollama (loopback, digest, process), index lag, and the governor. |
 
+### Phase 2: cloud chat
+
+Cloud chat is opt-in and off by default. Providers are added and their models chosen in the desktop app. These commands use the admin CLI session.
+
+| Command | Notes |
+| --- | --- |
+| `cloud providers [--json]` | Configured providers: id, kind, model, whether a key is stored, whether it is ready, and whether it is a private gateway. No key is ever shown. |
+| `cloud set-key [--provider ID] [--stdin] [--json]` | Stores a provider's API key (`PUT /v1/cloud/providers/{id}/key`). The key is read from the terminal with echo off, or with `--stdin` from one line of stdin; never from an argument or the environment. The daemon first checks it with the provider's model list (a `GET` with no captured content, in the egress ledger as `cloud_llm`, approval `system`), so Offline mode must be off. It then keeps the key in `secrets.db`. `--provider` may be left out when exactly one provider is configured. A provider failure is the daemon's 409 with a stable `cloud_code`: a refused key (`cloud_auth`) exits 4, Offline mode (`cloud_offline`) exits 5, a provider that is rate limiting, timing out or failing exits 3, and anything else exits 1. In the local-only build the daemon answers 503 and the command exits 3. |
+
 A time `T` is RFC 3339 (`2026-12-10T09:30:00Z` or `+05:30`), Unix milliseconds, `now`, or `<duration> ago` (`2h ago`). A duration is a number followed by `s`, `m`, `h`, `d`, or `w`. Output times are UTC.
 
 Human output replaces control characters and bidi overrides in captured text, so a window title cannot drive your terminal.
@@ -194,6 +203,8 @@ On failure, stdout is empty, and stderr has one object:
 | `unlock` | `{version, unlocked}` |
 | `doctor` | `{version, ok, checks[{id, source: "local"\|"daemon", status: "ok"\|"warn"\|"fail", summary, fix}], repairs[{id, action, outcome}]}` |
 | `export` | `{version, out, encrypted: false, audit_id, frames, images, images_missing}` |
+| `cloud providers` | `{version, providers[{id, kind, model, has_key, enabled, private_gateway}]}` |
+| `cloud set-key` | `{version, id, models, enabled}`. `models` is how many models the provider listed. |
 
 The value sets:
 

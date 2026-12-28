@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use aftersight_platform::ExposeSecret as _;
 use http::Method;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -173,6 +174,9 @@ pub enum ClientError {
         message: String,
         /// Optional machine hint such as `enable_chat`. Never captured text.
         hint: Option<String>,
+        /// The stable cloud error code on the cloud provider routes, such
+        /// as `cloud_auth`.
+        cloud_code: Option<String>,
     },
     /// The answer did not match the API contract.
     Protocol(&'static str),
@@ -388,6 +392,37 @@ impl LocalClient {
     /// `GET /v1/cloud/budget`: this month's estimated spend and the budget.
     pub async fn cloud_budget(&self) -> Result<crate::CloudBudget, ClientError> {
         self.json(Method::GET, "/v1/cloud/budget".to_owned(), Body::None, true).await
+    }
+
+    /// `GET /v1/cloud/providers`.
+    pub async fn cloud_providers(&self) -> Result<crate::CloudProviderList, ClientError> {
+        self.json(Method::GET, "/v1/cloud/providers".to_owned(), Body::None, true).await
+    }
+
+    /// `PUT /v1/cloud/providers/{id}/key`: the daemon checks the key with the
+    /// provider's model list before storing it. The key is in the request
+    /// body only (encoded straight from the secret, with no other copy), on
+    /// the owner-only socket.
+    pub async fn set_cloud_key(
+        &self,
+        id: i64,
+        key: &crate::SecretString,
+    ) -> Result<crate::CloudKeyStored, ClientError> {
+        #[derive(Serialize)]
+        struct KeyBody<'a> {
+            key: &'a str,
+        }
+        let body = serde_json::to_vec(&KeyBody { key: key.expose_secret() })
+            .map_err(|_| ClientError::Protocol("the request could not be encoded"))?;
+        let limit = crate::route::CLOUD_CHECK_TIMEOUT + Duration::from_secs(5);
+        self.json_within(
+            limit,
+            Method::PUT,
+            format!("/v1/cloud/providers/{id}/key"),
+            Body::Json(body),
+            true,
+        )
+        .await
     }
 
     /// `POST /v1/update/manifest`: the release manifest, fetched by the daemon
@@ -918,13 +953,23 @@ pub(crate) fn api_error(status: u16, body: &[u8]) -> ClientError {
         message: String,
         #[serde(default)]
         hint: Option<String>,
+        #[serde(default)]
+        cloud_code: Option<String>,
     }
     match serde_json::from_slice::<Wire>(body) {
         Ok(wire)
             if (wire.code.starts_with("AS-API-") || wire.code.starts_with("AS-MODEL-"))
                 && wire.message.len() <= 256 =>
         {
-            ClientError::Api { status, code: wire.code, message: wire.message, hint: wire.hint }
+            ClientError::Api {
+                status,
+                code: wire.code,
+                message: wire.message,
+                hint: wire.hint,
+                cloud_code: wire.cloud_code.filter(|code| {
+                    code.len() <= 32 && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                }),
+            }
         }
         _ => ClientError::Protocol("the daemon returned an error that did not match the API"),
     }

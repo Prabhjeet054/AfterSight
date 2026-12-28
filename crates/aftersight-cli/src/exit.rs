@@ -97,6 +97,23 @@ fn disabled(message: &str) -> Option<(&'static str, Exit)> {
     }
 }
 
+/// Exit and fix for the stable cloud error codes the provider routes return.
+fn cloud(code: &str) -> Option<(&'static str, Exit)> {
+    match code {
+        "cloud_auth" => Some((
+            "The provider refused the key. Check it, then run `aftersight cloud set-key` again.",
+            Exit::Permission,
+        )),
+        "cloud_offline" => {
+            Some(("Offline mode is on. Turn it off in the desktop app first.", Exit::Disabled))
+        }
+        "cloud_rate_limited" | "cloud_timeout" | "cloud_provider_error" => {
+            Some(("The provider could not answer now. Try again later.", Exit::Unavailable))
+        }
+        _ => None,
+    }
+}
+
 impl From<ClientError> for Failure {
     fn from(err: ClientError) -> Self {
         match err {
@@ -109,8 +126,10 @@ impl From<ClientError> for Failure {
                 "The socket belongs to another user. Run the CLI as the user who runs Aftersight.",
             ),
             ClientError::Protocol(why) => Self::error(why),
-            ClientError::Api { status, code, message, .. } => {
-                let (exit, fix) = if let Some((fix, exit)) =
+            ClientError::Api { status, code, message, cloud_code, .. } => {
+                let (exit, fix) = if let Some((fix, exit)) = cloud_code.as_deref().and_then(cloud) {
+                    (exit, Some(fix))
+                } else if let Some((fix, exit)) =
                     (status == 409).then(|| disabled(&message)).flatten()
                 {
                     (exit, Some(fix))
@@ -145,7 +164,26 @@ mod tests {
             code: format!("AS-API-{status}"),
             message: "m".to_owned(),
             hint: None,
+            cloud_code: None,
         })
+    }
+
+    #[test]
+    fn cloud_codes_choose_the_exit() {
+        let failure = |cloud_code: &str| {
+            Failure::from(ClientError::Api {
+                status: 409,
+                code: "AS-API-409".to_owned(),
+                message: "m".to_owned(),
+                hint: None,
+                cloud_code: Some(cloud_code.to_owned()),
+            })
+            .exit
+        };
+        assert_eq!(failure("cloud_auth"), Exit::Permission);
+        assert_eq!(failure("cloud_offline"), Exit::Disabled);
+        assert_eq!(failure("cloud_timeout"), Exit::Unavailable);
+        assert_eq!(failure("cloud_rejected"), Exit::Error);
     }
 
     #[test]
@@ -168,6 +206,7 @@ mod tests {
                 code: "AS-API-409".to_owned(),
                 message: "acknowledge the audio notice first".to_owned(),
                 hint: None,
+                cloud_code: None,
             })
             .exit,
             Exit::Disabled

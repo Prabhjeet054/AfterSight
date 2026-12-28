@@ -27,6 +27,7 @@
 
 mod auth;
 mod cli;
+mod cloud;
 mod commands;
 mod doctor;
 mod exit;
@@ -95,6 +96,7 @@ async fn run(cli: Cli) -> Result<(), Failure> {
         Command::Index { action } => v2::index(action, json).await,
         Command::Ask(args) => v2::ask(args, json).await,
         Command::Speakers { action } => v2::speakers(action, json).await,
+        Command::Cloud { action } => cloud::run(action, json).await,
     }
 }
 

@@ -33,6 +33,7 @@ async fn proxy_environment_variables_are_ignored() {
             ca_der: server.ca_der.clone(),
             pins: vec![("huggingface.co".to_owned(), server.addr)],
             resolver: None,
+            time_divisor: 1,
         },
         ledger.clone(),
         Arc::new(MemoryAudit::default()),

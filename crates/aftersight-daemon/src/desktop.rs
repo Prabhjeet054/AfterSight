@@ -84,7 +84,7 @@ pub(crate) async fn run(
     };
 
     // 2. Database: opened and migrated, then the local sessions.
-    let OpenedDb { db, writer, session, metrics, token_key, secrets } =
+    let OpenedDb { db, writer, session, metrics, token_key, secrets, pseudonym_key } =
         match open_stack(paths, master, &clock).await {
             Ok(opened) => opened,
             Err(err) => {
@@ -104,11 +104,11 @@ pub(crate) async fn run(
         Arc::new(SystemClock),
         crate::egress::proxy_credentials(&secrets),
     );
-    // Linux keeps `secrets.db` open for the portal's restore token.
-    #[cfg(target_os = "linux")]
+    // Linux keeps `secrets.db` open for the portal's restore token; cloud
+    // providers keep it for their API keys (P2-13).
     let secrets = Arc::new(secrets);
-    #[cfg(not(target_os = "linux"))]
-    drop(secrets);
+    #[cfg(not(feature = "cloud-providers"))]
+    drop(pseudonym_key);
     boot.record(StartPhase::Database, PhaseOutcome::Started);
     let initial = if settings.capture.enabled {
         CaptureState::Running
@@ -131,7 +131,7 @@ pub(crate) async fn run(
         if models.is_some() { PhaseOutcome::Started } else { PhaseOutcome::Failed },
     );
     #[cfg(target_os = "linux")]
-    crate::os::adopt(settings, secrets, models.clone());
+    crate::os::adopt(settings, Arc::clone(&secrets), models.clone());
     record_platform(settings, &writer, keystore.kind()).await;
 
     // 4. Governor.
@@ -227,6 +227,8 @@ pub(crate) async fn run(
     // 9. LLM. With `llm.enabled` on and a model pinned, Ollama is asked
     // (loopback only) whether it serves the pinned model; down is a reason,
     // not a failed start.
+    #[cfg(feature = "cloud-providers")]
+    let cloud_searcher = Arc::clone(&searcher);
     let chat = Arc::new(DaemonChat::new(
         db.reader().clone(),
         searcher,
@@ -258,6 +260,32 @@ pub(crate) async fn run(
         Arc::clone(&metrics),
     ));
     let keystore_kind = keystore.kind();
+    // Cloud chat providers (P2-13): absent from a local-only build.
+    #[cfg(feature = "cloud-providers")]
+    let cloud_providers = match broker.as_ref() {
+        Some(broker) => {
+            let providers = Arc::new(crate::cloud_chat::DaemonProviders::new(
+                crate::cloud_chat::ProviderDeps {
+                    reader: db.reader().clone(),
+                    writer: writer.clone(),
+                    broker: Arc::clone(broker),
+                    secrets: Arc::clone(&secrets),
+                    searcher: cloud_searcher,
+                    clock: Arc::new(SystemClock),
+                    pseudonym_key,
+                    config_dir: paths.config_dir().to_path_buf(),
+                },
+            ));
+            providers.load().await;
+            Some(providers as Arc<dyn aftersight_api::CloudProviders>)
+        }
+        None => None,
+    };
+    #[cfg(not(feature = "cloud-providers"))]
+    let cloud_providers: Option<Arc<dyn aftersight_api::CloudProviders>> = None;
+    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(feature = "cloud-providers"))]
+    drop(secrets);
     let served = serve(
         ApiConfig::from_settings(paths.runtime_dir().to_path_buf(), &settings.api)?,
         ApiDeps {
@@ -307,6 +335,7 @@ pub(crate) async fn run(
                     clock: Arc::new(SystemClock),
                 }) as Arc<dyn aftersight_api::CloudApprovals>
             }),
+            cloud_providers,
             keystore: Some(keystore_kind),
         },
     )

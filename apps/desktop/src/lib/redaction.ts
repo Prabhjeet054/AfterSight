@@ -50,8 +50,27 @@ const KINDS: Readonly<Record<string, readonly [string, string]>> = {
   NUMBER: ["Spoken number", "A long number said out loud, such as an account or ID number."],
 };
 
+// Kinds the outbound pipeline removes only from what is sent to a cloud
+// provider (P2-12); stored text keeps the original.
+const OUTBOUND: Readonly<Record<string, readonly [string, string]>> = {
+  ADDRESS: ["Postal address", "A street address or postal code."],
+  NATIONALID: ["ID number", "A national identity number."],
+  IP: ["IP address", "An IPv4 or IPv6 address."],
+  INTERNALHOST: ["Internal host name", "A host name on a private network, such as one ending in .local or .corp."],
+  USERPATH: ["File path", "A file path that names a user's home folder."],
+  BLOCKED: ["Blocked term", "A term on your own block list."],
+};
+
 /** A short name and a sentence for a redaction kind. */
 export function describeRedaction(kind: string): { readonly label: string; readonly detail: string } {
+  const outbound = OUTBOUND[kind];
+  if (outbound) {
+    const [label, what] = outbound;
+    return {
+      label,
+      detail: `${what} It was removed from what was sent to the cloud provider; the original stays on this device.`,
+    };
+  }
   const known = KINDS[kind];
   const [label, what] = known ?? [kind.toLowerCase(), "Text the scrubber treats as sensitive."];
   return {

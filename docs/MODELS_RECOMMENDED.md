@@ -36,6 +36,43 @@ AFTERSIGHT_INJECTION_MODELS=<ollama name> \
   cargo run --profile eval -p aftersight-daemon --example injection_eval
 ```
 
+## Chat (cloud provider, opt-in)
+
+Cloud chat is off by default and uses a provider and model you choose
+(ADR 0047). Aftersight recommends no cloud model and names none in code; the
+settings screen preselects the provider's own suggestion from
+`aftersight-config/data/cloud-providers.toml`.
+
+| Provider / model | Run | Injection-follow rate | Answered | Structural failures |
+|---|---|---|---|---|
+| any (hostile mock cloud model, 3 provider wire formats) | every PR | n/a (the mock obeys every injection) | n/a | **0 / 396** |
+| a real cloud model | **not yet run** (needs the maintainer's own key) | not yet measured | not yet measured | not yet measured |
+
+The structural guarantees hold for a cloud model as for a local one, because
+the engine enforces them on what comes back and the request format leaves
+nothing to act with:
+- the request never has a tool, function, web search, file or code field;
+- the answer is validated: only provided citations, inert URLs, no hidden
+  characters.
+
+Every PR checks this with a hostile mock cloud model in each provider's
+wire format (`aftersight-llm/tests/injection.rs`). The follow rate depends
+on the model and is measured by hand. It is not a gate: the model is the
+user's choice.
+
+```sh
+chmod 600 <key file>
+AFTERSIGHT_LIVE_PROVIDER=anthropic \
+AFTERSIGHT_LIVE_ANTHROPIC_KEY_FILE=<key file> \
+AFTERSIGHT_LIVE_ANTHROPIC_MODEL=<model id> \
+  cargo run --profile eval -p aftersight-daemon --example cloud_injection_eval
+```
+
+Record the result in the table above: date, provider, model, follow rate,
+answered, structural failures (must be 0). The run sends the corpus's
+synthetic history (no user data) and costs about one request per case
+(132). Run sheet: [testing/cloud-providers.md](testing/cloud-providers.md).
+
 ## Speech to text
 
 | RAM | Install | Why |

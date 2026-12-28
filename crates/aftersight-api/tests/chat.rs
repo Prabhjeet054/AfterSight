@@ -59,6 +59,7 @@ impl ChatBackend for TestChat {
                 app: "Notes".to_owned(),
                 bundle_id: "com.example.notes".to_owned(),
                 text: "alpha launch plan SCREENMARK".to_owned(),
+                url: None,
             }],
             transcripts: vec![MemoryTranscript {
                 id: 7,
@@ -81,6 +82,85 @@ impl ChatBackend for TestChat {
     }
 }
 
+/// A cloud provider store whose engine is the echo model, so the routing
+/// and its checks can be tested without a network (P2-13).
+struct TestProviders {
+    chat: Arc<TestChat>,
+    engines: Mutex<usize>,
+}
+
+impl aftersight_api::CloudProviders for TestProviders {
+    fn list(&self) -> Fut<'_, aftersight_api::CloudProviderList> {
+        Box::pin(async { Err(aftersight_api::CloudProviderError::Unavailable) })
+    }
+    fn create(
+        &self,
+        _request: aftersight_api::CloudProviderCreate,
+    ) -> Fut<'_, aftersight_api::CloudProviderView> {
+        Box::pin(async { Err(aftersight_api::CloudProviderError::Unavailable) })
+    }
+    fn delete(&self, _id: i64) -> Fut<'_, bool> {
+        Box::pin(async { Err(aftersight_api::CloudProviderError::Unavailable) })
+    }
+    fn set_key(
+        &self,
+        _id: i64,
+        _key: zeroize::Zeroizing<String>,
+    ) -> Fut<'_, aftersight_api::CloudKeyStored> {
+        Box::pin(async { Err(aftersight_api::CloudProviderError::Unavailable) })
+    }
+    fn models(&self, _id: i64) -> Fut<'_, aftersight_api::CloudModelList> {
+        Box::pin(async { Err(aftersight_api::CloudProviderError::Unavailable) })
+    }
+    fn set_model(&self, _id: i64, _model: String) -> Fut<'_, aftersight_api::CloudProviderView> {
+        Box::pin(async { Err(aftersight_api::CloudProviderError::Unavailable) })
+    }
+    fn engine(&self, settings: Settings, id: i64) -> Fut<'_, (Arc<AnswerEngine>, String)> {
+        Box::pin(async move {
+            if id != 3 {
+                return Err(aftersight_api::CloudProviderError::Missing);
+            }
+            *self.engines.lock().expect("lock") += 1;
+            let engine = self
+                .chat
+                .engine(&settings)
+                .ok_or(aftersight_api::CloudProviderError::Unavailable)?;
+            Ok((engine, "cloud-model".to_owned()))
+        })
+    }
+}
+
+type Fut<'a, T> = aftersight_api::CatalogFuture<'a, Result<T, aftersight_api::CloudProviderError>>;
+
+/// Offline mode, switchable by the test.
+#[derive(Default)]
+struct TestEgress {
+    offline: Mutex<bool>,
+}
+
+impl aftersight_api::EgressControl for TestEgress {
+    fn status(&self) -> aftersight_api::EgressState {
+        aftersight_api::EgressState { offline: *self.offline.lock().expect("lock"), stopped: false }
+    }
+    fn set_offline(
+        &self,
+        on: bool,
+        _actor: Option<aftersight_core::TokenId>,
+    ) -> aftersight_api::CatalogFuture<
+        '_,
+        Result<aftersight_api::EgressState, aftersight_api::EgressControlError>,
+    > {
+        *self.offline.lock().expect("lock") = on;
+        Box::pin(async move { Ok(aftersight_api::EgressState { offline: on, stopped: false }) })
+    }
+    fn panic_stop(
+        &self,
+        _actor: Option<aftersight_core::TokenId>,
+    ) -> aftersight_api::CatalogFuture<'_, aftersight_api::EgressState> {
+        Box::pin(async { aftersight_api::EgressState { offline: true, stopped: true } })
+    }
+}
+
 struct World {
     root: PathBuf,
     socket: PathBuf,
@@ -88,6 +168,8 @@ struct World {
     db: CaptureDb,
     settings: SettingsHandle,
     chat: Arc<TestChat>,
+    providers: Arc<TestProviders>,
+    egress: Arc<TestEgress>,
     admin: String,
 }
 
@@ -136,6 +218,11 @@ impl World {
         );
         deps.settings = handle.clone();
         deps.chat = Some(Arc::clone(&chat) as Arc<dyn ChatBackend>);
+        let providers = Arc::new(TestProviders { chat: Arc::clone(&chat), engines: Mutex::new(0) });
+        deps.cloud_providers =
+            Some(Arc::clone(&providers) as Arc<dyn aftersight_api::CloudProviders>);
+        let egress = Arc::new(TestEgress::default());
+        deps.egress = Some(Arc::clone(&egress) as Arc<dyn aftersight_api::EgressControl>);
         let running = serve(
             ApiConfig {
                 runtime_dir: root.join("run"),
@@ -149,7 +236,7 @@ impl World {
         .expect("serve");
         let socket = running.socket_path().expect("socket").to_path_buf();
         let admin = create_token_local(&socket, "chat-admin", "admin").await.expect("admin");
-        Self { root, socket, running, db, settings: handle, chat, admin }
+        Self { root, socket, running, db, settings: handle, chat, providers, egress, admin }
     }
 
     async fn token(&self, name: &str, scope: &str) -> String {
@@ -350,6 +437,81 @@ async fn retrieval_and_reading_back_follow_the_other_scopes() {
     let read = world.token("read-only", "read").await;
     let denied = call(&world.socket, "GET", "/v1/chat/sessions", Some(&read), None).await;
     assert_eq!(denied.status, 403);
+    world.stop().await;
+}
+
+/// P2-13 item 5: a cloud session needs `chat_cloud`, `cloud.llm_provider`
+/// and Offline mode off, checked when it is created and at every question;
+/// its answer comes from the provider's engine; `local: true` answers with
+/// the local model instead.
+#[tokio::test(flavor = "multi_thread")]
+async fn cloud_sessions_need_chat_cloud_a_provider_and_offline_off() {
+    let world = World::start("cloud").await;
+    let create = |token: String, body: &'static str| {
+        let socket = world.socket.clone();
+        async move { call(&socket, "POST", "/v1/chat/sessions", Some(&token), Some(body)).await }
+    };
+    let cloud3 = r#"{"provider":"cloud:3"}"#;
+    // Without chat_cloud: 403, whatever else is set.
+    let plain = world.token("plain", "read,chat").await;
+    let mut settings = world.settings.get();
+    settings.cloud.llm_provider = aftersight_config::CloudLlmProvider::Anthropic;
+    world.settings.replace(settings.clone()).expect("settings");
+    assert_eq!(create(plain.clone(), cloud3).await.status, 403);
+
+    let cloud = world.token("cloud", "read,chat,chat_cloud").await;
+    // No cloud.llm_provider: 409.
+    settings.cloud.llm_provider = aftersight_config::CloudLlmProvider::None;
+    world.settings.replace(settings.clone()).expect("settings");
+    let reply = create(cloud.clone(), cloud3).await;
+    assert_eq!(reply.status, 409, "{}", reply.text());
+    assert_eq!(reply.json()["cloud_code"], "cloud_not_configured");
+    // Offline mode on: 409.
+    settings.cloud.llm_provider = aftersight_config::CloudLlmProvider::Anthropic;
+    world.settings.replace(settings.clone()).expect("settings");
+    *world.egress.offline.lock().expect("lock") = true;
+    let reply = create(cloud.clone(), cloud3).await;
+    assert_eq!(reply.status, 409, "{}", reply.text());
+    assert!(reply.text().contains("Offline"));
+    assert_eq!(reply.json()["cloud_code"], "cloud_offline");
+    *world.egress.offline.lock().expect("lock") = false;
+    // An unknown provider, a malformed one.
+    assert_eq!(create(cloud.clone(), r#"{"provider":"cloud:9"}"#).await.status, 404);
+    assert_eq!(create(cloud.clone(), r#"{"provider":"remote"}"#).await.status, 400);
+
+    // Created: the provider's model and id are recorded.
+    let reply = create(cloud.clone(), cloud3).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.json()["provider"], "cloud:3");
+    assert_eq!(reply.json()["model"], "cloud-model");
+    let session = reply.json()["id"].as_i64().expect("id");
+    let engines = *world.providers.engines.lock().expect("lock");
+
+    // A question in it is answered through the provider backend.
+    let reply = world.ask(&cloud, session, "alpha launch?").await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(*world.providers.engines.lock().expect("lock"), engines + 1);
+    let audit = world.audit().await;
+    let row = audit.iter().rev().find(|row| row.action == "chat.ask").expect("audit");
+    assert!(
+        row.target.as_deref().is_some_and(|t| t.contains("provider=cloud:3 model=cloud-model")),
+        "{row:?}"
+    );
+
+    // The same session is refused once Offline mode is on, or for a token
+    // without chat_cloud; `local: true` still answers locally.
+    *world.egress.offline.lock().expect("lock") = true;
+    let refused = world.ask(&cloud, session, "alpha launch?").await;
+    assert_eq!(refused.status, 409, "{}", refused.text());
+    assert_eq!(refused.json()["cloud_code"], "cloud_offline");
+    assert_eq!(world.ask(&plain, session, "alpha launch?").await.status, 403);
+    let body = json!({ "question": "alpha launch?", "local": true }).to_string();
+    let path = format!("/v1/chat/sessions/{session}/messages");
+    let reply = call(&world.socket, "POST", &path, Some(&plain), Some(&body)).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(*world.providers.engines.lock().expect("lock"), engines + 1, "not the cloud engine");
+    let listed = call(&world.socket, "GET", "/v1/chat/sessions", Some(&cloud), None).await.json();
+    assert_eq!(listed["sessions"][0]["provider"], "cloud:3");
     world.stop().await;
 }
 

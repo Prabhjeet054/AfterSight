@@ -1,8 +1,8 @@
 //! The cloud price table (ADR 0047): token prices per provider and model, for
 //! the monthly budget estimate.
 //!
-//! The bundled table (`data/prices.toml`) is empty until each price is
-//! checked against the provider's pricing page. The user may add a
+//! The bundled table (`data/prices.toml`) lists prices checked against each
+//! provider's own pricing page (P2-13, reviewed per release). The user may add a
 //! `prices.toml` to the config directory; its entries replace the bundled
 //! ones for the same provider and model. A request whose provider and model
 //! have no price gets no estimate, and the budget check refuses it.
@@ -200,9 +200,16 @@ mod tests {
     use super::{PriceError, PriceTable, PRICES_FILE};
 
     #[test]
-    fn the_bundled_table_parses_and_is_empty_until_prices_are_verified() {
-        assert!(PriceTable::bundled().is_empty());
-        assert_eq!(PriceTable::bundled().estimate_micro_usd("anthropic", "any", 1000, 100), None);
+    fn the_bundled_table_parses_and_prices_only_what_was_verified() {
+        let table = PriceTable::bundled();
+        assert_eq!(table.len(), 22);
+        // claude-sonnet-5-6: $2 in, $10 out per million tokens.
+        assert_eq!(
+            table.estimate_micro_usd("anthropic", "claude-sonnet-5-6", 3000, 100),
+            Some(3000)
+        );
+        assert_eq!(table.estimate_micro_usd("anthropic", "unknown-model", 1000, 100), None);
+        assert_eq!(table.estimate_micro_usd("openai_compat", "anything", 1000, 100), None);
     }
 
     #[test]
@@ -235,13 +242,21 @@ mod tests {
     #[test]
     fn the_users_file_overrides_the_bundled_table() {
         let dir = tempfile::tempdir().expect("dir");
-        assert!(PriceTable::load(dir.path()).expect("no file").is_empty());
+        let bundled = PriceTable::bundled().len();
+        assert_eq!(PriceTable::load(dir.path()).expect("no file").len(), bundled);
         std::fs::write(
             dir.path().join(PRICES_FILE),
-            "schema_version = 1\n[[price]]\nprovider = \"p\"\nmodel = \"m\"\ninput_usd_per_mtok = 1.0\noutput_usd_per_mtok = 2.0\n",
+            "schema_version = 1\n[[price]]\nprovider = \"p\"\nmodel = \"m\"\ninput_usd_per_mtok = 1.0\noutput_usd_per_mtok = 2.0\n\
+             [[price]]\nprovider = \"anthropic\"\nmodel = \"claude-sonnet-5-6\"\ninput_usd_per_mtok = 9.0\noutput_usd_per_mtok = 9.0\n",
         )
         .expect("write");
-        assert_eq!(PriceTable::load(dir.path()).expect("table").len(), 1);
+        let table = PriceTable::load(dir.path()).expect("table");
+        assert_eq!(table.len(), bundled + 1);
+        assert!(
+            (table.price("anthropic", "claude-sonnet-5-6").expect("p").input_usd_per_mtok - 9.0)
+                .abs()
+                < f64::EPSILON
+        );
         std::fs::write(dir.path().join(PRICES_FILE), "not toml [").expect("write");
         assert_eq!(PriceTable::load(dir.path()), Err(PriceError::Invalid));
     }

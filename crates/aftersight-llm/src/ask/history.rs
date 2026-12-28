@@ -21,6 +21,10 @@ pub trait HistorySource: Send + Sync {
 
     /// A frame's stored (scrubbed) text, `None` when it is gone.
     fn frame_text(&self, id: i64) -> BoxFuture<'_, Result<Option<String>, DbError>>;
+
+    /// A frame's page URL, when it has one. Read only for a cloud answer, so
+    /// `cloud.local_only_hosts` can keep the frame on the device.
+    fn frame_url(&self, id: i64) -> BoxFuture<'_, Result<Option<String>, DbError>>;
 }
 
 /// The capture database through the hybrid searcher.
@@ -70,6 +74,12 @@ impl HistorySource for DbHistory {
     fn frame_text(&self, id: i64) -> BoxFuture<'_, Result<Option<String>, DbError>> {
         Box::pin(async move {
             Ok(self.reader.frame_detail(FrameId::from_raw(id)).await?.map(|frame| frame.text))
+        })
+    }
+
+    fn frame_url(&self, id: i64) -> BoxFuture<'_, Result<Option<String>, DbError>> {
+        Box::pin(async move {
+            Ok(self.reader.frame_detail(FrameId::from_raw(id)).await?.and_then(|frame| frame.url))
         })
     }
 }

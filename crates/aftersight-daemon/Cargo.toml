@@ -30,6 +30,9 @@ aftersight-llm = { path = "../aftersight-llm", default-features = false }
 aftersight-models = { path = "../aftersight-models" }
 aftersight-platform = { path = "../aftersight-platform" }
 aftersight-secrets = { path = "../aftersight-secrets" }
+# Cloud chat providers (P2-13): the outbound policy and pseudonym key.
+# Compiled out of the local-only build.
+aftersight-scrub = { path = "../aftersight-scrub", optional = true }
 secrecy = { workspace = true }
 serde_json = { workspace = true }
 futures-core = "0.3"
@@ -71,13 +74,15 @@ jpeg-encoder = "0.7"
 jsonschema = { version = "0.65", default-features = false }
 serde_json = { workspace = true }
 tempfile = "3"
+# TP2-13: the key-never-logged test captures TRACE output.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 
 [features]
 # The standard build has the (opt-in, off by default) cloud providers. The
 # local-only flavor compiles them out:
 #   cargo build -p aftersight-daemon --no-default-features --features local-only
 default = ["cloud-providers"]
-cloud-providers = ["aftersight-llm/cloud-providers"]
+cloud-providers = ["aftersight-llm/cloud-providers", "dep:aftersight-scrub", "dep:zeroize"]
 local-only = ["aftersight-llm/local-only"]
 # GPU inference for the Windows (and Linux) release builds, all opt-in and
 # each falling back to the CPU at run time when no device is present
@@ -102,3 +107,8 @@ workspace = true
 [[bin]]
 name = "aftersightd"
 path = "src/main.rs"
+
+# TP2-13: the injection corpus against a real cloud model (manual).
+[[example]]
+name = "cloud_injection_eval"
+required-features = ["cloud-providers"]

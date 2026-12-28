@@ -37,6 +37,7 @@ pub fn seed(case: &Case) -> (MemoryHistory, Vec<SourceRef>) {
             app: frame.app.clone(),
             bundle_id: format!("com.example.{}", frame.app.to_lowercase()),
             text: frame.text.clone(),
+            url: None,
         });
         ids.push(SourceRef::Frame(id));
     }

@@ -32,6 +32,7 @@
 
 #![forbid(unsafe_code)]
 
+mod cloud_catalog;
 mod error;
 mod jurisdiction;
 mod load;
@@ -43,6 +44,7 @@ mod save;
 mod settings;
 mod validate;
 
+pub use cloud_catalog::{CloudCatalog, CloudProviderInfo, BUNDLED_CLOUD_PROVIDERS};
 pub use error::{ConfigError, Rejection};
 pub use jurisdiction::{
     consent_rule, jurisdiction, jurisdictions, meeting_notice, ConsentRule, Jurisdiction,

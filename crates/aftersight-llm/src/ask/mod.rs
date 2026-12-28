@@ -24,6 +24,8 @@
 //! Nothing here logs the question, the context or the answer; events carry
 //! counts. [`Debug`] of every type prints lengths and ids only.
 
+#[cfg(feature = "cloud-providers")]
+mod cloud;
 mod context;
 mod history;
 mod prompt;
@@ -44,9 +46,11 @@ use futures_core::Stream;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+#[cfg(feature = "cloud-providers")]
+pub use cloud::CloudChat;
 pub use context::{
-    build_context, estimate_tokens, invisible, normalize, BuiltContext, ContextHit, ContextLimits,
-    SourceRef, PER_HIT_TOKENS,
+    build_context, escape_text, estimate_tokens, invisible, normalize, BuiltContext, ContextHit,
+    ContextLimits, SourceRef, PER_HIT_TOKENS,
 };
 pub use history::{DbHistory, HistorySource};
 pub use prompt::{user_message, NOT_FOUND, PROMPT_VERSION, SYSTEM_PROMPT};
@@ -59,6 +63,12 @@ pub use validate::{validate_answer, Validated};
 use crate::error::LlmError;
 use crate::provider::LlmProvider;
 use crate::types::{FinishReason, GenerateRequest, Message, Token};
+
+/// The prompt version of a cloud answer.
+#[cfg(feature = "cloud-providers")]
+const CLOUD_PROMPT: &str = crate::cloud::CLOUD_PROMPT_VERSION;
+#[cfg(not(feature = "cloud-providers"))]
+const CLOUD_PROMPT: &str = PROMPT_VERSION;
 
 /// Retrieval rounds at most. Phase 1 runs one; later rounds page further.
 pub const MAX_RETRIEVAL_ROUNDS: u8 = 3;
@@ -248,6 +258,32 @@ pub struct Citation {
     pub ts: i64,
 }
 
+/// What a cloud answer sent (P2-13): shown as "Answered by
+/// <provider>/<model>. Sent: N items, M redactions, K pseudonyms." The hash
+/// finds the request in the egress ledger. Counts and ids only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudUsage {
+    /// `cloud_providers.id`.
+    pub provider_id: i64,
+    /// `anthropic`, `openai` or `openai_compat`.
+    pub provider: &'static str,
+    /// The model asked.
+    pub model: String,
+    /// Context items sent.
+    pub items_sent: usize,
+    /// Items kept on the device by the outbound policy.
+    pub items_withheld: usize,
+    /// Redactions in what was sent.
+    pub redactions: u32,
+    /// Pseudonyms in what was sent.
+    pub pseudonyms: u32,
+    /// Bytes sent.
+    pub bytes_sent: usize,
+    /// Lowercase hex SHA-256 of the bytes sent (the ledger's
+    /// `payload_sha256`); empty when nothing was sent.
+    pub payload_sha256: String,
+}
+
 /// The validated answer. [`Debug`] leaves out the text.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Answer {
@@ -271,6 +307,8 @@ pub struct Answer {
     pub prompt_version: &'static str,
     /// What was retrieved.
     pub retrieval: Retrieval,
+    /// Set when a cloud provider answered.
+    pub cloud: Option<CloudUsage>,
 }
 
 impl std::fmt::Debug for Answer {
@@ -287,6 +325,7 @@ impl std::fmt::Debug for Answer {
             .field("truncated", &self.truncated)
             .field("prompt_version", &self.prompt_version)
             .field("retrieval", &self.retrieval)
+            .field("cloud", &self.cloud)
             .finish()
     }
 }
@@ -309,6 +348,11 @@ pub enum AskError {
     /// The caller cancelled.
     #[error("cancelled")]
     Cancelled,
+    /// A cloud provider failed or the request was refused; the stable code
+    /// (`cloud_budget`, `cloud_rate_limited`, ...). Never retried with
+    /// another provider.
+    #[error("the cloud answer failed: {0}")]
+    Cloud(&'static str),
 }
 
 /// One step of an answer. [`Debug`] leaves out text.
@@ -365,9 +409,18 @@ impl AnswerStream {
     }
 }
 
+/// Who generates the answer.
+enum Generator {
+    /// The local model.
+    Local(Arc<dyn LlmProvider>),
+    /// A cloud provider, through the outbound pipeline and the broker.
+    #[cfg(feature = "cloud-providers")]
+    Cloud(Arc<CloudChat>),
+}
+
 /// Answers questions from the history.
 pub struct AnswerEngine {
-    provider: Arc<dyn LlmProvider>,
+    generator: Generator,
     history: Arc<dyn HistorySource>,
     clock: Arc<dyn Clock>,
     config: AskConfig,
@@ -393,7 +446,34 @@ impl AnswerEngine {
         config: AskConfig,
     ) -> Result<Self, AskError> {
         config.validate()?;
-        Ok(Self { provider, history, clock, config })
+        Ok(Self { generator: Generator::Local(provider), history, clock, config })
+    }
+
+    /// An engine that answers with a cloud provider (P2-13). Retrieval and
+    /// validation are the same as the local engine's.
+    ///
+    /// # Errors
+    ///
+    /// [`AskError::Invalid`] for a config out of range.
+    #[cfg(feature = "cloud-providers")]
+    pub fn cloud(
+        chat: Arc<CloudChat>,
+        history: Arc<dyn HistorySource>,
+        clock: Arc<dyn Clock>,
+        config: AskConfig,
+    ) -> Result<Self, AskError> {
+        config.validate()?;
+        Ok(Self { generator: Generator::Cloud(chat), history, clock, config })
+    }
+
+    /// True when a cloud provider answers.
+    #[must_use]
+    pub const fn is_cloud(&self) -> bool {
+        match self.generator {
+            Generator::Local(_) => false,
+            #[cfg(feature = "cloud-providers")]
+            Generator::Cloud(_) => true,
+        }
     }
 
     /// The limits in use.
@@ -447,6 +527,8 @@ impl AnswerEngine {
         let _ = tx.send(last).await;
     }
 
+    // One question, start to end: retrieval, then the local or cloud model.
+    #[allow(clippy::too_many_lines)]
     async fn run(
         &self,
         request: &AskRequest,
@@ -486,6 +568,12 @@ impl AnswerEngine {
         let (hits, degraded, rounds) =
             self.retrieve(&parsed, question, range, &request.scopes).await?;
         let found = hits.len();
+        // App ids, for the cloud outbound policy (`cloud.local_only_bundle_ids`).
+        let bundles: HashMap<SourceRef, String> = hits
+            .iter()
+            .filter(|hit| hit.source == HitSource::Frame)
+            .filter_map(|hit| Some((SourceRef::Frame(hit.id), hit.bundle_id.clone()?)))
+            .collect();
         let candidates = self.context_hits(hits, &request.scopes).await?;
         let times: HashMap<SourceRef, i64> =
             candidates.iter().map(|hit| (hit.source, hit.ts)).collect();
@@ -535,17 +623,49 @@ impl AnswerEngine {
         let provided: HashSet<SourceRef> = context.ids.iter().copied().collect();
         if provided.is_empty() {
             let _ = tx.send(AnswerEvent::Text(NOT_FOUND.to_owned())).await;
-            return Ok(self.answer(NOT_FOUND, &provided, &times, false, retrieval));
+            return Ok(self.answer(NOT_FOUND, &provided, &times, false, retrieval, None));
         }
+        let model = match &self.generator {
+            Generator::Local(local) => Arc::clone(local),
+            #[cfg(feature = "cloud-providers")]
+            Generator::Cloud(chat) => {
+                let input = cloud::CloudInput {
+                    question,
+                    candidates: &candidates,
+                    ids: &context.ids,
+                    bundles: &bundles,
+                    now,
+                    offset,
+                    range,
+                    read_audio: request.scopes.read_audio,
+                };
+                let output = self.generate_cloud(chat, input, cancel, tx).await?;
+                if output.nothing_sent {
+                    let _ = tx.send(AnswerEvent::Text(NOT_FOUND.to_owned())).await;
+                }
+                let provided = if output.nothing_sent { HashSet::new() } else { provided };
+                return Ok(self.answer(
+                    &output.raw,
+                    &provided,
+                    &times,
+                    output.truncated,
+                    retrieval,
+                    Some(output.usage),
+                ));
+            }
+        };
+        #[cfg(not(feature = "cloud-providers"))]
+        let _ = &bundles;
         let message = user_message(question, &context, now, offset, range);
-        let (raw, truncated) = self.generate(message, &provided, cancel, tx).await?;
-        Ok(self.answer(&raw, &provided, &times, truncated, retrieval))
+        let (raw, truncated) = self.generate(&model, message, &provided, cancel, tx).await?;
+        Ok(self.answer(&raw, &provided, &times, truncated, retrieval, None))
     }
 
     /// The model's answer to `message`, shown in validated pieces as it
     /// arrives; the raw text and whether it hit the answer budget.
     async fn generate(
         &self,
+        model: &Arc<dyn LlmProvider>,
         message: String,
         provided: &HashSet<SourceRef>,
         cancel: CancellationToken,
@@ -561,7 +681,7 @@ impl AnswerEngine {
             // runs its default window and cuts the prompt from the front.
             context_tokens: u32::try_from(self.config.max_context_tokens).ok(),
         };
-        let mut stream = self.provider.generate_stream(generate, cancel).await?;
+        let mut stream = model.generate_stream(generate, cancel).await?;
         let mut raw = String::new();
         let mut pieces = Pieces::default();
         let mut truncated = false;
@@ -605,6 +725,7 @@ impl AnswerEngine {
         times: &HashMap<SourceRef, i64>,
         truncated: bool,
         retrieval: Retrieval,
+        cloud: Option<CloudUsage>,
     ) -> Answer {
         let validated = validate_answer(raw, provided, self.config.scrub_level);
         let grounded = validated.grounded();
@@ -622,8 +743,9 @@ impl AnswerEngine {
             links_neutralized: validated.links_neutralized,
             redactions: validated.redactions,
             truncated,
-            prompt_version: PROMPT_VERSION,
+            prompt_version: if cloud.is_some() { CLOUD_PROMPT } else { PROMPT_VERSION },
             retrieval,
+            cloud,
         }
     }
 
@@ -850,5 +972,7 @@ impl Pieces {
     }
 }
 
+#[cfg(all(test, feature = "cloud-providers"))]
+mod cloud_tests;
 #[cfg(test)]
 mod tests;

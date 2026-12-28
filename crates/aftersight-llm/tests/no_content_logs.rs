@@ -115,6 +115,7 @@ async fn a_chat_logs_no_prompt_context_or_answer_at_trace() {
                 app: "APPMARKER-3e1f".to_owned(),
                 bundle_id: "com.example.app".to_owned(),
                 text: format!("deploy {CONTEXT}"),
+                url: None,
             }],
             transcripts: vec![MemoryTranscript {
                 id: 2,

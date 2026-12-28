@@ -36,19 +36,44 @@ pub(crate) fn seed_spans(text: &str) -> Vec<Span> {
         while end < words.len() && word_index(words[end].text).is_some() {
             end += 1;
         }
-        let length = end - index;
-        if length == 12 || length == 24 {
+        spans.extend(phrases_in(&words[index..end]));
+        index = end;
+    }
+    spans
+}
+
+/// A run of list words longer than this is prose, not a phrase with a few
+/// list words beside it ("my wallet seed ..."). Windows are checked only in
+/// shorter runs, which bounds checksum false positives (1 in 16 a window).
+const MAX_RUN: usize = 32;
+
+/// The phrases in one run of list words: the whole run when it is 12 or 24
+/// words, else any 24- or 12-word window with a valid checksum (a phrase
+/// with list words before or after it).
+fn phrases_in(run: &[Word<'_>]) -> Vec<Span> {
+    let mut spans = Vec::new();
+    if run.len() < 12 || run.len() > MAX_RUN {
+        return spans;
+    }
+    let mut start = 0;
+    'scan: while start + 12 <= run.len() {
+        for length in [24, 12] {
+            let Some(window) = run.get(start..start + length) else {
+                continue;
+            };
             let indices: Vec<u16> =
-                words[index..end].iter().filter_map(|word| word_index(word.text)).collect();
+                window.iter().filter_map(|word| word_index(word.text)).collect();
             if indices.len() == length && checksum_ok(&indices) {
                 spans.push(Span {
-                    start: words[index].start,
-                    end: words[end - 1].end,
+                    start: window[0].start,
+                    end: window[length - 1].end,
                     label: Label::SeedPhrase,
                 });
+                start += length;
+                continue 'scan;
             }
         }
-        index = end;
+        start += 1;
     }
     spans
 }

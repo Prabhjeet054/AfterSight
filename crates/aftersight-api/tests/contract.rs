@@ -1539,6 +1539,92 @@ async fn cloud_routes(c: &mut Contract, socket: &Path, admin: &str, desktop: &st
         .expect(socket, "GET", "/v1/cloud/budget", "/v1/cloud/budget", Some(desktop), None, 200)
         .await;
     assert_eq!(budget.body_json()["limit_micro_usd"], 0);
+
+    // Cloud chat providers (P2-13). The key is write-only.
+    let providers = "/v1/cloud/providers";
+    c.expect(
+        socket,
+        "POST",
+        providers,
+        providers,
+        Some(admin),
+        Some(r#"{"kind":"openai_compat","base_url":"http://x.example/v1"}"#),
+        400,
+    )
+    .await;
+    let created = c
+        .expect(
+            socket,
+            "POST",
+            providers,
+            providers,
+            Some(admin),
+            Some(r#"{"kind":"anthropic"}"#),
+            200,
+        )
+        .await;
+    assert_eq!(created.body_json()["has_key"], false);
+    let listed = c.expect(socket, "GET", providers, providers, Some(admin), None, 200).await;
+    assert_eq!(listed.body_json()["providers"].as_array().map(Vec::len), Some(1));
+    assert!(listed.body_json()["kinds"][0]["policy_urls"][0]
+        .as_str()
+        .is_some_and(|url| url.starts_with("https://")));
+    let key = "/v1/cloud/providers/{id}/key";
+    c.expect(
+        socket,
+        "PUT",
+        key,
+        "/v1/cloud/providers/1/key",
+        Some(admin),
+        Some(r#"{"key":"bad"}"#),
+        400,
+    )
+    .await;
+    let stored = c
+        .expect(
+            socket,
+            "PUT",
+            key,
+            "/v1/cloud/providers/1/key",
+            Some(admin),
+            Some(r#"{"key":"contract-key-123456"}"#),
+            200,
+        )
+        .await;
+    assert!(!stored.text().contains("contract-key"), "the key came back");
+    assert_eq!(stored.body_json()["provider"]["has_key"], true);
+    let models = "/v1/cloud/providers/{id}/models";
+    let listed = c
+        .expect(socket, "GET", models, "/v1/cloud/providers/1/models", Some(admin), None, 200)
+        .await;
+    assert_eq!(listed.body_json()["models"], json!(["model-a", "model-b"]));
+    c.expect(socket, "GET", models, "/v1/cloud/providers/9/models", Some(admin), None, 404).await;
+    let model = "/v1/cloud/providers/{id}/model";
+    c.expect(
+        socket,
+        "PUT",
+        model,
+        "/v1/cloud/providers/1/model",
+        Some(admin),
+        Some(r#"{"model":"model-z"}"#),
+        400,
+    )
+    .await;
+    let chosen = c
+        .expect(
+            socket,
+            "PUT",
+            model,
+            "/v1/cloud/providers/1/model",
+            Some(admin),
+            Some(r#"{"model":"model-a"}"#),
+            200,
+        )
+        .await;
+    assert_eq!(chosen.body_json()["enabled"], true);
+    let one = "/v1/cloud/providers/{id}";
+    c.expect(socket, "DELETE", one, "/v1/cloud/providers/1", Some(admin), None, 200).await;
+    c.expect(socket, "DELETE", one, "/v1/cloud/providers/1", Some(admin), None, 404).await;
 }
 
 async fn install_progress(socket: &Path, token: &str, path: &str) -> Value {
@@ -1667,6 +1753,7 @@ impl World {
         deps.updates = Some(Arc::new(ContractUpdates));
         deps.egress = Some(Arc::new(ContractEgress::default()));
         deps.cloud = Some(Arc::new(ContractCloud::default()));
+        deps.cloud_providers = Some(Arc::new(ContractProviders::default()));
         db.writer()
             .append_egress_ledger(aftersight_db::EgressLedgerWrite {
                 ts: SystemClock.now_ms(),
@@ -1682,6 +1769,7 @@ impl World {
                 ),
                 approval: Some("system".to_owned()),
                 outcome: "ok".to_owned(),
+                private_gateway: false,
             })
             .await
             .expect("ledger row");
@@ -1736,6 +1824,7 @@ impl aftersight_api::ChatBackend for EchoChat {
                 app: "Notes".to_owned(),
                 bundle_id: "com.example.notes".to_owned(),
                 text: "alpha plan".to_owned(),
+                url: None,
             }],
             ..MemoryHistory::default()
         };
@@ -2031,6 +2120,148 @@ const CONTRACT_TRIMMED: &str = r#"{"context":[{"item":1,"kind":"screen","text":"
 fn sha_hex(text: &str) -> String {
     use sha2::Digest as _;
     sha2::Sha256::digest(text.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// An in-memory provider store whose key check accepts any valid key.
+#[derive(Default)]
+struct ContractProviders {
+    providers: Mutex<Vec<aftersight_api::CloudProviderView>>,
+}
+
+impl aftersight_api::CloudProviders for ContractProviders {
+    fn list(
+        &self,
+    ) -> CatalogFuture<
+        '_,
+        Result<aftersight_api::CloudProviderList, aftersight_api::CloudProviderError>,
+    > {
+        Box::pin(async move {
+            Ok(aftersight_api::CloudProviderList {
+                providers: self.providers.lock().expect("lock").clone(),
+                kinds: vec![aftersight_api::CloudProviderKindInfo {
+                    kind: "anthropic".to_owned(),
+                    name: "Anthropic".to_owned(),
+                    suggested_model: Some("model-a".to_owned()),
+                    policy_urls: vec!["https://provider.example/retention".to_owned()],
+                }],
+            })
+        })
+    }
+
+    fn create(
+        &self,
+        request: aftersight_api::CloudProviderCreate,
+    ) -> CatalogFuture<
+        '_,
+        Result<aftersight_api::CloudProviderView, aftersight_api::CloudProviderError>,
+    > {
+        Box::pin(async move {
+            if request.base_url.as_deref().is_some_and(|url| !url.starts_with("https://")) {
+                return Err(aftersight_api::CloudProviderError::Invalid(
+                    "the base URL must be https",
+                ));
+            }
+            let mut providers = self.providers.lock().expect("lock");
+            let view = aftersight_api::CloudProviderView {
+                id: i64::try_from(providers.len()).expect("small") + 1,
+                kind: request.kind,
+                base_url: "https://api.provider.example/v1".to_owned(),
+                model: None,
+                has_key: false,
+                enabled: false,
+                private_gateway: false,
+                auth_header: "bearer".to_owned(),
+                created_at: 1,
+            };
+            providers.push(view.clone());
+            Ok(view)
+        })
+    }
+
+    fn delete(
+        &self,
+        id: i64,
+    ) -> CatalogFuture<'_, Result<bool, aftersight_api::CloudProviderError>> {
+        Box::pin(async move {
+            let mut providers = self.providers.lock().expect("lock");
+            let before = providers.len();
+            providers.retain(|provider| provider.id != id);
+            Ok(providers.len() < before)
+        })
+    }
+
+    fn set_key(
+        &self,
+        id: i64,
+        key: zeroize::Zeroizing<String>,
+    ) -> CatalogFuture<'_, Result<aftersight_api::CloudKeyStored, aftersight_api::CloudProviderError>>
+    {
+        Box::pin(async move {
+            if key.len() < 8 {
+                return Err(aftersight_api::CloudProviderError::Invalid("the key is not valid"));
+            }
+            let mut providers = self.providers.lock().expect("lock");
+            let provider = providers
+                .iter_mut()
+                .find(|provider| provider.id == id)
+                .ok_or(aftersight_api::CloudProviderError::Missing)?;
+            provider.has_key = true;
+            Ok(aftersight_api::CloudKeyStored { provider: provider.clone(), models: 2 })
+        })
+    }
+
+    fn models(
+        &self,
+        id: i64,
+    ) -> CatalogFuture<'_, Result<aftersight_api::CloudModelList, aftersight_api::CloudProviderError>>
+    {
+        Box::pin(async move {
+            if !self.providers.lock().expect("lock").iter().any(|provider| provider.id == id) {
+                return Err(aftersight_api::CloudProviderError::Missing);
+            }
+            Ok(aftersight_api::CloudModelList {
+                models: vec!["model-a".to_owned(), "model-b".to_owned()],
+                suggested: Some("model-a".to_owned()),
+                priced: vec!["model-a".to_owned()],
+            })
+        })
+    }
+
+    fn set_model(
+        &self,
+        id: i64,
+        model: String,
+    ) -> CatalogFuture<
+        '_,
+        Result<aftersight_api::CloudProviderView, aftersight_api::CloudProviderError>,
+    > {
+        Box::pin(async move {
+            if !["model-a", "model-b"].contains(&model.as_str()) {
+                return Err(aftersight_api::CloudProviderError::Invalid(
+                    "the provider does not list that model",
+                ));
+            }
+            let mut providers = self.providers.lock().expect("lock");
+            let provider = providers
+                .iter_mut()
+                .find(|provider| provider.id == id)
+                .ok_or(aftersight_api::CloudProviderError::Missing)?;
+            provider.model = Some(model);
+            provider.enabled = provider.has_key;
+            Ok(provider.clone())
+        })
+    }
+
+    fn engine(
+        &self,
+        _settings: aftersight_api::Settings,
+        _id: i64,
+    ) -> CatalogFuture<
+        '_,
+        Result<(Arc<aftersight_llm::AnswerEngine>, String), aftersight_api::CloudProviderError>,
+    > {
+        Box::pin(async { Err(aftersight_api::CloudProviderError::NotConfigured) })
+    }
 }
 
 /// Two waiting previews and an in-memory grant list, without a broker.

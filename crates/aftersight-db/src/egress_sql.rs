@@ -44,6 +44,8 @@ pub struct EgressLedgerWrite {
     pub approval: Option<String>,
     /// Outcome label.
     pub outcome: String,
+    /// Sent to a provider the user marked as a private gateway (P2-13).
+    pub private_gateway: bool,
 }
 
 /// One stored ledger row.
@@ -130,8 +132,8 @@ pub(crate) fn append_chained(
     conn.query_row(
         "INSERT INTO egress_ledger (
             ts, purpose, host, bytes_out, bytes_in, data_classes, redaction_count,
-            pseudonym_count, payload_sha256, approval, outcome, prev_hmac, hmac
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) RETURNING id",
+            pseudonym_count, payload_sha256, approval, outcome, prev_hmac, hmac, private_gateway
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) RETURNING id",
         params![
             write.ts,
             write.purpose,
@@ -146,6 +148,7 @@ pub(crate) fn append_chained(
             write.outcome,
             prev,
             hmac,
+            i64::from(write.private_gateway),
         ],
         |row| row.get(0),
     )
@@ -215,6 +218,11 @@ fn seal(
         }
         payload.push(0xff);
     }
+    // Appended only when set, so rows written before 0013 verify unchanged.
+    if write.private_gateway {
+        payload.extend_from_slice(b"private_gateway");
+        payload.push(0xff);
+    }
     key.with_key(|bytes| {
         let mut mac = Hmac::<Sha256>::new_from_slice(bytes).map_err(|_| ())?;
         mac.update(&payload);
@@ -234,7 +242,8 @@ pub(crate) fn list(
     let mut stmt = conn
         .prepare(
             "SELECT id, ts, purpose, host, bytes_out, bytes_in, data_classes, redaction_count,
-                    pseudonym_count, payload_sha256, approval, outcome, prev_hmac, hmac
+                    pseudonym_count, payload_sha256, approval, outcome, prev_hmac, hmac,
+                    private_gateway
              FROM egress_ledger
              WHERE ts >= ?1 AND ts < ?2 AND (?3 IS NULL OR purpose = ?3)
              ORDER BY id LIMIT ?4",
@@ -258,6 +267,7 @@ pub(crate) fn list(
                     payload_sha256: row.get(9)?,
                     approval: row.get(10)?,
                     outcome: row.get(11)?,
+                    private_gateway: row.get::<_, i64>(14)? != 0,
                 },
                 prev_hmac: row.get(12)?,
                 hmac: row.get(13)?,

@@ -81,7 +81,7 @@ pub async fn run_test_api(paths: &AppPaths, options: &TestApiOptions) -> Result<
         settings.consent.notice_text_version = aftersight_config::AUDIO_NOTICE_VERSION;
     }
     let master = master_key(&paths.data_dir().join(KEY_FILE))?;
-    let OpenedDb { db, writer, session, metrics: _, token_key, secrets } =
+    let OpenedDb { db, writer, session, metrics: _, token_key, secrets, pseudonym_key: _ } =
         open_stack(paths, master, &clock).await?;
     seed(&db, paths.media_dir()).await?;
     let desktop = ensure_desktop_admin(&secrets, &writer, db.reader(), &token_key, &clock).await?;

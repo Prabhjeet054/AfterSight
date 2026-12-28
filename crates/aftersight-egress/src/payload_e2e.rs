@@ -55,6 +55,7 @@ async fn rig(budget: u32, approval: CloudApproval) -> Rig {
             ca_der: server.ca_der.clone(),
             pins: vec![(HOST.to_owned(), server.addr)],
             resolver: None,
+            time_divisor: 1,
         },
         ledger.clone(),
         Arc::new(MemoryAudit::default()),
@@ -423,4 +424,96 @@ async fn real_names_are_shown_only_locally() {
             .join(" ");
     assert!(!ledgered.contains("Priya") && !ledgered.contains(&person), "{ledgered}");
     drop(back);
+}
+
+/// P2-13: the key check and model list are a `GET` with no body and no data
+/// class, ledgered as `cloud_llm` / `system`, free of budget (the budget is
+/// 0 here), and refused in Offline mode. A `system` approval on anything
+/// else for a cloud purpose is refused.
+#[tokio::test]
+async fn account_checks_carry_nothing_and_are_ledgered_as_system() {
+    let rig = rig(0, CloudApproval::Preview).await;
+    rig.server.route(HOST, "/v1/models", Route::File(br#"{"data":[]}"#.to_vec()));
+    let url = Url::parse("https://api.provider.test/v1/models").expect("url");
+    let response =
+        rig.broker.cloud_account_get(PROVIDER, url.clone(), HeaderMap::new()).await.expect("get");
+    assert_eq!(&response.bytes().await.expect("body")[..], br#"{"data":[]}"#);
+    let seen = rig.server.seen();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[0].body.len(), 0);
+    let record = rig.ledger.records().pop().expect("record");
+    assert_eq!(record.purpose, "cloud_llm");
+    assert_eq!(record.approval, "system");
+    assert_eq!(record.data_classes, 0);
+    assert_eq!(record.outcome, "ok");
+    assert!(!record.private_gateway);
+
+    // Off the provider's host: refused.
+    let elsewhere = Url::parse("https://api.other.test/v1/models").expect("url");
+    assert_eq!(
+        rig.broker.cloud_account_get(PROVIDER, elsewhere, HeaderMap::new()).await.err(),
+        Some(EgressError::HostNotAllowed)
+    );
+
+    // A POST with a system approval, even empty, is not an account check.
+    let body = OutboundBody::empty();
+    let approval = ApprovalToken::system(crate::approval::Initiator::User, &body);
+    let refused = rig
+        .broker
+        .request(EgressRequest {
+            purpose: Purpose::CloudLlm { provider_id: PROVIDER },
+            method: http::Method::POST,
+            url: url.clone(),
+            headers: HeaderMap::new(),
+            body,
+            data_classes: DataClasses::NONE,
+            approval,
+        })
+        .await;
+    assert_eq!(refused.err(), Some(EgressError::Approval));
+    // Nor is one for speech to text.
+    let body = OutboundBody::empty();
+    let approval = ApprovalToken::system(crate::approval::Initiator::User, &body);
+    let refused = rig
+        .broker
+        .request(EgressRequest {
+            purpose: Purpose::CloudStt { provider_id: PROVIDER },
+            method: http::Method::GET,
+            url: url.clone(),
+            headers: HeaderMap::new(),
+            body,
+            data_classes: DataClasses::NONE,
+            approval,
+        })
+        .await;
+    assert_eq!(refused.err(), Some(EgressError::Approval));
+
+    rig.broker.set_offline(true, None).await.expect("offline");
+    assert_eq!(
+        rig.broker.cloud_account_get(PROVIDER, url, HeaderMap::new()).await.err(),
+        Some(EgressError::Offline)
+    );
+    assert_eq!(rig.server.seen().len(), 1);
+}
+
+/// P2-13: every request to a host marked as a private gateway is marked in
+/// the ledger; unmarking it clears the mark.
+#[tokio::test]
+async fn private_gateway_requests_are_marked_in_the_ledger() {
+    let rig = rig(10, CloudApproval::Preview).await;
+    rig.server.route(HOST, "/v1/models", Route::File(b"{}".to_vec()));
+    let base = Url::parse("https://api.provider.test/v1").expect("url");
+    rig.broker.set_cloud_gateway(CloudKind::Llm, PROVIDER, &base, true).expect("gateway");
+    let url = Url::parse("https://api.provider.test/v1/models").expect("url");
+    let response =
+        rig.broker.cloud_account_get(PROVIDER, url.clone(), HeaderMap::new()).await.expect("get");
+    response.bytes().await.expect("body");
+    assert!(rig.ledger.records().last().expect("record").private_gateway);
+
+    rig.broker.set_cloud_gateway(CloudKind::Llm, PROVIDER, &base, false).expect("public");
+    let response =
+        rig.broker.cloud_account_get(PROVIDER, url, HeaderMap::new()).await.expect("get");
+    response.bytes().await.expect("body");
+    assert!(!rig.ledger.records().last().expect("record").private_gateway);
 }

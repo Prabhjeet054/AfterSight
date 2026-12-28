@@ -38,7 +38,10 @@ impl Redactor for StubRedactor {
             // These literals are fixed and covered by unit tests. `Regex::new`
             // fails only if one of them is not a valid expression.
             [
-                r"sk-(?:live|test|proj)-[A-Za-z0-9]{8,}",
+                // Provider API keys: OpenAI (`sk-proj-`, `sk-svcacct-`),
+                // Anthropic (`sk-ant-`), Stripe-style live and test keys.
+                r"sk-(?:live|test|proj|ant|svcacct|admin)[-_][A-Za-z0-9_-]{8,}",
+                r"sk_(?:live|test)_[A-Za-z0-9]{8,}",
                 r"(?:AKIA|ASIA)[A-Z2-7]{16}",
                 r"-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----",
             ]
@@ -103,5 +106,20 @@ mod tests {
     fn ordinary_words_pass_through() {
         let redactor = StubRedactor;
         assert_eq!(redactor.scrub_log_field("capture started"), "capture started");
+    }
+
+    /// TP2-13 item 5: cloud provider key shapes never survive a panic
+    /// message (split literals: no whole key-shaped string in the source).
+    #[test]
+    fn stub_replaces_cloud_provider_keys() {
+        for key in [
+            concat!("sk-", "ant-", "api03-Qx8vN3kR7tW2yX5bC9dF1gH4jK6mL0pQ2sT4-uV6_wX8"),
+            concat!("sk-", "proj-", "Qx8vN3kR7tW2yX5bC9dF1gH4jK6m_L0pQ2-sT4"),
+            concat!("sk-", "svcacct-", "Qx8vN3kR7tW2yX5bC9dF1gH4"),
+            concat!("sk_", "live_", "51CnryQx8vN3kR7tW2yX5bC9"),
+        ] {
+            let scrubbed = StubRedactor.scrub_log_field(&format!("request with {key} failed"));
+            assert_eq!(scrubbed, format!("request with {REDACTED} failed"), "{key}");
+        }
     }
 }

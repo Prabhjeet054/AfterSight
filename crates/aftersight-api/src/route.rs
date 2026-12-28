@@ -8,6 +8,8 @@ use crate::scope::Scope;
 
 /// How long a request may run.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// A cloud provider's key check or model list (its read timeout is 60 s).
+pub const CLOUD_CHECK_TIMEOUT: Duration = Duration::from_secs(75);
 /// A test capture: grab, accessibility, OCR, scrub, encrypt, and store.
 pub const TEST_CAPTURE_TIMEOUT: Duration = Duration::from_secs(20);
 /// An audio permission prompt waits for the user's answer.
@@ -209,6 +211,18 @@ pub enum RouteId {
     RevokeGrant,
     /// `GET /v1/cloud/budget`.
     CloudBudget,
+    /// `GET /v1/cloud/providers`.
+    ListCloudProviders,
+    /// `POST /v1/cloud/providers`.
+    CreateCloudProvider,
+    /// `DELETE /v1/cloud/providers/{id}`.
+    DeleteCloudProvider,
+    /// `PUT /v1/cloud/providers/{id}/key`.
+    SetCloudProviderKey,
+    /// `GET /v1/cloud/providers/{id}/models`.
+    CloudProviderModels,
+    /// `PUT /v1/cloud/providers/{id}/model`.
+    SetCloudProviderModel,
 }
 
 impl RouteId {
@@ -956,6 +970,56 @@ pub const ROUTES: &[RouteSpec] = &[
         scope: Some(Scope::Admin),
         timeout: REQUEST_TIMEOUT,
         audit: None,
+    },
+    // Cloud chat providers (P2-13). The key and model-list calls reach the
+    // provider through the egress broker.
+    RouteSpec {
+        id: RouteId::ListCloudProviders,
+        method: &Method::GET,
+        path: "/v1/cloud/providers",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::CreateCloudProvider,
+        method: &Method::POST,
+        path: "/v1/cloud/providers",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("cloud.provider_create"),
+    },
+    RouteSpec {
+        id: RouteId::DeleteCloudProvider,
+        method: &Method::DELETE,
+        path: "/v1/cloud/providers/{id}",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("cloud.provider_delete"),
+    },
+    RouteSpec {
+        id: RouteId::SetCloudProviderKey,
+        method: &Method::PUT,
+        path: "/v1/cloud/providers/{id}/key",
+        scope: Some(Scope::Admin),
+        timeout: CLOUD_CHECK_TIMEOUT,
+        audit: Some("cloud.provider_key"),
+    },
+    RouteSpec {
+        id: RouteId::CloudProviderModels,
+        method: &Method::GET,
+        path: "/v1/cloud/providers/{id}/models",
+        scope: Some(Scope::Admin),
+        timeout: CLOUD_CHECK_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::SetCloudProviderModel,
+        method: &Method::PUT,
+        path: "/v1/cloud/providers/{id}/model",
+        scope: Some(Scope::Admin),
+        timeout: CLOUD_CHECK_TIMEOUT,
+        audit: Some("cloud.provider_model"),
     },
 ];
 

@@ -364,8 +364,9 @@ export interface paths {
         readonly get: operations["listChatSessions"];
         readonly put?: never;
         /**
-         * Starts a chat session for the model chosen in settings. The title is set
-         *     by the first question.
+         * Starts a chat session: answered by the local model chosen in settings,
+         *     or by a configured cloud provider (`{"provider":"cloud:<id>"}`). The
+         *     title is set by the first question.
          */
         readonly post: operations["createChatSession"];
         /**
@@ -479,6 +480,92 @@ export interface paths {
         readonly post?: never;
         /** `DELETE /v1/cloud/grants/{id}`: revoke a grant now. */
         readonly delete: operations["revokeGrant"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/cloud/providers": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /v1/cloud/providers`. */
+        readonly get: operations["listCloudProviders"];
+        readonly put?: never;
+        /** `POST /v1/cloud/providers`. */
+        readonly post: operations["createCloudProvider"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/cloud/providers/{id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /** `DELETE /v1/cloud/providers/{id}`. */
+        readonly delete: operations["deleteCloudProvider"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/cloud/providers/{id}/key": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /** `PUT /v1/cloud/providers/{id}/key`. */
+        readonly put: operations["setCloudProviderKey"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/cloud/providers/{id}/model": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /** `PUT /v1/cloud/providers/{id}/model`. */
+        readonly put: operations["setCloudProviderModel"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/v1/cloud/providers/{id}/models": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /v1/cloud/providers/{id}/models`. */
+        readonly get: operations["listCloudProviderModels"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -1801,8 +1888,52 @@ export interface components {
              */
             readonly monitors: components["schemas"]["Monitors"];
         };
+        /** @description Who answered a cloud question and what was sent (counts, never content). */
+        readonly ChatAnsweredBy: {
+            /**
+             * Format: int64
+             * @description Context items sent.
+             */
+            readonly items_sent: number;
+            /**
+             * Format: int64
+             * @description Items the outbound policy kept on this device.
+             */
+            readonly items_withheld: number;
+            /** @description The model asked. */
+            readonly model: string;
+            /**
+             * @description SHA-256 of the bytes sent: the egress ledger row's `payload_sha256`
+             *     ("View in ledger"). Absent when nothing was sent.
+             */
+            readonly payload_sha256?: string | null;
+            /** @description `anthropic`, `openai` or `openai_compat`. */
+            readonly provider: string;
+            /** @description `cloud:<provider id>`. */
+            readonly provider_id: string;
+            /**
+             * Format: int64
+             * @description Pseudonyms in what was sent.
+             */
+            readonly pseudonyms: number;
+            /**
+             * Format: int64
+             * @description Redactions in what was sent.
+             */
+            readonly redactions: number;
+            /**
+             * @description "Answered by <provider>/<model>. Sent: N items, M redactions, K
+             *     pseudonyms. View in ledger."
+             */
+            readonly summary: string;
+        };
         /** @description `POST /v1/chat/sessions/{id}/messages`. */
         readonly ChatAskRequest: {
+            /**
+             * @description Answer this question with the local model even in a cloud session:
+             *     the "retry with local model" button after a cloud failure.
+             */
+            readonly local?: boolean;
             /** @description The question, 1 to 2,000 characters. */
             readonly question: string;
             /**
@@ -1831,6 +1962,7 @@ export interface components {
         };
         /** @description SSE `done`: the saved, validated answer. The last event. */
         readonly ChatDoneEvent: {
+            readonly answered_by?: components["schemas"]["ChatAnsweredBy"] | null;
             /** @description At least one valid citation. Show "not grounded" when false. */
             readonly grounded: boolean;
             /**
@@ -1874,11 +2006,20 @@ export interface components {
             /**
              * @description `invalid_question`, `search_failed`, `timeout`, `cancelled`,
              *     `model_changed`, `model_missing`, `not_ollama`,
-             *     `ollama_unavailable`, `model_failed`, or `save_failed`.
+             *     `ollama_unavailable`, `model_failed`, `save_failed`, or a cloud code:
+             *     `cloud_offline`, `cloud_budget`, `cloud_not_approved`,
+             *     `cloud_rate_limited`, `cloud_timeout`, `cloud_auth`, `cloud_rejected`,
+             *     `cloud_provider_error`, `cloud_protocol`, `cloud_refused`,
+             *     `cloud_no_price`, `cloud_not_configured`, `cloud_nothing_to_send`.
              */
             readonly code: string;
             /** @description Fixed sentence. Never the question or any captured text. */
             readonly message: string;
+            /**
+             * @description A cloud answer failed and the local model is set up: offer "retry
+             *     with local model" (ask again with `local: true`). Never automatic.
+             */
+            readonly retry_local?: boolean;
         };
         /** @description `DELETE /v1/chat/sessions`. */
         readonly ChatHistoryDeleted: {
@@ -1920,6 +2061,15 @@ export interface components {
              */
             readonly withheld: boolean;
         };
+        /** @description `POST /v1/chat/sessions`. The body is optional: no body is `local`. */
+        readonly ChatSessionCreate: {
+            /**
+             * @description `local` (default) or `cloud:<provider id>`. A cloud provider needs
+             *     `chat_cloud`, `cloud.llm_provider`, a key and a model, and Offline
+             *     mode off.
+             */
+            readonly provider?: string | null;
+        };
         /** @description `POST /v1/chat/sessions`. */
         readonly ChatSessionCreated: {
             /**
@@ -1932,8 +2082,13 @@ export interface components {
              * @description Session id.
              */
             readonly id: number;
-            /** @description The model chosen in settings when it was created. */
+            /**
+             * @description The model chosen in settings (or the cloud provider's model) when it
+             *     was created.
+             */
             readonly model: string;
+            /** @description Who answers: `local` or `cloud:<provider id>`. */
+            readonly provider: string;
         };
         /** @description `DELETE /v1/chat/sessions/{id}`. */
         readonly ChatSessionDeleted: {
@@ -1985,6 +2140,8 @@ export interface components {
             readonly messages: number;
             /** @description The model the session was created with. */
             readonly model: string;
+            /** @description Who answers: `local` or `cloud:<provider id>`. */
+            readonly provider: string;
             /**
              * @description The first 60 characters of the first question, scrubbed. `null`
              *     until a question is asked.
@@ -2050,11 +2207,117 @@ export interface components {
              */
             readonly spent_micro_usd: number;
         };
+        /** @description `PUT /v1/cloud/providers/{id}/key`. Write-only; never returned or logged. */
+        readonly CloudKeySet: {
+            /** @description The API key. */
+            readonly key: string;
+        };
+        /** @description `PUT /v1/cloud/providers/{id}/key`: the provider accepted the key. */
+        readonly CloudKeyStored: {
+            /**
+             * Format: int64
+             * @description Models the key can use.
+             */
+            readonly models: number;
+            /** @description The provider. */
+            readonly provider: components["schemas"]["CloudProviderView"];
+        };
         /**
          * @description Cloud chat providers (`docs/adr/0047-redact-first-cloud.md`).
          * @enum {string}
          */
         readonly CloudLlmProvider: "none" | "anthropic" | "openai" | "openai_compat";
+        /** @description `GET /v1/cloud/providers/{id}/models`. */
+        readonly CloudModelList: {
+            /** @description Model ids, as the provider lists them. */
+            readonly models: readonly string[];
+            /**
+             * @description Models with a known price. Others are refused by the budget check
+             *     until a price is added to `prices.toml`.
+             */
+            readonly priced: readonly string[];
+            /** @description The kind's suggested model, when the provider lists it. */
+            readonly suggested?: string | null;
+        };
+        /** @description `PUT /v1/cloud/providers/{id}/model`. */
+        readonly CloudModelSet: {
+            /** @description A model id from the provider's list. */
+            readonly model: string;
+        };
+        /** @description `POST /v1/cloud/providers`. */
+        readonly CloudProviderCreate: {
+            /** @description `openai_compat` only: `bearer` (default) or `api_key` (Azure). */
+            readonly auth_header?: string | null;
+            /**
+             * @description `openai_compat` only (required there): the `https` base URL, such as
+             *     `https://<resource>.openai.azure.com/openai/v1`.
+             */
+            readonly base_url?: string | null;
+            /** @description `anthropic`, `openai` or `openai_compat`. */
+            readonly kind: string;
+            /**
+             * @description `openai_compat` only: the host is on the user's own network and may
+             *     resolve to a private address. Every request to it is marked in the
+             *     ledger.
+             */
+            readonly private_gateway?: boolean;
+        };
+        /** @description `DELETE /v1/cloud/providers/{id}`. */
+        readonly CloudProviderDeleted: {
+            /** @description It existed and is gone, with its key and grants. */
+            readonly deleted: boolean;
+        };
+        /** @description What the settings screen shows about one provider kind. */
+        readonly CloudProviderKindInfo: {
+            /** @description `anthropic`, `openai` or `openai_compat`. */
+            readonly kind: string;
+            /** @description Display name. */
+            readonly name: string;
+            /**
+             * @description The provider's own pages on API data retention and training. Shown
+             *     as links; the app makes no claim of its own about either.
+             */
+            readonly policy_urls: readonly string[];
+            /**
+             * @description Preselected in the model picker; the user confirms a model from the
+             *     provider's list.
+             */
+            readonly suggested_model?: string | null;
+        };
+        /** @description `GET /v1/cloud/providers`. */
+        readonly CloudProviderList: {
+            /** @description Every provider kind this build supports. */
+            readonly kinds: readonly components["schemas"]["CloudProviderKindInfo"][];
+            /** @description Configured providers. */
+            readonly providers: readonly components["schemas"]["CloudProviderView"][];
+        };
+        /** @description One configured provider. The key is never returned. */
+        readonly CloudProviderView: {
+            /** @description `bearer` or `api_key` (Azure OpenAI). */
+            readonly auth_header: string;
+            /** @description `https` base URL requests go to. */
+            readonly base_url: string;
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            readonly created_at: number;
+            /** @description Usable for chat: a key and a model are set. */
+            readonly enabled: boolean;
+            /** @description A key is stored (the key itself is never shown). */
+            readonly has_key: boolean;
+            /**
+             * Format: int64
+             * @description `cloud_providers.id`. Chat sessions name it as `cloud:<id>`.
+             */
+            readonly id: number;
+            /** @description `anthropic`, `openai` or `openai_compat`. */
+            readonly kind: string;
+            /** @description The chosen model, from the provider's list. */
+            readonly model?: string | null;
+            /** @description The user marked it a gateway on their own network. Shown in the ledger. */
+            readonly private_gateway: boolean;
+        };
         /** @description Opt-in cloud providers. None is configured and the budget is zero. */
         readonly CloudSettings: {
             /**
@@ -2344,6 +2607,11 @@ export interface components {
              */
             readonly payload_sha256?: string | null;
             /**
+             * @description Sent to a cloud provider the user marked as a private gateway (a
+             *     host on their own network).
+             */
+            readonly private_gateway: boolean;
+            /**
              * Format: int32
              * @description Names the outbound pipeline replaced with pseudonyms.
              */
@@ -2424,6 +2692,11 @@ export interface components {
         readonly EpisodeSummaries: "off" | "local";
         /** @description Body of every error response. */
         readonly ErrorBody: {
+            /**
+             * @description The stable cloud error code (`cloud_auth`, `cloud_offline`, ...) on
+             *     the cloud provider routes' 409 (P2-13).
+             */
+            readonly cloud_code?: string | null;
             /** @description Stable code such as `AS-API-401`. */
             readonly code: components["schemas"]["ErrorCode"];
             readonly hint?: components["schemas"]["ErrorHint"] | null;
@@ -7585,7 +7858,12 @@ export interface operations {
             readonly path?: never;
             readonly cookie?: never;
         };
-        readonly requestBody?: never;
+        /** @description Optional. No body starts a local session. */
+        readonly requestBody?: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ChatSessionCreate"];
+            };
+        };
         readonly responses: {
             /** @description The new session. */
             readonly 200: {
@@ -7614,7 +7892,7 @@ export interface operations {
                     readonly "application/json": components["schemas"]["UnauthorizedError"];
                 };
             };
-            /** @description The token's scope is too low, or the Origin is not allowed. */
+            /** @description A cloud provider needs the `chat_cloud` scope. */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -7632,7 +7910,7 @@ export interface operations {
                     readonly "application/json": components["schemas"]["TimeoutError"];
                 };
             };
-            /** @description Chat is turned off, or no model is chosen. `hint` says which. */
+            /** @description Chat is turned off, no model is chosen (`hint` says which), or the cloud provider is not set up or Offline mode is on. */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -7677,7 +7955,7 @@ export interface operations {
                     readonly "application/json": components["schemas"]["RateLimitedError"];
                 };
             };
-            /** @description The token store, database, or audit log is unavailable. */
+            /** @description Cloud providers are not part of this build. */
             readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -8512,6 +8790,690 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly listCloudProviders: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Configured providers (never a key) and each kind's suggested model and policy links. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CloudProviderList"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description Not part of this build, or the store is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly createCloudProvider: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["CloudProviderCreate"];
+            };
+        };
+        readonly responses: {
+            /** @description The new provider. Set its key next. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CloudProviderView"];
+                };
+            };
+            /** @description The body or a field is invalid (an `http` URL, an IP address, an unknown kind). */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description Not part of this build. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly deleteCloudProvider: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description Provider id. */
+                readonly id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Deleted with its key and grants. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CloudProviderDeleted"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description No such provider. */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["NotFoundError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly setCloudProviderKey: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description Provider id. */
+                readonly id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["CloudKeySet"];
+            };
+        };
+        readonly responses: {
+            /** @description The provider accepted the key; it is stored in the secrets store. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CloudKeyStored"];
+                };
+            };
+            /** @description The key is not 8 to 512 printable characters. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description No such provider. */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["NotFoundError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The provider refused the key, or could not be reached (Offline mode). */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConflictError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly setCloudProviderModel: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description Provider id. */
+                readonly id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["CloudModelSet"];
+            };
+        };
+        readonly responses: {
+            /** @description The model is chosen. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CloudProviderView"];
+                };
+            };
+            /** @description The provider does not list that model. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description No such provider. */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["NotFoundError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description The token store, database, or audit log is unavailable. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
+    readonly listCloudProviderModels: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description Provider id. */
+                readonly id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The provider's models. A `GET` with no user content, ledgered as `cloud_llm`. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CloudModelList"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description No such provider. */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["NotFoundError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description No key yet, or the provider refused or could not be reached. */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConflictError"];
                 };
             };
             /** @description The body is larger than 64 KiB. */

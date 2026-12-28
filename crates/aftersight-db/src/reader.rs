@@ -111,6 +111,11 @@ impl DbReader {
         self.read(|conn| map_statement(crate::cloud_sql::list_grants(conn))).await
     }
 
+    /// Every configured cloud provider (P2-13). Keys are not here.
+    pub async fn cloud_providers(&self) -> Result<Vec<crate::CloudProviderRow>, DbError> {
+        self.read(|conn| map_statement(crate::cloud_sql::list_providers(conn))).await
+    }
+
     /// Estimated cloud spend for a month (`yyyymm`), in micro-dollars.
     pub async fn cloud_spend(&self, month: u32) -> Result<u64, DbError> {
         self.read(move |conn| map_statement(crate::cloud_sql::spent(conn, month))).await

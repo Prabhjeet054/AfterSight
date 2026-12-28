@@ -128,6 +128,8 @@ pub struct LedgerRecord {
     pub approval: String,
     /// [`Outcome::label`].
     pub outcome: String,
+    /// The host is a cloud provider the user marked as a private gateway.
+    pub private_gateway: bool,
 }
 
 /// Field values are metadata, never content; shown in full.
@@ -143,6 +145,7 @@ impl fmt::Debug for LedgerRecord {
             .field("data_classes", &self.data_classes)
             .field("approval", &self.approval)
             .field("outcome", &self.outcome)
+            .field("private_gateway", &self.private_gateway)
             .finish_non_exhaustive()
     }
 }

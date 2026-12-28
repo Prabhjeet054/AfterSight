@@ -77,6 +77,95 @@ pub struct CloudProviderWrite {
     pub enabled: bool,
     /// Unix milliseconds.
     pub created_at: i64,
+    /// The user marked it a private gateway: it may resolve to a private
+    /// address, and the ledger marks every request to it (P2-13).
+    pub private_gateway: bool,
+    /// `bearer` or `api_key` (Azure `OpenAI`).
+    pub auth_header: String,
+}
+
+/// One stored cloud provider. The key is in the secrets store, never here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudProviderRow {
+    /// `cloud_providers.id`.
+    pub id: i64,
+    /// The values written (the model as last chosen).
+    pub provider: CloudProviderWrite,
+}
+
+const PROVIDER_COLUMNS: &str =
+    "id, kind, base_url, model, secret_ref, enabled, created_at, private_gateway, auth_header";
+
+fn provider_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CloudProviderRow> {
+    Ok(CloudProviderRow {
+        id: row.get(0)?,
+        provider: CloudProviderWrite {
+            kind: row.get(1)?,
+            base_url: row.get(2)?,
+            model: row.get(3)?,
+            secret_ref: row.get(4)?,
+            enabled: row.get::<_, i64>(5)? != 0,
+            created_at: row.get(6)?,
+            private_gateway: row.get::<_, i64>(7)? != 0,
+            auth_header: row.get(8)?,
+        },
+    })
+}
+
+/// Every configured provider, by id.
+pub(crate) fn list_providers(conn: &Connection) -> Result<Vec<CloudProviderRow>, StatementError> {
+    let sql = concat!(
+        "SELECT id, kind, base_url, model, secret_ref, enabled, created_at, private_gateway, ",
+        "auth_header FROM cloud_providers ORDER BY id"
+    );
+    debug_assert!(sql.contains(PROVIDER_COLUMNS));
+    let mut stmt = conn.prepare(sql).map_err(|err| statement_error(&err))?;
+    let rows = stmt.query_map([], provider_row).map_err(|err| statement_error(&err))?;
+    rows.collect::<Result<_, _>>().map_err(|err| statement_error(&err))
+}
+
+/// Sets the chosen model (`None` clears it). False when the id is absent.
+pub(crate) fn set_provider_model(
+    conn: &Connection,
+    id: i64,
+    model: Option<&str>,
+) -> Result<bool, StatementError> {
+    if model.is_some_and(|model| !valid_model(model)) {
+        return Err(StatementError::Db(DbError::Invalid));
+    }
+    let changed = conn
+        .execute("UPDATE cloud_providers SET model = ?2 WHERE id = ?1", params![id, model])
+        .map_err(|err| statement_error(&err))?;
+    Ok(changed > 0)
+}
+
+/// Turns a provider on or off. False when the id is absent.
+pub(crate) fn set_provider_enabled(
+    conn: &Connection,
+    id: i64,
+    enabled: bool,
+) -> Result<bool, StatementError> {
+    let changed = conn
+        .execute(
+            "UPDATE cloud_providers SET enabled = ?2 WHERE id = ?1",
+            params![id, i64::from(enabled)],
+        )
+        .map_err(|err| statement_error(&err))?;
+    Ok(changed > 0)
+}
+
+/// Deletes a provider (its grants go with it). False when the id is absent.
+pub(crate) fn delete_provider(conn: &Connection, id: i64) -> Result<bool, StatementError> {
+    let changed = conn
+        .execute("DELETE FROM cloud_providers WHERE id = ?1", params![id])
+        .map_err(|err| statement_error(&err))?;
+    Ok(changed > 0)
+}
+
+/// A provider's model id: 1 to 200 printable ASCII characters, no spaces.
+#[must_use]
+pub fn valid_model(model: &str) -> bool {
+    (1..=200).contains(&model.len()) && model.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 fn purpose_ok(purpose: &str) -> bool {
@@ -243,12 +332,15 @@ pub(crate) fn insert_provider(
     if !provider.base_url.starts_with("https://")
         || provider.secret_ref.is_empty()
         || provider.secret_ref.len() > 255
+        || provider.model.as_deref().is_some_and(|model| !valid_model(model))
+        || !matches!(provider.auth_header.as_str(), "bearer" | "api_key")
     {
         return Err(StatementError::Db(DbError::Invalid));
     }
     conn.query_row(
-        "INSERT INTO cloud_providers (kind, base_url, model, secret_ref, enabled, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING id",
+        "INSERT INTO cloud_providers (kind, base_url, model, secret_ref, enabled, created_at,
+                                      private_gateway, auth_header)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING id",
         params![
             provider.kind,
             provider.base_url,
@@ -256,6 +348,8 @@ pub(crate) fn insert_provider(
             provider.secret_ref,
             i64::from(provider.enabled),
             provider.created_at,
+            i64::from(provider.private_gateway),
+            provider.auth_header,
         ],
         |row| row.get(0),
     )

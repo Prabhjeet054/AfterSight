@@ -40,6 +40,14 @@ mod chat;
 mod chat_e2e;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod cloud;
+#[cfg(all(feature = "cloud-providers", any(target_os = "macos", windows, target_os = "linux")))]
+mod cloud_chat;
+#[cfg(all(
+    test,
+    feature = "cloud-providers",
+    any(target_os = "macos", windows, target_os = "linux")
+))]
+mod cloud_chat_tests;
 mod crash;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod desktop;

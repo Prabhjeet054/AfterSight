@@ -117,6 +117,9 @@ jobs:
           cargo build -p aftersight-llm --no-default-features --features local-only
           cargo build -p aftersight-daemon --no-default-features --features local-only
 
+      - name: The local-only daemon has no provider strings
+        run: bash scripts/ci/local-only-strings.sh target/debug/aftersightd
+
       - name: Both flavors at once must not compile
         run: |
           set +e
@@ -244,6 +247,13 @@ jobs:
       - name: Chat content is never logged (release profile)
         # Prompt 19: a chat at TRACE with release_max_level_info in effect.
         run: cargo nextest run --release -p aftersight-llm --test no_content_logs
+
+      - name: Cloud API keys are never logged (release profile)
+        # TP2-13 item 5: the key's whole path (provider, header, transport,
+        # the production broker) at TRACE with release_max_level_info. The
+        # secret store, settings, ledger and crash-report half is the daemon's
+        # cloud_chat_tests (debug only: it needs the egress test network).
+        run: cargo nextest run --release -p aftersight-llm --test no_key_logs
 
       - name: Desktop app (src-tauri), its own workspace
         # Excluded from the root workspace: it needs the macOS webview. These

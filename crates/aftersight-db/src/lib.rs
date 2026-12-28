@@ -79,11 +79,15 @@ pub use audio_read::{
 pub use audio_sql::audio_key_id;
 pub use audit::{verify_audit_chain, AuditChainBreak};
 pub use chat_sql::{
-    ChatCitation, ChatExchangeIds, ChatExchangeWrite, ChatForgotten, ChatMessageRow, ChatRole,
-    ChatSessionRow, CHAT_ANSWER_MAX_BYTES, CHAT_MAX_CITATIONS, CHAT_QUESTION_MAX_BYTES,
-    CHAT_SESSIONS_PAGE_MAX, CHAT_SESSION_MESSAGES_MAX, CHAT_TITLE_MAX_CHARS,
+    valid_provider, ChatCitation, ChatExchangeIds, ChatExchangeWrite, ChatForgotten,
+    ChatMessageRow, ChatRole, ChatSessionRow, CHAT_ANSWER_MAX_BYTES, CHAT_MAX_CITATIONS,
+    CHAT_QUESTION_MAX_BYTES, CHAT_SESSIONS_PAGE_MAX, CHAT_SESSION_MESSAGES_MAX,
+    CHAT_TITLE_MAX_CHARS,
 };
-pub use cloud_sql::{CloudProviderWrite, GrantRow, GrantTake, GrantWrite, GRANT_MAX_MS};
+pub use cloud_sql::{
+    valid_model, CloudProviderRow, CloudProviderWrite, GrantRow, GrantTake, GrantWrite,
+    GRANT_MAX_MS,
+};
 pub use egress_sql::{
     verify_egress_chain, EgressChainBreak, EgressLedgerRow, EgressLedgerWrite, EGRESS_GENESIS,
 };

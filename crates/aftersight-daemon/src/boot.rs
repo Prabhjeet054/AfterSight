@@ -249,6 +249,9 @@ pub(crate) struct OpenedDb {
     pub(crate) metrics: Arc<Metrics>,
     pub(crate) token_key: aftersight_crypto::DerivedKey,
     pub(crate) secrets: aftersight_secrets::SecretStore,
+    /// `KeyClass::Pseudonym`: the root key cloud requests derive their
+    /// per-request pseudonym keys from (P2-13). Never stored or logged.
+    pub(crate) pseudonym_key: aftersight_crypto::DerivedKey,
 }
 
 /// Writes `<runtime>/start-failure.json` for `aftersight doctor`. Best effort.
@@ -385,6 +388,7 @@ pub(crate) async fn open_stack(
     let secrets_path = paths.data_dir().join(SECRETS_FILE_NAME);
     let db_key = derive_key(&master, KeyClass::Db, b"")?;
     let token_key = derive_key(&master, KeyClass::TokenHmac, b"")?;
+    let pseudonym_key = derive_key(&master, KeyClass::Pseudonym, b"")?;
     let writer_secrets = WriterSecrets {
         media_root: derive_key(&master, KeyClass::MediaRoot, b"")?,
         audio_root: derive_key(&master, KeyClass::AudioRoot, b"")?,
@@ -432,7 +436,7 @@ pub(crate) async fn open_stack(
         record_start_failure(runtime, StartFailureKind::Database, None);
         CoreError::db("the capture session could not start")
     })?;
-    Ok(OpenedDb { db, writer, session, metrics, token_key, secrets })
+    Ok(OpenedDb { db, writer, session, metrics, token_key, secrets, pseudonym_key })
 }
 
 #[cfg(test)]

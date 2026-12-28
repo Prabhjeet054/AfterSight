@@ -101,6 +101,34 @@ pub enum Command {
         #[command(subcommand)]
         action: SpeakersAction,
     },
+    /// Cloud chat providers (opt-in). Add one and choose its model in the
+    /// desktop app; the key can be set here.
+    Cloud {
+        #[command(subcommand)]
+        action: CloudAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CloudAction {
+    /// Configured providers: kind, model, whether a key is stored.
+    Providers,
+    /// Store a provider's API key. The daemon checks it with the provider's
+    /// model list first. The key is read from the terminal with echo off,
+    /// or with `--stdin` from one line of stdin; never from an argument or
+    /// the environment.
+    SetKey(CloudSetKeyArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct CloudSetKeyArgs {
+    /// Provider id from `aftersight cloud providers`. May be left out when
+    /// exactly one provider is configured.
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+    pub provider: Option<i64>,
+    /// Read the key from one line of stdin instead of the terminal.
+    #[arg(long)]
+    pub stdin: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -363,6 +391,16 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
         Cli::try_parse_from(std::iter::once("aftersight").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn a_cloud_key_is_never_an_argument() {
+        assert!(parse(&["cloud", "set-key", "--stdin"]).is_ok());
+        assert!(parse(&["cloud", "set-key", "--provider", "2", "--stdin"]).is_ok());
+        assert!(parse(&["cloud", "set-key", "--key", "abcdefgh123"]).is_err());
+        assert!(parse(&["cloud", "set-key", "abcdefgh123"]).is_err());
+        assert!(parse(&["cloud", "set-key", "--provider", "0"]).is_err());
+        assert!(parse(&["cloud", "providers"]).is_ok());
     }
 
     #[test]

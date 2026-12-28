@@ -2,3 +2,6 @@
 # workspace-wide, so a style nit cannot block a security fix.
 avoid-breaking-exported-api = false
 cognitive-complexity-threshold = 30
+# Product names that are not code: `doc_markdown` would ask for backticks.
+# ".." keeps clippy's default list.
+doc-valid-idents = ["OpenAI", ".."]

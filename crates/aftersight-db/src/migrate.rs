@@ -69,6 +69,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "0012_cloud_spend",
         sql: include_str!("../migrations/0012_cloud_spend.sql"),
     },
+    Migration {
+        version: 13,
+        name: "0013_cloud_chat",
+        sql: include_str!("../migrations/0013_cloud_chat.sql"),
+    },
 ];
 
 const MIGRATIONS_TABLE: &str = "

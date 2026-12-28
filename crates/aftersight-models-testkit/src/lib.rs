@@ -19,6 +19,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use ed25519_dalek::{Signer, SigningKey};
 use rcgen::{
@@ -61,6 +62,51 @@ pub enum Route {
     File(FileRoute),
     /// `302 Found` to this location.
     Redirect(String),
+    /// A status and a body sent in pieces, for streaming APIs (P2-13).
+    Stream(StreamRoute),
+}
+
+/// A response sent piece by piece, without `Content-Length` (the body ends
+/// when the connection closes), like a provider's server-sent events.
+#[derive(Clone, Debug)]
+pub struct StreamRoute {
+    /// The status code.
+    pub status: u16,
+    /// Extra response headers.
+    pub headers: Vec<(String, String)>,
+    /// The pieces, in order.
+    pub chunks: Vec<Vec<u8>>,
+    /// The pause before each piece after the first.
+    pub every: Duration,
+    /// After this many pieces, hold the connection open and send nothing
+    /// more (a stalled provider).
+    pub stall_after: Option<usize>,
+}
+
+impl StreamRoute {
+    /// `200` with `text/event-stream` and these pieces, sent at once.
+    #[must_use]
+    pub fn events(chunks: Vec<Vec<u8>>) -> Self {
+        Self {
+            status: 200,
+            headers: vec![("content-type".to_owned(), "text/event-stream".to_owned())],
+            chunks,
+            every: Duration::ZERO,
+            stall_after: None,
+        }
+    }
+
+    /// This status and a JSON body.
+    #[must_use]
+    pub fn status(status: u16, body: &[u8]) -> Self {
+        Self {
+            status,
+            headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+            chunks: vec![body.to_vec()],
+            every: Duration::ZERO,
+            stall_after: None,
+        }
+    }
 }
 
 /// A file and the ways the host can misbehave while serving it.
@@ -88,6 +134,12 @@ impl FileRoute {
 /// One request the host received.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Seen {
+    /// The request method.
+    pub method: String,
+    /// Every request header, names lowercased. Test memory only.
+    pub headers: Vec<(String, String)>,
+    /// The request body.
+    pub body: Vec<u8>,
     /// `Host` header without a port.
     pub host: String,
     /// Request target: path and query.
@@ -214,10 +266,28 @@ impl TestHost {
         ledger: Arc<dyn LedgerSink>,
         audit: Arc<dyn AdminAudit>,
     ) -> Arc<EgressBroker> {
+        self.broker_scaled(config, ledger, audit, 1)
+    }
+
+    /// [`Self::broker_with`] with every timeout divided by `time_divisor`,
+    /// for timeout tests.
+    ///
+    /// # Panics
+    ///
+    /// When the broker cannot be built.
+    #[must_use]
+    pub fn broker_scaled(
+        &self,
+        config: EgressConfig,
+        ledger: Arc<dyn LedgerSink>,
+        audit: Arc<dyn AdminAudit>,
+        time_divisor: u32,
+    ) -> Arc<EgressBroker> {
         let test = TestNetwork {
             ca_der: self.ca_der.clone(),
             pins: TEST_HOSTS.iter().map(|host| ((*host).to_owned(), self.addr)).collect(),
             resolver: None,
+            time_divisor,
         };
         Arc::new(
             EgressBroker::for_test_network(config, test, ledger, audit, Arc::new(SystemClock))
@@ -258,17 +328,17 @@ fn test_pki() -> (Vec<u8>, Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)
     (ca_der, chain, key)
 }
 
-/// SHA-256 (hex) of the request body after `head`, `Some(None)` when it has
-/// none, and `None` when the client hung up first.
+/// The request body after `head` and its SHA-256 (hex): `Some((empty,
+/// None))` when it has none, and `None` when the client hung up first.
 async fn read_body(
     tls: &mut TlsStream<TcpStream>,
     head: &[u8],
     content_length: usize,
-) -> std::io::Result<Option<Option<String>>> {
+) -> std::io::Result<Option<(Vec<u8>, Option<String>)>> {
     use std::fmt::Write as _;
 
     if content_length == 0 {
-        return Ok(Some(None));
+        return Ok(Some((Vec::new(), None)));
     }
     let start =
         head.windows(4).position(|window| window == b"\r\n\r\n").map_or(head.len(), |at| at + 4);
@@ -287,9 +357,38 @@ async fn read_body(
     for byte in digest {
         let _ = write!(hex, "{byte:02x}");
     }
-    Ok(Some(Some(hex)))
+    Ok(Some((body, Some(hex))))
 }
 
+/// A [`Route::Stream`]: the head, then each chunk, maybe stalling.
+async fn serve_stream(tls: &mut TlsStream<TcpStream>, stream: &StreamRoute) -> std::io::Result<()> {
+    use std::fmt::Write as _;
+    let mut head = format!("HTTP/1.1 {} Status\r\nconnection: close\r\n", stream.status);
+    for (name, value) in &stream.headers {
+        let _ = write!(head, "{name}: {value}\r\n");
+    }
+    head.push_str("\r\n");
+    tls.write_all(head.as_bytes()).await?;
+    tls.flush().await?;
+    for (index, chunk) in stream.chunks.iter().enumerate() {
+        if stream.stall_after == Some(index) {
+            // Hold the connection open until the client gives up.
+            std::future::pending::<()>().await;
+        }
+        if index > 0 && !stream.every.is_zero() {
+            tokio::time::sleep(stream.every).await;
+        }
+        tls.write_all(chunk).await?;
+        tls.flush().await?;
+    }
+    if stream.stall_after == Some(stream.chunks.len()) {
+        std::future::pending::<()>().await;
+    }
+    Ok(())
+}
+
+// One request, read then answered; test-only.
+#[allow(clippy::too_many_lines)]
 async fn serve(mut tls: TlsStream<TcpStream>, state: &Mutex<State>) -> std::io::Result<()> {
     let mut head = Vec::new();
     let mut buf = [0_u8; 1024];
@@ -302,13 +401,17 @@ async fn serve(mut tls: TlsStream<TcpStream>, state: &Mutex<State>) -> std::io::
     }
     let text = String::from_utf8_lossy(&head).into_owned();
     let mut lines = text.split("\r\n");
-    let path = lines.next().and_then(|line| line.split(' ').nth(1)).unwrap_or("/").to_owned();
+    let request_line = lines.next().unwrap_or_default();
+    let method = request_line.split(' ').next().unwrap_or_default().to_owned();
+    let path = request_line.split(' ').nth(1).unwrap_or("/").to_owned();
+    let mut headers = Vec::new();
     let mut host = String::new();
     let mut range_from = None;
     let mut content_length = 0_usize;
     for line in lines {
         let Some((name, value)) = line.split_once(':') else { continue };
         let value = value.trim();
+        headers.push((name.trim().to_ascii_lowercase(), value.to_owned()));
         match name.trim().to_ascii_lowercase().as_str() {
             "host" => host = value.split(':').next().unwrap_or_default().to_owned(),
             "content-length" => content_length = value.parse().unwrap_or(0),
@@ -321,12 +424,20 @@ async fn serve(mut tls: TlsStream<TcpStream>, state: &Mutex<State>) -> std::io::
             _ => {}
         }
     }
-    let Some(body_sha256) = read_body(&mut tls, &head, content_length).await? else {
+    let Some((body, body_sha256)) = read_body(&mut tls, &head, content_length).await? else {
         return Ok(());
     };
     let route = {
         let mut state = lock(state);
-        state.seen.push(Seen { host: host.clone(), path: path.clone(), range_from, body_sha256 });
+        state.seen.push(Seen {
+            method,
+            headers,
+            body,
+            host: host.clone(),
+            path: path.clone(),
+            range_from,
+            body_sha256,
+        });
         match state.routes.get_mut(&(host, path)) {
             Some(Route::File(file)) => {
                 let served = file.clone();
@@ -343,6 +454,7 @@ async fn serve(mut tls: TlsStream<TcpStream>, state: &Mutex<State>) -> std::io::
             )
             .await?;
         }
+        Some(Route::Stream(stream)) => serve_stream(&mut tls, &stream).await?,
         Some(Route::Redirect(location)) => {
             let head = format!(
                 "HTTP/1.1 302 Found\r\nlocation: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"

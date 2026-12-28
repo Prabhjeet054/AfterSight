@@ -629,10 +629,84 @@
         ],
         "type": "object"
       },
+      "ChatAnsweredBy": {
+        "additionalProperties": false,
+        "description": "Who answered a cloud question and what was sent (counts, never content).",
+        "properties": {
+          "items_sent": {
+            "description": "Context items sent.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "items_withheld": {
+            "description": "Items the outbound policy kept on this device.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "description": "The model asked.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "payload_sha256": {
+            "description": "SHA-256 of the bytes sent: the egress ledger row's `payload_sha256`\n(\"View in ledger\"). Absent when nothing was sent.",
+            "maxLength": 64,
+            "minLength": 64,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "description": "`anthropic`, `openai` or `openai_compat`.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "provider_id": {
+            "description": "`cloud:<provider id>`.",
+            "maxLength": 25,
+            "type": "string"
+          },
+          "pseudonyms": {
+            "description": "Pseudonyms in what was sent.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "redactions": {
+            "description": "Redactions in what was sent.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "summary": {
+            "description": "\"Answered by <provider>/<model>. Sent: N items, M redactions, K\npseudonyms. View in ledger.\"",
+            "maxLength": 400,
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider_id",
+          "provider",
+          "model",
+          "items_sent",
+          "items_withheld",
+          "redactions",
+          "pseudonyms",
+          "summary"
+        ],
+        "type": "object"
+      },
       "ChatAskRequest": {
         "additionalProperties": false,
         "description": "`POST /v1/chat/sessions/{id}/messages`.",
         "properties": {
+          "local": {
+            "description": "Answer this question with the local model even in a cloud session:\nthe \"retry with local model\" button after a cloud failure.",
+            "type": "boolean"
+          },
           "question": {
             "description": "The question, 1 to 2,000 characters.",
             "maxLength": 2000,
@@ -692,6 +766,17 @@
         "additionalProperties": false,
         "description": "SSE `done`: the saved, validated answer. The last event.",
         "properties": {
+          "answered_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChatAnsweredBy",
+                "description": "Set when a cloud provider answered: who, and what was sent."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "grounded": {
             "description": "At least one valid citation. Show \"not grounded\" when false.",
             "type": "boolean"
@@ -764,7 +849,7 @@
         "description": "SSE `error`: no answer was saved. The last event.",
         "properties": {
           "code": {
-            "description": "`invalid_question`, `search_failed`, `timeout`, `cancelled`,\n`model_changed`, `model_missing`, `not_ollama`,\n`ollama_unavailable`, `model_failed`, or `save_failed`.",
+            "description": "`invalid_question`, `search_failed`, `timeout`, `cancelled`,\n`model_changed`, `model_missing`, `not_ollama`,\n`ollama_unavailable`, `model_failed`, `save_failed`, or a cloud code:\n`cloud_offline`, `cloud_budget`, `cloud_not_approved`,\n`cloud_rate_limited`, `cloud_timeout`, `cloud_auth`, `cloud_rejected`,\n`cloud_provider_error`, `cloud_protocol`, `cloud_refused`,\n`cloud_no_price`, `cloud_not_configured`, `cloud_nothing_to_send`.",
             "maxLength": 32,
             "type": "string"
           },
@@ -772,6 +857,10 @@
             "description": "Fixed sentence. Never the question or any captured text.",
             "maxLength": 128,
             "type": "string"
+          },
+          "retry_local": {
+            "description": "A cloud answer failed and the local model is set up: offer \"retry\nwith local model\" (ask again with `local: true`). Never automatic.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -854,6 +943,22 @@
         ],
         "type": "object"
       },
+      "ChatSessionCreate": {
+        "additionalProperties": false,
+        "description": "`POST /v1/chat/sessions`. The body is optional: no body is `local`.",
+        "properties": {
+          "provider": {
+            "description": "`local` (default) or `cloud:<provider id>`. A cloud provider needs\n`chat_cloud`, `cloud.llm_provider`, a key and a model, and Offline\nmode off.",
+            "maxLength": 25,
+            "pattern": "^(local|cloud:[1-9][0-9]*)$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ChatSessionCreated": {
         "additionalProperties": false,
         "description": "`POST /v1/chat/sessions`.",
@@ -870,15 +975,22 @@
             "type": "integer"
           },
           "model": {
-            "description": "The model chosen in settings when it was created.",
+            "description": "The model chosen in settings (or the cloud provider's model) when it\nwas created.",
             "maxLength": 200,
+            "type": "string"
+          },
+          "provider": {
+            "description": "Who answers: `local` or `cloud:<provider id>`.",
+            "maxLength": 25,
+            "pattern": "^(local|cloud:[1-9][0-9]*)$",
             "type": "string"
           }
         },
         "required": [
           "id",
           "created_at",
-          "model"
+          "model",
+          "provider"
         ],
         "type": "object"
       },
@@ -987,6 +1099,11 @@
             "maxLength": 200,
             "type": "string"
           },
+          "provider": {
+            "description": "Who answers: `local` or `cloud:<provider id>`.",
+            "maxLength": 25,
+            "type": "string"
+          },
           "title": {
             "description": "The first 60 characters of the first question, scrubbed. `null`\nuntil a question is asked.",
             "maxLength": 60,
@@ -1000,6 +1117,7 @@
           "id",
           "created_at",
           "model",
+          "provider",
           "messages"
         ],
         "type": "object"
@@ -1150,6 +1268,44 @@
         ],
         "type": "object"
       },
+      "CloudKeySet": {
+        "additionalProperties": false,
+        "description": "`PUT /v1/cloud/providers/{id}/key`. Write-only; never returned or logged.",
+        "properties": {
+          "key": {
+            "description": "The API key.",
+            "maxLength": 512,
+            "minLength": 8,
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "CloudKeyStored": {
+        "additionalProperties": false,
+        "description": "`PUT /v1/cloud/providers/{id}/key`: the provider accepted the key.",
+        "properties": {
+          "models": {
+            "description": "Models the key can use.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/CloudProviderView",
+            "description": "The provider."
+          }
+        },
+        "required": [
+          "provider",
+          "models"
+        ],
+        "type": "object"
+      },
       "CloudLlmProvider": {
         "description": "Cloud chat providers (`docs/adr/0047-redact-first-cloud.md`).",
         "enum": [
@@ -1159,6 +1315,229 @@
           "openai_compat"
         ],
         "type": "string"
+      },
+      "CloudModelList": {
+        "additionalProperties": false,
+        "description": "`GET /v1/cloud/providers/{id}/models`.",
+        "properties": {
+          "models": {
+            "description": "Model ids, as the provider lists them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "priced": {
+            "description": "Models with a known price. Others are refused by the budget check\nuntil a price is added to `prices.toml`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "suggested": {
+            "description": "The kind's suggested model, when the provider lists it.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "models",
+          "priced"
+        ],
+        "type": "object"
+      },
+      "CloudModelSet": {
+        "additionalProperties": false,
+        "description": "`PUT /v1/cloud/providers/{id}/model`.",
+        "properties": {
+          "model": {
+            "description": "A model id from the provider's list.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "type": "object"
+      },
+      "CloudProviderCreate": {
+        "additionalProperties": false,
+        "description": "`POST /v1/cloud/providers`.",
+        "properties": {
+          "auth_header": {
+            "description": "`openai_compat` only: `bearer` (default) or `api_key` (Azure).",
+            "pattern": "^(bearer|api_key)$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base_url": {
+            "description": "`openai_compat` only (required there): the `https` base URL, such as\n`https://<resource>.openai.azure.com/openai/v1`.",
+            "maxLength": 2048,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "`anthropic`, `openai` or `openai_compat`.",
+            "pattern": "^(anthropic|openai|openai_compat)$",
+            "type": "string"
+          },
+          "private_gateway": {
+            "description": "`openai_compat` only: the host is on the user's own network and may\nresolve to a private address. Every request to it is marked in the\nledger.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "CloudProviderDeleted": {
+        "additionalProperties": false,
+        "description": "`DELETE /v1/cloud/providers/{id}`.",
+        "properties": {
+          "deleted": {
+            "description": "It existed and is gone, with its key and grants.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "CloudProviderKindInfo": {
+        "additionalProperties": false,
+        "description": "What the settings screen shows about one provider kind.",
+        "properties": {
+          "kind": {
+            "description": "`anthropic`, `openai` or `openai_compat`.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "name": {
+            "description": "Display name.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "policy_urls": {
+            "description": "The provider's own pages on API data retention and training. Shown\nas links; the app makes no claim of its own about either.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "suggested_model": {
+            "description": "Preselected in the model picker; the user confirms a model from the\nprovider's list.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "policy_urls"
+        ],
+        "type": "object"
+      },
+      "CloudProviderList": {
+        "additionalProperties": false,
+        "description": "`GET /v1/cloud/providers`.",
+        "properties": {
+          "kinds": {
+            "description": "Every provider kind this build supports.",
+            "items": {
+              "$ref": "#/components/schemas/CloudProviderKindInfo"
+            },
+            "type": "array"
+          },
+          "providers": {
+            "description": "Configured providers.",
+            "items": {
+              "$ref": "#/components/schemas/CloudProviderView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "providers",
+          "kinds"
+        ],
+        "type": "object"
+      },
+      "CloudProviderView": {
+        "additionalProperties": false,
+        "description": "One configured provider. The key is never returned.",
+        "properties": {
+          "auth_header": {
+            "description": "`bearer` or `api_key` (Azure OpenAI).",
+            "pattern": "^(bearer|api_key)$",
+            "type": "string"
+          },
+          "base_url": {
+            "description": "`https` base URL requests go to.",
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "created_at": {
+            "description": "Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "enabled": {
+            "description": "Usable for chat: a key and a model are set.",
+            "type": "boolean"
+          },
+          "has_key": {
+            "description": "A key is stored (the key itself is never shown).",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "`cloud_providers.id`. Chat sessions name it as `cloud:<id>`.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "kind": {
+            "description": "`anthropic`, `openai` or `openai_compat`.",
+            "pattern": "^(anthropic|openai|openai_compat)$",
+            "type": "string"
+          },
+          "model": {
+            "description": "The chosen model, from the provider's list.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "private_gateway": {
+            "description": "The user marked it a gateway on their own network. Shown in the ledger.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "base_url",
+          "has_key",
+          "enabled",
+          "private_gateway",
+          "auth_header",
+          "created_at"
+        ],
+        "type": "object"
       },
       "CloudSettings": {
         "additionalProperties": false,
@@ -1636,6 +2015,10 @@
               "null"
             ]
           },
+          "private_gateway": {
+            "description": "Sent to a cloud provider the user marked as a private gateway (a\nhost on their own network).",
+            "type": "boolean"
+          },
           "pseudonym_count": {
             "description": "Names the outbound pipeline replaced with pseudonyms.",
             "format": "int32",
@@ -1669,7 +2052,8 @@
           "data_classes",
           "redaction_count",
           "pseudonym_count",
-          "outcome"
+          "outcome",
+          "private_gateway"
         ],
         "type": "object"
       },
@@ -1765,6 +2149,14 @@
         "additionalProperties": false,
         "description": "Body of every error response.",
         "properties": {
+          "cloud_code": {
+            "description": "The stable cloud error code (`cloud_auth`, `cloud_offline`, ...) on\nthe cloud provider routes' 409 (P2-13).",
+            "maxLength": 32,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "code": {
             "$ref": "#/components/schemas/ErrorCode",
             "description": "Stable code such as `AS-API-401`."
@@ -10565,6 +10957,17 @@
       },
       "post": {
         "operationId": "createChatSession",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatSessionCreate"
+              }
+            }
+          },
+          "description": "Optional. No body starts a local session.",
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -10604,7 +11007,7 @@
                 }
               }
             },
-            "description": "The token's scope is too low, or the Origin is not allowed."
+            "description": "A cloud provider needs the `chat_cloud` scope."
           },
           "408": {
             "content": {
@@ -10624,7 +11027,7 @@
                 }
               }
             },
-            "description": "Chat is turned off, or no model is chosen. `hint` says which."
+            "description": "Chat is turned off, no model is chosen (`hint` says which), or the cloud provider is not set up or Offline mode is on."
           },
           "413": {
             "content": {
@@ -10674,7 +11077,7 @@
                 }
               }
             },
-            "description": "The token store, database, or audit log is unavailable."
+            "description": "Cloud providers are not part of this build."
           }
         },
         "security": [
@@ -10684,7 +11087,7 @@
             ]
           }
         ],
-        "summary": "Starts a chat session for the model chosen in settings. The title is set\nby the first question.",
+        "summary": "Starts a chat session: answered by the local model chosen in settings,\nor by a configured cloud provider (`{\"provider\":\"cloud:<id>\"}`). The\ntitle is set by the first question.",
         "tags": [
           "chat"
         ],
@@ -11670,6 +12073,882 @@
           "admin"
         ],
         "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/cloud/providers": {
+      "get": {
+        "operationId": "listCloudProviders",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudProviderList"
+                }
+              }
+            },
+            "description": "Configured providers (never a key) and each kind's suggested model and policy links."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "Not part of this build, or the store is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`GET /v1/cloud/providers`.",
+        "tags": [
+          "cloud"
+        ],
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      },
+      "post": {
+        "operationId": "createCloudProvider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloudProviderCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudProviderView"
+                }
+              }
+            },
+            "description": "The new provider. Set its key next."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The body or a field is invalid (an `http` URL, an IP address, an unknown kind)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "Not part of this build."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/cloud/providers`.",
+        "tags": [
+          "cloud"
+        ],
+        "x-aftersight-audit": "cloud.provider_create",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/cloud/providers/{id}": {
+      "delete": {
+        "operationId": "deleteCloudProvider",
+        "parameters": [
+          {
+            "description": "Provider id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudProviderDeleted"
+                }
+              }
+            },
+            "description": "Deleted with its key and grants."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "No such provider."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`DELETE /v1/cloud/providers/{id}`.",
+        "tags": [
+          "cloud"
+        ],
+        "x-aftersight-audit": "cloud.provider_delete",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/cloud/providers/{id}/key": {
+      "put": {
+        "operationId": "setCloudProviderKey",
+        "parameters": [
+          {
+            "description": "Provider id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloudKeySet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudKeyStored"
+                }
+              }
+            },
+            "description": "The provider accepted the key; it is stored in the secrets store."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The key is not 8 to 512 printable characters."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "No such provider."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            },
+            "description": "The provider refused the key, or could not be reached (Offline mode)."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`PUT /v1/cloud/providers/{id}/key`.",
+        "tags": [
+          "cloud"
+        ],
+        "x-aftersight-audit": "cloud.provider_key",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 75000
+      }
+    },
+    "/v1/cloud/providers/{id}/model": {
+      "put": {
+        "operationId": "setCloudProviderModel",
+        "parameters": [
+          {
+            "description": "Provider id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloudModelSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudProviderView"
+                }
+              }
+            },
+            "description": "The model is chosen."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The provider does not list that model."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "No such provider."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`PUT /v1/cloud/providers/{id}/model`.",
+        "tags": [
+          "cloud"
+        ],
+        "x-aftersight-audit": "cloud.provider_model",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 75000
+      }
+    },
+    "/v1/cloud/providers/{id}/models": {
+      "get": {
+        "operationId": "listCloudProviderModels",
+        "parameters": [
+          {
+            "description": "Provider id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudModelList"
+                }
+              }
+            },
+            "description": "The provider's models. A `GET` with no user content, ledgered as `cloud_llm`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "No such provider."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            },
+            "description": "No key yet, or the provider refused or could not be reached."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`GET /v1/cloud/providers/{id}/models`.",
+        "tags": [
+          "cloud"
+        ],
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 75000
       }
     },
     "/v1/data/delete-all": {
@@ -19834,7 +21113,7 @@
       "name": "egress"
     },
     {
-      "description": "Cloud request previews, standing grants and the monthly budget: the user sees exactly what would leave before it does (ADR 0047). Needs `admin`; approving, cancelling and creating grants need the desktop app.",
+      "description": "Cloud chat providers, request previews, standing grants and the monthly budget: the user sees exactly what would leave before it does (ADR 0047). Needs `admin`; approving, cancelling and creating grants need the desktop app. API keys are write-only.",
       "name": "cloud"
     },
     {
@@ -19842,7 +21121,7 @@
       "name": "update"
     },
     {
-      "description": "Ask your history, on this Mac only. Needs `chat`; retrieval also needs `read` for screen text and `read_audio` for transcripts (ADR 0026, ADR 0037).",
+      "description": "Ask your history. Needs `chat`; retrieval also needs `read` for screen text and `read_audio` for transcripts (ADR 0026, ADR 0037). Answered on this device unless a session names a cloud provider, which needs `chat_cloud`, a configured provider and Offline mode off (ADR 0047).",
       "name": "chat"
     }
   ],

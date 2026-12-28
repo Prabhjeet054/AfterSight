@@ -140,20 +140,38 @@ pub struct ErrorBody {
     /// Stable next step, on the errors that have one (the chat routes' 409).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<ErrorHint>,
+    /// The stable cloud error code (`cloud_auth`, `cloud_offline`, ...) on
+    /// the cloud provider routes' 409 (P2-13).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 32)]
+    pub cloud_code: Option<&'static str>,
 }
 
 /// Builds a JSON error response. The status comes from the code.
 #[must_use]
 pub fn json_error(code: ErrorCode, message: &'static str) -> Response {
     debug_assert!(!message.is_empty() && message.len() <= MAX_MESSAGE_LEN);
-    (code.status(), Json(ErrorBody { code, message, hint: None })).into_response()
+    (code.status(), Json(ErrorBody { code, message, hint: None, cloud_code: None })).into_response()
+}
+
+/// [`json_error`] with a stable cloud error code.
+#[must_use]
+pub fn json_error_cloud(
+    code: ErrorCode,
+    message: &'static str,
+    cloud_code: &'static str,
+) -> Response {
+    debug_assert!(!message.is_empty() && message.len() <= MAX_MESSAGE_LEN);
+    (code.status(), Json(ErrorBody { code, message, hint: None, cloud_code: Some(cloud_code) }))
+        .into_response()
 }
 
 /// [`json_error`] with a [`ErrorHint`].
 #[must_use]
 pub fn json_error_hint(code: ErrorCode, message: &'static str, hint: ErrorHint) -> Response {
     debug_assert!(!message.is_empty() && message.len() <= MAX_MESSAGE_LEN);
-    (code.status(), Json(ErrorBody { code, message, hint: Some(hint) })).into_response()
+    (code.status(), Json(ErrorBody { code, message, hint: Some(hint), cloud_code: None }))
+        .into_response()
 }
 
 /// `AS-API-400`. Route handlers use this when a body fails validation.

@@ -42,6 +42,7 @@ impl LedgerSink for DbLedger {
                 payload_sha256: Some(record.payload_sha256),
                 approval: Some(record.approval),
                 outcome: record.outcome,
+                private_gateway: record.private_gateway,
             };
             self.0.append_egress_ledger(row).await.map(|_| ()).map_err(|_| LedgerError)
         })

@@ -14,8 +14,9 @@ workspace = true
 # The standard build. `local-only` builds use `--no-default-features
 # --features local-only`, which compiles every cloud provider out (S21).
 default = ["cloud-providers"]
-# Opt-in, redact-first cloud providers (Phase 2, Prompt 13). Empty for now.
-cloud-providers = []
+# Opt-in, redact-first cloud providers (Phase 2, Prompt 13): requests go
+# through the outbound pipeline and the egress broker only.
+cloud-providers = ["dep:aftersight-egress", "dep:rand", "dep:zeroize"]
 # Marks a build with no cloud provider code. Enabling it together with
 # `cloud-providers` is a compile error.
 local-only = []
@@ -30,10 +31,14 @@ aftersight-db = { path = "../aftersight-db" }
 aftersight-embed = { path = "../aftersight-embed" }
 aftersight-scrub = { path = "../aftersight-scrub" }
 aftersight-governor = { path = "../aftersight-governor" }
+# Cloud providers only: the single outbound path (Prompt 11).
+aftersight-egress = { path = "../aftersight-egress", optional = true }
 bytes = "1"
 futures-core = "0.3"
 http = "1"
 http-body-util = "0.1"
+# Cloud providers only: the per-request pseudonym nonce.
+rand = { version = "0.9", optional = true }
 regex = { workspace = true }
 # HTTP/1 client only: no connection pool, no DNS, no proxy, no redirects.
 hyper = { version = "1", features = ["client", "http1"] }
@@ -45,6 +50,8 @@ tokio = { workspace = true }
 tokio-util = { version = "0.7", default-features = false }
 tracing = { workspace = true }
 unicode-normalization = "0.1"
+# Cloud providers only: API keys are wiped on drop.
+zeroize = { version = "1", optional = true }
 
 
 [dev-dependencies]

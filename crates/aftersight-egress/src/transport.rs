@@ -111,6 +111,7 @@ impl Clients {
         trust: &Trust,
         gate: &Arc<Gate>,
         proxy: Option<&ProxyConfig>,
+        time_divisor: u32,
     ) -> Result<Self, EgressError> {
         let tls = tls_config(trust)?;
         let build = |class: PurposeClass| -> Result<reqwest::Client, EgressError> {
@@ -127,7 +128,7 @@ impl Clients {
                 .retry(reqwest::retry::never())
                 .referer(false)
                 .connect_timeout(CONNECT_TIMEOUT)
-                .read_timeout(class.read_timeout())
+                .read_timeout(class.read_timeout() / time_divisor.max(1))
                 // Generic: no user, machine or version details.
                 .user_agent("aftersight")
                 .build()
@@ -197,7 +198,7 @@ mod tests {
     #[test]
     fn the_production_clients_build() {
         let gate = Arc::new(Gate::new(Arc::new(SystemResolver), HashMap::new(), None));
-        assert!(Clients::build(&Trust::Platform, &gate, None).is_ok());
+        assert!(Clients::build(&Trust::Platform, &gate, None, 1).is_ok());
     }
 
     #[test]

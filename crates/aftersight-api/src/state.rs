@@ -64,6 +64,9 @@ pub struct ApiDeps {
     pub egress: Option<Arc<dyn crate::egress_routes::EgressControl>>,
     /// Cloud previews, grants and budget. `None` makes those routes 503.
     pub cloud: Option<Arc<dyn crate::cloud_routes::CloudApprovals>>,
+    /// Cloud chat providers (P2-13). `None` (a local-only build) makes those
+    /// routes 503 and refuses cloud chat sessions.
+    pub cloud_providers: Option<Arc<dyn crate::cloud_provider_routes::CloudProviders>>,
     /// Where the master key is kept (keychain, TPM, DPAPI...). Named by the
     /// doctor's key check. `None` when unknown.
     pub keystore: Option<aftersight_platform::KeyStoreKind>,
@@ -101,6 +104,7 @@ impl ApiDeps {
             updates: None,
             egress: None,
             cloud: None,
+            cloud_providers: None,
             keystore: None,
         }
     }
@@ -155,6 +159,8 @@ pub struct AppState {
     pub egress: Option<Arc<dyn crate::egress_routes::EgressControl>>,
     /// Cloud previews, grants and budget.
     pub cloud: Option<Arc<dyn crate::cloud_routes::CloudApprovals>>,
+    /// Cloud chat providers.
+    pub cloud_providers: Option<Arc<dyn crate::cloud_provider_routes::CloudProviders>>,
     /// Questions per token per minute.
     pub chat_limiter: Arc<Limiter>,
     /// One answer in progress per token id.
@@ -191,6 +197,7 @@ impl AppState {
             updates: deps.updates,
             egress: deps.egress,
             cloud: deps.cloud,
+            cloud_providers: deps.cloud_providers,
             chat_limiter: crate::chat_routes::question_limiter(),
             chat_slots: Arc::new(Mutex::new(HashMap::new())),
             keystore: deps.keystore,

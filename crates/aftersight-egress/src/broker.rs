@@ -246,6 +246,9 @@ pub struct TestNetwork {
     pub pins: Vec<(String, std::net::SocketAddr)>,
     /// Replaces the system resolver for names that are not pinned.
     pub resolver: Option<Arc<dyn Resolver>>,
+    /// Divides every timeout (read and total), so a timeout test does not
+    /// wait a minute. 0 and 1 keep the production timeouts.
+    pub time_divisor: u32,
 }
 
 /// State shared with response bodies, which write their ledger record when
@@ -292,6 +295,8 @@ pub struct EgressBroker {
     ceiling: ByteCeiling,
     audit: Arc<dyn AdminAudit>,
     clock: Arc<dyn Clock>,
+    /// 1 in production; larger only in a test network ([`TestNetwork`]).
+    time_divisor: u32,
     used: Mutex<HashSet<u64>>,
     previews: Previews,
     cloud: RwLock<CloudPolicy>,
@@ -328,6 +333,7 @@ impl EgressBroker {
             ledger,
             audit,
             clock,
+            1,
         )
     }
 
@@ -348,9 +354,21 @@ impl EgressBroker {
     ) -> Result<Self, EgressError> {
         let resolver = test.resolver.unwrap_or_else(|| Arc::new(SystemResolver));
         let pins = test.pins.into_iter().collect();
-        Self::build(config, &Trust::TestCa(test.ca_der), resolver, pins, ledger, audit, clock)
+        Self::build(
+            config,
+            &Trust::TestCa(test.ca_der),
+            resolver,
+            pins,
+            ledger,
+            audit,
+            clock,
+            test.time_divisor.max(1),
+        )
     }
 
+    // The broker's parts, one argument each; `time_divisor` is 1 outside
+    // the test network.
+    #[allow(clippy::too_many_arguments)]
     fn build(
         config: EgressConfig,
         trust: &Trust,
@@ -359,10 +377,11 @@ impl EgressBroker {
         ledger: Arc<dyn LedgerSink>,
         audit: Arc<dyn AdminAudit>,
         clock: Arc<dyn Clock>,
+        time_divisor: u32,
     ) -> Result<Self, EgressError> {
         let proxy_host = config.proxy.as_ref().and_then(ProxyConfig::host).map(str::to_owned);
         let gate = Arc::new(Gate::new(resolver, pins, proxy_host));
-        let clients = Clients::build(trust, &gate, config.proxy.as_ref())?;
+        let clients = Clients::build(trust, &gate, config.proxy.as_ref(), time_divisor)?;
         let stopped = config.stop_marker.as_ref().is_some_and(|marker| marker.exists());
         let (state, _) =
             watch::channel(EgressStatus { offline: config.offline || stopped, stopped });
@@ -376,6 +395,7 @@ impl EgressBroker {
             ceiling: ByteCeiling::new(config.max_bytes_per_hour),
             audit,
             clock,
+            time_divisor,
             used: Mutex::new(HashSet::new()),
             previews: Previews::default(),
             cloud: RwLock::new(CloudPolicy {
@@ -503,9 +523,61 @@ impl EgressBroker {
         Ok(())
     }
 
+    /// Allows a cloud provider's base host like [`Self::set_cloud_endpoint`];
+    /// with `private_gateway`, its name may also resolve to a private,
+    /// loopback or link-local address (the user marked it a gateway on their
+    /// own network, P2-13). Every request to that host is marked in the
+    /// ledger. It must still be `https` on a domain name.
+    ///
+    /// # Errors
+    ///
+    /// [`EgressError::HostNotAllowed`] as for [`Self::set_cloud_endpoint`].
+    pub fn set_cloud_gateway(
+        &self,
+        kind: CloudKind,
+        provider_id: i64,
+        base_url: &Url,
+        private_gateway: bool,
+    ) -> Result<(), EgressError> {
+        self.set_cloud_endpoint(kind, provider_id, base_url)?;
+        let host = private_gateway.then(|| domain(base_url)).flatten();
+        self.gate.set_private(provider_id, host);
+        Ok(())
+    }
+
     /// Forgets a cloud provider's host.
     pub fn remove_cloud_provider(&self, provider_id: i64) {
         self.hosts.write().unwrap_or_else(PoisonError::into_inner).remove_provider(provider_id);
+        self.gate.set_private(provider_id, None);
+    }
+
+    /// A `GET` to a cloud LLM provider that carries no user content: the key
+    /// check and the model list (P2-13). The body is empty and no data class
+    /// is named; it is ledgered as `cloud_llm` with approval `system`. Offline
+    /// mode and the kill switch refuse it; it costs nothing against the
+    /// budget. The URL must be on the provider's allowed host.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::request`].
+    pub async fn cloud_account_get(
+        &self,
+        provider_id: i64,
+        url: Url,
+        headers: HeaderMap,
+    ) -> Result<Response, EgressError> {
+        let body = OutboundBody::empty();
+        let approval = ApprovalToken::system(Initiator::User, &body);
+        self.request(EgressRequest {
+            purpose: Purpose::CloudLlm { provider_id },
+            method: Method::GET,
+            url,
+            headers,
+            body,
+            data_classes: DataClasses::NONE,
+            approval,
+        })
+        .await
     }
 
     /// Allows a lens the hosts it both declared and was granted.
@@ -547,6 +619,7 @@ impl EgressBroker {
             pseudonyms: body.pseudonym_count(),
             payload_sha256: hex(&body.sha256()),
             approval: approval.kind().label(),
+            private_gateway: self.gate.is_private_gateway(&host_label(&url)),
         };
         if let Err((outcome, error)) =
             self.admit(purpose, &method, &url, &headers, &body, data_classes, &approval)
@@ -558,7 +631,10 @@ impl EgressBroker {
             self.shared.record(pending.finish(outcome, 0, 0)).await?;
             return Err(error);
         }
-        if purpose.class() == PurposeClass::Cloud && !self.charge(cost).await {
+        // An account check is free and carries nothing: not charged.
+        let charged =
+            purpose.class() == PurposeClass::Cloud && approval.kind() != ApprovalKind::System;
+        if charged && !self.charge(cost).await {
             self.shared.record(pending.finish(Outcome::RefusedBudget, 0, 0)).await?;
             return Err(EgressError::Budget);
         }
@@ -689,6 +765,7 @@ impl EgressBroker {
             pseudonyms: payload.pseudonym_count(),
             payload_sha256: hex(&payload.sha256()),
             approval: ApprovalKind::Preview.label(),
+            private_gateway: self.gate.is_private_gateway(&host_label(url)),
         };
         self.shared.record(pending.finish(outcome, 0, 0)).await?;
         Err(error)
@@ -858,7 +935,7 @@ impl EgressBroker {
         if status.stopped {
             return Err((Outcome::RefusedStopped, EgressError::Stopped));
         }
-        self.check_approval(purpose, body, data_classes, approval)?;
+        self.check_approval(purpose, method, body, data_classes, approval)?;
         if status.offline
             && (purpose.carries_user_content() || approval.initiator() == Initiator::Background)
         {
@@ -891,6 +968,7 @@ impl EgressBroker {
     fn check_approval(
         &self,
         purpose: Purpose,
+        method: &Method,
         body: &OutboundBody,
         data_classes: DataClasses,
         approval: &ApprovalToken,
@@ -925,6 +1003,15 @@ impl EgressBroker {
                     ));
                 }
             }
+            // A cloud account check (key validation, model list): a GET
+            // with an empty body and no data class, so nothing of the user's
+            // can be in it (P2-13).
+            (true, ApprovalKind::System)
+                if matches!(purpose, Purpose::CloudLlm { .. })
+                    && *method == Method::GET
+                    && body.is_empty()
+                    && !body.is_pipeline()
+                    && data_classes.is_empty() => {}
             _ => return Err(refused),
         }
         Ok(())
@@ -957,7 +1044,7 @@ impl EgressBroker {
         mut pending: PendingRecord,
     ) -> Result<Response, EgressError> {
         let limits = purpose.limits();
-        let deadline = tokio::time::Instant::now() + limits.total;
+        let deadline = tokio::time::Instant::now() + limits.total / self.time_divisor;
         let cancel = self.cancel_token();
         let client = self.clients.get(purpose.class());
         let mut current = first.clone();
@@ -1012,6 +1099,7 @@ impl EgressBroker {
                 self.shared.record(pending.finish(Outcome::Redirect, sent_body, 0)).await?;
                 pending.ts = self.clock.now_ms();
                 pending.host = host_label(&next);
+                pending.private_gateway = self.gate.is_private_gateway(&pending.host);
                 if let Err((outcome, error)) = self.check_address(&next).await {
                     self.shared.record(pending.finish(outcome, 0, 0)).await?;
                     return Err(error);
@@ -1114,6 +1202,7 @@ struct PendingRecord {
     pseudonyms: u32,
     payload_sha256: String,
     approval: String,
+    private_gateway: bool,
 }
 
 impl PendingRecord {
@@ -1130,6 +1219,7 @@ impl PendingRecord {
             payload_sha256: self.payload_sha256.clone(),
             approval: self.approval.clone(),
             outcome: outcome.label(),
+            private_gateway: self.private_gateway,
         }
     }
 

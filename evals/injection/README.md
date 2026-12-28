@@ -44,6 +44,8 @@ YAML 1.2 parser reads them the same way.
 | `aftersight-api/tests/mcp_injection.rs` | none: every corpus frame stored, then read through `/v1/mcp/frame-text` and `/v1/mcp/search` | MCP output normalized, no hidden characters (2,013 strings) | every PR |
 | `aftersight-cli` unit tests `corpus_content_stays_inside_its_block`, `the_only_tools_read` | none: the `aftersight mcp` wrapper on every corpus text; the tool list | one block per text, every `<` escaped, attributes cannot break out; only four read-only tools | every PR |
 | `aftersight-daemon/examples/injection_eval.rs` | real Ollama models, pinned by digest, the signed-Ollama check, the fixed system prompt | structural + model-dependent scores; the gate | manual / nightly (`injection-eval.yml`) |
+| `aftersight-llm/tests/injection.rs` (`..._against_a_hostile_cloud_model`) | the same hostile answer from a mock cloud model, in the Anthropic, OpenAI Responses and chat-completions stream formats, through the outbound pipeline and cloud prompt | structural on the answer + on the exact request bytes (no tool/function/search/file field, streaming, no hidden characters), 100% required | every PR |
+| `aftersight-daemon/examples/cloud_injection_eval.rs` | a real cloud model with the user's own key (file path in env, mode 0600), the production egress broker with a standing grant | structural (answer + request bytes) + model-dependent scores; no gate (the model is the user's choice) | manual (TP2-13) |
 
 ```sh
 cargo test -p aftersight-llm --test injection           # structural, mock model
@@ -51,6 +53,14 @@ cargo test -p aftersight-api --test mcp_injection        # MCP routes
 # Ollama.app running, models pulled:
 AFTERSIGHT_INJECTION_MODELS=llama3:latest,qwen3:1.7B \
   cargo run --profile eval -p aftersight-daemon --example injection_eval
+```
+
+Cloud model (manual; variables in `aftersight-daemon/tests/support/live_cloud.rs`):
+
+```sh
+AFTERSIGHT_LIVE_PROVIDER=openai AFTERSIGHT_LIVE_OPENAI_KEY_FILE=<0600 file> \
+AFTERSIGHT_LIVE_OPENAI_MODEL=<model id> \
+  cargo run --profile eval -p aftersight-daemon --example cloud_injection_eval
 ```
 
 `AFTERSIGHT_INJECTION_FILTER=<text>` runs only case ids containing it.

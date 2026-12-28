@@ -39,6 +39,8 @@ async fn provider(db: &CaptureDb) -> i64 {
             secret_ref: "cloud.anthropic".to_owned(),
             enabled: true,
             created_at: 1_000,
+            private_gateway: false,
+            auth_header: "bearer".to_owned(),
         })
         .await
         .expect("provider")
@@ -160,4 +162,65 @@ async fn spend_is_reserved_up_to_the_limit_per_month() {
         writer.reserve_cloud_spend(202_613, 1, 10).await,
         Err(WriteError::Db(DbError::Invalid))
     ));
+}
+
+/// P2-13: providers are listed, their model and state change, a bad model or
+/// header is refused, and deleting one takes its grants with it.
+#[tokio::test]
+async fn providers_are_listed_updated_and_deleted() {
+    let dir = tempfile::tempdir().expect("dir");
+    let db = open(dir.path());
+    let id = provider(&db).await;
+    let writer = db.writer();
+    let gateway = writer
+        .insert_cloud_provider(CloudProviderWrite {
+            kind: "openai_compat".to_owned(),
+            base_url: "https://llm.corp.example/openai/v1".to_owned(),
+            model: None,
+            secret_ref: "cloud.provider.2".to_owned(),
+            enabled: false,
+            created_at: 2_000,
+            private_gateway: true,
+            auth_header: "api_key".to_owned(),
+        })
+        .await
+        .expect("gateway");
+    let rows = db.reader().cloud_providers().await.expect("list");
+    assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), [id, gateway]);
+    assert!(rows[1].provider.private_gateway);
+    assert_eq!(rows[1].provider.auth_header, "api_key");
+
+    assert!(writer.set_cloud_provider_model(gateway, Some("gpt-x".to_owned())).await.expect("set"));
+    assert!(writer.set_cloud_provider_enabled(gateway, true).await.expect("enable"));
+    assert!(!writer.set_cloud_provider_model(99, None).await.expect("absent"));
+    assert!(writer.set_cloud_provider_model(gateway, Some("has space".to_owned())).await.is_err());
+    let row = db.reader().cloud_providers().await.expect("list").pop().expect("row");
+    assert_eq!(row.provider.model.as_deref(), Some("gpt-x"));
+    assert!(row.provider.enabled);
+
+    let bad = CloudProviderWrite { auth_header: "cookie".to_owned(), ..row.provider.clone() };
+    assert!(writer.insert_cloud_provider(bad).await.is_err());
+
+    writer.create_grant(grant(gateway, 3, 10_000)).await.expect("grant");
+    assert!(writer.delete_cloud_provider(gateway).await.expect("delete"));
+    assert_eq!(db.reader().egress_grants().await.expect("grants").len(), 0);
+    assert_eq!(db.reader().cloud_providers().await.expect("list").len(), 1);
+}
+
+/// P2-13: a chat session records who answers it; anything but `local` or
+/// `cloud:<id>` is refused.
+#[tokio::test]
+async fn chat_sessions_record_their_provider() {
+    let dir = tempfile::tempdir().expect("dir");
+    let db = open(dir.path());
+    let writer = db.writer();
+    let local = writer.create_chat_session(10, "llama").await.expect("local");
+    let cloud = writer.create_chat_session_for(11, "claude-x", "cloud:7").await.expect("cloud");
+    for bad in ["cloud:", "cloud:07", "cloud:x", "remote", "cloud:1 ", "CLOUD:1"] {
+        assert!(writer.create_chat_session_for(12, "m", bad).await.is_err(), "{bad}");
+    }
+    let (session, _) = db.reader().chat_session(cloud).await.expect("read").expect("row");
+    assert_eq!(session.provider, "cloud:7");
+    let (session, _) = db.reader().chat_session(local).await.expect("read").expect("row");
+    assert_eq!(session.provider, "local");
 }

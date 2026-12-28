@@ -100,7 +100,7 @@ pub async fn dispatch(
         RouteId::MergeSpeakers => crate::meeting_routes::merge_speakers(state, request).await,
         RouteId::DeleteSpeaker => crate::meeting_routes::delete_speaker(state, request).await,
         RouteId::ListSpeakers => crate::meeting_routes::list_speakers(state).await,
-        RouteId::CreateChatSession => crate::chat_routes::create_session(state).await,
+        RouteId::CreateChatSession => crate::chat_routes::create_session(state, request).await,
         RouteId::ListChatSessions => crate::chat_routes::list_sessions(state, request).await,
         RouteId::DeleteChatHistory => crate::chat_routes::delete_all(state).await,
         RouteId::ChatSession => crate::chat_routes::get_session(state, request).await,
@@ -127,6 +127,14 @@ pub async fn dispatch(
         | RouteId::CreateGrant
         | RouteId::RevokeGrant
         | RouteId::CloudBudget) => crate::cloud_routes::dispatch(id, state, request).await,
+        id @ (RouteId::ListCloudProviders
+        | RouteId::CreateCloudProvider
+        | RouteId::DeleteCloudProvider
+        | RouteId::SetCloudProviderKey
+        | RouteId::CloudProviderModels
+        | RouteId::SetCloudProviderModel) => {
+            crate::cloud_provider_routes::dispatch(id, state, request).await
+        }
     }
 }
 
