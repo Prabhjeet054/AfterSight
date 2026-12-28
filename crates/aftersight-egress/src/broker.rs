@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use aftersight_config::CloudApproval;
-use aftersight_scrub::outbound::OutboundPayload;
+use aftersight_scrub::outbound::{OutboundAudio, OutboundPayload};
 
 use crate::approval::{ApprovalKind, ApprovalToken, Initiator};
 use crate::body::{DataClasses, OutboundBody};
@@ -229,6 +229,32 @@ impl std::fmt::Debug for CloudRequest {
     }
 }
 
+/// One chunk of a meeting's speech for cloud speech-to-text: see
+/// [`EgressBroker::send_audio`] (P2-14, ADR 0049).
+pub struct CloudAudioRequest {
+    /// `cloud_providers.id` of the speech-to-text provider.
+    pub provider_id: i64,
+    /// `https` on the provider's host.
+    pub url: Url,
+    /// Caller headers (the provider's key, content type).
+    pub headers: HeaderMap,
+    /// What to send. Only the outbound pipeline can build one; it carries
+    /// its meeting.
+    pub audio: OutboundAudio,
+    /// From the provider's price; counted against the monthly budget.
+    pub est_cost_micro_usd: u64,
+}
+
+impl std::fmt::Debug for CloudAudioRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CloudAudioRequest")
+            .field("provider_id", &self.provider_id)
+            .field("audio", &self.audio)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Copy)]
 struct CloudPolicy {
     monthly_budget_usd: u32,
@@ -302,6 +328,9 @@ pub struct EgressBroker {
     cloud: RwLock<CloudPolicy>,
     spend: RwLock<Arc<dyn SpendStore>>,
     grants: RwLock<Option<Arc<dyn GrantStore>>>,
+    /// Meetings opted in to cloud speech-to-text, and the provider each
+    /// chose (P2-14). Nothing else can approve audio.
+    meeting_stt: RwLock<HashMap<i64, i64>>,
 }
 
 impl std::fmt::Debug for EgressBroker {
@@ -404,6 +433,7 @@ impl EgressBroker {
             }),
             spend: RwLock::new(Arc::new(MemorySpend::default())),
             grants: RwLock::new(None),
+            meeting_stt: RwLock::new(HashMap::new()),
         })
     }
 
@@ -545,10 +575,81 @@ impl EgressBroker {
         Ok(())
     }
 
-    /// Forgets a cloud provider's host.
+    /// Forgets a cloud provider's host, and every meeting's opt-in to it.
     pub fn remove_cloud_provider(&self, provider_id: i64) {
         self.hosts.write().unwrap_or_else(PoisonError::into_inner).remove_provider(provider_id);
         self.gate.set_private(provider_id, None);
+        self.meeting_stt
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, provider| *provider != provider_id);
+    }
+
+    /// Opts a meeting in to cloud speech-to-text with one provider, or
+    /// (`None`) out again (P2-14). The opt-in is per meeting; the daemon
+    /// sets it only from the meeting banner, after the consent notice and
+    /// the audio warning, and clears it when the meeting ends.
+    pub fn set_meeting_stt(&self, meeting_id: i64, provider_id: Option<i64>) {
+        let mut meetings = self.meeting_stt.write().unwrap_or_else(PoisonError::into_inner);
+        match provider_id {
+            Some(provider_id) => meetings.insert(meeting_id, provider_id),
+            None => meetings.remove(&meeting_id),
+        };
+    }
+
+    /// The provider a meeting is opted in to, if any.
+    #[must_use]
+    pub fn meeting_stt(&self, meeting_id: i64) -> Option<i64> {
+        self.meeting_stt.read().unwrap_or_else(PoisonError::into_inner).get(&meeting_id).copied()
+    }
+
+    /// Sends one chunk of an opted-in meeting's speech to the provider the
+    /// meeting chose (P2-14, ADR 0049). Audio cannot be redacted and has no
+    /// preview: the per-meeting opt-in is the approval, ledgered as
+    /// `meeting:<id>` with data class audio, the provider and the audio
+    /// length, never content.
+    ///
+    /// Refused, and ledgered, when the kill switch or Offline mode is on,
+    /// when the monthly budget would be passed, or when the meeting is not
+    /// opted in to this provider.
+    ///
+    /// # Errors
+    ///
+    /// [`EgressError::Stopped`], [`EgressError::Offline`],
+    /// [`EgressError::Budget`], [`EgressError::Approval`], or anything
+    /// [`Self::request`] returns.
+    pub async fn send_audio(&self, request: CloudAudioRequest) -> Result<Response, EgressError> {
+        let CloudAudioRequest { provider_id, url, headers, audio, est_cost_micro_usd } = request;
+        let purpose = Purpose::CloudStt { provider_id };
+        let body = OutboundBody::from_audio(&audio);
+        let meeting_id = audio.meeting_id();
+        drop(audio);
+        let refuse =
+            |outcome, error| self.refuse_audio(purpose, meeting_id, &url, &body, outcome, error);
+        let status = self.status();
+        if status.stopped {
+            return refuse(Outcome::RefusedStopped, EgressError::Stopped).await;
+        }
+        if status.offline {
+            return refuse(Outcome::RefusedOffline, EgressError::Offline).await;
+        }
+        if self.meeting_stt(meeting_id) != Some(provider_id) {
+            return refuse(Outcome::RefusedApproval, EgressError::Approval).await;
+        }
+        if !self.budget_allows(est_cost_micro_usd).await {
+            return refuse(Outcome::RefusedBudget, EgressError::Budget).await;
+        }
+        let approval = ApprovalToken::meeting(meeting_id, &body, est_cost_micro_usd);
+        self.request(EgressRequest {
+            purpose,
+            method: Method::POST,
+            url,
+            headers,
+            body,
+            data_classes: DataClasses::AUDIO,
+            approval,
+        })
+        .await
     }
 
     /// A `GET` to a cloud LLM provider that carries no user content: the key
@@ -570,6 +671,33 @@ impl EgressBroker {
         let approval = ApprovalToken::system(Initiator::User, &body);
         self.request(EgressRequest {
             purpose: Purpose::CloudLlm { provider_id },
+            method: Method::GET,
+            url,
+            headers,
+            body,
+            data_classes: DataClasses::NONE,
+            approval,
+        })
+        .await
+    }
+
+    /// [`Self::cloud_account_get`] for a cloud speech-to-text provider:
+    /// the key check (P2-14). Ledgered as `cloud_stt` with approval
+    /// `system`, no data class, nothing sent.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::request`].
+    pub async fn stt_account_get(
+        &self,
+        provider_id: i64,
+        url: Url,
+        headers: HeaderMap,
+    ) -> Result<Response, EgressError> {
+        let body = OutboundBody::empty();
+        let approval = ApprovalToken::system(Initiator::User, &body);
+        self.request(EgressRequest {
+            purpose: Purpose::CloudStt { provider_id },
             method: Method::GET,
             url,
             headers,
@@ -620,6 +748,8 @@ impl EgressBroker {
             payload_sha256: hex(&body.sha256()),
             approval: approval.kind().label(),
             private_gateway: self.gate.is_private_gateway(&host_label(&url)),
+            provider_id: purpose.provider_id(),
+            audio_ms: body.audio_ms(),
         };
         if let Err((outcome, error)) =
             self.admit(purpose, &method, &url, &headers, &body, data_classes, &approval)
@@ -766,6 +896,36 @@ impl EgressBroker {
             payload_sha256: hex(&payload.sha256()),
             approval: ApprovalKind::Preview.label(),
             private_gateway: self.gate.is_private_gateway(&host_label(url)),
+            provider_id: purpose.provider_id(),
+            audio_ms: None,
+        };
+        self.shared.record(pending.finish(outcome, 0, 0)).await?;
+        Err(error)
+    }
+
+    /// Ledgers an audio refusal decided before the meeting approval was
+    /// minted (recorded under the meeting it asked for), and returns `error`.
+    async fn refuse_audio(
+        &self,
+        purpose: Purpose,
+        meeting_id: i64,
+        url: &Url,
+        body: &OutboundBody,
+        outcome: Outcome,
+        error: EgressError,
+    ) -> Result<Response, EgressError> {
+        let pending = PendingRecord {
+            ts: self.clock.now_ms(),
+            purpose: purpose.label(),
+            host: host_label(url),
+            data_classes: DataClasses::AUDIO,
+            redactions: 0,
+            pseudonyms: 0,
+            payload_sha256: hex(&body.sha256()),
+            approval: ApprovalKind::Meeting { meeting_id }.label(),
+            private_gateway: self.gate.is_private_gateway(&host_label(url)),
+            provider_id: purpose.provider_id(),
+            audio_ms: body.audio_ms(),
         };
         self.shared.record(pending.finish(outcome, 0, 0)).await?;
         Err(error)
@@ -776,12 +936,7 @@ impl EgressBroker {
             return None;
         }
         let store = self.grants.read().unwrap_or_else(PoisonError::into_inner).clone()?;
-        let provider_id = match purpose {
-            Purpose::CloudLlm { provider_id } | Purpose::CloudStt { provider_id } => {
-                Some(provider_id)
-            }
-            _ => None,
-        };
+        let provider_id = purpose.provider_id();
         let request = GrantUse {
             purpose: purpose.label(),
             provider_id,
@@ -994,6 +1149,11 @@ impl EgressBroker {
             // User content: a preview or a grant, and a pipeline body with
             // its classes named (an empty body needs none).
             (true, ApprovalKind::Preview | ApprovalKind::Grant { .. }) => {
+                // Audio is never previewed or granted: only a meeting opt-in
+                // sends it (P2-14).
+                if data_classes.contains(DataClasses::AUDIO) || body.audio_ms().is_some() {
+                    return Err(refused);
+                }
                 if !body.is_empty() && (!body.is_pipeline() || data_classes.is_empty()) {
                     return Err((
                         Outcome::RefusedRequest,
@@ -1003,15 +1163,26 @@ impl EgressBroker {
                     ));
                 }
             }
-            // A cloud account check (key validation, model list): a GET
+            // A cloud account check (key validation, model list), for a
+            // chat or a speech-to-text provider (P2-13, P2-14): a GET
             // with an empty body and no data class, so nothing of the user's
             // can be in it (P2-13).
             (true, ApprovalKind::System)
-                if matches!(purpose, Purpose::CloudLlm { .. })
+                if matches!(purpose, Purpose::CloudLlm { .. } | Purpose::CloudStt { .. })
                     && *method == Method::GET
                     && body.is_empty()
                     && !body.is_pipeline()
                     && data_classes.is_empty() => {}
+            // Cloud speech-to-text for an opted-in meeting: a POST of an
+            // audio body from the outbound pipeline, audio its only class,
+            // to the provider the meeting chose (P2-14).
+            (true, ApprovalKind::Meeting { meeting_id })
+                if matches!(purpose, Purpose::CloudStt { provider_id }
+                    if self.meeting_stt(meeting_id) == Some(provider_id))
+                    && *method == Method::POST
+                    && body.is_pipeline()
+                    && body.audio_ms().is_some()
+                    && data_classes == DataClasses::AUDIO => {}
             _ => return Err(refused),
         }
         Ok(())
@@ -1203,6 +1374,8 @@ struct PendingRecord {
     payload_sha256: String,
     approval: String,
     private_gateway: bool,
+    provider_id: Option<i64>,
+    audio_ms: Option<u64>,
 }
 
 impl PendingRecord {
@@ -1220,6 +1393,8 @@ impl PendingRecord {
             approval: self.approval.clone(),
             outcome: outcome.label(),
             private_gateway: self.private_gateway,
+            provider_id: self.provider_id,
+            audio_ms: self.audio_ms,
         }
     }
 

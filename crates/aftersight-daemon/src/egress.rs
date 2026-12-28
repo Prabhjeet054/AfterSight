@@ -43,6 +43,8 @@ impl LedgerSink for DbLedger {
                 approval: Some(record.approval),
                 outcome: record.outcome,
                 private_gateway: record.private_gateway,
+                provider_id: record.provider_id,
+                audio_ms: record.audio_ms,
             };
             self.0.append_egress_ledger(row).await.map(|_| ()).map_err(|_| LedgerError)
         })

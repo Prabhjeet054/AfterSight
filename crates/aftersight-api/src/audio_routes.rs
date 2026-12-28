@@ -226,6 +226,10 @@ pub struct AudioStatus {
     /// The meeting in progress, if the audio runtime is running.
     #[schema(required = true)]
     pub meeting: Option<CurrentMeeting>,
+    /// Cloud speech to text for that meeting (P2-14). `None` without a
+    /// meeting, and always in a local-only build.
+    #[schema(required = true)]
+    pub cloud_stt: Option<crate::meeting_cloud_routes::MeetingCloudStt>,
 }
 
 /// `POST /v1/audio/mode`.
@@ -496,6 +500,7 @@ pub async fn status(state: AppState) -> Response {
         }
         None => None,
     };
+    let cloud_stt = crate::meeting_cloud_routes::current_state(&state, meeting).await;
     Json(AudioStatus {
         enabled: settings.audio.enabled,
         mode: settings.audio.mode,
@@ -507,6 +512,7 @@ pub async fn status(state: AppState) -> Response {
         models,
         consent_window: audio.window(state.clock.now_ms()),
         meeting,
+        cloud_stt,
     })
     .into_response()
 }

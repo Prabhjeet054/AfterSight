@@ -1008,6 +1008,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/v1/meetings/current/cloud-stt": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * The meeting banner's "Transcribe this meeting in the cloud" switch.
+         *     Audited.
+         */
+        readonly post: operations["meetingCloudStt"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/v1/meetings/current/decision": {
         readonly parameters: {
             readonly query?: never;
@@ -1801,6 +1821,7 @@ export interface components {
         };
         /** @description `GET /v1/audio`. */
         readonly AudioStatus: {
+            readonly cloud_stt: components["schemas"]["MeetingCloudStt"] | null;
             readonly consent_window: components["schemas"]["AudioConsentWindow"] | null;
             /** @description `audio.enabled`. */
             readonly enabled: boolean;
@@ -2253,7 +2274,10 @@ export interface components {
              *     `https://<resource>.openai.azure.com/openai/v1`.
              */
             readonly base_url?: string | null;
-            /** @description `anthropic`, `openai` or `openai_compat`. */
+            /**
+             * @description `anthropic`, `openai` or `openai_compat` (chat); `stt_openai` or
+             *     `stt_deepgram` (meeting speech to text, P2-14).
+             */
             readonly kind: string;
             /**
              * @description `openai_compat` only: the host is on the user's own network and may
@@ -2269,7 +2293,10 @@ export interface components {
         };
         /** @description What the settings screen shows about one provider kind. */
         readonly CloudProviderKindInfo: {
-            /** @description `anthropic`, `openai` or `openai_compat`. */
+            /**
+             * @description `anthropic`, `openai`, `openai_compat`, `stt_openai` or
+             *     `stt_deepgram`.
+             */
             readonly kind: string;
             /** @description Display name. */
             readonly name: string;
@@ -2311,7 +2338,10 @@ export interface components {
              * @description `cloud_providers.id`. Chat sessions name it as `cloud:<id>`.
              */
             readonly id: number;
-            /** @description `anthropic`, `openai` or `openai_compat`. */
+            /**
+             * @description `anthropic`, `openai` or `openai_compat` (chat); `stt_openai` or
+             *     `stt_deepgram` (meeting speech to text, P2-14).
+             */
             readonly kind: string;
             /** @description The chosen model, from the provider's list. */
             readonly model?: string | null;
@@ -2410,10 +2440,23 @@ export interface components {
             readonly stt_provider: components["schemas"]["CloudSttProvider"];
         };
         /**
-         * @description Cloud speech-to-text providers. P2-14 adds the chosen providers (at most two).
+         * @description Cloud speech-to-text providers (ADR 0049, at most two at launch). Used
+         *     only for a meeting the user opts in from its banner.
          * @enum {string}
          */
-        readonly CloudSttProvider: "none";
+        readonly CloudSttProvider: "none" | "openai" | "deepgram";
+        /** @description A speech-to-text provider, as the banner names it. */
+        readonly CloudSttProviderInfo: {
+            /**
+             * Format: int64
+             * @description `cloud_providers.id`.
+             */
+            readonly id: number;
+            /** @description `stt_openai` or `stt_deepgram`. */
+            readonly kind: string;
+            /** @description Display name, such as `Deepgram`. */
+            readonly name: string;
+        };
         /** @description `AS-API-409` error body. */
         readonly ConflictError: components["schemas"]["ErrorBody"] & {
             /** @constant */
@@ -4132,6 +4175,48 @@ export interface components {
              * @description Transcript segments stored for it.
              */
             readonly transcripts: number;
+        };
+        /** @description The banner's view of cloud speech to text for the meeting in progress. */
+        readonly MeetingCloudStt: {
+            /** @description It can be turned on now. When false, `unavailable` says why. */
+            readonly available: boolean;
+            /**
+             * @description The consent message to copy while the meeting is sent to the cloud,
+             *     naming the provider.
+             */
+            readonly consent_message: string | null;
+            /** @description This meeting is being transcribed in the cloud. */
+            readonly enabled: boolean;
+            /**
+             * Format: int64
+             * @description The meeting.
+             */
+            readonly meeting: number;
+            readonly provider: components["schemas"]["CloudSttProviderInfo"] | null;
+            /**
+             * @description Why not: `cloud_not_configured`, `cloud_offline`, `cloud_budget`,
+             *     `cloud_no_price` or `consent_required`.
+             */
+            readonly unavailable: string | null;
+            /** @description The warning to show, naming the provider. */
+            readonly warning: string | null;
+            /** @description The one-time warning was acknowledged for this provider. */
+            readonly warning_acknowledged: boolean;
+        };
+        /** @description `POST /v1/meetings/current/cloud-stt`. */
+        readonly MeetingCloudSttRequest: {
+            /** @description On (true) or off (false). */
+            readonly enabled: boolean;
+            /**
+             * Format: int64
+             * @description The meeting the banner shows; refused if another one is in progress.
+             */
+            readonly meeting: number;
+            /**
+             * @description The user read the warning that spoken secrets reach the provider.
+             *     Needed only the first time for each provider.
+             */
+            readonly warning_acknowledged?: boolean;
         };
         /**
          * @description The banner's two choices.
@@ -12118,6 +12203,120 @@ export interface operations {
             };
         };
     };
+    readonly meetingCloudStt: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["MeetingCloudSttRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description Applied. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MeetingCloudStt"];
+                };
+            };
+            /** @description The request is invalid, or it put a token in the query string. */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BadRequestError"];
+                };
+            };
+            /** @description The token is missing, malformed, wrong, or revoked. */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnauthorizedError"];
+                };
+            };
+            /** @description The token's scope is too low, or the Origin is not allowed. */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ForbiddenError"];
+                };
+            };
+            /** @description The request ran past the route deadline. */
+            readonly 408: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TimeoutError"];
+                };
+            };
+            /** @description No meeting, another meeting, or not allowed now: see `cloud_code`. */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConflictError"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PayloadTooLargeError"];
+                };
+            };
+            /** @description TCP only: the content type is not application/json. */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnsupportedMediaTypeError"];
+                };
+            };
+            /** @description TCP only: the Host header is not 127.0.0.1 or localhost. */
+            readonly 421: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MisdirectedError"];
+                };
+            };
+            /** @description The rate limit is exhausted. */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RateLimitedError"];
+                };
+            };
+            /** @description Cloud speech to text is not part of this build. */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+    };
     readonly meetingDecision: {
         readonly parameters: {
             readonly query?: never;
@@ -15846,7 +16045,7 @@ export const chatStreamEventOneOf3EventValues: ReadonlyArray<Extract<FlattenedDe
 export const checkStatusValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["CheckStatus"]> = ["ok", "warn", "fail"];
 export const cloudApprovalValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["CloudApproval"]> = ["preview", "grant"];
 export const cloudLlmProviderValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["CloudLlmProvider"]> = ["none", "anthropic", "openai", "openai_compat"];
-export const cloudSttProviderValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["CloudSttProvider"]> = ["none"];
+export const cloudSttProviderValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["CloudSttProvider"]> = ["none", "openai", "deepgram"];
 export const consentRuleValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["ConsentRule"]> = ["one_party", "all_party"];
 export const doctorCheckIdValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["DoctorCheckId"]> = ["database", "audit_chain", "settings", "keychain", "disk", "screen_recording", "accessibility", "capture", "microphone", "system_audio", "consent_ack", "model_hashes", "ollama", "index_lag", "governor"];
 export const episodeSummariesValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["EpisodeSummaries"]> = ["off", "local"];

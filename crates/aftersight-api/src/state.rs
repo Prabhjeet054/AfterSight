@@ -67,6 +67,9 @@ pub struct ApiDeps {
     /// Cloud chat providers (P2-13). `None` (a local-only build) makes those
     /// routes 503 and refuses cloud chat sessions.
     pub cloud_providers: Option<Arc<dyn crate::cloud_provider_routes::CloudProviders>>,
+    /// Cloud speech to text for the meeting in progress (P2-14). `None` (a
+    /// local-only build) makes its route 503 and hides it from the banner.
+    pub meeting_cloud_stt: Option<crate::meeting_cloud_routes::MeetingCloudSttHandle>,
     /// Where the master key is kept (keychain, TPM, DPAPI...). Named by the
     /// doctor's key check. `None` when unknown.
     pub keystore: Option<aftersight_platform::KeyStoreKind>,
@@ -105,6 +108,7 @@ impl ApiDeps {
             egress: None,
             cloud: None,
             cloud_providers: None,
+            meeting_cloud_stt: None,
             keystore: None,
         }
     }
@@ -161,6 +165,8 @@ pub struct AppState {
     pub cloud: Option<Arc<dyn crate::cloud_routes::CloudApprovals>>,
     /// Cloud chat providers.
     pub cloud_providers: Option<Arc<dyn crate::cloud_provider_routes::CloudProviders>>,
+    /// Cloud speech to text for the meeting in progress.
+    pub meeting_cloud_stt: Option<crate::meeting_cloud_routes::MeetingCloudSttHandle>,
     /// Questions per token per minute.
     pub chat_limiter: Arc<Limiter>,
     /// One answer in progress per token id.
@@ -198,6 +204,7 @@ impl AppState {
             egress: deps.egress,
             cloud: deps.cloud,
             cloud_providers: deps.cloud_providers,
+            meeting_cloud_stt: deps.meeting_cloud_stt,
             chat_limiter: crate::chat_routes::question_limiter(),
             chat_slots: Arc::new(Mutex::new(HashMap::new())),
             keystore: deps.keystore,

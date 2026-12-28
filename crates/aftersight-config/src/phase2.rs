@@ -243,7 +243,8 @@ pub enum CloudLlmProvider {
     OpenaiCompat,
 }
 
-/// Cloud speech-to-text providers. P2-14 adds the chosen providers (at most two).
+/// Cloud speech-to-text providers (ADR 0049, at most two at launch). Used
+/// only for a meeting the user opts in from its banner.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
@@ -251,6 +252,23 @@ pub enum CloudSttProvider {
     /// No cloud speech-to-text.
     #[default]
     None,
+    /// OpenAI's audio transcriptions API.
+    Openai,
+    /// Deepgram's pre-recorded speech-to-text API.
+    Deepgram,
+}
+
+impl CloudSttProvider {
+    /// The `cloud_providers.kind` of the provider: `stt_openai` or
+    /// `stt_deepgram`. `None` for [`Self::None`].
+    #[must_use]
+    pub const fn kind(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::Openai => Some("stt_openai"),
+            Self::Deepgram => Some("stt_deepgram"),
+        }
+    }
 }
 
 /// How a cloud request is approved.

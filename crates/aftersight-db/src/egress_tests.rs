@@ -27,6 +27,8 @@ fn row(i: u64) -> EgressLedgerWrite {
         }),
         outcome: "ok".to_owned(),
         private_gateway: false,
+        provider_id: None,
+        audio_ms: None,
     }
 }
 
@@ -116,7 +118,7 @@ fn a_tampered_row_breaks_the_chain_there() {
             data_classes INTEGER NOT NULL, redaction_count INTEGER NOT NULL,
             pseudonym_count INTEGER NOT NULL, payload_sha256 TEXT, approval TEXT,
             outcome TEXT NOT NULL, prev_hmac BLOB, hmac BLOB NOT NULL,
-            private_gateway INTEGER NOT NULL DEFAULT 0
+            private_gateway INTEGER NOT NULL DEFAULT 0, provider_id INTEGER, audio_ms INTEGER
         );",
     )
     .expect("schema");
@@ -168,4 +170,45 @@ async fn private_gateway_rows_are_marked_and_chained() {
     let mut tampered = rows.clone();
     tampered[1].row.private_gateway = false;
     assert_eq!(verify_egress_chain(&tampered, &key).expect_err("cleared mark").row_id, rows[1].id);
+}
+
+/// P2-14: a cloud STT row records its provider, the audio length and the
+/// meeting approval; all three are in the chain.
+#[tokio::test(flavor = "multi_thread")]
+async fn cloud_stt_rows_carry_provider_audio_length_and_meeting_approval() {
+    let dir = tempfile::tempdir().expect("dir");
+    let master = MasterKey::generate().expect("rng");
+    let db = open(dir.path(), &master);
+    let writer = db.writer();
+    writer.append_egress_ledger(row(0)).await.expect("plain");
+    let stt = EgressLedgerWrite {
+        approval: Some("meeting:12".to_owned()),
+        provider_id: Some(3),
+        audio_ms: Some(29_500),
+        data_classes: 16,
+        ..row(2)
+    };
+    writer.append_egress_ledger(stt).await.expect("stt");
+    assert_eq!(writer.verify_egress_chain().await.expect("verify"), None);
+    let rows = db.reader().egress_ledger(0, i64::MAX, None, 10).await.expect("rows");
+    assert_eq!(rows[1].row.provider_id, Some(3));
+    assert_eq!(rows[1].row.audio_ms, Some(29_500));
+    assert_eq!(rows[1].row.approval.as_deref(), Some("meeting:12"));
+    let key = derive_key(&master, KeyClass::Audit, b"").expect("audit key");
+    for tamper in [
+        |row: &mut EgressLedgerWrite| row.audio_ms = Some(1),
+        |row: &mut EgressLedgerWrite| row.provider_id = None,
+        |row: &mut EgressLedgerWrite| row.approval = Some("meeting:13".to_owned()),
+    ] {
+        let mut tampered = rows.clone();
+        tamper(&mut tampered[1].row);
+        assert_eq!(verify_egress_chain(&tampered, &key).expect_err("tampered").row_id, rows[1].id);
+    }
+    for bad in [
+        EgressLedgerWrite { approval: Some("meeting:".to_owned()), ..row(0) },
+        EgressLedgerWrite { provider_id: Some(0), ..row(0) },
+        EgressLedgerWrite { audio_ms: Some(u64::MAX), ..row(0) },
+    ] {
+        assert!(writer.append_egress_ledger(bad).await.is_err());
+    }
 }

@@ -70,8 +70,8 @@ pub use body::{DataClasses, OutboundBody};
 #[cfg(any(test, feature = "test-network"))]
 pub use broker::TestNetwork;
 pub use broker::{
-    AdminAction, AdminAudit, CloudKind, CloudRequest, EgressBroker, EgressConfig, EgressRequest,
-    EgressStatus, MemoryAudit, Response, DEFAULT_MAX_BYTES_PER_HOUR,
+    AdminAction, AdminAudit, CloudAudioRequest, CloudKind, CloudRequest, EgressBroker,
+    EgressConfig, EgressRequest, EgressStatus, MemoryAudit, Response, DEFAULT_MAX_BYTES_PER_HOUR,
 };
 pub use budget::{month_of, MemorySpend, SpendStore, MICRO_USD_PER_USD};
 pub use error::EgressError;
@@ -91,6 +91,8 @@ pub use bytes::Bytes;
 pub use http::{header, HeaderMap, Method, StatusCode};
 pub use url::Url;
 
+#[cfg(test)]
+mod audio_e2e;
 #[cfg(test)]
 mod e2e;
 #[cfg(test)]

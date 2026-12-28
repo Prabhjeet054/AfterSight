@@ -115,6 +115,7 @@ fn pipeline(bytes: &[u8]) -> OutboundBody {
         bytes: bytes.to_vec().into(),
         redactions: 2,
         pseudonyms: 1,
+        audio_ms: None,
     })
 }
 

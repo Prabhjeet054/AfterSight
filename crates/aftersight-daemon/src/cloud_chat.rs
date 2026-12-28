@@ -13,6 +13,11 @@
 //!   model: the suggestion comes from `data/cloud-providers.toml`.
 //! - Each provider's endpoint is registered with the broker at start and
 //!   when it is added; a private gateway is marked there and in the ledger.
+//! - Speech-to-text providers (`stt_openai`, `stt_deepgram`, P2-14) live in
+//!   the same table and the same secrets store (`cloud.stt.<ms>.<n>`). Their
+//!   key check is their own model list, ledgered `cloud_stt` / `system`;
+//!   their endpoint is registered for `cloud_stt` only. They never answer
+//!   chat: a meeting uses one only once opted in (`crate::cloud_stt`).
 //! - The engine is built per question, so settings, key and model changes
 //!   apply to the next one. It reads history only through `DbHistory`; the
 //!   provider sees the approved payload and nothing else.
@@ -25,6 +30,7 @@ use aftersight_api::{
     CatalogFuture, CloudKeyStored, CloudModelList, CloudProviderCreate, CloudProviderError,
     CloudProviderKindInfo, CloudProviderList, CloudProviderView, CloudProviders,
 };
+use aftersight_audio::cloud::{list_stt_models, SttKey, SttProviderKind};
 use aftersight_config::{CloudCatalog, CloudLlmProvider, PriceTable, Settings};
 use aftersight_core::Clock;
 use aftersight_db::{CloudProviderRow, CloudProviderWrite, DbReader, DbWriter};
@@ -67,9 +73,20 @@ pub(crate) struct DaemonProviders {
 /// Makes each new provider's secret name unique within a millisecond.
 static NEXT_SECRET: AtomicU64 = AtomicU64::new(0);
 
-/// A new provider's key name in `secrets.db`: `cloud.llm.<ms>.<n>`.
-fn new_secret_name(now_ms: i64) -> String {
-    format!("cloud.llm.{now_ms}.{}", NEXT_SECRET.fetch_add(1, Ordering::Relaxed))
+/// A new provider's key name in `secrets.db`: `cloud.llm.<ms>.<n>`, or
+/// `cloud.stt.<ms>.<n>` for speech to text.
+fn new_secret_name(stt: bool, now_ms: i64) -> String {
+    let class = if stt { "stt" } else { "llm" };
+    format!("cloud.{class}.{now_ms}.{}", NEXT_SECRET.fetch_add(1, Ordering::Relaxed))
+}
+
+/// A speech-to-text provider row's kind.
+fn stt_kind(row: &CloudProviderRow) -> Option<SttProviderKind> {
+    SttProviderKind::parse(&row.provider.kind)
+}
+
+fn stt_error(error: aftersight_audio::cloud::CloudSttError) -> CloudProviderError {
+    CloudProviderError::Provider(error.cloud_code())
 }
 
 fn kind_of(row: &CloudProviderRow) -> Result<ProviderKind, CloudProviderError> {
@@ -133,12 +150,8 @@ impl DaemonProviders {
     fn register(&self, row: &CloudProviderRow) -> Result<(), aftersight_egress::EgressError> {
         let url = Url::parse(&row.provider.base_url)
             .map_err(|_| aftersight_egress::EgressError::Config("bad_url"))?;
-        self.deps.broker.set_cloud_gateway(
-            CloudKind::Llm,
-            row.id,
-            &url,
-            row.provider.private_gateway,
-        )
+        let kind = if stt_kind(row).is_some() { CloudKind::Stt } else { CloudKind::Llm };
+        self.deps.broker.set_cloud_gateway(kind, row.id, &url, row.provider.private_gateway)
     }
 
     async fn row(&self, id: i64) -> Result<CloudProviderRow, CloudProviderError> {
@@ -162,6 +175,9 @@ impl DaemonProviders {
     }
 
     fn has_key(&self, row: &CloudProviderRow) -> bool {
+        if stt_kind(row).is_some() {
+            return matches!(self.stt_key(row), Ok(Some(_)));
+        }
         matches!(self.key(row), Ok(Some(_)))
     }
 
@@ -201,8 +217,34 @@ impl DaemonProviders {
         Arc::clone(&self.deps.broker) as Arc<dyn CloudTransport>
     }
 
+    /// A speech-to-text provider's key, from the secrets store.
+    fn stt_key(&self, row: &CloudProviderRow) -> Result<Option<SttKey>, CloudProviderError> {
+        let stored = self
+            .deps
+            .secrets
+            .get(&row.provider.secret_ref)
+            .map_err(|_| CloudProviderError::Unavailable)?;
+        Ok(stored.and_then(|secret| SttKey::new(secret.expose_secret())))
+    }
+
+    /// A speech-to-text provider's model list with `key`.
+    async fn stt_models(
+        &self,
+        row: &CloudProviderRow,
+        kind: SttProviderKind,
+        key: &SttKey,
+    ) -> Result<Vec<String>, CloudProviderError> {
+        list_stt_models(&self.deps.broker, kind, row.id, &row.provider.base_url, key)
+            .await
+            .map_err(stt_error)
+    }
+
     /// The provider's model list with the stored key.
     async fn listed(&self, row: &CloudProviderRow) -> Result<Vec<String>, CloudProviderError> {
+        if let Some(kind) = stt_kind(row) {
+            let key = self.stt_key(row)?.ok_or(CloudProviderError::NotConfigured)?;
+            return self.stt_models(row, kind, &key).await;
+        }
         let key = self.key(row)?.ok_or(CloudProviderError::NotConfigured)?;
         let provider = Self::build(row, key)?;
         list_models(&*provider, &*self.transport()).await.map_err(provider_error)
@@ -211,6 +253,45 @@ impl DaemonProviders {
     fn prices(&self) -> Result<PriceTable, CloudProviderError> {
         PriceTable::load(&self.deps.config_dir)
             .map_err(|_| CloudProviderError::Invalid("prices.toml could not be read"))
+    }
+
+    /// Adds a speech-to-text provider: its public base, no gateway, no
+    /// custom auth header.
+    async fn create_stt(
+        &self,
+        kind: SttProviderKind,
+        request: &CloudProviderCreate,
+    ) -> Result<CloudProviderView, CloudProviderError> {
+        if request.base_url.is_some() || request.private_gateway || request.auth_header.is_some() {
+            return Err(CloudProviderError::Invalid(
+                "only openai_compat takes a base URL, gateway mark or auth header",
+            ));
+        }
+        let base_url = kind.api_base().to_owned();
+        let url = Url::parse(&base_url)
+            .map_err(|_| CloudProviderError::Invalid("the base URL is not a URL"))?;
+        let now = self.deps.clock.now_ms();
+        let id = self
+            .deps
+            .writer
+            .insert_cloud_provider(CloudProviderWrite {
+                kind: kind.label().to_owned(),
+                base_url,
+                model: None,
+                secret_ref: new_secret_name(true, now),
+                enabled: false,
+                created_at: now,
+                private_gateway: false,
+                auth_header: CompatAuth::Bearer.label().to_owned(),
+            })
+            .await
+            .map_err(|_| CloudProviderError::Unavailable)?;
+        if self.deps.broker.set_cloud_gateway(CloudKind::Stt, id, &url, false).is_err() {
+            let _ = self.deps.writer.delete_cloud_provider(id).await;
+            return Err(CloudProviderError::Invalid("the egress broker refused that endpoint"));
+        }
+        let row = self.row(id).await?;
+        Ok(self.view(&row))
     }
 
     /// Names the user gave speakers: replaced with pseudonyms wherever
@@ -262,6 +343,9 @@ impl CloudProviders for DaemonProviders {
         request: CloudProviderCreate,
     ) -> CatalogFuture<'_, Result<CloudProviderView, CloudProviderError>> {
         Box::pin(async move {
+            if let Some(stt) = SttProviderKind::parse(&request.kind) {
+                return self.create_stt(stt, &request).await;
+            }
             let kind = ProviderKind::parse(&request.kind)
                 .ok_or(CloudProviderError::Invalid("unknown provider kind"))?;
             let (base_url, private_gateway, auth_header) = match kind {
@@ -307,7 +391,7 @@ impl CloudProviders for DaemonProviders {
                     base_url,
                     model: None,
                     // Names the key's entry; the key is stored by set_key.
-                    secret_ref: new_secret_name(now),
+                    secret_ref: new_secret_name(false, now),
                     enabled: false,
                     created_at: now,
                     private_gateway,
@@ -356,13 +440,19 @@ impl CloudProviders for DaemonProviders {
         key: Zeroizing<String>,
     ) -> CatalogFuture<'_, Result<CloudKeyStored, CloudProviderError>> {
         Box::pin(async move {
-            let checked = CloudKey::new(&key).ok_or(CloudProviderError::Invalid(
-                "the key is not 8 to 512 printable characters",
-            ))?;
             let row = self.row(id).await?;
-            let provider = Self::build(&row, checked)?;
-            let models =
-                list_models(&*provider, &*self.transport()).await.map_err(provider_error)?;
+            let models = if let Some(kind) = stt_kind(&row) {
+                let checked = SttKey::new(&key).ok_or(CloudProviderError::Invalid(
+                    "the key is not 8 to 512 printable characters",
+                ))?;
+                self.stt_models(&row, kind, &checked).await?
+            } else {
+                let checked = CloudKey::new(&key).ok_or(CloudProviderError::Invalid(
+                    "the key is not 8 to 512 printable characters",
+                ))?;
+                let provider = Self::build(&row, checked)?;
+                list_models(&*provider, &*self.transport()).await.map_err(provider_error)?
+            };
             let trimmed = SecretString::from(key.trim().to_owned());
             self.deps
                 .secrets
@@ -388,9 +478,16 @@ impl CloudProviders for DaemonProviders {
             let row = self.row(id).await?;
             let models = self.listed(&row).await?;
             let table = self.prices()?;
+            let stt = stt_kind(&row).is_some();
             let priced = models
                 .iter()
-                .filter(|model| table.price(&row.provider.kind, model).is_some())
+                .filter(|model| {
+                    if stt {
+                        table.stt_price(&row.provider.kind, model).is_some()
+                    } else {
+                        table.price(&row.provider.kind, model).is_some()
+                    }
+                })
                 .cloned()
                 .collect();
             let suggested = self
@@ -439,6 +536,10 @@ impl CloudProviders for DaemonProviders {
     ) -> CatalogFuture<'_, Result<(Arc<AnswerEngine>, String), CloudProviderError>> {
         Box::pin(async move {
             let row = self.row(id).await?;
+            if stt_kind(&row).is_some() {
+                // Speech to text never answers chat.
+                return Err(CloudProviderError::NotConfigured);
+            }
             let kind = kind_of(&row)?;
             if settings.cloud.llm_provider != setting_for(kind) || !row.provider.enabled {
                 return Err(CloudProviderError::NotConfigured);
@@ -495,9 +596,12 @@ mod tests {
         assert_eq!(setting_for(ProviderKind::Anthropic), CloudLlmProvider::Anthropic);
         assert_eq!(setting_for(ProviderKind::OpenAi), CloudLlmProvider::Openai);
         assert_eq!(setting_for(ProviderKind::OpenAiCompat), CloudLlmProvider::OpenaiCompat);
-        let (a, b) = (new_secret_name(i64::MAX), new_secret_name(i64::MAX));
+        let (a, b) = (new_secret_name(false, i64::MAX), new_secret_name(false, i64::MAX));
         assert_ne!(a, b);
         assert!(aftersight_secrets::validate_name(&a).is_ok(), "{a}");
+        let stt = new_secret_name(true, i64::MAX);
+        assert!(stt.starts_with("cloud.stt.") && stt != a && stt != b);
+        assert!(aftersight_secrets::validate_name(&stt).is_ok(), "{stt}");
     }
 
     const BASE: &str = "https://api.provider.test/v1";

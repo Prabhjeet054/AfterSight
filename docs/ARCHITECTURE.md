@@ -191,12 +191,12 @@ Migration `0004_phase1` (schema version 4) adds these tables to the SQLCipher ca
 | `audio_devices` | id, kind (`mic` / `system`), stable uid hash, display name, last_seen |
 | `audio_segments` | 1-hour retention buckets for audio; `wrapped_key`, `shredded_at` |
 | `audio_chunks` | id, device_id, segment_id, start_ts, end_ts, media_path, codec, vad_speech_ms, meeting_id (nullable) |
-| `transcripts` | id, chunk_id, start_ts, end_ts, text (scrubbed), engine, model_id, avg_logprob, redaction_count |
+| `transcripts` | id, chunk_id, start_ts, end_ts, text (scrubbed), engine (`whisper` / `parakeet`, or `cloud:openai` / `cloud:deepgram` from migration 0014, P2-14), model_id, avg_logprob, redaction_count |
 | `transcript_fts` | FTS5 external-content index over `transcripts.text` |
 | `speakers` | id, label (user-given, scrubbed, nullable), is_self, created_at; from `0006_speakers`: meeting_id, source (`mic` / `system`), scope, ordinal ("Speaker N"), remembered |
 | `speaker_embeddings` | speaker_id, vector (BLOB, inside SQLCipher), source_chunk_id |
 | `diarization_turns` | transcript_id, speaker_id, start_ts, end_ts, confidence |
-| `meetings` | id, app_bundle_id, title (scrubbed), started_at, ended_at, consent_ack_id, detection_reason |
+| `meetings` | id, app_bundle_id, title (scrubbed), started_at, ended_at, consent_ack_id, detection_reason, cloud_stt_provider_id (the speech-to-text provider the user sent this meeting to from its banner, migration 0014, P2-14; kept when switched off, NULL when the provider is deleted) |
 | `consent_acks` | id, kind (`audio_enable` / `meeting_notice`), jurisdiction, text_version, acked_at |
 | `chunks` | id, source (`frame` / `transcript`), source_id (first member), ts (newest member), text (scrubbed, with app and title for a frame), token_count, embedded_at, model_id; from `0007_semantic`: skip (`refused` / `capped`), next_embedded_at |
 | `chunk_members` | chunk_id, source, source_id: every frame or transcript a chunk was made from (`0007_semantic`) |
@@ -325,10 +325,10 @@ Migration `0010_phase2` (P2-03; the plan calls it "0004", but Phase 1 already us
 | `image_vec` † | sqlite-vec virtual table (frame_id INTEGER PRIMARY KEY, embedding float[dim]) |
 | `image_index_state` † | frame_id, model_id, embedded_at, skipped_reason |
 | `suggestions` † | id, kind, created_at, expires_at, title (scrubbed), body (scrubbed), citations (JSON ids), source (`engine` / `lens:<id>`), state (`new` / `seen` / `dismissed` / `snoozed`), snoozed_until, feedback (`useful` / `not_useful`) |
-| `egress_ledger` | id, ts, purpose (`model_download` / `update_check` / `cloud_llm` / `cloud_stt` / `lens:<id>`), host, bytes_out, bytes_in, data_classes (bitmask), redaction_count, pseudonym_count, payload_sha256, approval (`preview` / `grant:<id>` / `system`, NULL when refused before approval), outcome, private_gateway (1 when sent to a provider the user marked as a private gateway, migration 0013; in the chain only when set), prev_hmac, hmac (chained under the audit key, like `audit_log`). Never the payload. |
+| `egress_ledger` | id, ts, purpose (`model_download` / `update_check` / `cloud_llm` / `cloud_stt` / `lens:<id>`), host, bytes_out, bytes_in, data_classes (bitmask), redaction_count, pseudonym_count, payload_sha256, approval (`preview` / `grant:<id>` / `system` / `meeting:<id>` for cloud speech to text of an opted-in meeting, migration 0014; NULL when refused before approval), outcome, private_gateway (1 when sent to a provider the user marked as a private gateway, migration 0013; in the chain only when set), provider_id and audio_ms (the cloud provider, and the milliseconds of audio sent, migration 0014; each in the chain only when set), prev_hmac, hmac (chained under the audit key, like `audit_log`). Never the payload. |
 | `egress_grants` | id, purpose, provider_id, data_classes, max_requests, max_bytes, used_requests, used_bytes, created_at, expires_at (at most 30 days after created_at, enforced by a CHECK), revoked_at |
 | `cloud_spend` | month (`yyyymm`, UTC), micro_usd: estimated cloud spend counted against `cloud.monthly_budget_usd` (migration 0012, P2-12) |
-| `cloud_providers` | id, kind (`anthropic` / `openai` / `openai_compat` / `stt_*`), base_url, model, secret_ref, enabled, created_at, private_gateway, auth_header (`bearer` / `api_key`; the last two from migration 0013, P2-13). The key itself is in `aftersight-secrets` under `secret_ref`, stored only after the provider accepted it (ADR 0047, As built P2-13). |
+| `cloud_providers` | id, kind (`anthropic` / `openai` / `openai_compat` / `stt_*`), base_url, model, secret_ref, enabled, created_at, private_gateway, auth_header (`bearer` / `api_key`; the last two from migration 0013, P2-13), audio_warning_acked_at (`stt_*` only: when the user acknowledged that spoken secrets reach this provider, migration 0014, P2-14). The key itself is in `aftersight-secrets` under `secret_ref`, stored only after the provider accepted it (ADR 0047, As built P2-13). |
 | `lenses` | id (the `LensId` bound into `KeyClass::Lens`), package_id (manifest reverse-DNS id, unique), publisher_key_id (NULL when unsigned), version, manifest (JSON), wasm_sha256, granted_caps (JSON), state (`enabled` / `disabled` / `quarantined`), installed_at, wrapped_key (73 bytes, sealed under the lens root; NULL after uninstall) |
 | `lens_storage` † | lens_id, key, value (encrypted with the per-lens key), source_refs (JSON), updated_at |
 | `lens_runs` | id, lens_id, trigger, started_at, duration_ms, fuel_used, mem_peak, outcome, error_code |

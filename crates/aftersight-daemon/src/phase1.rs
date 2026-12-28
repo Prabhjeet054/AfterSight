@@ -136,6 +136,9 @@ pub(crate) struct AudioHostParts {
     pub backend: Arc<dyn AudioBackend>,
     /// The pause gate's resume count when the host starts.
     pub resumes: u64,
+    /// Cloud speech to text for opted-in meetings (P2-14). `None` in a
+    /// local-only build: every chunk stays local.
+    pub cloud_stt: Option<Arc<dyn aftersight_audio::cloud::CloudSttRouter>>,
 }
 
 /// One tick's inputs from the daemon.
@@ -287,6 +290,7 @@ impl AudioHost {
         let models = self.parts.models.clone();
         let backend = Arc::clone(&self.parts.backend);
         let clock = Arc::clone(&self.parts.clock);
+        let cloud_stt = self.parts.cloud_stt.clone();
         // Chunks a previous run left queued for speech to text (its
         // in-memory queue died with it) go back to pending, so the backfill
         // transcribes them. Before the workers start.
@@ -318,6 +322,7 @@ impl AudioHost {
                     metrics,
                     governor,
                     clock,
+                    cloud_stt,
                 },
                 devices.platform,
                 engines,

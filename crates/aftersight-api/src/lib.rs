@@ -46,6 +46,7 @@ mod http_util;
 mod listen;
 mod mcp_routes;
 mod mcp_wire;
+mod meeting_cloud_routes;
 mod meeting_routes;
 mod middleware;
 mod model_routes;
@@ -128,6 +129,10 @@ pub use mcp_wire::{
     McpTurn, McpWindow, MCP_DEFAULT_LIMIT, MCP_DEFAULT_TRANSCRIPT_CHARS, MCP_DEFAULT_WINDOW_MS,
     MCP_MAX_APP, MCP_MAX_APPS, MCP_MAX_LIMIT, MCP_MAX_MINUTES, MCP_MAX_QUERY, MCP_MAX_SPEAKER,
     MCP_MAX_TEXT_BYTES, MCP_MAX_TITLES, MCP_MAX_TRANSCRIPT_CHARS, MCP_MAX_WINDOW_MS,
+};
+pub use meeting_cloud_routes::{
+    cloud_consent_message, cloud_stt_warning, CloudSttProviderInfo, MeetingCloudStt,
+    MeetingCloudSttControl, MeetingCloudSttError, MeetingCloudSttRequest,
 };
 pub use meeting_routes::{
     ForgetMeetingRequest, Meeting, MeetingDetailBody, MeetingList, MeetingOverride, SpeakerCard,

@@ -113,6 +113,29 @@ pub(crate) fn set_meeting_consent(
     }
 }
 
+/// Records (or clears) the cloud speech-to-text provider the user chose for
+/// a meeting (P2-14).
+pub(crate) fn set_meeting_cloud_stt(
+    conn: &Connection,
+    meeting: MeetingId,
+    provider_id: Option<i64>,
+) -> Result<(), StatementError> {
+    if provider_id.is_some_and(|id| id <= 0) {
+        return Err(invalid());
+    }
+    let changed = conn
+        .execute(
+            "UPDATE meetings SET cloud_stt_provider_id = ?2 WHERE id = ?1",
+            params![meeting.as_raw(), provider_id],
+        )
+        .map_err(|err| statement_error(&err))?;
+    if changed == 1 {
+        Ok(())
+    } else {
+        Err(invalid())
+    }
+}
+
 /// Meetings a crash left open end at their last audio chunk (or at their
 /// start). Returns how many.
 pub(crate) fn close_open_meetings(conn: &Connection) -> Result<u64, StatementError> {
@@ -198,7 +221,7 @@ pub(crate) fn meetings(conn: &Connection, from: i64, to: i64) -> Result<Vec<Meet
     let mut statement = conn
         .prepare(
             "SELECT id, app_bundle_id, title, started_at, ended_at, consent_ack_id,
-                    detection_reason
+                    detection_reason, cloud_stt_provider_id
              FROM meetings
              WHERE started_at < ?2 AND (ended_at IS NULL OR ended_at >= ?1)
              ORDER BY started_at, id",
@@ -214,12 +237,13 @@ pub(crate) fn meetings(conn: &Connection, from: i64, to: i64) -> Result<Vec<Meet
                 row.get::<_, Option<i64>>(4)?,
                 row.get::<_, Option<i64>>(5)?,
                 row.get::<_, String>(6)?,
+                row.get::<_, Option<i64>>(7)?,
             ))
         })
         .map_err(|_| DbError::Operation)?;
     let mut out = Vec::new();
     for row in rows {
-        let (id, app_bundle_id, title, started_at, ended_at, consent_ack_id, reason) =
+        let (id, app_bundle_id, title, started_at, ended_at, consent_ack_id, reason, cloud) =
             row.map_err(|_| DbError::Operation)?;
         out.push(MeetingRow {
             id: MeetingId::from(id),
@@ -229,6 +253,7 @@ pub(crate) fn meetings(conn: &Connection, from: i64, to: i64) -> Result<Vec<Meet
             ended_at,
             consent_ack_id,
             reason: MeetingReason::parse(&reason).ok_or(DbError::Operation)?,
+            cloud_stt_provider_id: cloud,
         });
     }
     Ok(out)

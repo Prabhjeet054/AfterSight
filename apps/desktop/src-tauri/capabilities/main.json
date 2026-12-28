@@ -58,6 +58,7 @@
     "allow-audio-set-meeting-notice",
     "allow-audio-mute",
     "allow-meeting-decision",
+    "allow-meeting-cloud-stt",
     "allow-list-meetings",
     "allow-get-meeting",
     "allow-forget-meeting",

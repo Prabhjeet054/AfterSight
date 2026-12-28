@@ -67,6 +67,7 @@ mod tests {
             code: code.to_owned(),
             message: "m".to_owned(),
             hint: None,
+            cloud_code: None,
         };
         assert_eq!(CommandError::from(api(401, "AS-API-401")).code, "unauthorized");
         assert_eq!(CommandError::from(api(409, "AS-API-409")).code, "needs_confirmation");

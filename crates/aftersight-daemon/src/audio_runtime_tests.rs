@@ -114,6 +114,7 @@ fn rig(mode: AudioMode, devices: Vec<AudioDeviceInfo>) -> Rig {
             metrics: Arc::new(Metrics::new()),
             governor: Governor::standalone(),
             clock: Arc::clone(&clock) as Arc<dyn Clock>,
+            cloud_stt: None,
         },
         AudioPlatform {
             mic_source: Arc::clone(&source) as Arc<dyn aftersight_audio::AudioSource>,

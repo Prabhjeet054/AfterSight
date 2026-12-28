@@ -223,6 +223,8 @@ pub enum RouteId {
     CloudProviderModels,
     /// `PUT /v1/cloud/providers/{id}/model`.
     SetCloudProviderModel,
+    /// `POST /v1/meetings/current/cloud-stt`.
+    MeetingCloudStt,
 }
 
 impl RouteId {
@@ -1020,6 +1022,14 @@ pub const ROUTES: &[RouteSpec] = &[
         scope: Some(Scope::Admin),
         timeout: CLOUD_CHECK_TIMEOUT,
         audit: Some("cloud.provider_model"),
+    },
+    RouteSpec {
+        id: RouteId::MeetingCloudStt,
+        method: &Method::POST,
+        path: "/v1/meetings/current/cloud-stt",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("meeting.cloud_stt"),
     },
 ];
 

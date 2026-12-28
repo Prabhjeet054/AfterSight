@@ -70,7 +70,8 @@ pub use phase2::{
     MAX_BLOCK_LIST_TERM_CHARS, MAX_LOCAL_ONLY_ENTRIES,
 };
 pub use prices::{
-    Price, PriceError, PriceTable, BUNDLED_PRICES, MAX_PRICES_BYTES, MAX_USD_PER_MTOK, PRICES_FILE,
+    Price, PriceError, PriceTable, SttPrice, BUNDLED_PRICES, MAX_PRICES_BYTES, MAX_USD_PER_MINUTE,
+    MAX_USD_PER_MTOK, PRICES_FILE,
 };
 pub use settings::{
     valid_shortcut, ApiSettings, CaptureSettings, McpSettings, Monitors, PrivacySettings,

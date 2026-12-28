@@ -72,14 +72,19 @@ mod tests {
     fn the_bundled_catalog_names_every_provider_with_https_links_and_priced_suggestions() {
         let catalog = CloudCatalog::bundled();
         let kinds: Vec<&str> = catalog.providers().iter().map(|p| p.kind.as_str()).collect();
-        assert_eq!(kinds, ["anthropic", "openai", "openai_compat"]);
+        assert_eq!(kinds, ["anthropic", "openai", "openai_compat", "stt_openai", "stt_deepgram"]);
         let prices = PriceTable::bundled();
         for provider in catalog.providers() {
             for url in &provider.policy_urls {
                 assert!(url.starts_with("https://"), "{url}");
             }
             if let Some(model) = &provider.suggested_model {
-                assert!(prices.price(&provider.kind, model).is_some(), "{model} has no price");
+                let priced = if provider.kind.starts_with("stt_") {
+                    prices.stt_price(&provider.kind, model).is_some()
+                } else {
+                    prices.price(&provider.kind, model).is_some()
+                };
+                assert!(priced, "{model} has no price");
             }
         }
         assert!(catalog.get("openai_compat").expect("compat").suggested_model.is_none());

@@ -441,10 +441,31 @@ export function AudioSetup({
   );
 }
 
+/** Why cloud transcription cannot be turned on now (P2-14). */
+function cloudUnavailable(code: string | null, provider: string): string {
+  switch (code) {
+    case "consent_required":
+      return `Transcribing in the cloud with ${provider} becomes available once the others agreed (Recording OK).`;
+    case "cloud_offline":
+      return "Offline mode is on, so cloud transcription is off.";
+    case "cloud_budget":
+      return "The monthly cloud budget is zero, so cloud transcription is off.";
+    case "cloud_no_price":
+      return "No price is known for the chosen speech-to-text model, so cloud transcription is off.";
+    default:
+      return `To transcribe in the cloud, add ${provider}'s key and model in Settings.`;
+  }
+}
+
 /**
  * The meeting consent notice. Shown, without blocking anything, while a
  * meeting is in progress and audio is on. All-party: the full banner; until
  * "Recording OK" only the user's microphone is kept. One-party: a reminder.
+ *
+ * With a speech-to-text provider set up, it also offers to transcribe this
+ * meeting (only this one) in the cloud (P2-14). The first time for each
+ * provider a warning says that spoken secrets will reach it; while the
+ * meeting is sent, the consent message to copy names the provider.
  */
 export function MeetingBanner() {
   const [status, setStatus] = useAudioStatus(MEETING_POLL_MS);
@@ -452,7 +473,13 @@ export function MeetingBanner() {
   const [dismissed, setDismissed] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [cloudWarning, setCloudWarning] = useState(false);
   const meeting = status?.enabled === true ? status.meeting : null;
+  const cloud = meeting !== null && status?.cloud_stt?.meeting === meeting.id ? status.cloud_stt : null;
+  const cloudProvider = cloud?.provider ?? null;
+  // While this meeting goes to the cloud, the message says where.
+  const consentMessage =
+    cloud?.enabled === true && cloud.consent_message !== null ? cloud.consent_message : (list?.consent_message ?? null);
   const shown = useRef<number | null>(null);
 
   useEffect(() => {
@@ -464,16 +491,16 @@ export function MeetingBanner() {
   }, [meeting]);
 
   const copy = useCallback(async () => {
-    if (list === null) {
+    if (consentMessage === null) {
       return;
     }
     try {
-      await navigator.clipboard.writeText(list.consent_message);
+      await navigator.clipboard.writeText(consentMessage);
       setCopied(true);
     } catch {
       setMessage("The message could not be copied. Select it and copy it yourself.");
     }
-  }, [list]);
+  }, [consentMessage]);
 
   if (status === null || meeting === null || dismissed === meeting.id) {
     return null;
@@ -489,6 +516,17 @@ export function MeetingBanner() {
       } else {
         setStatus({ ...status, meeting: { ...meeting, consented: true } });
       }
+    } catch (error: unknown) {
+      setMessage(describe(error));
+    }
+  };
+
+  const setCloud = async (enabled: boolean, warningAcknowledged: boolean) => {
+    setMessage(null);
+    try {
+      const next = await ipc.meetingCloudStt(meeting.id, enabled, warningAcknowledged);
+      setStatus({ ...status, cloud_stt: next });
+      setCopied(false);
     } catch (error: unknown) {
       setMessage(describe(error));
     }
@@ -510,7 +548,7 @@ export function MeetingBanner() {
             Where you are, everyone must agree before the others are recorded. Ask them, for example
             by pasting this message into the chat:
           </p>
-          {list !== null && <p className="rounded bg-canvas px-3 py-2 text-sm text-fg select-all">{list.consent_message}</p>}
+          {consentMessage !== null && <p className="rounded bg-canvas px-3 py-2 text-sm text-fg select-all">{consentMessage}</p>}
         </>
       ) : (
         <p className="text-sm text-fg-soft">
@@ -519,11 +557,37 @@ export function MeetingBanner() {
             : "This meeting is being recorded. Consider telling the others."}
         </p>
       )}
+      {cloud !== null && cloudProvider !== null && (
+        <p data-testid="cloud-stt-state" className={`text-sm ${cloud.enabled ? "text-fg" : "text-fg-soft"}`}>
+          {cloud.enabled
+            ? `This meeting's speech is being sent to ${cloudProvider.name} to transcribe. Copy the consent message so the others know.`
+            : cloud.available
+              ? `Transcribed on this device. You can have only this meeting transcribed by ${cloudProvider.name} instead.`
+              : cloudUnavailable(cloud.unavailable, cloudProvider.name)}
+        </p>
+      )}
       {message !== null && <Notice tone="error">{message}</Notice>}
       <div className="flex flex-wrap gap-2">
-        <Button onClick={() => void copy()} disabled={list === null}>
+        <Button onClick={() => void copy()} disabled={consentMessage === null}>
           {copied ? "Copied" : "Copy consent message"}
         </Button>
+        {cloud !== null && cloudProvider !== null && !cloud.enabled && (
+          <Button
+            disabled={!cloud.available}
+            onClick={() => {
+              if (cloud.warning_acknowledged) {
+                void setCloud(true, false);
+              } else {
+                setCloudWarning(true);
+              }
+            }}
+          >
+            Transcribe this meeting in the cloud with {cloudProvider.name}
+          </Button>
+        )}
+        {cloud?.enabled === true && (
+          <Button onClick={() => void setCloud(false, false)}>Stop cloud transcription</Button>
+        )}
         {full && (
           <Button variant="primary" onClick={() => void decide("recording_ok")}>
             Recording OK
@@ -543,6 +607,22 @@ export function MeetingBanner() {
           </Button>
         )}
       </div>
+      {cloud !== null && cloudProvider !== null && (
+        <Confirm
+          open={cloudWarning}
+          title={`Send this meeting's audio to ${cloudProvider.name}?`}
+          text={`${cloud.warning ?? ""} Tell the others first, for example: "${cloud.consent_message ?? ""}"`}
+          cancel="Keep it on this device"
+          action={`Send to ${cloudProvider.name}`}
+          onCancel={() => {
+            setCloudWarning(false);
+          }}
+          onConfirm={() => {
+            setCloudWarning(false);
+            void setCloud(true, true);
+          }}
+        />
+      )}
     </section>
   );
 }

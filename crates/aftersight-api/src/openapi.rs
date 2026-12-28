@@ -131,6 +131,7 @@ pub const SCOPE_EXTENSION: &str = "x-aftersight-scope";
         crate::cloud_provider_routes::set_key,
         crate::cloud_provider_routes::models,
         crate::cloud_provider_routes::set_model,
+        crate::meeting_cloud_routes::set_cloud_stt,
     ),
     components(schemas(
         crate::error::ErrorBody,

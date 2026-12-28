@@ -421,6 +421,17 @@
         "additionalProperties": false,
         "description": "`GET /v1/audio`.",
         "properties": {
+          "cloud_stt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MeetingCloudStt",
+                "description": "Cloud speech to text for that meeting (P2-14). `None` without a\nmeeting, and always in a local-only build."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "consent_window": {
             "oneOf": [
               {
@@ -487,7 +498,8 @@
           "recording_possible",
           "models",
           "consent_window",
-          "meeting"
+          "meeting",
+          "cloud_stt"
         ],
         "type": "object"
       },
@@ -1386,8 +1398,8 @@
             ]
           },
           "kind": {
-            "description": "`anthropic`, `openai` or `openai_compat`.",
-            "pattern": "^(anthropic|openai|openai_compat)$",
+            "description": "`anthropic`, `openai` or `openai_compat` (chat); `stt_openai` or\n`stt_deepgram` (meeting speech to text, P2-14).",
+            "pattern": "^(anthropic|openai|openai_compat|stt_openai|stt_deepgram)$",
             "type": "string"
           },
           "private_gateway": {
@@ -1419,7 +1431,7 @@
         "description": "What the settings screen shows about one provider kind.",
         "properties": {
           "kind": {
-            "description": "`anthropic`, `openai` or `openai_compat`.",
+            "description": "`anthropic`, `openai`, `openai_compat`, `stt_openai` or\n`stt_deepgram`.",
             "maxLength": 32,
             "type": "string"
           },
@@ -1510,8 +1522,8 @@
             "type": "integer"
           },
           "kind": {
-            "description": "`anthropic`, `openai` or `openai_compat`.",
-            "pattern": "^(anthropic|openai|openai_compat)$",
+            "description": "`anthropic`, `openai` or `openai_compat` (chat); `stt_openai` or\n`stt_deepgram` (meeting speech to text, P2-14).",
+            "pattern": "^(anthropic|openai|openai_compat|stt_openai|stt_deepgram)$",
             "type": "string"
           },
           "model": {
@@ -1644,11 +1656,41 @@
         "type": "object"
       },
       "CloudSttProvider": {
-        "description": "Cloud speech-to-text providers. P2-14 adds the chosen providers (at most two).",
+        "description": "Cloud speech-to-text providers (ADR 0049, at most two at launch). Used\nonly for a meeting the user opts in from its banner.",
         "enum": [
-          "none"
+          "none",
+          "openai",
+          "deepgram"
         ],
         "type": "string"
+      },
+      "CloudSttProviderInfo": {
+        "additionalProperties": false,
+        "description": "A speech-to-text provider, as the banner names it.",
+        "properties": {
+          "id": {
+            "description": "`cloud_providers.id`.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "kind": {
+            "description": "`stt_openai` or `stt_deepgram`.",
+            "pattern": "^(stt_openai|stt_deepgram)$",
+            "type": "string"
+          },
+          "name": {
+            "description": "Display name, such as `Deepgram`.",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name"
+        ],
+        "type": "object"
       },
       "ConflictError": {
         "allOf": [
@@ -5184,6 +5226,100 @@
           "ended_at",
           "reason",
           "transcripts"
+        ],
+        "type": "object"
+      },
+      "MeetingCloudStt": {
+        "additionalProperties": false,
+        "description": "The banner's view of cloud speech to text for the meeting in progress.",
+        "properties": {
+          "available": {
+            "description": "It can be turned on now. When false, `unavailable` says why.",
+            "type": "boolean"
+          },
+          "consent_message": {
+            "description": "The consent message to copy while the meeting is sent to the cloud,\nnaming the provider.",
+            "maxLength": 512,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "description": "This meeting is being transcribed in the cloud.",
+            "type": "boolean"
+          },
+          "meeting": {
+            "description": "The meeting.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CloudSttProviderInfo",
+                "description": "The provider chosen in settings, if one is set up."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unavailable": {
+            "description": "Why not: `cloud_not_configured`, `cloud_offline`, `cloud_budget`,\n`cloud_no_price` or `consent_required`.",
+            "maxLength": 32,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "warning": {
+            "description": "The warning to show, naming the provider.",
+            "maxLength": 512,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "warning_acknowledged": {
+            "description": "The one-time warning was acknowledged for this provider.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "meeting",
+          "provider",
+          "enabled",
+          "available",
+          "unavailable",
+          "warning_acknowledged",
+          "warning",
+          "consent_message"
+        ],
+        "type": "object"
+      },
+      "MeetingCloudSttRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/meetings/current/cloud-stt`.",
+        "properties": {
+          "enabled": {
+            "description": "On (true) or off (false).",
+            "type": "boolean"
+          },
+          "meeting": {
+            "description": "The meeting the banner shows; refused if another one is in progress.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "warning_acknowledged": {
+            "description": "The user read the warning that spoken secrets reach the provider.\nNeeded only the first time for each provider.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "meeting",
+          "enabled"
         ],
         "type": "object"
       },
@@ -16265,6 +16401,149 @@
         ],
         "x-aftersight-scope": [
           "read_audio"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/meetings/current/cloud-stt": {
+      "post": {
+        "operationId": "meetingCloudStt",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeetingCloudSttRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingCloudStt"
+                }
+              }
+            },
+            "description": "Applied."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            },
+            "description": "No meeting, another meeting, or not allowed now: see `cloud_code`."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "Cloud speech to text is not part of this build."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "The meeting banner's \"Transcribe this meeting in the cloud\" switch.\nAudited.",
+        "tags": [
+          "audio"
+        ],
+        "x-aftersight-audit": "meeting.cloud_stt",
+        "x-aftersight-scope": [
+          "admin"
         ],
         "x-aftersight-timeout-ms": 10000
       }

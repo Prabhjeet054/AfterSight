@@ -102,7 +102,8 @@ macro_rules! meeting_columns {
         "SELECT m.id, m.app_bundle_id, m.title, m.started_at, m.ended_at,
                 m.consent_ack_id, m.detection_reason,
                 (SELECT count(*) FROM audio_chunks c JOIN transcripts t ON t.chunk_id = c.id
-                 WHERE c.meeting_id = m.id)
+                 WHERE c.meeting_id = m.id),
+                m.cloud_stt_provider_id
          FROM meetings m"
     };
 }
@@ -545,6 +546,7 @@ fn meeting_row(row: &Row<'_>) -> rusqlite::Result<(MeetingRow, u64)> {
             ended_at: row.get(4)?,
             consent_ack_id: row.get(5)?,
             reason,
+            cloud_stt_provider_id: row.get(8)?,
         },
         u64::try_from(count).unwrap_or(0),
     ))

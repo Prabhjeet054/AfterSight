@@ -85,6 +85,9 @@ pub(crate) struct AudioDeps {
     pub metrics: Arc<Metrics>,
     pub governor: Arc<Governor>,
     pub clock: Arc<dyn Clock>,
+    /// Cloud speech to text for opted-in meetings (P2-14); `None` keeps
+    /// every chunk local.
+    pub cloud_stt: Option<Arc<dyn aftersight_audio::cloud::CloudSttRouter>>,
 }
 
 /// Opens and closes devices with meetings in `meetings_only` mode.
@@ -174,6 +177,7 @@ impl AudioStack {
             Arc::clone(&deps.governor),
             engines.smallest_stt,
         );
+        pipeline.set_cloud_stt(deps.cloud_stt.clone());
         let mic = MicSupervisor::new(MicParts {
             pipeline: pipeline.clone(),
             platform: platform.mic_platform,

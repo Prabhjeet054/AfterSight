@@ -127,3 +127,80 @@ test("the banner shows for an all-party meeting and Recording OK consents", asyn
   await screen.findByText(/You chose Recording OK/);
   expect(mock.audioAudit).toEqual(["meeting.recording_ok"]);
 });
+
+test("cloud transcription is offered only after Recording OK, warns once, and names the provider", async () => {
+  mock.cloudStt = { provider: { id: 3, kind: "stt_deepgram", name: "Deepgram" }, acknowledged: false, meetings: [] };
+  mock.enableAudioForPreview("US-CA", true);
+  render(<MeetingBanner />);
+  const offer = await screen.findByRole("button", { name: "Transcribe this meeting in the cloud with Deepgram" });
+  expect(offer).toHaveProperty("disabled", true);
+  expect(screen.getByTestId("cloud-stt-state").textContent).toContain("Recording OK");
+  // The local message until then.
+  expect(screen.getByTestId("meeting-banner").textContent).toContain("local note-taker");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Recording OK" }));
+    await Promise.resolve();
+  });
+  await screen.findByText(/You chose Recording OK/);
+  // The banner reloads its status on its next poll; ask now.
+  cleanup();
+  render(<MeetingBanner />);
+  const ready = await screen.findByRole("button", { name: "Transcribe this meeting in the cloud with Deepgram" });
+  await waitFor(() => {
+    expect(ready).toHaveProperty("disabled", false);
+  });
+  fireEvent.click(ready);
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog.textContent).toContain("secrets spoken aloud");
+  expect(dialog.textContent).toContain("sends this call's audio to Deepgram");
+  // Cancelling sends nothing.
+  fireEvent.click(screen.getByRole("button", { name: "Keep it on this device" }));
+  expect(mock.calls.filter((call) => call.command === "meeting_cloud_stt")).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Transcribe this meeting in the cloud with Deepgram" }));
+  await act(async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Send to Deepgram" }));
+    await Promise.resolve();
+  });
+  await screen.findByRole("button", { name: "Stop cloud transcription" });
+  expect(screen.getByTestId("cloud-stt-state").textContent).toContain("being sent to Deepgram");
+  expect(mock.calls.filter((call) => call.command === "meeting_cloud_stt").map((call) => call.args)).toEqual([
+    { meeting: 1, enabled: true, warningAcknowledged: true },
+  ]);
+  // The message to copy now names the provider.
+  let copied = "";
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: (text: string) => {
+        copied = text;
+        return Promise.resolve();
+      },
+    },
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Copy consent message" }));
+    await Promise.resolve();
+  });
+  expect(copied).toContain("Deepgram");
+  // Off again; the next time no warning is needed.
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Stop cloud transcription" }));
+    await Promise.resolve();
+  });
+  const again = await screen.findByRole("button", { name: "Transcribe this meeting in the cloud with Deepgram" });
+  await act(async () => {
+    fireEvent.click(again);
+    await Promise.resolve();
+  });
+  await screen.findByRole("button", { name: "Stop cloud transcription" });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(mock.audioAudit).toEqual(["meeting.recording_ok", "meeting.cloud_stt on", "meeting.cloud_stt off", "meeting.cloud_stt on"]);
+});
+
+test("without a speech-to-text provider the banner offers no cloud transcription", async () => {
+  mock.enableAudioForPreview("US-NY", true);
+  render(<MeetingBanner />);
+  await screen.findByRole("button", { name: "Copy consent message" });
+  expect(screen.queryByRole("button", { name: /in the cloud/ })).toBeNull();
+  expect(screen.queryByTestId("cloud-stt-state")).toBeNull();
+});

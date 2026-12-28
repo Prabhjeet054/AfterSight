@@ -6,6 +6,7 @@ import type {
   AudioGrants,
   AudioMode,
   AudioStatus,
+  MeetingCloudStt,
   Backend,
   Jurisdiction,
   CatalogApp,
@@ -101,6 +102,7 @@ export const MOCK_COMMANDS = [
   "audio_set_meeting_notice",
   "audio_mute",
   "meeting_decision",
+  "meeting_cloud_stt",
   "list_meetings",
   "get_meeting",
   "forget_meeting",
@@ -285,7 +287,7 @@ export class MockDaemon {
       remembered: false,
     },
   ];
-  private audio: Omit<AudioStatus, "recording_possible" | "consent_window" | "rule"> = {
+  private audio: Omit<AudioStatus, "recording_possible" | "consent_window" | "rule" | "cloud_stt"> = {
     enabled: false,
     mode: "meetings_only",
     jurisdiction: "unset",
@@ -295,6 +297,12 @@ export class MockDaemon {
     meeting: null,
   };
   private consentWindow: { jurisdiction: string; mode: AudioMode; expires_at: number } | null = null;
+  /** Cloud speech to text (P2-14): the provider set up, and the meetings sent. */
+  cloudStt: { provider: { id: number; kind: "stt_openai" | "stt_deepgram"; name: string } | null; acknowledged: boolean; meetings: number[] } = {
+    provider: null,
+    acknowledged: false,
+    meetings: [],
+  };
   private grants: AudioGrants = { microphone: "not_determined", system_audio: "not_requested" };
   /** Audited audio changes, like the daemon's audit rows. */
   readonly audioAudit: string[] = [];
@@ -436,6 +444,33 @@ export class MockDaemon {
       rule: this.rule(this.audio.jurisdiction),
       recording_possible: this.audio.enabled && !this.audio.muted,
       consent_window: window === null ? null : { ...window, rule: this.rule(window.jurisdiction) },
+      cloud_stt: this.cloudSttView(),
+    };
+  }
+
+  private cloudSttView(): MeetingCloudStt | null {
+    const meeting = this.audio.meeting;
+    if (meeting === null) {
+      return null;
+    }
+    const provider = this.cloudStt.provider;
+    const unavailable =
+      provider === null ? "cloud_not_configured" : meeting.notice_required && !meeting.consented ? "consent_required" : null;
+    return {
+      meeting: meeting.id,
+      provider,
+      enabled: this.cloudStt.meetings.includes(meeting.id),
+      available: unavailable === null,
+      unavailable,
+      warning_acknowledged: this.cloudStt.acknowledged,
+      warning:
+        provider === null
+          ? null
+          : `Audio cannot be redacted. Everything said in this meeting, including passwords, codes or other secrets spoken aloud, will be sent to ${provider.name}. Only this meeting's speech is sent; Aftersight removes secrets from the transcript it keeps, but not from what ${provider.name} receives.`,
+      consent_message:
+        provider === null
+          ? null
+          : `I'm using a note-taker that sends this call's audio to ${provider.name} to transcribe it. Let me know if you'd prefer I turn it off.`,
     };
   }
 
@@ -563,6 +598,26 @@ export class MockDaemon {
         this.audio = { ...this.audio, meeting: { ...meeting, consented: true } };
         this.audioAudit.push("meeting.recording_ok");
         return { meeting: meeting.id, deleted_chunks: 0, deleted_transcripts: 0, shredded_segments: 0 };
+      }
+      case "meeting_cloud_stt": {
+        const view = this.cloudSttView();
+        if (view === null || view.meeting !== args["meeting"]) {
+          throw new Refusal("needs_confirmation", "No meeting is in progress.");
+        }
+        if (args["enabled"] === true) {
+          if (!view.available) {
+            throw new Refusal("needs_confirmation", "Cloud transcription is not available for this meeting now.");
+          }
+          if (!this.cloudStt.acknowledged && args["warningAcknowledged"] !== true) {
+            throw new Refusal("needs_confirmation", "Acknowledge that spoken secrets reach the provider first.");
+          }
+          this.cloudStt = { ...this.cloudStt, acknowledged: true, meetings: [...this.cloudStt.meetings, view.meeting] };
+          this.audioAudit.push("meeting.cloud_stt on");
+        } else {
+          this.cloudStt = { ...this.cloudStt, meetings: this.cloudStt.meetings.filter((id) => id !== view.meeting) };
+          this.audioAudit.push("meeting.cloud_stt off");
+        }
+        return this.cloudSttView();
       }
       case "set_mute_shortcut": {
         const shortcut = String(args["shortcut"]);

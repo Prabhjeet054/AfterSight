@@ -657,6 +657,15 @@ impl LocalClient {
         self.json(Method::POST, "/v1/meetings/current/decision".to_owned(), body, true).await
     }
 
+    /// `POST /v1/meetings/current/cloud-stt`. Audited (P2-14).
+    pub async fn meeting_cloud_stt(
+        &self,
+        request: crate::MeetingCloudSttRequest,
+    ) -> Result<crate::MeetingCloudStt, ClientError> {
+        let body = to_body(&request)?;
+        self.json(Method::POST, "/v1/meetings/current/cloud-stt".to_owned(), body, true).await
+    }
+
     /// `GET /v1/storage`. Data folder usage against the storage cap.
     pub async fn storage(&self) -> Result<crate::Storage, ClientError> {
         self.json(Method::GET, "/v1/storage".to_owned(), Body::None, true).await

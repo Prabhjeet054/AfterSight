@@ -23,6 +23,7 @@
 //! - Send a value a detector flagged, a source id, or the reverse map.
 //! - Log or format captured text (the types' `Debug` shows sizes only).
 
+mod audio;
 mod detect;
 mod names;
 mod pseudonym;
@@ -37,6 +38,10 @@ use crate::apply::{detector_spans, merge, valid_span};
 use crate::label::{Label, Span};
 use crate::ScrubLevel;
 
+pub use audio::{
+    build_audio, AudioContainer, AudioSource, OutboundAudio, AUDIO_SAMPLE_RATE, MAX_AUDIO_BYTES,
+    SPEECH_PAD_MS,
+};
 pub use pseudonym::{normalize, pseudonym_token, PseudonymKey, PseudonymKind, Rehydrator};
 
 /// Largest payload the builder renders, in bytes. The broker's per-purpose
@@ -53,6 +58,8 @@ pub mod class {
     pub const ENTITY_NAMES: u32 = 4;
     /// Earlier chat turns and the question.
     pub const CHAT_HISTORY: u32 = 8;
+    /// Recorded audio (cloud speech-to-text, P2-14). Cannot be redacted.
+    pub const AUDIO: u32 = 16;
 }
 
 /// Why the builder refused. Codes are stable.
@@ -78,10 +85,13 @@ pub enum OutboundError {
     NotText,
     /// No such context item.
     UnknownItem,
+    /// Audio from outside a meeting. Only an opted-in meeting's speech is
+    /// ever sent (P2-14).
+    AudioOutsideMeeting,
 }
 
 impl OutboundError {
-    /// Stable code: `AS-OUTBOUND-001` to `AS-OUTBOUND-010`.
+    /// Stable code: `AS-OUTBOUND-001` to `AS-OUTBOUND-011`.
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
@@ -95,6 +105,7 @@ impl OutboundError {
             Self::TooLarge => "AS-OUTBOUND-008",
             Self::NotText => "AS-OUTBOUND-009",
             Self::UnknownItem => "AS-OUTBOUND-010",
+            Self::AudioOutsideMeeting => "AS-OUTBOUND-011",
         }
     }
 
@@ -112,6 +123,7 @@ impl OutboundError {
             Self::TooLarge => "the request is too large",
             Self::NotText => "the request is not text",
             Self::UnknownItem => "no such context item",
+            Self::AudioOutsideMeeting => "audio from outside a meeting is never sent",
         }
     }
 }

@@ -61,6 +61,28 @@ Each call uses the production broker (system trust, real DNS, the public-address
 | OpenAI | **not yet run** |
 | OpenAI-compatible | **not yet run** |
 
+### Speech to text (P2-14)
+
+`crates/aftersight-daemon/tests/live_cloud_stt.rs`, the same key-file rule. Give it a 16 kHz mono 16-bit WAV of harmless speech (`say -o <file> --data-format=LEI16@16000 "…"` makes one); the file is sent to the provider.
+
+```sh
+AFTERSIGHT_LIVE_STT_WAV=<wav> AFTERSIGHT_LIVE_STT_EXPECT=<a word in it> \
+AFTERSIGHT_LIVE_DEEPGRAM_KEY_FILE=<file> AFTERSIGHT_LIVE_DEEPGRAM_MODEL=nova-3 \
+  cargo nextest run -p aftersight-daemon --test live_cloud_stt --run-ignored only -E 'test(deepgram)' --no-capture
+# likewise OPENAI with AFTERSIGHT_LIVE_OPENAI_MODEL=gpt-transcribe (test(openai))
+```
+
+Each run goes through the production broker under a meeting opt-in and checks:
+- the key check lists the model;
+- a transcript that contains the expected word;
+- one `ok` ledger row: `cloud_stt`, `meeting:42`, the provider, data class audio, the audio length;
+- a meeting that did not opt in is refused before anything is sent.
+
+| Provider | Result |
+|---|---|
+| OpenAI (speech to text) | **not yet run** |
+| Deepgram | **not yet run** |
+
 ## Residuals (not claimed)
 
 - **Untested against real providers.** No real provider has been called. The wire formats are tested against the documented formats the parsers were written from.

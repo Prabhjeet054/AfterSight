@@ -15,6 +15,8 @@ aftersight-config = { path = "../aftersight-config" }
 aftersight-core = { path = "../aftersight-core" }
 aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-db = { path = "../aftersight-db" }
+# Cloud speech-to-text only (P2-14): the single outbound path.
+aftersight-egress = { path = "../aftersight-egress", optional = true }
 aftersight-fs = { path = "../aftersight-fs" }
 aftersight-governor = { path = "../aftersight-governor" }
 aftersight-models = { path = "../aftersight-models", features = ["onnx"] }
@@ -33,6 +35,8 @@ whisper-rs = { version = "=0.16.0", default-features = false }
 # Resampling to 16 kHz mono. No FFT backend: the sinc resampler needs none.
 rubato = { version = "5", default-features = false }
 sha2 = "0.10"
+# Cloud speech-to-text responses (P2-14).
+serde_json = { workspace = true, optional = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 zeroize = { workspace = true }
@@ -45,6 +49,11 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["coreml"
 whisper-rs = { version = "=0.16.0", default-features = false, features = ["metal"] }
 
 [features]
+# Cloud speech-to-text for opted-in meetings (P2-14, ADR 0049): the OpenAI
+# and Deepgram clients. The daemon turns it on with its own
+# `cloud-providers`; the local-only build leaves it off, so no client is
+# compiled in.
+cloud-providers = ["dep:aftersight-egress", "dep:serde_json"]
 # The conformance suite (`aftersight_audio::conformance`) for backend tests.
 # Only ever enabled from [dev-dependencies].
 conformance = []

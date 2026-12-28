@@ -171,6 +171,18 @@ pub(crate) async fn run(
         Arc::new(SystemClock),
         broker.clone(),
     ))));
+    // Cloud speech to text for opted-in meetings (P2-14): absent from a
+    // local-only build.
+    #[cfg(feature = "cloud-providers")]
+    let cloud_stt_routes = broker
+        .as_ref()
+        .map(|broker| Arc::new(crate::cloud_stt::CloudSttRoutes::new(Arc::clone(broker))));
+    #[cfg(feature = "cloud-providers")]
+    let audio_cloud_stt = cloud_stt_routes
+        .clone()
+        .map(|routes| routes as Arc<dyn aftersight_audio::cloud::CloudSttRouter>);
+    #[cfg(not(feature = "cloud-providers"))]
+    let audio_cloud_stt = None;
     let mut audio = AudioHost::new(
         AudioHostParts {
             data_dir: paths.data_dir().to_path_buf(),
@@ -189,6 +201,7 @@ pub(crate) async fn run(
             clock: Arc::new(SystemClock),
             backend: crate::os::audio_backend(),
             resumes: gate.resumes(),
+            cloud_stt: audio_cloud_stt,
         },
         settings,
     );
@@ -283,6 +296,27 @@ pub(crate) async fn run(
     };
     #[cfg(not(feature = "cloud-providers"))]
     let cloud_providers: Option<Arc<dyn aftersight_api::CloudProviders>> = None;
+    #[cfg(feature = "cloud-providers")]
+    let meeting_cloud_stt = match (broker.as_ref(), cloud_stt_routes) {
+        (Some(broker), Some(routes)) => {
+            Some(Arc::new(crate::cloud_stt::DaemonMeetingCloudStt::new(
+                crate::cloud_stt::MeetingCloudSttDeps {
+                    reader: db.reader().clone(),
+                    writer: writer.clone(),
+                    broker: Arc::clone(broker),
+                    secrets: Arc::clone(&secrets),
+                    settings: settings_handle.clone(),
+                    clock: Arc::new(SystemClock),
+                    config_dir: paths.config_dir().to_path_buf(),
+                    routes,
+                    runtime: tokio::runtime::Handle::current(),
+                },
+            )) as Arc<dyn aftersight_api::MeetingCloudSttControl>)
+        }
+        _ => None,
+    };
+    #[cfg(not(feature = "cloud-providers"))]
+    let meeting_cloud_stt: Option<Arc<dyn aftersight_api::MeetingCloudSttControl>> = None;
     #[cfg(not(target_os = "linux"))]
     #[cfg(not(feature = "cloud-providers"))]
     drop(secrets);
@@ -336,6 +370,7 @@ pub(crate) async fn run(
                 }) as Arc<dyn aftersight_api::CloudApprovals>
             }),
             cloud_providers,
+            meeting_cloud_stt,
             keystore: Some(keystore_kind),
         },
     )

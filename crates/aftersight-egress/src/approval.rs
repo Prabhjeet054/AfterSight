@@ -29,10 +29,17 @@ pub enum ApprovalKind {
         /// `egress_grants.id`.
         grant_id: i64,
     },
+    /// Cloud speech-to-text for a meeting the user opted in from its banner
+    /// (P2-14, ADR 0049). Audio has no preview: the per-meeting choice is
+    /// the approval.
+    Meeting {
+        /// `meetings.id`.
+        meeting_id: i64,
+    },
 }
 
 impl ApprovalKind {
-    /// `system`, `preview` or `grant:<id>`.
+    /// `system`, `preview`, `grant:<id>` or `meeting:<id>`.
     #[must_use]
     pub fn label(self) -> String {
         match self {
@@ -41,6 +48,11 @@ impl ApprovalKind {
             Self::Grant { grant_id } => {
                 let mut label = String::from("grant:");
                 label.push_str(&grant_id.to_string());
+                label
+            }
+            Self::Meeting { meeting_id } => {
+                let mut label = String::from("meeting:");
+                label.push_str(&meeting_id.to_string());
                 label
             }
         }
@@ -100,6 +112,12 @@ impl ApprovalToken {
         Self::mint(ApprovalKind::Grant { grant_id }, Initiator::User, body, cost_micro_usd)
     }
 
+    /// For a meeting opted in to cloud speech-to-text only
+    /// (`crate::EgressBroker::send_audio`).
+    pub(crate) fn meeting(meeting_id: i64, body: &OutboundBody, cost_micro_usd: u64) -> Self {
+        Self::mint(ApprovalKind::Meeting { meeting_id }, Initiator::User, body, cost_micro_usd)
+    }
+
     /// Estimated cost the request counts against the budget.
     pub(crate) fn cost_micro_usd(&self) -> u64 {
         self.cost_micro_usd
@@ -155,6 +173,7 @@ mod tests {
         assert_eq!(ApprovalKind::System.label(), "system");
         assert_eq!(ApprovalKind::Preview.label(), "preview");
         assert_eq!(ApprovalKind::Grant { grant_id: 7 }.label(), "grant:7");
+        assert_eq!(ApprovalKind::Meeting { meeting_id: 12 }.label(), "meeting:12");
     }
 
     #[test]

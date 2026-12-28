@@ -765,6 +765,17 @@ async fn every_operation_matches_the_openapi_document() {
     let decision = "/v1/meetings/current/decision";
     let ok = r#"{"decision":"recording_ok"}"#;
     c.expect(socket, "POST", decision, decision, Some(&audio_control), Some(ok), 200).await;
+    // Cloud speech to text for this meeting (P2-14), and for a meeting that
+    // is no longer the current one.
+    let cloud_stt = "/v1/meetings/current/cloud-stt";
+    let on = r#"{"meeting":3,"enabled":true,"warning_acknowledged":true}"#;
+    let sent =
+        c.expect(socket, "POST", cloud_stt, cloud_stt, Some(&audio_admin), Some(on), 200).await;
+    assert_eq!(sent.body_json()["enabled"], true);
+    let stale = r#"{"meeting":2,"enabled":true,"warning_acknowledged":true}"#;
+    let refused =
+        c.expect(socket, "POST", cloud_stt, cloud_stt, Some(&audio_admin), Some(stale), 409).await;
+    assert_eq!(refused.body_json()["cloud_code"], "meeting_changed");
     let disable = "/v1/audio/disable";
     c.expect(socket, "POST", disable, disable, Some(&audio_admin), Some("{}"), 200).await;
 
@@ -1331,6 +1342,51 @@ fn pointer_for(method: &str, template: &str) -> String {
 /// in progress: enough for each audio operation to answer its success status.
 struct ContractAudio;
 
+/// Accepts every switch for the current meeting.
+struct ContractCloudStt;
+
+impl aftersight_api::MeetingCloudSttControl for ContractCloudStt {
+    fn state(
+        &self,
+        meeting: CurrentMeeting,
+    ) -> CatalogFuture<
+        '_,
+        Result<aftersight_api::MeetingCloudStt, aftersight_api::MeetingCloudSttError>,
+    > {
+        Box::pin(async move { Ok(contract_cloud_stt(meeting.id, false)) })
+    }
+
+    fn set(
+        &self,
+        meeting: CurrentMeeting,
+        enabled: bool,
+        _warning_acknowledged: bool,
+        _actor: Option<aftersight_core::TokenId>,
+    ) -> CatalogFuture<
+        '_,
+        Result<aftersight_api::MeetingCloudStt, aftersight_api::MeetingCloudSttError>,
+    > {
+        Box::pin(async move { Ok(contract_cloud_stt(meeting.id, enabled)) })
+    }
+}
+
+fn contract_cloud_stt(meeting: i64, enabled: bool) -> aftersight_api::MeetingCloudStt {
+    aftersight_api::MeetingCloudStt {
+        meeting,
+        provider: Some(aftersight_api::CloudSttProviderInfo {
+            id: 1,
+            kind: "stt_deepgram".to_owned(),
+            name: "Deepgram".to_owned(),
+        }),
+        enabled,
+        available: true,
+        unavailable: None,
+        warning_acknowledged: true,
+        warning: Some(aftersight_api::cloud_stt_warning("Deepgram")),
+        consent_message: Some(aftersight_api::cloud_consent_message("Deepgram")),
+    }
+}
+
 impl AudioPlatform for ContractAudio {
     fn grants(&self) -> AudioGrants {
         AudioGrants { microphone: MicGrant::Authorized, system_audio: SystemAudioGrant::Requested }
@@ -1754,6 +1810,7 @@ impl World {
         deps.egress = Some(Arc::new(ContractEgress::default()));
         deps.cloud = Some(Arc::new(ContractCloud::default()));
         deps.cloud_providers = Some(Arc::new(ContractProviders::default()));
+        deps.meeting_cloud_stt = Some(Arc::new(ContractCloudStt));
         db.writer()
             .append_egress_ledger(aftersight_db::EgressLedgerWrite {
                 ts: SystemClock.now_ms(),
@@ -1770,6 +1827,8 @@ impl World {
                 approval: Some("system".to_owned()),
                 outcome: "ok".to_owned(),
                 private_gateway: false,
+                provider_id: None,
+                audio_ms: None,
             })
             .await
             .expect("ledger row");

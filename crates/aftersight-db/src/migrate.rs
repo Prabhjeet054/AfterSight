@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-#[cfg(test)]
 use rusqlite::OptionalExtension;
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
@@ -74,6 +73,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "0013_cloud_chat",
         sql: include_str!("../migrations/0013_cloud_chat.sql"),
     },
+    Migration {
+        version: 14,
+        name: "0014_cloud_stt",
+        sql: include_str!("../migrations/0014_cloud_stt.sql"),
+    },
 ];
 
 const MIGRATIONS_TABLE: &str = "
@@ -124,9 +128,31 @@ pub(crate) fn migrate(
         return Ok(());
     }
     conn.execute_batch(SYNC_FULL).map_err(|_| DbError::Operation)?;
+    // The SQLite table-rebuild procedure: foreign keys off (it cannot change
+    // inside a transaction), rebuild, check every key before commit, then
+    // back on. With them on, dropping a parent table deletes its children.
+    let foreign_keys: i64 = conn
+        .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+        .map_err(|_| DbError::Operation)?;
+    conn.execute_batch("PRAGMA foreign_keys = OFF").map_err(|_| DbError::Operation)?;
+    let applied = apply(conn, &pending, app_version, now_ms);
+    if foreign_keys != 0 {
+        conn.execute_batch("PRAGMA foreign_keys = ON").map_err(|_| DbError::Operation)?;
+    }
+    applied?;
+    conn.execute_batch(SYNC_NORMAL).map_err(|_| DbError::Operation)?;
+    Ok(())
+}
+
+fn apply(
+    conn: &mut Connection,
+    pending: &[&Migration],
+    app_version: &str,
+    now_ms: i64,
+) -> Result<(), DbError> {
     let tx = conn.transaction().map_err(|_| DbError::Operation)?;
     tx.execute_batch(MIGRATIONS_TABLE).map_err(|_| DbError::Operation)?;
-    for migration in pending {
+    for migration in pending.iter().copied() {
         tx.execute_batch(migration.sql).map_err(|_| DbError::Operation)?;
         if table_exists(&tx, "schema_meta")? {
             tx.execute(
@@ -144,9 +170,15 @@ pub(crate) fn migrate(
         )
         .map_err(|_| DbError::Operation)?;
     }
-    tx.commit().map_err(|_| DbError::Operation)?;
-    conn.execute_batch(SYNC_NORMAL).map_err(|_| DbError::Operation)?;
-    Ok(())
+    // A rebuild must leave every foreign key whole.
+    let broken: Option<String> = tx
+        .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
+        .optional()
+        .map_err(|_| DbError::Operation)?;
+    if broken.is_some() {
+        return Err(DbError::Operation);
+    }
+    tx.commit().map_err(|_| DbError::Operation)
 }
 
 fn pending<'a>(

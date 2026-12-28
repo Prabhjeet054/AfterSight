@@ -28,10 +28,10 @@
 //! when backfill is allowed; under thermal pressure the smallest installed
 //! model transcribes, when one was given.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -41,6 +41,7 @@ use aftersight_scrub::ScrubLevel;
 use tokio::sync::broadcast;
 
 use crate::chunker::{Chunker, SpeechChunk};
+use crate::cloud::{CloudSttRouter, CloudTranscriber};
 use crate::error::AudioError;
 use crate::event::{AudioEvent, DeviceChange};
 use crate::gate::AudioGate;
@@ -167,6 +168,11 @@ pub struct AudioStats {
     pub governor_deferred: AtomicU64,
     /// Chunks transcribed with the smallest installed model (thermal).
     pub smallest_model: AtomicU64,
+    /// Chunks of an opted-in meeting transcribed in the cloud (P2-14).
+    pub cloud_transcribed: AtomicU64,
+    /// Cloud transcriptions that failed; each chunk went back to the local
+    /// engine through the backfill.
+    pub cloud_failed: AtomicU64,
 }
 
 fn bump(counter: &AtomicU64) {
@@ -214,6 +220,21 @@ struct Inner {
     smallest_stt: Option<Arc<dyn SttEngine>>,
     /// The smallest model has been used since the preferred one last ran.
     smallest_in_use: AtomicBool,
+    /// Cloud speech-to-text for opted-in meetings (P2-14); `None` (the
+    /// default, and always in the local-only build) keeps every chunk local.
+    cloud: RwLock<Option<Arc<dyn CloudSttRouter>>>,
+    /// Chunks a cloud attempt failed for: the local engine takes them, and
+    /// no cloud provider sees them again.
+    cloud_failed: Mutex<HashSet<AudioChunkId>>,
+}
+
+/// One speech-to-text attempt and the engine that made it.
+struct SttRun {
+    result: Result<Vec<crate::types::TranscriptSegment>, AudioError>,
+    /// A cloud client ran it (P2-14).
+    cloud: bool,
+    engine_name: &'static str,
+    model_id: String,
 }
 
 /// The audio pipeline for every started device.
@@ -281,6 +302,8 @@ impl AudioPipeline {
                 governor,
                 smallest_stt,
                 smallest_in_use: AtomicBool::new(false),
+                cloud: RwLock::new(None),
+                cloud_failed: Mutex::new(HashSet::new()),
             }),
         }
     }
@@ -292,6 +315,29 @@ impl AudioPipeline {
     pub fn set_meeting(&self, meeting: Option<MeetingId>) {
         *lock(&self.inner.meeting) = meeting;
         self.inner.governor.set_meeting_active(meeting.is_some());
+    }
+
+    /// Sets (or, with `None`, removes) the cloud speech-to-text router
+    /// (P2-14). Only chunks of a meeting it names a client for go to the
+    /// cloud; everything else stays local.
+    pub fn set_cloud_stt(&self, router: Option<Arc<dyn CloudSttRouter>>) {
+        *self.inner.cloud.write().unwrap_or_else(PoisonError::into_inner) = router;
+    }
+
+    /// The cloud client for this chunk: only for a chunk of an opted-in
+    /// meeting, recorded after the opt-in, that no cloud attempt has failed
+    /// for.
+    fn cloud_for(
+        &self,
+        id: AudioChunkId,
+        chunk: &AudioChunk16k,
+    ) -> Option<Arc<dyn CloudTranscriber>> {
+        let meeting = chunk.meeting?;
+        if lock(&self.inner.cloud_failed).contains(&id) {
+            return None;
+        }
+        let router = self.inner.cloud.read().unwrap_or_else(PoisonError::into_inner).clone()?;
+        router.for_chunk(meeting, chunk.start_ts)
     }
 
     /// Subscribes to events. Slow subscribers lag; the pipeline never waits.
@@ -653,6 +699,41 @@ impl AudioPipeline {
         }
     }
 
+    /// Speech to text for one chunk: the cloud client for a chunk of an
+    /// opted-in meeting (P2-14), else the local engine.
+    fn run_stt(&self, id: AudioChunkId, chunk: &AudioChunk16k, deadline: Instant) -> SttRun {
+        let options = &self.inner.parts.config.stt_options;
+        if let Some(cloud) = self.cloud_for(id, chunk) {
+            let result = cloud.transcribe(id, chunk, options, deadline);
+            return SttRun {
+                result,
+                cloud: true,
+                engine_name: cloud.name(),
+                model_id: cloud.model_id(),
+            };
+        }
+        let engine = Arc::clone(self.engine());
+        let result = engine.transcribe(chunk, options, deadline);
+        SttRun { result, cloud: false, engine_name: engine.name(), model_id: engine.model_id() }
+    }
+
+    /// A failed attempt: counted, and the chunk goes back to
+    /// `transcribe_pending` (queued or claimed by the backfill, either way).
+    /// After a cloud failure the local engine takes it; no cloud provider
+    /// sees it again (P2-14).
+    fn stt_failed(&self, id: AudioChunkId, cloud: bool, error: AudioError) {
+        let stats = &self.inner.stats;
+        if cloud {
+            lock(&self.inner.cloud_failed).insert(id);
+            bump(&stats.cloud_failed);
+        }
+        bump(&stats.stt_failed);
+        if error == AudioError::Timeout {
+            bump(&stats.stt_timeouts);
+        }
+        self.defer(id);
+    }
+
     fn transcribe(
         &self,
         id: AudioChunkId,
@@ -666,20 +747,13 @@ impl AudioPipeline {
             chunk.duration_ms().max(250) * u64::from(parts.config.stt_deadline_factor.max(1)),
         );
         let deadline = Instant::now() + budget;
-        let engine = Arc::clone(self.engine());
-        let result = engine.transcribe(chunk, &parts.config.stt_options, deadline);
+        let SttRun { result, cloud, engine_name, model_id } = self.run_stt(id, chunk, deadline);
         // Diarization takes its own permit: give the cores back first.
         drop(permit);
         let segments = match result {
             Ok(segments) => segments,
             Err(error) => {
-                bump(&stats.stt_failed);
-                if error == AudioError::Timeout {
-                    bump(&stats.stt_timeouts);
-                }
-                // Queued or claimed by the backfill: either way it goes back
-                // to `transcribe_pending`.
-                self.defer(id);
+                self.stt_failed(id, cloud, error);
                 return false;
             }
         };
@@ -734,13 +808,22 @@ impl AudioPipeline {
             chunk: id,
             segments,
             speakers: assignment.speakers,
-            engine: engine.name(),
-            model_id: engine.model_id(),
+            engine: engine_name,
+            model_id,
         };
         if parts.store.store_transcript(&transcript).is_err() {
+            if cloud {
+                // Sent once already: not sent again.
+                lock(&self.inner.cloud_failed).insert(id);
+            }
             bump(&stats.stt_failed);
             self.defer(id);
             return false;
+        }
+        if cloud {
+            bump(&stats.cloud_transcribed);
+        } else {
+            lock(&self.inner.cloud_failed).remove(&id);
         }
         {
             let mut tails = lock(&self.inner.tails);

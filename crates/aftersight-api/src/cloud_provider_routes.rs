@@ -16,6 +16,11 @@
 //!   chosen from the provider's own list; nothing in code names one.
 //! - `DELETE /v1/cloud/providers/{id}`: the provider, its key and grants.
 //!
+//! The same routes hold the speech-to-text providers (`stt_openai`,
+//! `stt_deepgram`, P2-14): their key check is their own model list, ledgered
+//! as `cloud_stt` / `system`, and a meeting uses one only after the user
+//! opts that meeting in from its banner (`/v1/meetings/current/cloud-stt`).
+//!
 //! All admin. In a local-only build the daemon supplies no backend and
 //! every route answers 503 `cloud providers are not part of this build`.
 #![allow(clippy::result_large_err)]
@@ -45,8 +50,9 @@ pub struct CloudProviderView {
     /// `cloud_providers.id`. Chat sessions name it as `cloud:<id>`.
     #[schema(minimum = 1)]
     pub id: i64,
-    /// `anthropic`, `openai` or `openai_compat`.
-    #[schema(pattern = "^(anthropic|openai|openai_compat)$")]
+    /// `anthropic`, `openai` or `openai_compat` (chat); `stt_openai` or
+    /// `stt_deepgram` (meeting speech to text, P2-14).
+    #[schema(pattern = "^(anthropic|openai|openai_compat|stt_openai|stt_deepgram)$")]
     pub kind: String,
     /// `https` base URL requests go to.
     #[schema(max_length = 2048)]
@@ -71,7 +77,8 @@ pub struct CloudProviderView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CloudProviderKindInfo {
-    /// `anthropic`, `openai` or `openai_compat`.
+    /// `anthropic`, `openai`, `openai_compat`, `stt_openai` or
+    /// `stt_deepgram`.
     #[schema(max_length = 32)]
     pub kind: String,
     /// Display name.
@@ -100,8 +107,9 @@ pub struct CloudProviderList {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CloudProviderCreate {
-    /// `anthropic`, `openai` or `openai_compat`.
-    #[schema(pattern = "^(anthropic|openai|openai_compat)$")]
+    /// `anthropic`, `openai` or `openai_compat` (chat); `stt_openai` or
+    /// `stt_deepgram` (meeting speech to text, P2-14).
+    #[schema(pattern = "^(anthropic|openai|openai_compat|stt_openai|stt_deepgram)$")]
     pub kind: String,
     /// `openai_compat` only (required there): the `https` base URL, such as
     /// `https://<resource>.openai.azure.com/openai/v1`.

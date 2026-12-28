@@ -156,6 +156,7 @@ dependencies = [
  "aftersight-config",
  "aftersight-core",
  "aftersight-fs",
+ "aftersight-scrub",
  "bytes",
  "http",
  "reqwest",
@@ -288,9 +289,11 @@ version = "0.2.0"
 dependencies = [
  "aftersight-config",
  "aftersight-core",
+ "hmac 0.12.1",
  "regex",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]

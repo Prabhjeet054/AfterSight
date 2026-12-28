@@ -131,6 +131,8 @@ mod audio_tests;
 #[cfg(test)]
 mod chat_tests;
 #[cfg(test)]
+mod cloud_stt_schema_tests;
+#[cfg(test)]
 mod cloud_tests;
 #[cfg(test)]
 mod egress_tests;

@@ -224,3 +224,56 @@ async fn chat_sessions_record_their_provider() {
     let (session, _) = db.reader().chat_session(local).await.expect("read").expect("row");
     assert_eq!(session.provider, "local");
 }
+
+/// P2-14: the one-time audio warning is kept per speech-to-text provider
+/// (first time wins), and a meeting records the provider it was sent to;
+/// deleting the provider clears the meeting's mark, not the meeting.
+#[tokio::test(flavor = "multi_thread")]
+async fn audio_warning_and_meeting_cloud_stt_are_recorded() {
+    let dir = tempfile::tempdir().expect("dir");
+    let db = open(dir.path());
+    let writer = db.writer();
+    let chat = provider(&db).await;
+    let stt = writer
+        .insert_cloud_provider(CloudProviderWrite {
+            kind: "stt_deepgram".to_owned(),
+            base_url: "https://api.deepgram.com/v1".to_owned(),
+            model: Some("nova-3".to_owned()),
+            secret_ref: "cloud.stt.1".to_owned(),
+            enabled: true,
+            created_at: 1_000,
+            private_gateway: false,
+            auth_header: "bearer".to_owned(),
+        })
+        .await
+        .expect("stt provider");
+    assert!(writer.ack_cloud_audio_warning(stt, 5_000).await.expect("ack"));
+    assert!(writer.ack_cloud_audio_warning(stt, 9_000).await.expect("again"));
+    assert!(
+        !writer.ack_cloud_audio_warning(chat, 5_000).await.expect("chat"),
+        "not an STT provider"
+    );
+    let rows = db.reader().cloud_providers().await.expect("rows");
+    let acked = |id| rows.iter().find(|row| row.id == id).expect("row").audio_warning_acked_at;
+    assert_eq!(acked(stt), Some(5_000));
+    assert_eq!(acked(chat), None);
+
+    let meeting = writer
+        .start_meeting(crate::MeetingStart {
+            app_bundle_id: None,
+            title: None,
+            started_at: 2_000,
+            reason: crate::MeetingReason::Manual,
+            consent_ack_id: None,
+        })
+        .await
+        .expect("meeting");
+    writer.set_meeting_cloud_stt(meeting, Some(stt)).await.expect("mark");
+    assert!(writer.set_meeting_cloud_stt(meeting, Some(0)).await.is_err());
+    let meetings = db.reader().meetings(0, i64::MAX).await.expect("meetings");
+    assert_eq!(meetings[0].cloud_stt_provider_id, Some(stt));
+    assert!(writer.delete_cloud_provider(stt).await.expect("delete"));
+    let meetings = db.reader().meetings(0, i64::MAX).await.expect("meetings");
+    assert_eq!(meetings.len(), 1);
+    assert_eq!(meetings[0].cloud_stt_provider_id, None);
+}

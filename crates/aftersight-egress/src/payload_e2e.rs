@@ -479,7 +479,7 @@ async fn account_checks_carry_nothing_and_are_ledgered_as_system() {
         .broker
         .request(EgressRequest {
             purpose: Purpose::CloudStt { provider_id: PROVIDER },
-            method: http::Method::GET,
+            method: http::Method::POST,
             url: url.clone(),
             headers: HeaderMap::new(),
             body,

@@ -52,6 +52,7 @@ const COMMANDS: &[&str] = &[
     "audio_set_meeting_notice",
     "audio_mute",
     "meeting_decision",
+    "meeting_cloud_stt",
     "list_meetings",
     "get_meeting",
     "forget_meeting",

@@ -111,6 +111,8 @@ pub(crate) struct PipelinePayload {
     pub(crate) bytes: Bytes,
     pub(crate) redactions: u32,
     pub(crate) pseudonyms: u32,
+    /// Milliseconds of audio, for an audio payload (P2-14).
+    pub(crate) audio_ms: Option<u64>,
 }
 
 impl OutboundBody {
@@ -137,7 +139,28 @@ impl OutboundBody {
             bytes: Bytes::copy_from_slice(payload.bytes()),
             redactions: payload.redaction_count(),
             pseudonyms: payload.pseudonym_count(),
+            audio_ms: None,
         })
+    }
+
+    /// The exact bytes of an audio payload the outbound pipeline built
+    /// (P2-14). Nothing in audio can be redacted.
+    pub(crate) fn from_audio(audio: &aftersight_scrub::outbound::OutboundAudio) -> Self {
+        Self::from_pipeline(PipelinePayload {
+            bytes: Bytes::copy_from_slice(audio.bytes()),
+            redactions: 0,
+            pseudonyms: 0,
+            audio_ms: Some(audio.audio_ms()),
+        })
+    }
+
+    /// Milliseconds of audio, for an audio payload; `None` otherwise.
+    #[must_use]
+    pub fn audio_ms(&self) -> Option<u64> {
+        match &self.repr {
+            Repr::Pipeline(payload) => payload.audio_ms,
+            Repr::Empty | Repr::NoUserContent(_) => None,
+        }
     }
 
     /// Body length in bytes.

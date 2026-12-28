@@ -130,6 +130,10 @@ pub struct LedgerRecord {
     pub outcome: String,
     /// The host is a cloud provider the user marked as a private gateway.
     pub private_gateway: bool,
+    /// `cloud_providers.id`, for a cloud purpose (P2-14).
+    pub provider_id: Option<i64>,
+    /// Milliseconds of audio sent, for cloud speech-to-text (P2-14).
+    pub audio_ms: Option<u64>,
 }
 
 /// Field values are metadata, never content; shown in full.
@@ -146,6 +150,8 @@ impl fmt::Debug for LedgerRecord {
             .field("approval", &self.approval)
             .field("outcome", &self.outcome)
             .field("private_gateway", &self.private_gateway)
+            .field("provider_id", &self.provider_id)
+            .field("audio_ms", &self.audio_ms)
             .finish_non_exhaustive()
     }
 }

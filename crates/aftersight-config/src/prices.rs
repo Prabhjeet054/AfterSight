@@ -9,6 +9,9 @@
 //!
 //! The estimate is an upper-leaning guess: one token per three bytes of
 //! input, plus the request's output limit at the output price, rounded up.
+//!
+//! Cloud speech-to-text (ADR 0049) is priced per minute of audio sent
+//! (`[[stt_price]]`), rounded up to the next micro-dollar.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -38,12 +41,29 @@ pub struct Price {
     pub output_usd_per_mtok: f64,
 }
 
+/// One speech-to-text provider and model's price.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SttPrice {
+    /// `cloud_providers.kind`, such as `stt_deepgram`.
+    pub provider: String,
+    /// The provider's model id.
+    pub model: String,
+    /// Dollars per minute of audio.
+    pub usd_per_minute: f64,
+}
+
+/// Highest speech-to-text price accepted, dollars per minute.
+pub const MAX_USD_PER_MINUTE: f64 = 100.0;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
     schema_version: u32,
     #[serde(default)]
     price: Vec<Price>,
+    #[serde(default)]
+    stt_price: Vec<SttPrice>,
 }
 
 /// Why a table was not read.
@@ -76,9 +96,10 @@ impl PriceError {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PriceTable {
     prices: BTreeMap<(String, String), Price>,
+    stt: BTreeMap<(String, String), SttPrice>,
 }
 
-fn parse(text: &str) -> Result<Vec<Price>, PriceError> {
+fn parse(text: &str) -> Result<File, PriceError> {
     let file: File = toml::from_str(text).map_err(|_| PriceError::Invalid)?;
     if file.schema_version != 1 {
         return Err(PriceError::Invalid);
@@ -92,7 +113,15 @@ fn parse(text: &str) -> Result<Vec<Price>, PriceError> {
     }) {
         return Err(PriceError::OutOfRange);
     }
-    Ok(file.price)
+    if file.stt_price.iter().any(|price| {
+        !(price.usd_per_minute.is_finite()
+            && (0.0..=MAX_USD_PER_MINUTE).contains(&price.usd_per_minute))
+            || price.provider.trim().is_empty()
+            || price.model.trim().is_empty()
+    }) {
+        return Err(PriceError::OutOfRange);
+    }
+    Ok(file)
 }
 
 impl PriceTable {
@@ -104,7 +133,9 @@ impl PriceTable {
     #[must_use]
     pub fn bundled() -> Self {
         let mut table = Self::default();
-        table.merge(parse(BUNDLED_PRICES).unwrap_or_default());
+        if let Ok(file) = parse(BUNDLED_PRICES) {
+            table.merge(file);
+        }
         table
     }
 
@@ -140,10 +171,45 @@ impl PriceTable {
         Ok(table)
     }
 
-    fn merge(&mut self, prices: Vec<Price>) {
-        for price in prices {
+    fn merge(&mut self, file: File) {
+        for price in file.price {
             self.prices.insert((price.provider.clone(), price.model.clone()), price);
         }
+        for price in file.stt_price {
+            self.stt.insert((price.provider.clone(), price.model.clone()), price);
+        }
+    }
+
+    /// The speech-to-text price for a provider and model.
+    #[must_use]
+    pub fn stt_price(&self, provider: &str, model: &str) -> Option<&SttPrice> {
+        self.stt.get(&(provider.to_owned(), model.to_owned()))
+    }
+
+    /// Estimated cost in micro-dollars of `audio_ms` of audio. `None` when
+    /// the price is unknown.
+    #[must_use]
+    pub fn estimate_stt_micro_usd(
+        &self,
+        provider: &str,
+        model: &str,
+        audio_ms: u64,
+    ) -> Option<u64> {
+        let price = self.stt_price(provider, model)?;
+        // Dollars per minute times minutes, in micro-dollars.
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss
+        )]
+        let micro = (audio_ms as f64 / 60_000.0 * price.usd_per_minute * 1_000_000.0).ceil();
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        let micro = if micro >= u64::MAX as f64 { u64::MAX } else { micro as u64 };
+        Some(micro)
     }
 
     /// The price for a provider and model.
@@ -222,6 +288,21 @@ mod tests {
         assert_eq!(table.estimate_micro_usd("p", "m", 3000, 100), Some(4500));
         assert_eq!(table.estimate_micro_usd("p", "m", 1, 0), Some(3));
         assert_eq!(table.estimate_micro_usd("p", "other", 1, 0), None);
+    }
+
+    #[test]
+    fn speech_to_text_is_priced_per_minute() {
+        let table = PriceTable::bundled();
+        // gpt-transcribe: $0.0045 a minute; nova-3: $0.0052 (multilingual).
+        assert_eq!(
+            table.estimate_stt_micro_usd("stt_openai", "gpt-transcribe", 60_000),
+            Some(4_500)
+        );
+        assert_eq!(table.estimate_stt_micro_usd("stt_deepgram", "nova-3", 30_000), Some(2_600));
+        assert_eq!(table.estimate_stt_micro_usd("stt_deepgram", "nova-3", 1), Some(1));
+        assert_eq!(table.estimate_stt_micro_usd("stt_openai", "whisper-1", 60_000), None);
+        let bad = "schema_version = 1\n[[stt_price]]\nprovider = \"p\"\nmodel = \"m\"\nusd_per_minute = -1.0\n";
+        assert_eq!(PriceTable::from_toml(bad), Err(PriceError::OutOfRange));
     }
 
     #[test]

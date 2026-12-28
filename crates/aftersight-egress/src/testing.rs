@@ -14,7 +14,12 @@ use crate::body::{OutboundBody, PipelinePayload};
 /// redacted, with its redaction and pseudonym counts.
 #[must_use]
 pub fn pipeline_body(bytes: Vec<u8>, redactions: u32, pseudonyms: u32) -> OutboundBody {
-    OutboundBody::from_pipeline(PipelinePayload { bytes: bytes.into(), redactions, pseudonyms })
+    OutboundBody::from_pipeline(PipelinePayload {
+        bytes: bytes.into(),
+        redactions,
+        pseudonyms,
+        audio_ms: None,
+    })
 }
 
 /// A preview approval for exactly `body`, as if the user approved it.

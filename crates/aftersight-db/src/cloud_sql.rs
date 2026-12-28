@@ -91,10 +91,13 @@ pub struct CloudProviderRow {
     pub id: i64,
     /// The values written (the model as last chosen).
     pub provider: CloudProviderWrite,
+    /// When the user acknowledged, for this speech-to-text provider, that
+    /// spoken secrets reach it (P2-14). `None` until then.
+    pub audio_warning_acked_at: Option<i64>,
 }
 
-const PROVIDER_COLUMNS: &str =
-    "id, kind, base_url, model, secret_ref, enabled, created_at, private_gateway, auth_header";
+const PROVIDER_COLUMNS: &str = "id, kind, base_url, model, secret_ref, enabled, created_at, \
+                                private_gateway, auth_header, audio_warning_acked_at";
 
 fn provider_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CloudProviderRow> {
     Ok(CloudProviderRow {
@@ -109,14 +112,16 @@ fn provider_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CloudProviderRow> {
             private_gateway: row.get::<_, i64>(7)? != 0,
             auth_header: row.get(8)?,
         },
+        audio_warning_acked_at: row.get(9)?,
     })
 }
 
 /// Every configured provider, by id.
 pub(crate) fn list_providers(conn: &Connection) -> Result<Vec<CloudProviderRow>, StatementError> {
     let sql = concat!(
-        "SELECT id, kind, base_url, model, secret_ref, enabled, created_at, private_gateway, ",
-        "auth_header FROM cloud_providers ORDER BY id"
+        "SELECT id, kind, base_url, model, secret_ref, enabled, created_at, \
+                                private_gateway, auth_header, audio_warning_acked_at",
+        " FROM cloud_providers ORDER BY id"
     );
     debug_assert!(sql.contains(PROVIDER_COLUMNS));
     let mut stmt = conn.prepare(sql).map_err(|err| statement_error(&err))?;
@@ -149,6 +154,25 @@ pub(crate) fn set_provider_enabled(
         .execute(
             "UPDATE cloud_providers SET enabled = ?2 WHERE id = ?1",
             params![id, i64::from(enabled)],
+        )
+        .map_err(|err| statement_error(&err))?;
+    Ok(changed > 0)
+}
+
+/// Records the one-time audio warning acknowledgement for a speech-to-text
+/// provider (P2-14). Keeps the first time. False when the id is absent or
+/// the provider is not a speech-to-text provider.
+pub(crate) fn ack_audio_warning(
+    conn: &Connection,
+    id: i64,
+    at: i64,
+) -> Result<bool, StatementError> {
+    let changed = conn
+        .execute(
+            "UPDATE cloud_providers
+             SET audio_warning_acked_at = coalesce(audio_warning_acked_at, ?2)
+             WHERE id = ?1 AND kind GLOB 'stt_*'",
+            params![id, at],
         )
         .map_err(|err| statement_error(&err))?;
     Ok(changed > 0)

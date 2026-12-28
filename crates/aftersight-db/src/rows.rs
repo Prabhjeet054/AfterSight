@@ -489,6 +489,8 @@ pub struct OpenedAudioChunk {
     pub device_kind: String,
     /// VAD speech spans, milliseconds from the chunk start.
     pub vad_spans: Vec<(u32, u32)>,
+    /// The meeting it was recorded in, if any.
+    pub meeting: Option<MeetingId>,
 }
 
 /// One scrubbed transcript segment for `transcripts` (and `transcript_fts`).
@@ -976,6 +978,9 @@ pub struct MeetingRow {
     pub consent_ack_id: Option<i64>,
     /// Why it was detected.
     pub reason: MeetingReason,
+    /// The cloud speech-to-text provider the user chose for this meeting
+    /// (`cloud_providers.id`), if any (P2-14).
+    pub cloud_stt_provider_id: Option<i64>,
 }
 
 impl std::fmt::Debug for MeetingRow {

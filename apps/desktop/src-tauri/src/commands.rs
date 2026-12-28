@@ -24,7 +24,8 @@ use aftersight_api::{
 use aftersight_api::{
     AudioConsentRequest, AudioConsentWindow, AudioGrants, AudioMode, AudioModeRequest, AudioPatch,
     AudioPermissionKind, AudioPreviewBody, AudioStatus, ConsentAckList, JurisdictionList,
-    JurisdictionRequest, Meeting, MeetingDecision, MeetingDecisionResult, MeetingNoticeLevel,
+    JurisdictionRequest, Meeting, MeetingCloudStt, MeetingCloudSttRequest, MeetingDecision,
+    MeetingDecisionResult, MeetingNoticeLevel,
     MeetingNoticeRequest, MuteState, SpeakerCard, SpeakerRenamed, SpeakersMerged,
 };
 use serde::{Deserialize, Serialize};
@@ -436,6 +437,21 @@ pub async fn meeting_decision(
     decision: MeetingDecision,
 ) -> Result<MeetingDecisionResult, CommandError> {
     daemon.call(|client| async move { client.meeting_decision(decision).await }).await
+}
+
+/// The meeting banner's "Transcribe this meeting in the cloud" switch
+/// (P2-14). `meeting` is the meeting the banner shows; the daemon refuses
+/// another. Turning it on needs `warning_acknowledged` the first time for
+/// each provider.
+#[tauri::command]
+pub async fn meeting_cloud_stt(
+    daemon: Shared<'_>,
+    meeting: i64,
+    enabled: bool,
+    warning_acknowledged: bool,
+) -> Result<MeetingCloudStt, CommandError> {
+    let request = MeetingCloudSttRequest { meeting, enabled, warning_acknowledged };
+    daemon.call(|client| async move { client.meeting_cloud_stt(request).await }).await
 }
 
 /// How many pages of 200 a desktop command will follow.

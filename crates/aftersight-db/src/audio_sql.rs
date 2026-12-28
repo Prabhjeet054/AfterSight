@@ -5,7 +5,7 @@
 //! under the audio root (`KeyClass::AudioRoot`), so audio can be shredded on
 //! its own, shorter schedule (`keep_audio_days`, Prompt 29).
 
-use aftersight_core::{AudioChunkId, SegmentId};
+use aftersight_core::{AudioChunkId, MeetingId, SegmentId};
 use aftersight_crypto::{
     unwrap_audio_segment_key, wrap_audio_segment_key, DerivedKey, MediaKeyId, WrappedSegmentKey,
 };
@@ -112,12 +112,22 @@ pub(crate) fn open_audio_chunk(
     audio_root: &DerivedKey,
     chunk: AudioChunkId,
 ) -> Result<OpenedAudioChunk, StatementError> {
-    type Row =
-        (i64, Option<String>, Option<Vec<u8>>, i64, i64, i64, String, String, Option<Vec<u8>>);
+    type Row = (
+        i64,
+        Option<String>,
+        Option<Vec<u8>>,
+        i64,
+        i64,
+        i64,
+        String,
+        String,
+        Option<Vec<u8>>,
+        Option<i64>,
+    );
     let row: Option<Row> = conn
         .query_row(
             "SELECT c.segment_id, c.media_path, s.wrapped_key, c.start_ts, c.end_ts,
-                    c.vad_speech_ms, d.uid_hash, d.kind, c.vad_spans
+                    c.vad_speech_ms, d.uid_hash, d.kind, c.vad_spans, c.meeting_id
              FROM audio_chunks c
              JOIN audio_segments s ON s.id = c.segment_id
              JOIN audio_devices d ON d.id = c.device_id
@@ -134,6 +144,7 @@ pub(crate) fn open_audio_chunk(
                     row.get(6)?,
                     row.get(7)?,
                     row.get(8)?,
+                    row.get(9)?,
                 ))
             },
         )
@@ -149,6 +160,7 @@ pub(crate) fn open_audio_chunk(
         uid_hash,
         kind,
         spans,
+        meeting,
     )) = row
     else {
         return Err(StatementError::Db(DbError::Invalid));
@@ -164,6 +176,7 @@ pub(crate) fn open_audio_chunk(
         device_uid_hash: uid_hash,
         device_kind: kind,
         vad_spans: spans.as_deref().map_or_else(Vec::new, decode_spans),
+        meeting: meeting.map(MeetingId::from_raw),
     })
 }
 
@@ -300,7 +313,9 @@ fn decode_spans(bytes: &[u8]) -> Vec<(u32, u32)> {
 }
 
 pub(crate) fn validate_transcript(transcript: &ChunkTranscriptWrite) -> Result<(), DbError> {
-    if transcript.chunk.as_raw() <= 0 || !matches!(transcript.engine, "whisper" | "parakeet") {
+    if transcript.chunk.as_raw() <= 0
+        || !matches!(transcript.engine, "whisper" | "parakeet" | "cloud:openai" | "cloud:deepgram")
+    {
         return Err(DbError::Invalid);
     }
     require_text(&transcript.model_id, 1, 128)?;

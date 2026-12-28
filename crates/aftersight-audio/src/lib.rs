@@ -26,7 +26,11 @@
 //!
 //! - Call platform APIs.
 //! - Keep audio while capture is paused or the screen is locked.
-//! - Write plaintext audio to disk, or send audio or transcripts off the device.
+//! - Write plaintext audio to disk, or send audio or transcripts off the
+//!   device. The one exception (P2-14, ADR 0049, `cloud-providers` builds
+//!   only): the speech of a meeting the user opted in from its banner goes
+//!   to the provider they chose, through the outbound pipeline and the
+//!   egress broker; see [`cloud`].
 //! - Put transcript text in an [`AudioEvent`], a log line, or an error.
 
 // Unsafe code is allowed only in `ffi`; every other module forbids it.
@@ -36,6 +40,8 @@
 
 #[forbid(unsafe_code)]
 mod chunker;
+#[forbid(unsafe_code)]
+pub mod cloud;
 #[forbid(unsafe_code)]
 pub mod codec;
 #[forbid(unsafe_code)]

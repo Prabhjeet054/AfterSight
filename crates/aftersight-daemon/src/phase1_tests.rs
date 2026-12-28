@@ -330,6 +330,7 @@ impl Daemon {
                 clock: Arc::clone(&machine.clock) as Arc<dyn Clock>,
                 backend: Arc::clone(&backend) as Arc<dyn AudioBackend>,
                 resumes: 0,
+                cloud_stt: None,
             },
             &options.settings,
         );

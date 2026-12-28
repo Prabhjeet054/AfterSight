@@ -296,6 +296,25 @@ export interface CurrentMeeting {
   readonly consented: boolean;
 }
 
+/** A speech-to-text provider, as the meeting banner names it (P2-14). */
+export interface CloudSttProviderInfo {
+  readonly id: number;
+  readonly kind: "stt_openai" | "stt_deepgram";
+  readonly name: string;
+}
+
+/** Cloud speech to text for the meeting in progress (P2-14). */
+export interface MeetingCloudStt {
+  readonly meeting: number;
+  readonly provider: CloudSttProviderInfo | null;
+  readonly enabled: boolean;
+  readonly available: boolean;
+  readonly unavailable: string | null;
+  readonly warning_acknowledged: boolean;
+  readonly warning: string | null;
+  readonly consent_message: string | null;
+}
+
 export interface AudioStatus {
   readonly enabled: boolean;
   readonly mode: AudioMode;
@@ -307,6 +326,8 @@ export interface AudioStatus {
   readonly models: ModelsState;
   readonly consent_window: AudioConsentWindow | null;
   readonly meeting: CurrentMeeting | null;
+  /** `null` without a meeting, and always in a local-only build. */
+  readonly cloud_stt: MeetingCloudStt | null;
 }
 
 export interface AudioConsent {
@@ -589,6 +610,8 @@ export const ipc = {
   audioMute: (muted: boolean) => call<MuteState>("audio_mute", { muted }),
   meetingDecision: (decision: MeetingDecision) =>
     call<MeetingDecisionResult>("meeting_decision", { decision }),
+  meetingCloudStt: (meeting: number, enabled: boolean, warningAcknowledged: boolean) =>
+    call<MeetingCloudStt>("meeting_cloud_stt", { meeting, enabled, warningAcknowledged }),
   listMeetings: (from: number, to: number) => call<MeetingPage>("list_meetings", { from, to }),
   getMeeting: (id: number) => call<MeetingView>("get_meeting", { id }),
   forgetMeeting: (id: number, confirm: boolean) =>

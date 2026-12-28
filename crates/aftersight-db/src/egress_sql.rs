@@ -40,12 +40,16 @@ pub struct EgressLedgerWrite {
     pub pseudonym_count: u32,
     /// Lowercase hex SHA-256 of the bytes sent, or `None`.
     pub payload_sha256: Option<String>,
-    /// `preview`, `system` or `grant:<id>`, or `None`.
+    /// `preview`, `system`, `grant:<id>` or `meeting:<id>`, or `None`.
     pub approval: Option<String>,
     /// Outcome label.
     pub outcome: String,
     /// Sent to a provider the user marked as a private gateway (P2-13).
     pub private_gateway: bool,
+    /// The cloud provider (`cloud_providers.id`), for cloud purposes (P2-14).
+    pub provider_id: Option<i64>,
+    /// Milliseconds of audio sent, for cloud speech-to-text (P2-14).
+    pub audio_ms: Option<u64>,
 }
 
 /// One stored ledger row.
@@ -102,13 +106,19 @@ fn valid(write: &EgressLedgerWrite) -> bool {
     let approval_ok = write.approval.as_ref().is_none_or(|approval| {
         approval == "preview"
             || approval == "system"
-            || approval.strip_prefix("grant:").is_some_and(|id| {
-                !id.is_empty() && id.len() <= 19 && id.bytes().all(|b| b.is_ascii_digit())
+            || ["grant:", "meeting:"].iter().any(|prefix| {
+                approval.strip_prefix(prefix).is_some_and(|id| {
+                    !id.is_empty() && id.len() <= 19 && id.bytes().all(|b| b.is_ascii_digit())
+                })
             })
     });
+    let provider_ok = write.provider_id.is_none_or(|id| id > 0);
+    let audio_ok = write.audio_ms.is_none_or(|ms| i64::try_from(ms).is_ok());
     purpose_ok
         && hash_ok
         && approval_ok
+        && provider_ok
+        && audio_ok
         && !write.host.is_empty()
         && write.host.len() <= MAX_HOST
         && !write.outcome.is_empty()
@@ -132,8 +142,10 @@ pub(crate) fn append_chained(
     conn.query_row(
         "INSERT INTO egress_ledger (
             ts, purpose, host, bytes_out, bytes_in, data_classes, redaction_count,
-            pseudonym_count, payload_sha256, approval, outcome, prev_hmac, hmac, private_gateway
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) RETURNING id",
+            pseudonym_count, payload_sha256, approval, outcome, prev_hmac, hmac, private_gateway,
+            provider_id, audio_ms
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+         RETURNING id",
         params![
             write.ts,
             write.purpose,
@@ -149,6 +161,8 @@ pub(crate) fn append_chained(
             prev,
             hmac,
             i64::from(write.private_gateway),
+            write.provider_id,
+            write.audio_ms.and_then(|ms| i64::try_from(ms).ok()),
         ],
         |row| row.get(0),
     )
@@ -223,6 +237,17 @@ fn seal(
         payload.extend_from_slice(b"private_gateway");
         payload.push(0xff);
     }
+    // Likewise from 0014: each only when set.
+    if let Some(provider_id) = write.provider_id {
+        payload.extend_from_slice(b"provider_id");
+        payload.extend_from_slice(&provider_id.to_be_bytes());
+        payload.push(0xff);
+    }
+    if let Some(audio_ms) = write.audio_ms {
+        payload.extend_from_slice(b"audio_ms");
+        payload.extend_from_slice(&audio_ms.to_be_bytes());
+        payload.push(0xff);
+    }
     key.with_key(|bytes| {
         let mut mac = Hmac::<Sha256>::new_from_slice(bytes).map_err(|_| ())?;
         mac.update(&payload);
@@ -243,7 +268,7 @@ pub(crate) fn list(
         .prepare(
             "SELECT id, ts, purpose, host, bytes_out, bytes_in, data_classes, redaction_count,
                     pseudonym_count, payload_sha256, approval, outcome, prev_hmac, hmac,
-                    private_gateway
+                    private_gateway, provider_id, audio_ms
              FROM egress_ledger
              WHERE ts >= ?1 AND ts < ?2 AND (?3 IS NULL OR purpose = ?3)
              ORDER BY id LIMIT ?4",
@@ -268,6 +293,10 @@ pub(crate) fn list(
                     approval: row.get(10)?,
                     outcome: row.get(11)?,
                     private_gateway: row.get::<_, i64>(14)? != 0,
+                    provider_id: row.get(15)?,
+                    audio_ms: row
+                        .get::<_, Option<i64>>(16)?
+                        .map(|ms| u64::try_from(ms).unwrap_or(0)),
                 },
                 prev_hmac: row.get(12)?,
                 hmac: row.get(13)?,

@@ -72,6 +72,9 @@ assert_cmd = "2"
 insta = { version = "1", features = ["json", "redactions", "filters"] }
 jpeg-encoder = "0.7"
 jsonschema = { version = "0.65", default-features = false }
+# TP2-14: watches the data directory and TMPDIR during cloud uploads (the
+# same version aftersight-audio's storage tests use).
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 serde_json = { workspace = true }
 tempfile = "3"
 # TP2-13: the key-never-logged test captures TRACE output.
@@ -82,7 +85,12 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # local-only flavor compiles them out:
 #   cargo build -p aftersight-daemon --no-default-features --features local-only
 default = ["cloud-providers"]
-cloud-providers = ["aftersight-llm/cloud-providers", "dep:aftersight-scrub", "dep:zeroize"]
+cloud-providers = [
+    "aftersight-llm/cloud-providers",
+    "aftersight-audio/cloud-providers",
+    "dep:aftersight-scrub",
+    "dep:zeroize",
+]
 local-only = ["aftersight-llm/local-only"]
 # GPU inference for the Windows (and Linux) release builds, all opt-in and
 # each falling back to the CPU at run time when no device is present

@@ -347,6 +347,7 @@ impl HistorySource for MemoryHistory {
                     ended_at: meeting.ended_at,
                     consent_ack_id: None,
                     reason: MeetingReason::Manual,
+                    cloud_stt_provider_id: None,
                 })
                 .collect())
         })

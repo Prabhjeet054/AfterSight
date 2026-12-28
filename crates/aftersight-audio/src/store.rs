@@ -334,13 +334,14 @@ impl AudioStore for DbAudioStore {
             samples: Arc::from(samples),
             speech_ms: u64::try_from(opened.vad_speech_ms).unwrap_or(0),
             speech_spans: opened.vad_spans.into(),
-            meeting: None,
+            meeting: opened.meeting,
         })
     }
 
     fn store_transcript(&self, transcript: &ChunkTranscript) -> Result<(), AudioError> {
-        if !matches!(transcript.engine, "whisper" | "parakeet") {
-            return Err(AudioError::Store("only on-device engines are stored"));
+        if !matches!(transcript.engine, "whisper" | "parakeet" | "cloud:openai" | "cloud:deepgram")
+        {
+            return Err(AudioError::Store("only known engines are stored"));
         }
         let segments = transcript
             .segments

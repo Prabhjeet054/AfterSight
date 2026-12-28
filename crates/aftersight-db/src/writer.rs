@@ -295,6 +295,16 @@ enum Command {
         enabled: bool,
         reply: Reply<bool>,
     },
+    ProviderAudioWarning {
+        id: i64,
+        at: i64,
+        reply: Reply<bool>,
+    },
+    MeetingCloudStt {
+        meeting: MeetingId,
+        provider_id: Option<i64>,
+        reply: Reply<()>,
+    },
     ProviderDelete {
         id: i64,
         reply: Reply<bool>,
@@ -1087,6 +1097,25 @@ impl DbWriter {
     ) -> Result<bool, WriteError> {
         let (reply, rx) = oneshot::channel();
         self.send_wait(Command::ProviderEnabled { id, enabled, reply }, rx).await
+    }
+
+    /// Records the one-time warning that spoken secrets reach a cloud
+    /// speech-to-text provider (P2-14). The first time is kept. False when
+    /// the id is absent or not a speech-to-text provider.
+    pub async fn ack_cloud_audio_warning(&self, id: i64, at: i64) -> Result<bool, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::ProviderAudioWarning { id, at, reply }, rx).await
+    }
+
+    /// Records (or clears) the cloud speech-to-text provider the user chose
+    /// for a meeting (P2-14).
+    pub async fn set_meeting_cloud_stt(
+        &self,
+        meeting: MeetingId,
+        provider_id: Option<i64>,
+    ) -> Result<(), WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::MeetingCloudStt { meeting, provider_id, reply }, rx).await
     }
 
     /// Deletes a cloud provider and its grants. False when the id is absent.
@@ -1957,6 +1986,16 @@ impl Actor {
                 })
                 .await;
             }
+            Command::ProviderAudioWarning { id, at, reply } => {
+                self.run_sql(reply, move |conn| crate::cloud_sql::ack_audio_warning(conn, id, at))
+                    .await;
+            }
+            Command::MeetingCloudStt { meeting, provider_id, reply } => {
+                self.run_sql(reply, move |conn| {
+                    meeting_sql::set_meeting_cloud_stt(conn, meeting, provider_id)
+                })
+                .await;
+            }
             Command::ProviderDelete { id, reply } => {
                 self.run_sql(reply, move |conn| crate::cloud_sql::delete_provider(conn, id)).await;
             }
@@ -2527,7 +2566,9 @@ fn reject(command: Command) {
         Command::ProviderInsert { reply, .. } => fail(reply),
         Command::ProviderModel { reply, .. }
         | Command::ProviderEnabled { reply, .. }
+        | Command::ProviderAudioWarning { reply, .. }
         | Command::ProviderDelete { reply, .. } => fail(reply),
+        Command::MeetingCloudStt { reply, .. } => fail(reply),
         Command::VerifyAudit { reply } => fail(reply),
         Command::RebuildSearch { reply } => fail(reply),
         Command::IndexChunks { reply, .. } => fail(reply),

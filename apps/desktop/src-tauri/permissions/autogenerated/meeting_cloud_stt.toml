@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-meeting-cloud-stt"
+description = "Enables the meeting_cloud_stt command without any pre-configured scope."
+commands.allow = ["meeting_cloud_stt"]
+
+[[permission]]
+identifier = "deny-meeting-cloud-stt"
+description = "Denies the meeting_cloud_stt command without any pre-configured scope."
+commands.deny = ["meeting_cloud_stt"]

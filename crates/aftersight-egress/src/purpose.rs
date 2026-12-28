@@ -82,6 +82,15 @@ impl Purpose {
         matches!(self.class(), PurposeClass::Cloud | PurposeClass::Lens)
     }
 
+    /// The cloud provider, for a cloud purpose.
+    #[must_use]
+    pub const fn provider_id(self) -> Option<i64> {
+        match self {
+            Self::CloudLlm { provider_id } | Self::CloudStt { provider_id } => Some(provider_id),
+            _ => None,
+        }
+    }
+
     /// The `egress_ledger.purpose` value: `model_download`, `update_check`,
     /// `cloud_llm`, `cloud_stt` or `lens:<id>`.
     #[must_use]
