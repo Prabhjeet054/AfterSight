@@ -10,7 +10,7 @@
 //! - `t1`..`t6` are the P2-10 testing items on GNOME Wayland: the
 //!   conformance suite, the microphone tone and device switching, per-app
 //!   capture, our own audio, live linking, and the lock. Item 7 (a real
-//!   Google Meet call) is `tests/live_meeting.rs`; item 8 (RTF per backend)
+//!   Google Meet call) is `aftersight-daemon/tests/live_linux_meeting.rs`; item 8 (RTF per backend)
 //!   is `scripts/bench/linux-stt-rtf.sh`.
 //!
 //! They make their own devices and apps, so they also run on a machine

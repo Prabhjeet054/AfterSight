@@ -34,8 +34,10 @@ mod audio_routes;
 mod chat_routes;
 mod client;
 mod client_calls;
+mod cloud_routes;
 mod control;
 mod data;
+mod egress_routes;
 mod error;
 mod events;
 mod handlers;
@@ -58,6 +60,7 @@ mod start_failure;
 mod state;
 mod token;
 mod unlock;
+mod update_routes;
 mod wire;
 mod write_routes;
 
@@ -93,10 +96,19 @@ pub use client::{
     SearchQuery, TokenSummary, CLIENT_TIMEOUT, MAX_RESPONSE_BYTES,
 };
 pub use client_calls::AskEvent;
+pub use cloud_routes::{
+    CloudApprovalError, CloudApprovals, CloudBudget, GrantCreateRequest, GrantList, GrantRevoked,
+    GrantView, PreviewApproveRequest, PreviewDecided, PreviewItemView, PreviewList,
+    PreviewTrimRequest, PreviewView, MAX_GRANT_MS, MAX_REMOVED_ITEMS,
+};
 pub use control::{CaptureControl, PauseGate, PauseStatus, MAX_PAUSE_MINUTES};
 pub use data::{
     measure as measure_storage, DataEraser, DeleteAllRequest, DeletedAll, EraseError, Storage,
     DELETE_ALL_PHRASE,
+};
+pub use egress_routes::{
+    EgressControl, EgressControlError, EgressLedgerEntry, EgressLedgerList, EgressOfflineRequest,
+    EgressState,
 };
 pub use error::{ErrorBody, ErrorCode, ErrorHint};
 pub use events::LiveEvent;
@@ -146,6 +158,10 @@ pub use unlock::{
     passphrase_is_set, read_passphrase, send_passphrase, unlock_socket_beside, write_reply,
     UnlockError, UnlockReply, MAX_PASSPHRASE_BYTES, UNLOCK_SOCKET_NAME, UNLOCK_TIMEOUT,
     WRONG_DELAY,
+};
+pub use update_routes::{
+    UpdateFetchError, UpdateManifest, UpdatePackageRequest, UpdateSource,
+    MAX_UPDATE_MANIFEST_BYTES, UPDATE_MANIFEST_URL,
 };
 pub use wire::{
     AppCount, AppList, AudioPatch, CapturePatch, CheckStatus, CreateTokenRequest, CreatedToken,

@@ -1,0 +1,10 @@
+error[E0382]: borrow of moved value: `back`
+  --> tests/ui/rehydrator_after_drop.rs:17:13
+   |
+14 |     let (_payload, back) = builder.build(Arc::new(JsonFormat)).unwrap();
+   |                    ---- move occurs because `back` has type `Rehydrator`, which does not implement the `Copy` trait
+15 |     drop(back);
+   |          ---- value moved here
+16 |     // The reverse map is gone with its owner (and wiped by its Drop).
+17 |     let _ = back.rehydrate("[PERSON_1]");
+   |             ^^^^ value borrowed here after move

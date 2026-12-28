@@ -150,6 +150,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "aftersight-egress"
+version = "0.2.0"
+dependencies = [
+ "aftersight-config",
+ "aftersight-core",
+ "aftersight-fs",
+ "bytes",
+ "http",
+ "reqwest",
+ "rustls",
+ "rustls-platform-verifier",
+ "secrecy",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+ "webpki-root-certs",
+]
+
+[[package]]
 name = "aftersight-embed"
 version = "0.2.0"
 dependencies = [
@@ -221,13 +242,11 @@ name = "aftersight-models"
 version = "0.2.0"
 dependencies = [
  "aftersight-core",
+ "aftersight-egress",
  "aftersight-fs",
  "bytes",
  "ed25519-dalek",
  "ort",
- "reqwest",
- "rustls",
- "rustls-platform-verifier",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -58,6 +58,12 @@ pub struct ApiDeps {
     pub models: Option<Arc<dyn crate::model_routes::ModelCatalog>>,
     /// Installed Ollama models. `None` makes the LLM routes 503.
     pub llm: Option<Arc<dyn crate::model_routes::LlmCatalog>>,
+    /// Update files through the egress broker. `None` makes the update routes 503.
+    pub updates: Option<Arc<dyn crate::update_routes::UpdateSource>>,
+    /// Offline mode and the kill switch. `None` makes the egress control routes 503.
+    pub egress: Option<Arc<dyn crate::egress_routes::EgressControl>>,
+    /// Cloud previews, grants and budget. `None` makes those routes 503.
+    pub cloud: Option<Arc<dyn crate::cloud_routes::CloudApprovals>>,
     /// Where the master key is kept (keychain, TPM, DPAPI...). Named by the
     /// doctor's key check. `None` when unknown.
     pub keystore: Option<aftersight_platform::KeyStoreKind>,
@@ -92,6 +98,9 @@ impl ApiDeps {
             chat: None,
             models: None,
             llm: None,
+            updates: None,
+            egress: None,
+            cloud: None,
             keystore: None,
         }
     }
@@ -140,6 +149,12 @@ pub struct AppState {
     pub models: Option<Arc<dyn crate::model_routes::ModelCatalog>>,
     /// Installed Ollama models.
     pub llm: Option<Arc<dyn crate::model_routes::LlmCatalog>>,
+    /// Update files through the egress broker.
+    pub updates: Option<Arc<dyn crate::update_routes::UpdateSource>>,
+    /// Offline mode and the kill switch.
+    pub egress: Option<Arc<dyn crate::egress_routes::EgressControl>>,
+    /// Cloud previews, grants and budget.
+    pub cloud: Option<Arc<dyn crate::cloud_routes::CloudApprovals>>,
     /// Questions per token per minute.
     pub chat_limiter: Arc<Limiter>,
     /// One answer in progress per token id.
@@ -173,6 +188,9 @@ impl AppState {
             chat: deps.chat,
             models: deps.models,
             llm: deps.llm,
+            updates: deps.updates,
+            egress: deps.egress,
+            cloud: deps.cloud,
             chat_limiter: crate::chat_routes::question_limiter(),
             chat_slots: Arc::new(Mutex::new(HashMap::new())),
             keystore: deps.keystore,

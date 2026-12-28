@@ -180,15 +180,17 @@ async fn phase_1_data_dir_upgrades_in_place_with_every_row_intact() {
     let clock = TestClock::new(UPGRADE_AT);
     let db = open(dir.path(), &clock).expect("upgrade opens");
 
-    // Schema: migrations 1–9 untouched, 0010 and 0011 added now, in one step.
+    // Schema: migrations 1–9 untouched, 0010 to 0012 added now, in one step.
     let rows = applied(&db).await;
     let versions: Vec<i64> = rows.iter().map(|row| row.0).collect();
-    assert_eq!(versions, (1..=11).collect::<Vec<_>>());
+    assert_eq!(versions, (1..=12).collect::<Vec<_>>());
     assert!(rows[..9].iter().all(|row| row.3 < UPGRADE_AT), "v0.2.0 migration rows rewritten");
     assert_eq!(rows[9].1, "0010_phase2");
     assert_eq!(rows[9].3, UPGRADE_AT);
     assert_eq!(rows[10].1, "0011_linux_capture");
-    assert_eq!(scalar_i64(&db, "SELECT schema_version FROM schema_meta WHERE id = 1").await, 11);
+    assert_eq!(rows[11].1, "0012_cloud_spend");
+    assert_eq!(table_count(&db, "cloud_spend").await, 1, "cloud_spend is migration 0012");
+    assert_eq!(scalar_i64(&db, "SELECT schema_version FROM schema_meta WHERE id = 1").await, 12);
     for table in PHASE2_TABLES {
         assert_eq!(table_count(&db, table).await, 1, "{table}");
     }
@@ -380,7 +382,7 @@ async fn second_open_is_a_no_op() {
     assert_eq!(applied(&second).await, before);
     assert_eq!(
         scalar_i64(&second, "SELECT schema_version FROM schema_meta WHERE id = 1").await,
-        11
+        12
     );
     assert_eq!(scalar_i64(&second, "SELECT count(*) FROM transcripts").await, 1);
 }
@@ -390,7 +392,7 @@ async fn keyword_transcript_and_hybrid_search_match_v0_2_0() {
     let dir = fixture_copy();
     let clock = TestClock::new(UPGRADE_AT);
     let db = open(dir.path(), &clock).expect("upgrade");
-    assert_eq!(scalar_i64(&db, "SELECT schema_version FROM schema_meta WHERE id = 1").await, 11);
+    assert_eq!(scalar_i64(&db, "SELECT schema_version FROM schema_meta WHERE id = 1").await, 12);
     let expected = fs::read_to_string(fixture_dir().join("search_baseline.txt")).expect("baseline");
     let expected: Vec<&str> = expected.lines().collect();
     let got = common::search_baseline::run(&db).await;

@@ -33,3 +33,21 @@ The scrubber removes secrets: keys, passwords, card numbers. It leaves names, be
 - **Stable tokens across requests (persistent map).** Rejected: enables cross-request linkage by the provider and creates a stored mapping that is itself sensitive.
 - **Fake but realistic replacement names.** Rejected: the model may treat them as real people, and users reading the preview cannot tell what was replaced.
 - **Rely on the provider's own PII filtering.** Rejected: happens after the data has left.
+
+## As built (P2-12)
+
+- **Keys**: each request has its own key, `HMAC-SHA256(pseudonym_key, "aftersight.pseudonym.request.v1" || nonce)`, where the nonce is 16 fresh random bytes from the caller. A token is `[KIND_n]`, with `n` = the first 4 bytes of `HMAC-SHA256(request_key, kind || 0 || normalized value)` modulo 10^8. Values are normalized as follows:
+  - emails: lowercase;
+  - phones: digits, keeping a leading `+`;
+  - names: lowercase, with spacing and punctuation collapsed.
+  
+  So within a request the same person always gets the same token, and the next request gets unrelated tokens. A collision inside a request is resolved by rehashing with a counter, so two values never share a token. Tests cover 10,000 random pairs, 3,000 names in one request, and different tokens across requests.
+- **Names**:
+  - known people and organizations from the caller (the entity store, P2-21), each part of three or more letters standing for the full name;
+  - a rule-based local pass: a given name from `aftersight-scrub/data/first-names.txt` followed by up to two capitalized words, or an honorific followed by up to three;
+  - organizations with a legal-form suffix, only with `cloud.pseudonymize_orgs` (new setting, default off).
+  
+  A full name found anywhere in the request also covers its first and last name alone. **The pass cannot know a name that is in neither list and has no honorific: such names are sent as written** (evals/outbound `pii_unlisted`: 30 of 30). The preview is the user's control for this. A model-based pass is P2-20.
+- **Emails and phones** are tokenized when `cloud.pseudonymize` is on, and redacted when it is off. Everything else a detector flags is always redacted, never tokenized.
+- **Reverse map**: `Rehydrator` holds `(token, Zeroizing<String>)`. It is not `Clone` and has no serializer. Its `Debug` shows only a count. It is wiped by `zeroize()` and on drop. `rehydrate()` replaces only the tokens this request assigned. The builder's working copies of normalized values are zeroized when the build ends. Tests check that the map is empty and inert after `zeroize`. The memory itself is not scanned, since the crate forbids `unsafe`.
+- **Key**: `PseudonymKey` is wiped on drop and never printed. The daemon derives it from `KeyClass::Pseudonym` when a request is built (P2-13).

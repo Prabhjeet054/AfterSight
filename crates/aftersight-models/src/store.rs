@@ -27,7 +27,7 @@ use crate::error::ModelError;
 use crate::event::{ModelEvent, ModelPhase, ProgressSink};
 use crate::id::ModelId;
 use crate::manifest::{Manifest, ModelEntry, ModelFile, ModelKind};
-use crate::transport::{HttpsTransport, Transport};
+use crate::transport::{BrokerTransport, Transport};
 
 /// Free space a download must leave beyond the model's own size: 2 GB.
 pub const DISK_MARGIN_BYTES: u64 = 2_000_000_000;
@@ -136,7 +136,8 @@ impl std::fmt::Debug for ModelStore {
 }
 
 impl ModelStore {
-    /// A store under `<data_dir>/models` that downloads over [`HttpsTransport`].
+    /// A store under `<data_dir>/models` that downloads through the egress
+    /// broker ([`BrokerTransport`]).
     ///
     /// # Errors
     ///
@@ -145,9 +146,25 @@ impl ModelStore {
         data_dir: &Path,
         manifest: Manifest,
         clock: Arc<dyn Clock>,
+        broker: Arc<aftersight_egress::EgressBroker>,
     ) -> Result<Self, ModelError> {
-        let transport = Arc::new(HttpsTransport::new()?);
+        let transport = Arc::new(BrokerTransport::new(broker));
         Self::with_transport(data_dir, manifest, clock, transport)
+    }
+
+    /// A store that opens, verifies and removes installed models but refuses
+    /// every download. For tools and examples that never install (they work
+    /// with the network denied).
+    ///
+    /// # Errors
+    ///
+    /// A [`ModelError`] for each refusal named above.
+    pub fn without_network(
+        data_dir: &Path,
+        manifest: Manifest,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, ModelError> {
+        Self::with_transport(data_dir, manifest, clock, Arc::new(crate::transport::NoNetwork))
     }
 
     /// A store with another transport. Used by tests.

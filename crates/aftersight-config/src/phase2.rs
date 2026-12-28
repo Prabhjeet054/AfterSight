@@ -94,11 +94,27 @@ pub struct EgressSettings {
     /// Background update checks. Must be false while `offline_mode` is true;
     /// the manual "Check for updates" button is not affected.
     pub update_checks: bool,
+    /// Backstop: the most request-body bytes every purpose together may send
+    /// in a sliding hour. Model downloads and update checks send none.
+    #[cfg_attr(feature = "openapi", schema(minimum = 1_048_576, maximum = 17_179_869_184_u64))]
+    pub max_bytes_per_hour: u64,
 }
+
+/// Default `egress.max_bytes_per_hour`: 256 MiB.
+pub const DEFAULT_EGRESS_BYTES_PER_HOUR: u64 = 256 * 1024 * 1024;
+
+/// Allowed `egress.max_bytes_per_hour`: 1 MiB to 16 GiB.
+pub const EGRESS_BYTES_PER_HOUR_RANGE: std::ops::RangeInclusive<u64> =
+    1024 * 1024..=16 * 1024 * 1024 * 1024;
 
 impl Default for EgressSettings {
     fn default() -> Self {
-        Self { offline_mode: true, proxy: ProxySetting::default(), update_checks: false }
+        Self {
+            offline_mode: true,
+            proxy: ProxySetting::default(),
+            update_checks: false,
+            max_bytes_per_hour: DEFAULT_EGRESS_BYTES_PER_HOUR,
+        }
     }
 }
 
@@ -141,6 +157,11 @@ pub struct ExplicitProxy {
     pub no_proxy: Vec<String>,
 }
 
+/// Most terms in `cloud.block_list`.
+pub const MAX_BLOCK_LIST_ENTRIES: usize = 1024;
+/// Longest `cloud.block_list` term, in characters.
+pub const MAX_BLOCK_LIST_TERM_CHARS: usize = 200;
+
 /// Opt-in cloud providers. None is configured and the budget is zero.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -156,6 +177,13 @@ pub struct CloudSettings {
     pub approval: CloudApproval,
     /// Replace names, emails and phone numbers with stable placeholders before sending.
     pub pseudonymize: bool,
+    /// Also replace organization names (legal-form names and the entity
+    /// store's organizations).
+    pub pseudonymize_orgs: bool,
+    /// Terms that are redacted from every cloud request, matched without
+    /// regard to case: project code names, client names, internal words.
+    #[cfg_attr(feature = "openapi", schema(max_items = 1024))]
+    pub block_list: Vec<String>,
     /// Allow meeting transcripts in cloud chat payloads.
     pub send_audio_transcripts: bool,
     /// Apps whose content is never sent to a provider.
@@ -177,6 +205,8 @@ impl Default for CloudSettings {
             stt_provider: CloudSttProvider::None,
             approval: CloudApproval::Preview,
             pseudonymize: true,
+            pseudonymize_orgs: false,
+            block_list: Vec::new(),
             send_audio_transcripts: false,
             local_only_bundle_ids: owned(DEFAULT_LOCAL_ONLY_BUNDLE_IDS),
             local_only_hosts: owned(DEFAULT_LOCAL_ONLY_HOSTS),

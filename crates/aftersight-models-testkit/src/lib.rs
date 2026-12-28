@@ -5,8 +5,10 @@
 //! throwaway manifest signing key.
 //!
 //! Invariants: only ever a dev-dependency (checked by `scripts/check_deps.py`
-//! and `aftersight-models/tests/network_boundary.rs`); the client it hands out
-//! is the production client with the trust store and DNS swapped, nothing else.
+//! and `aftersight-models/tests/network_boundary.rs`); the transport it hands
+//! out is the production egress broker with the trust store and DNS swapped
+//! (`EgressBroker::for_test_network`), nothing else: Offline mode, the host
+//! allowlist, redirects and the ledger behave as in production.
 //!
 //! Must never: be linked into the daemon, the CLI, or the app; sign anything
 //! with the release manifest key.
@@ -32,11 +34,18 @@ use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 use url::Url;
 
-use aftersight_models::{HttpsTransport, ManifestKey, Transport};
+use aftersight_core::SystemClock;
+use aftersight_egress::{
+    AdminAudit, EgressBroker, EgressConfig, LedgerSink, MemoryAudit, MemoryLedger, TestNetwork,
+};
+use aftersight_models::{BrokerTransport, ManifestKey, Transport};
 
-/// Host names the test host answers for. All but `evil.example` are on the
-/// production allowlist; `evil.example` is the off-list redirect target.
+/// Host names the test host answers for. All but `evil.example` and
+/// `api.provider.test` are on the production model allowlist;
+/// `evil.example` is the off-list redirect target, and `api.provider.test`
+/// stands in for a cloud provider's base host in broker tests.
 pub const TEST_HOSTS: &[&str] = &[
+    "api.provider.test",
     "huggingface.co",
     "us.aws.cdn.hf.co",
     "github.com",
@@ -85,6 +94,8 @@ pub struct Seen {
     pub path: String,
     /// Start of a `Range: bytes=N-` request.
     pub range_from: Option<u64>,
+    /// SHA-256 (lowercase hex) of the request body, when it had one.
+    pub body_sha256: Option<String>,
 }
 
 #[derive(Default)]
@@ -98,6 +109,7 @@ pub struct TestHost {
     addr: SocketAddr,
     ca_der: Vec<u8>,
     state: Arc<Mutex<State>>,
+    ledger: Arc<MemoryLedger>,
     task: JoinHandle<()>,
 }
 
@@ -141,7 +153,7 @@ impl TestHost {
                 });
             }
         });
-        Self { addr, ca_der, state, task }
+        Self { addr, ca_der, state, ledger: Arc::new(MemoryLedger::new()), task }
     }
 
     /// Sets what `url` returns.
@@ -166,15 +178,57 @@ impl TestHost {
         lock(&self.state).seen.clone()
     }
 
-    /// The production HTTPS client, trusting only this host's CA and
-    /// resolving [`TEST_HOSTS`] to it.
+    /// The production download path: [`BrokerTransport`] over an egress
+    /// broker that trusts only this host's CA and sends [`TEST_HOSTS`] to it.
+    /// Offline mode is on, as on a fresh install. Records go to
+    /// [`Self::ledger`].
     ///
     /// # Panics
     ///
-    /// When the client cannot be built.
+    /// When the broker cannot be built.
     #[must_use]
     pub fn transport(&self) -> Arc<dyn Transport> {
-        Arc::new(HttpsTransport::for_test_ca(&self.ca_der, self.addr, TEST_HOSTS).expect("client"))
+        Arc::new(BrokerTransport::new(self.broker()))
+    }
+
+    /// The broker behind [`Self::transport`].
+    ///
+    /// # Panics
+    ///
+    /// When the broker cannot be built.
+    #[must_use]
+    pub fn broker(&self) -> Arc<EgressBroker> {
+        let ledger: Arc<dyn LedgerSink> = self.ledger.clone();
+        self.broker_with(EgressConfig::default(), ledger, Arc::new(MemoryAudit::default()))
+    }
+
+    /// A broker for this host with another config, ledger and audit sink.
+    ///
+    /// # Panics
+    ///
+    /// When the broker cannot be built.
+    #[must_use]
+    pub fn broker_with(
+        &self,
+        config: EgressConfig,
+        ledger: Arc<dyn LedgerSink>,
+        audit: Arc<dyn AdminAudit>,
+    ) -> Arc<EgressBroker> {
+        let test = TestNetwork {
+            ca_der: self.ca_der.clone(),
+            pins: TEST_HOSTS.iter().map(|host| ((*host).to_owned(), self.addr)).collect(),
+            resolver: None,
+        };
+        Arc::new(
+            EgressBroker::for_test_network(config, test, ledger, audit, Arc::new(SystemClock))
+                .expect("broker"),
+        )
+    }
+
+    /// Ledger records written by [`Self::transport`] and [`Self::broker`].
+    #[must_use]
+    pub fn ledger(&self) -> Vec<aftersight_egress::LedgerRecord> {
+        self.ledger.records()
     }
 }
 
@@ -204,6 +258,38 @@ fn test_pki() -> (Vec<u8>, Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)
     (ca_der, chain, key)
 }
 
+/// SHA-256 (hex) of the request body after `head`, `Some(None)` when it has
+/// none, and `None` when the client hung up first.
+async fn read_body(
+    tls: &mut TlsStream<TcpStream>,
+    head: &[u8],
+    content_length: usize,
+) -> std::io::Result<Option<Option<String>>> {
+    use std::fmt::Write as _;
+
+    if content_length == 0 {
+        return Ok(Some(None));
+    }
+    let start =
+        head.windows(4).position(|window| window == b"\r\n\r\n").map_or(head.len(), |at| at + 4);
+    let mut body = head[start..].to_vec();
+    let mut buf = [0_u8; 1024];
+    while body.len() < content_length {
+        let read = tls.read(&mut buf).await?;
+        if read == 0 {
+            return Ok(None);
+        }
+        body.extend_from_slice(&buf[..read]);
+    }
+    body.truncate(content_length);
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(&body);
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    Ok(Some(Some(hex)))
+}
+
 async fn serve(mut tls: TlsStream<TcpStream>, state: &Mutex<State>) -> std::io::Result<()> {
     let mut head = Vec::new();
     let mut buf = [0_u8; 1024];
@@ -219,11 +305,13 @@ async fn serve(mut tls: TlsStream<TcpStream>, state: &Mutex<State>) -> std::io::
     let path = lines.next().and_then(|line| line.split(' ').nth(1)).unwrap_or("/").to_owned();
     let mut host = String::new();
     let mut range_from = None;
+    let mut content_length = 0_usize;
     for line in lines {
         let Some((name, value)) = line.split_once(':') else { continue };
         let value = value.trim();
         match name.trim().to_ascii_lowercase().as_str() {
             "host" => host = value.split(':').next().unwrap_or_default().to_owned(),
+            "content-length" => content_length = value.parse().unwrap_or(0),
             "range" => {
                 range_from = value
                     .strip_prefix("bytes=")
@@ -233,9 +321,12 @@ async fn serve(mut tls: TlsStream<TcpStream>, state: &Mutex<State>) -> std::io::
             _ => {}
         }
     }
+    let Some(body_sha256) = read_body(&mut tls, &head, content_length).await? else {
+        return Ok(());
+    };
     let route = {
         let mut state = lock(state);
-        state.seen.push(Seen { host: host.clone(), path: path.clone(), range_from });
+        state.seen.push(Seen { host: host.clone(), path: path.clone(), range_from, body_sha256 });
         match state.routes.get_mut(&(host, path)) {
             Some(Route::File(file)) => {
                 let served = file.clone();

@@ -14,15 +14,16 @@ description = "Test-only: a local HTTPS model host with a throwaway CA, and a th
 workspace = true
 
 [dependencies]
+aftersight-core = { path = "../aftersight-core" }
+aftersight-egress = { path = "../aftersight-egress", features = ["test-network"] }
 aftersight-models = { path = "../aftersight-models", features = ["test-https"] }
 ed25519-dalek = { version = "3", default-features = false }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+sha2 = "0.10"
 tokio = { workspace = true }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 url = "2"
 
 [dev-dependencies]
-aftersight-core = { path = "../aftersight-core" }
 serde_json = { workspace = true }
-sha2 = "0.10"
 tempfile = "3"

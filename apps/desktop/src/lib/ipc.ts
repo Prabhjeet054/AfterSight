@@ -13,6 +13,9 @@ export type TrayState = "recording" | "paused" | "degraded" | "faulted";
 /** The audio part of the menu-bar icon: `live` shows the waveform badge. */
 export type TrayAudio = "off" | "live" | "muted";
 
+/** Offline mode and "Stop all network activity", as the tray shows them. */
+export type TrayNetwork = "unknown" | "offline" | "online" | "stopped";
+
 export interface Status {
   readonly state: TrayState;
   readonly reason: string;
@@ -21,6 +24,8 @@ export interface Status {
   readonly audio: TrayAudio;
   /** The meeting in progress, when the tray reports one. */
   readonly meeting?: number | null;
+  /** Offline mode and the kill switch (P2-11). The Network panel is Prompt 27. */
+  readonly network?: TrayNetwork;
 }
 
 export interface SearchHit {

@@ -1,6 +1,7 @@
-//! `aftersight-models` install tests over real HTTPS against [`TestHost`]: the production client
-//! (rustls, redirect allowlist, HTTPS only, no proxy) talking to a local
-//! server whose throwaway CA only this test client trusts.
+//! `aftersight-models` install tests over real HTTPS against [`TestHost`]:
+//! the production download path (the egress broker: rustls, redirect
+//! allowlist, HTTPS only, no proxy, the ledger, Offline mode on) talking to a
+//! local server whose throwaway CA only this test broker trusts.
 
 use std::fs;
 #[cfg(unix)]

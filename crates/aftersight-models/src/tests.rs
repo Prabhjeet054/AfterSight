@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex};
 use aftersight_core::TestClock;
 use bytes::Bytes;
 use ed25519_dalek::{Signer, SigningKey};
-use reqwest::Url;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
+use url::Url;
 
 use crate::manifest::parse_unsigned_for_tests;
 use crate::sig::encode_hex;
@@ -677,7 +677,17 @@ async fn live_install_over_https_from_the_committed_manifest() {
     // Re-signed with the test key: this exercises the transport, not the release key.
     let manifest = load(&value).expect("manifest");
     let dir = tempfile::tempdir().unwrap();
-    let store = ModelStore::new(dir.path(), manifest, Arc::new(TestClock::new(1))).expect("store");
+    let broker = Arc::new(
+        aftersight_egress::EgressBroker::new(
+            aftersight_egress::EgressConfig::default(),
+            Arc::new(aftersight_egress::MemoryLedger::new()),
+            Arc::new(aftersight_egress::MemoryAudit::default()),
+            Arc::new(TestClock::new(1)),
+        )
+        .expect("broker"),
+    );
+    let store =
+        ModelStore::new(dir.path(), manifest, Arc::new(TestClock::new(1)), broker).expect("store");
     for model in keep {
         let installed = store
             .download(&id(model), InstallReason::UserAction, &NoProgress, &CancellationToken::new())

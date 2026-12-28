@@ -91,6 +91,31 @@ impl DbReader {
         .await
     }
 
+    /// `egress_ledger` rows with `from <= ts < to`, optionally one purpose,
+    /// oldest first, at most `limit`.
+    pub async fn egress_ledger(
+        &self,
+        from: i64,
+        to: i64,
+        purpose: Option<String>,
+        limit: u32,
+    ) -> Result<Vec<crate::EgressLedgerRow>, DbError> {
+        self.read(move |conn| {
+            map_statement(crate::egress_sql::list(conn, from, to, purpose.as_deref(), limit))
+        })
+        .await
+    }
+
+    /// Every standing grant, oldest first.
+    pub async fn egress_grants(&self) -> Result<Vec<crate::GrantRow>, DbError> {
+        self.read(|conn| map_statement(crate::cloud_sql::list_grants(conn))).await
+    }
+
+    /// Estimated cloud spend for a month (`yyyymm`), in micro-dollars.
+    pub async fn cloud_spend(&self, month: u32) -> Result<u64, DbError> {
+        self.read(move |conn| map_statement(crate::cloud_sql::spent(conn, month))).await
+    }
+
     /// One frame with its scrubbed text, or `None` when the id is absent.
     pub async fn frame_detail(
         &self,

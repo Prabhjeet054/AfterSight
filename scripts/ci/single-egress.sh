@@ -2,8 +2,9 @@
 # One egress path (Master Context v3, architecture rule 9 and S17): no crate
 # but aftersight-egress may depend on an HTTP client or open an outbound
 # socket. Replaces the Phase 1 grep test in
-# crates/aftersight-models/tests/network_boundary.rs, which allowed
-# aftersight-models.
+# crates/aftersight-models/tests/network_boundary.rs. Since P2-11 model
+# downloads (and the update shim) go through aftersight-egress too, so
+# aftersight-models has no exemption.
 #
 #   scripts/ci/single-egress.sh
 #
@@ -28,7 +29,6 @@ SOURCE_PATTERNS='TcpStream|UdpSocket|ToSocketAddrs|lookup_host|reqwest|ureq::|is
 
 # crate|dependency|why: a dependency allowed outside aftersight-egress.
 DEP_EXEMPT=(
-    "aftersight-models|reqwest|TRANSITIONAL until Phase 2 Prompt 11 moves model downloads onto aftersight-egress"
     "aftersight-api|hyper|the API's own Unix-socket client for the CLI and the app (src/client.rs); never TCP to a remote host"
     "aftersight-llm|hyper|the loopback-only Ollama client (P1-19, ADR 0027): pinned 127.0.0.1/[::1], no DNS, no proxy; Ollama never goes through the broker"
 )
@@ -43,7 +43,6 @@ SRC_EXEMPT=(
 # Whole crates skipped by the source scan.
 SRC_EXEMPT_CRATES=(
     "$EGRESS_CRATE"
-    "aftersight-models" # TRANSITIONAL until Phase 2 Prompt 11 (see DEP_EXEMPT)
 )
 
 contains() { # <needle> <hay...>

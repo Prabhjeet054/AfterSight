@@ -2,6 +2,11 @@
 //! and Pause 15 min, Pause 1 h, Resume, Mute audio, Forget last 15 min, Open,
 //! and Quit.
 //!
+//! The network line shows Offline mode and the kill switch (P2-11), and
+//! "Stop all network activity" calls `POST /v1/egress/panic-stop` at once:
+//! stopping is always safe, so it asks nothing. Turning Offline mode off
+//! again is an admin change made in the window, not from the tray.
+//!
 //! Audio has its own state (Prompt 12): whenever audio can be kept the icon
 //! carries a waveform badge, whatever the screen state. It cannot be hidden
 //! while audio is on (`ui.show_menu_bar_indicator`, AS-CONFIG-051).
@@ -73,6 +78,42 @@ impl TrayAudio {
     }
 }
 
+/// Offline mode and the kill switch, as the tray shows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrayNetwork {
+    /// The daemon did not say.
+    Unknown,
+    /// Offline mode: only downloads and update checks you start leave.
+    Offline,
+    /// Offline mode is off.
+    Online,
+    /// "Stop all network activity" is set: nothing leaves.
+    Stopped,
+}
+
+impl TrayNetwork {
+    /// From the daemon's egress state; `None` when it did not answer.
+    #[must_use]
+    pub const fn from_state(state: Option<&aftersight_api::EgressState>) -> Self {
+        match state {
+            None => Self::Unknown,
+            Some(state) if state.stopped => Self::Stopped,
+            Some(state) if state.offline => Self::Offline,
+            Some(_) => Self::Online,
+        }
+    }
+
+    const fn line(self) -> &'static str {
+        match self {
+            Self::Unknown => "Network: unknown",
+            Self::Offline => "Network: Offline mode",
+            Self::Online => "Network: Offline mode is off",
+            Self::Stopped => "Network: all activity stopped",
+        }
+    }
+}
+
 /// Tray status, also the payload of the `health` event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TrayStatus {
@@ -88,6 +129,8 @@ pub struct TrayStatus {
     pub audio: TrayAudio,
     /// The meeting in progress, when audio reports one.
     pub meeting: Option<i64>,
+    /// Offline mode and the kill switch.
+    pub network: TrayNetwork,
 }
 
 impl TrayStatus {
@@ -101,6 +144,7 @@ impl TrayStatus {
             paused_until: None,
             audio: TrayAudio::Off,
             meeting: None,
+            network: TrayNetwork::Unknown,
         }
     }
 
@@ -132,6 +176,7 @@ impl TrayStatus {
             paused_until,
             audio: TrayAudio::Off,
             meeting: None,
+            network: TrayNetwork::Unknown,
         }
     }
 
@@ -139,6 +184,13 @@ impl TrayStatus {
     #[must_use]
     pub const fn with_audio(mut self, audio: TrayAudio) -> Self {
         self.audio = audio;
+        self
+    }
+
+    /// Adds Offline mode and the kill switch.
+    #[must_use]
+    pub const fn with_network(mut self, network: TrayNetwork) -> Self {
+        self.network = network;
         self
     }
 
@@ -200,6 +252,7 @@ mod item {
     pub const MUTE: &str = "mute-audio";
     pub const DONT_RECORD: &str = "dont-record";
     pub const FORGET_15: &str = "forget-15";
+    pub const STOP_NETWORK: &str = "stop-network";
     pub const OPEN: &str = "open";
     pub const QUIT: &str = "quit";
 }
@@ -212,6 +265,8 @@ pub struct Tray<R: Runtime> {
     audio: MenuItem<R>,
     mute: MenuItem<R>,
     dont_record: MenuItem<R>,
+    network: MenuItem<R>,
+    stop_network: MenuItem<R>,
     last: std::sync::Mutex<Option<TrayStatus>>,
 }
 
@@ -232,6 +287,15 @@ pub fn install<R: Runtime>(app: &AppHandle<R>, daemon: Arc<Daemon>) -> tauri::Re
         false,
         None::<&str>,
     )?;
+    let network =
+        MenuItem::with_id(app, "network-status", "Network: unknown", false, None::<&str>)?;
+    let stop_network = MenuItem::with_id(
+        app,
+        item::STOP_NETWORK,
+        "Stop all network activity",
+        true,
+        None::<&str>,
+    )?;
     let menu = Menu::with_items(
         app,
         &[
@@ -244,6 +308,9 @@ pub fn install<R: Runtime>(app: &AppHandle<R>, daemon: Arc<Daemon>) -> tauri::Re
             &audio,
             &mute,
             &dont_record,
+            &PredefinedMenuItem::separator(app)?,
+            &network,
+            &stop_network,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, item::FORGET_15, "Forget last 15 min…", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
@@ -265,6 +332,8 @@ pub fn install<R: Runtime>(app: &AppHandle<R>, daemon: Arc<Daemon>) -> tauri::Re
         audio,
         mute,
         dont_record,
+        network,
+        stop_network,
         last: std::sync::Mutex::new(None),
     });
     let handle = app.clone();
@@ -284,9 +353,12 @@ pub async fn refresh<R: Runtime>(app: &AppHandle<R>, daemon: &Daemon) {
             let audio = daemon.call(|client| async move { client.audio_status().await }).await.ok();
             let meeting =
                 audio.as_ref().and_then(|status| status.meeting.as_ref().map(|meeting| meeting.id));
+            let egress =
+                daemon.call(|client| async move { client.egress_status().await }).await.ok();
             TrayStatus::from_health(&health)
                 .with_audio(TrayAudio::from_status(audio.as_ref()))
                 .with_meeting(meeting)
+                .with_network(TrayNetwork::from_state(egress.as_ref()))
         }
         Err(_) => TrayStatus::unreachable(),
     };
@@ -313,9 +385,14 @@ fn show<R: Runtime>(app: &AppHandle<R>, status: TrayStatus) {
         "Mute audio 15 min"
     });
     let _ = tray.dont_record.set_enabled(status.meeting.is_some());
+    let _ = tray.network.set_text(status.network.line());
+    // Always clickable unless already stopped: an unknown state may still
+    // have requests in flight.
+    let _ = tray.stop_network.set_enabled(status.network != TrayNetwork::Stopped);
+    let network = status.network.line();
     let tooltip = match status.audio_line() {
-        Some(audio) => format!("Aftersight. {line}. {audio}"),
-        None => format!("Aftersight. {line}"),
+        Some(audio) => format!("Aftersight. {line}. {audio}. {network}"),
+        None => format!("Aftersight. {line}. {network}"),
     };
     let _ = tray.icon.set_tooltip(Some(tooltip));
     if let Ok(icon) = icon_for(status.state, status.audio == TrayAudio::Live) {
@@ -375,6 +452,12 @@ fn on_menu<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
         item::DONT_RECORD => {
             crate::window::show_main(app);
             let _ = app.emit(DONT_RECORD_EVENT, ());
+        }
+        item::STOP_NETWORK => {
+            tauri::async_runtime::spawn(async move {
+                let _ = daemon.call(|client| async move { client.egress_panic_stop().await }).await;
+                refresh(&handle, &daemon).await;
+            });
         }
         item::FORGET_15 => {
             crate::window::show_main(app);
@@ -470,6 +553,40 @@ mod tests {
         assert_eq!(TrayAudio::from_status(Some(&audio(true, true))), TrayAudio::Muted);
         assert_eq!(TrayAudio::from_status(Some(&audio(false, false))), TrayAudio::Off);
         assert_eq!(TrayAudio::from_status(None), TrayAudio::Off);
+    }
+
+    /// P2-11: the tray shows Offline mode and the kill switch, and the stop
+    /// item stays available until the switch is set.
+    #[test]
+    fn the_network_line_follows_offline_mode_and_the_kill_switch() {
+        use super::TrayNetwork;
+        use aftersight_api::EgressState;
+        let cases = [
+            (None, TrayNetwork::Unknown, "Network: unknown"),
+            (
+                Some(EgressState { offline: true, stopped: false }),
+                TrayNetwork::Offline,
+                "Network: Offline mode",
+            ),
+            (
+                Some(EgressState { offline: false, stopped: false }),
+                TrayNetwork::Online,
+                "Network: Offline mode is off",
+            ),
+            (
+                Some(EgressState { offline: true, stopped: true }),
+                TrayNetwork::Stopped,
+                "Network: all activity stopped",
+            ),
+        ];
+        for (state, network, line) in cases {
+            assert_eq!(TrayNetwork::from_state(state.as_ref()), network);
+            assert_eq!(network.line(), line);
+        }
+        let payload =
+            serde_json::to_value(TrayStatus::unreachable().with_network(TrayNetwork::Stopped))
+                .unwrap();
+        assert_eq!(payload["network"], "stopped");
     }
 
     #[test]

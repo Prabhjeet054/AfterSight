@@ -143,12 +143,15 @@ thermal_backoff = true
 offline_mode = true
 proxy = "none"
 update_checks = false
+max_bytes_per_hour = 268435456
 
 [cloud]
 llm_provider = "none"
 stt_provider = "none"
 approval = "preview"
 pseudonymize = true
+pseudonymize_orgs = false
+block_list = []
 send_audio_transcripts = false
 local_only_bundle_ids = [
     "com.1password.1password",

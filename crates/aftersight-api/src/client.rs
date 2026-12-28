@@ -291,6 +291,132 @@ impl LocalClient {
         Ok(bytes)
     }
 
+    /// `GET /v1/egress/status`: Offline mode and the kill switch.
+    pub async fn egress_status(&self) -> Result<crate::EgressState, ClientError> {
+        self.json(Method::GET, "/v1/egress/status".to_owned(), Body::None, true).await
+    }
+
+    /// `POST /v1/egress/offline`. Off also clears "Stop all network activity".
+    pub async fn egress_offline(&self, on: bool) -> Result<crate::EgressState, ClientError> {
+        let body = to_body(&crate::EgressOfflineRequest { on })?;
+        self.json(Method::POST, "/v1/egress/offline".to_owned(), body, true).await
+    }
+
+    /// `POST /v1/egress/panic-stop`: stop all network activity now.
+    pub async fn egress_panic_stop(&self) -> Result<crate::EgressState, ClientError> {
+        self.json(Method::POST, "/v1/egress/panic-stop".to_owned(), Body::None, true).await
+    }
+
+    /// `GET /v1/egress/ledger`: what left, oldest first. Never a payload.
+    pub async fn egress_ledger(
+        &self,
+        from: Option<i64>,
+        purpose: Option<&str>,
+        limit: u32,
+    ) -> Result<crate::EgressLedgerList, ClientError> {
+        use std::fmt::Write as _;
+
+        let mut path = format!("/v1/egress/ledger?limit={limit}");
+        if let Some(from) = from {
+            let _ = write!(path, "&from={from}");
+        }
+        if let Some(purpose) = purpose {
+            if !purpose.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b':') {
+                return Err(ClientError::Protocol("the purpose is not valid"));
+            }
+            let _ = write!(path, "&purpose={purpose}");
+        }
+        self.json(Method::GET, path, Body::None, true).await
+    }
+
+    /// `GET /v1/previews`: cloud requests waiting for the user.
+    pub async fn previews(&self) -> Result<crate::PreviewList, ClientError> {
+        self.json(Method::GET, "/v1/previews".to_owned(), Body::None, true).await
+    }
+
+    /// `GET /v1/previews/{id}`: exactly what a waiting request would send.
+    pub async fn preview(&self, id: u64) -> Result<crate::PreviewView, ClientError> {
+        self.json(Method::GET, format!("/v1/previews/{id}"), Body::None, true).await
+    }
+
+    /// `POST /v1/previews/{id}/trim`: the preview without `removed_items`.
+    pub async fn trim_preview(
+        &self,
+        id: u64,
+        removed_items: Vec<u32>,
+    ) -> Result<crate::PreviewView, ClientError> {
+        let body = to_body(&crate::PreviewTrimRequest { removed_items })?;
+        self.json(Method::POST, format!("/v1/previews/{id}/trim"), body, true).await
+    }
+
+    /// `POST /v1/previews/{id}/approve`: send exactly the bytes whose hash is
+    /// `payload_sha256`. Desktop app only.
+    pub async fn approve_preview(
+        &self,
+        id: u64,
+        removed_items: Vec<u32>,
+        payload_sha256: String,
+    ) -> Result<crate::PreviewDecided, ClientError> {
+        let body = to_body(&crate::PreviewApproveRequest { removed_items, payload_sha256 })?;
+        self.json(Method::POST, format!("/v1/previews/{id}/approve"), body, true).await
+    }
+
+    /// `POST /v1/previews/{id}/cancel`: send nothing. Desktop app only.
+    pub async fn cancel_preview(&self, id: u64) -> Result<crate::PreviewDecided, ClientError> {
+        self.json(Method::POST, format!("/v1/previews/{id}/cancel"), Body::None, true).await
+    }
+
+    /// `GET /v1/cloud/grants`: every standing grant.
+    pub async fn grants(&self) -> Result<crate::GrantList, ClientError> {
+        self.json(Method::GET, "/v1/cloud/grants".to_owned(), Body::None, true).await
+    }
+
+    /// `POST /v1/cloud/grants`: a standing grant. Desktop app only.
+    pub async fn create_grant(
+        &self,
+        grant: &crate::GrantCreateRequest,
+    ) -> Result<crate::GrantView, ClientError> {
+        let body = to_body(grant)?;
+        self.json(Method::POST, "/v1/cloud/grants".to_owned(), body, true).await
+    }
+
+    /// `DELETE /v1/cloud/grants/{id}`: revoke a grant now.
+    pub async fn revoke_grant(&self, id: i64) -> Result<crate::GrantRevoked, ClientError> {
+        self.json(Method::DELETE, format!("/v1/cloud/grants/{id}"), Body::None, true).await
+    }
+
+    /// `GET /v1/cloud/budget`: this month's estimated spend and the budget.
+    pub async fn cloud_budget(&self) -> Result<crate::CloudBudget, ClientError> {
+        self.json(Method::GET, "/v1/cloud/budget".to_owned(), Body::None, true).await
+    }
+
+    /// `POST /v1/update/manifest`: the release manifest, fetched by the daemon
+    /// through the egress broker. Untrusted until the package verifies.
+    pub async fn update_manifest(&self) -> Result<crate::UpdateManifest, ClientError> {
+        let limit = crate::route::UPDATE_MANIFEST_TIMEOUT + Duration::from_secs(5);
+        self.json_within(limit, Method::POST, "/v1/update/manifest".to_owned(), Body::None, true)
+            .await
+    }
+
+    /// `POST /v1/update/package`: package bytes from the updater host,
+    /// fetched by the daemon through the egress broker. Not verified: the
+    /// caller checks the signature before installing anything.
+    pub async fn update_package(&self, url: &str) -> Result<Vec<u8>, ClientError> {
+        let body = to_body(&crate::UpdatePackageRequest { url: url.to_owned() })?;
+        let limit = crate::route::UPDATE_PACKAGE_TIMEOUT + Duration::from_secs(30);
+        let max = 512 * 1024 * 1024;
+        let (headers, bytes) = tokio::time::timeout(
+            limit,
+            self.exchange_limited(Method::POST, "/v1/update/package".to_owned(), body, true, max),
+        )
+        .await
+        .map_err(|_| ClientError::Unavailable("the daemon did not answer in time"))??;
+        if media_type(&headers) != "application/octet-stream" {
+            return Err(ClientError::Protocol("the daemon did not return a package"));
+        }
+        Ok(bytes)
+    }
+
     /// `POST /v1/capture/pause`.
     pub async fn pause(&self, minutes: Option<u32>) -> Result<PauseState, ClientError> {
         let body = to_body(&PauseRequest { minutes })?;
@@ -646,6 +772,17 @@ impl LocalClient {
         body: Body,
         auth: bool,
     ) -> Result<(http::HeaderMap, Vec<u8>), ClientError> {
+        self.exchange_limited(method, path, body, auth, MAX_RESPONSE_BYTES).await
+    }
+
+    async fn exchange_limited(
+        &self,
+        method: Method,
+        path: String,
+        body: Body,
+        auth: bool,
+        max_bytes: usize,
+    ) -> Result<(http::HeaderMap, Vec<u8>), ClientError> {
         let stream = connect(&self.socket).await?;
         let (mut sender, connection) =
             hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
@@ -680,7 +817,7 @@ impl LocalClient {
             .await
             .map_err(|_| ClientError::Unavailable("the daemon closed the connection"))?;
         let (parts, incoming) = response.into_parts();
-        let limited = http_body_util::Limited::new(incoming, MAX_RESPONSE_BYTES);
+        let limited = http_body_util::Limited::new(incoming, max_bytes);
         let collected = http_body_util::BodyExt::collect(limited)
             .await
             .map_err(|_| ClientError::Protocol("the daemon response was too large or cut short"))?

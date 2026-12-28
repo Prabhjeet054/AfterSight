@@ -1120,6 +1120,36 @@
         ],
         "type": "string"
       },
+      "CloudBudget": {
+        "additionalProperties": false,
+        "description": "`GET /v1/cloud/budget`.",
+        "properties": {
+          "limit_micro_usd": {
+            "description": "`cloud.monthly_budget_usd` in micro-dollars. 0 refuses every cloud\nrequest.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "month": {
+            "description": "`yyyymm`, UTC.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "spent_micro_usd": {
+            "description": "Estimated spend so far, in micro-dollars.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "month",
+          "spent_micro_usd",
+          "limit_micro_usd"
+        ],
+        "type": "object"
+      },
       "CloudLlmProvider": {
         "description": "Cloud chat providers (`docs/adr/0047-redact-first-cloud.md`).",
         "enum": [
@@ -1138,6 +1168,15 @@
             "$ref": "#/components/schemas/CloudApproval",
             "default": "preview",
             "description": "How a request is approved by default: an exact preview each time, or a\nstanding grant the user created in the app."
+          },
+          "block_list": {
+            "default": [],
+            "description": "Terms that are redacted from every cloud request, matched without\nregard to case: project code names, client names, internal words.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1024,
+            "type": "array"
           },
           "llm_provider": {
             "$ref": "#/components/schemas/CloudLlmProvider",
@@ -1205,6 +1244,11 @@
           "pseudonymize": {
             "default": true,
             "description": "Replace names, emails and phone numbers with stable placeholders before sending.",
+            "type": "boolean"
+          },
+          "pseudonymize_orgs": {
+            "default": false,
+            "description": "Also replace organization names (legal-form names and the entity\nstore's organizations).",
             "type": "boolean"
           },
           "send_audio_transcripts": {
@@ -1538,10 +1582,140 @@
         ],
         "type": "object"
       },
+      "EgressLedgerEntry": {
+        "additionalProperties": false,
+        "description": "One ledger row. Never a payload, URL path or header value.",
+        "properties": {
+          "approval": {
+            "description": "`system`, `preview` or `grant:<id>`. Absent when refused first.",
+            "maxLength": 32,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bytes_in": {
+            "description": "Response bytes received.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "bytes_out": {
+            "description": "Request body bytes sent.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data_classes": {
+            "description": "Data-class bitmask: 1 screen text, 2 transcript, 4 entity names,\n8 chat history, 16 audio, 32 lens data.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "host": {
+            "description": "Host name only.",
+            "maxLength": 253,
+            "type": "string"
+          },
+          "id": {
+            "description": "Row id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "outcome": {
+            "description": "`ok`, `http_<code>`, `redirect`, `refused_*`, `too_large`, `timeout`,\n`cancelled` or `network_error`.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "payload_sha256": {
+            "description": "SHA-256 of the exact bytes sent, lowercase hex. Absent when refused\nbefore a body existed.",
+            "maxLength": 64,
+            "minLength": 64,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pseudonym_count": {
+            "description": "Names the outbound pipeline replaced with pseudonyms.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "purpose": {
+            "description": "`model_download`, `update_check`, `cloud_llm`, `cloud_stt` or `lens:<id>`.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "redaction_count": {
+            "description": "Items the outbound pipeline redacted.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ts": {
+            "description": "Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "ts",
+          "purpose",
+          "host",
+          "bytes_out",
+          "bytes_in",
+          "data_classes",
+          "redaction_count",
+          "pseudonym_count",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "EgressLedgerList": {
+        "additionalProperties": false,
+        "description": "`GET /v1/egress/ledger`.",
+        "properties": {
+          "entries": {
+            "description": "Rows in the range, oldest first. Page by passing the last `ts` as `from`.",
+            "items": {
+              "$ref": "#/components/schemas/EgressLedgerEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "type": "object"
+      },
+      "EgressOfflineRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/egress/offline`.",
+        "properties": {
+          "on": {
+            "description": "`true` turns Offline mode on. `false` turns it off and, when the kill\nswitch is set, clears that too.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
       "EgressSettings": {
         "additionalProperties": false,
         "description": "Network policy. Offline mode is on until the user turns it off in the app.",
         "properties": {
+          "max_bytes_per_hour": {
+            "default": 268435456,
+            "description": "Backstop: the most request-body bytes every purpose together may send\nin a sliding hour. Model downloads and update checks send none.",
+            "format": "int64",
+            "maximum": 17179869184,
+            "minimum": 1048576,
+            "type": "integer"
+          },
           "offline_mode": {
             "default": true,
             "description": "When true, the broker refuses every request except a model download or\nan update check the user started. Environment and CLI can turn it on,\nnever off.",
@@ -1558,6 +1732,25 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "EgressState": {
+        "additionalProperties": false,
+        "description": "`GET /v1/egress/status`.",
+        "properties": {
+          "offline": {
+            "description": "Offline mode: only model downloads and update checks the user\nstarted may leave.",
+            "type": "boolean"
+          },
+          "stopped": {
+            "description": "\"Stop all network activity\" is set: nothing leaves until an admin\nturns Offline mode off.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "offline",
+          "stopped"
+        ],
         "type": "object"
       },
       "EpisodeSummaries": {
@@ -1978,6 +2171,173 @@
         "maxLength": 64,
         "pattern": "^(admin|(read|read_audio|read_memory|chat|chat_cloud|control)(,(read_audio|read_memory|chat|chat_cloud|control))*)$",
         "type": "string"
+      },
+      "GrantCreateRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/cloud/grants`.",
+        "properties": {
+          "data_classes": {
+            "description": "Data classes it covers (1, 2, 4, 8, 32). At least one.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "expires_in_ms": {
+            "description": "How long it lasts, in milliseconds: at most 30 days.",
+            "format": "int64",
+            "maximum": 2592000000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_bytes": {
+            "description": "Bytes allowed, at least 1.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_requests": {
+            "description": "Requests allowed, at least 1.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "provider_id": {
+            "description": "The provider, for cloud purposes; absent for a lens.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "purpose": {
+            "description": "`cloud_llm`, `cloud_stt` or `lens:<id>`.",
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        "required": [
+          "purpose",
+          "data_classes",
+          "max_requests",
+          "max_bytes",
+          "expires_in_ms"
+        ],
+        "type": "object"
+      },
+      "GrantList": {
+        "additionalProperties": false,
+        "description": "`GET /v1/cloud/grants`.",
+        "properties": {
+          "grants": {
+            "description": "Every grant, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/GrantView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "grants"
+        ],
+        "type": "object"
+      },
+      "GrantRevoked": {
+        "additionalProperties": false,
+        "description": "`DELETE /v1/cloud/grants/{id}`.",
+        "properties": {
+          "revoked": {
+            "description": "`false` when it was already revoked.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revoked"
+        ],
+        "type": "object"
+      },
+      "GrantView": {
+        "additionalProperties": false,
+        "description": "One standing grant.",
+        "properties": {
+          "created_at": {
+            "description": "Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "data_classes": {
+            "description": "Data classes it covers. A transcript (2) is covered only when named.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "expires_at": {
+            "description": "Unix milliseconds; at most 30 days after `created_at`.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Grant id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "max_bytes": {
+            "description": "Bytes allowed.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_requests": {
+            "description": "Requests allowed.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "provider_id": {
+            "description": "The provider, for cloud purposes.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "purpose": {
+            "description": "`cloud_llm`, `cloud_stt` or `lens:<id>`.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "revoked_at": {
+            "description": "Unix milliseconds, when revoked.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "used_bytes": {
+            "description": "Bytes used.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "used_requests": {
+            "description": "Requests used.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "purpose",
+          "data_classes",
+          "max_requests",
+          "max_bytes",
+          "used_requests",
+          "used_bytes",
+          "created_at",
+          "expires_at"
+        ],
+        "type": "object"
       },
       "Health": {
         "additionalProperties": false,
@@ -3294,6 +3654,34 @@
             },
             "required": [
               "governor",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A cloud request is waiting for the user, or stopped waiting. Read\nthe preview from `GET /v1/previews/{id}`. The id only, never content.",
+            "properties": {
+              "id": {
+                "description": "Preview id.",
+                "format": "int64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "enum": [
+                  "preview"
+                ],
+                "type": "string"
+              },
+              "phase": {
+                "description": "`requested` or `resolved`.",
+                "maxLength": 16,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "phase",
               "kind"
             ],
             "type": "object"
@@ -5265,6 +5653,230 @@
         ],
         "type": "string"
       },
+      "PreviewApproveRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/previews/{id}/approve`.",
+        "properties": {
+          "payload_sha256": {
+            "description": "`payload_sha256` of the preview shown for this choice (from `GET` or\n`trim`). Anything else is refused.",
+            "maxLength": 64,
+            "minLength": 64,
+            "type": "string"
+          },
+          "removed_items": {
+            "description": "Items to take out before sending. Empty sends everything.",
+            "items": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 256,
+            "type": "array"
+          }
+        },
+        "required": [
+          "payload_sha256"
+        ],
+        "type": "object"
+      },
+      "PreviewDecided": {
+        "additionalProperties": false,
+        "description": "The decision was taken.",
+        "properties": {
+          "approved": {
+            "description": "`true` when the request was approved, `false` when cancelled.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "approved"
+        ],
+        "type": "object"
+      },
+      "PreviewItemView": {
+        "additionalProperties": false,
+        "description": "One context item in a preview.",
+        "properties": {
+          "bytes": {
+            "description": "Bytes of its text as sent.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data_classes": {
+            "description": "Data-class bitmask.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "description": "Number within the request. Pass it in `removed_items`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "description": "`screen`, `transcript`, `entity`, `user` or `assistant`.",
+            "maxLength": 16,
+            "type": "string"
+          },
+          "pseudonyms": {
+            "description": "Pseudonym tokens in it.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "redactions": {
+            "description": "Items redacted in it.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "bytes",
+          "redactions",
+          "pseudonyms",
+          "data_classes"
+        ],
+        "type": "object"
+      },
+      "PreviewList": {
+        "additionalProperties": false,
+        "description": "`GET /v1/previews`.",
+        "properties": {
+          "ids": {
+            "description": "Waiting previews, oldest first.",
+            "items": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
+      "PreviewTrimRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/previews/{id}/trim`.",
+        "properties": {
+          "removed_items": {
+            "description": "Items to take out.",
+            "items": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 256,
+            "type": "array"
+          }
+        },
+        "required": [
+          "removed_items"
+        ],
+        "type": "object"
+      },
+      "PreviewView": {
+        "additionalProperties": false,
+        "description": "A cloud request waiting for the user: exactly what it would send.",
+        "properties": {
+          "data_classes": {
+            "description": "Data-class bitmask: 1 screen text, 2 transcript, 4 entity names,\n8 chat history.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": {
+            "description": "What it is for.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "est_cost_micro_usd": {
+            "description": "Estimated cost, in micro-dollars.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "expires_at": {
+            "description": "Unix milliseconds when it is cancelled unanswered.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Preview id.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "items": {
+            "description": "The context items in the request.",
+            "items": {
+              "$ref": "#/components/schemas/PreviewItemView"
+            },
+            "type": "array"
+          },
+          "payload_sha256": {
+            "description": "SHA-256 of `payload_text`, lowercase hex. Approval names it.",
+            "maxLength": 64,
+            "minLength": 64,
+            "type": "string"
+          },
+          "payload_text": {
+            "description": "The exact bytes that will be sent, after scrubbing and\npseudonymization. Names appear as tokens such as `[PERSON_12345678]`.",
+            "type": "string"
+          },
+          "provider": {
+            "description": "Who receives it.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "pseudonym_count": {
+            "description": "Distinct pseudonym tokens.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "purpose": {
+            "description": "`cloud_llm`, `cloud_stt` or `lens:<id>`.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "redaction_count": {
+            "description": "Items redacted.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "size": {
+            "description": "`payload_text` length in bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "purpose",
+          "description",
+          "provider",
+          "payload_text",
+          "payload_sha256",
+          "data_classes",
+          "items",
+          "redaction_count",
+          "pseudonym_count",
+          "size",
+          "est_cost_micro_usd",
+          "expires_at"
+        ],
+        "type": "object"
+      },
       "PrivacyPatch": {
         "additionalProperties": false,
         "description": "Privacy changes. Lists replace the whole list.",
@@ -5902,6 +6514,7 @@
             "$ref": "#/components/schemas/CloudSettings",
             "default": {
               "approval": "preview",
+              "block_list": [],
               "llm_provider": "none",
               "local_only_bundle_ids": [
                 "com.1password.1password",
@@ -5939,6 +6552,7 @@
               ],
               "monthly_budget_usd": 0,
               "pseudonymize": true,
+              "pseudonymize_orgs": false,
               "send_audio_transcripts": false,
               "stt_provider": "none"
             },
@@ -5958,6 +6572,7 @@
           "egress": {
             "$ref": "#/components/schemas/EgressSettings",
             "default": {
+              "max_bytes_per_hour": 268435456,
               "offline_mode": true,
               "proxy": "none",
               "update_checks": false
@@ -7022,6 +7637,35 @@
           true
         ],
         "type": "boolean"
+      },
+      "UpdateManifest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/update/manifest`.",
+        "properties": {
+          "manifest": {
+            "description": "The release manifest exactly as served: untrusted until the app\nverifies the package signature against it.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "manifest"
+        ],
+        "type": "object"
+      },
+      "UpdatePackageRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/update/package` request.",
+        "properties": {
+          "url": {
+            "description": "The package URL from the manifest. `https` on the updater host.",
+            "maxLength": 2048,
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
       },
       "VerifiedModel": {
         "additionalProperties": false,
@@ -10508,6 +11152,526 @@
         "x-aftersight-timeout-ms": 10000
       }
     },
+    "/v1/cloud/budget": {
+      "get": {
+        "operationId": "cloudBudget",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudBudget"
+                }
+              }
+            },
+            "description": "Spend and budget, in micro-dollars."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`GET /v1/cloud/budget`: this month's estimated spend and the budget.",
+        "tags": [
+          "cloud"
+        ],
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/cloud/grants": {
+      "get": {
+        "operationId": "listGrants",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantList"
+                }
+              }
+            },
+            "description": "Grants, oldest first."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`GET /v1/cloud/grants`: every standing grant.",
+        "tags": [
+          "cloud"
+        ],
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      },
+      "post": {
+        "operationId": "createGrant",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantView"
+                }
+              }
+            },
+            "description": "The grant. Audited as `grant.create`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "A bound is not valid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "Not the desktop app."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/cloud/grants`: create a standing grant. Desktop app only.",
+        "tags": [
+          "cloud"
+        ],
+        "x-aftersight-audit": "grant.create",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/cloud/grants/{id}": {
+      "delete": {
+        "operationId": "revokeGrant",
+        "parameters": [
+          {
+            "description": "Grant id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantRevoked"
+                }
+              }
+            },
+            "description": "Revoked; the next request it would have covered asks first. Audited as `grant.revoke`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "No such grant."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`DELETE /v1/cloud/grants/{id}`: revoke a grant now.",
+        "tags": [
+          "cloud"
+        ],
+        "x-aftersight-audit": "grant.revoke",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
     "/v1/data/delete-all": {
       "post": {
         "operationId": "deleteAllData",
@@ -10757,6 +11921,559 @@
           "admin"
         ],
         "x-aftersight-audit": "doctor",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/egress/ledger": {
+      "get": {
+        "operationId": "egressLedger",
+        "parameters": [
+          {
+            "description": "Unix milliseconds, inclusive.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Unix milliseconds, inclusive.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`model_download`, `update_check`, `cloud_llm`, `cloud_stt` or `lens:<id>`.",
+            "in": "query",
+            "name": "purpose",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Rows. Default 100.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EgressLedgerList"
+                }
+              }
+            },
+            "description": "Ledger rows. Never a payload."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "A parameter is not valid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`GET /v1/egress/ledger`: what left, oldest first.",
+        "tags": [
+          "egress"
+        ],
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/egress/offline": {
+      "post": {
+        "operationId": "setEgressOffline",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EgressOfflineRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EgressState"
+                }
+              }
+            },
+            "description": "The new state. Audited as `egress.offline` and by the broker as `egress.offline_on`, `egress.offline_off` or `egress.stop_cleared`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            },
+            "description": "The broker refused the change."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/egress/offline`: turn Offline mode on or off.",
+        "tags": [
+          "egress"
+        ],
+        "x-aftersight-audit": "egress.offline",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/egress/panic-stop": {
+      "post": {
+        "operationId": "egressPanicStop",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EgressState"
+                }
+              }
+            },
+            "description": "Every request in flight was cancelled; Offline mode and the kill switch are on. Turning Offline mode off reverses it. Audited as `egress.panic_stop`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/egress/panic-stop`: stop all network activity.",
+        "tags": [
+          "egress"
+        ],
+        "x-aftersight-audit": "egress.panic_stop",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/egress/status": {
+      "get": {
+        "operationId": "egressStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EgressState"
+                }
+              }
+            },
+            "description": "Offline mode and the kill switch."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`GET /v1/egress/status`: Offline mode and the kill switch.",
+        "tags": [
+          "egress"
+        ],
         "x-aftersight-scope": [
           "admin"
         ],
@@ -15012,6 +16729,740 @@
         "x-aftersight-timeout-ms": 10000
       }
     },
+    "/v1/previews": {
+      "get": {
+        "operationId": "listPreviews",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewList"
+                }
+              }
+            },
+            "description": "Waiting previews."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`GET /v1/previews`: previews waiting for the user.",
+        "tags": [
+          "cloud"
+        ],
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/previews/{id}": {
+      "get": {
+        "operationId": "getPreview",
+        "parameters": [
+          {
+            "description": "Preview id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewView"
+                }
+              }
+            },
+            "description": "The preview."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "No such preview."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`GET /v1/previews/{id}`: exactly what a waiting request would send.",
+        "tags": [
+          "cloud"
+        ],
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/previews/{id}/approve": {
+      "post": {
+        "operationId": "approvePreview",
+        "parameters": [
+          {
+            "description": "Preview id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewDecided"
+                }
+              }
+            },
+            "description": "Approved: the exact bytes with that hash are sent once. Audited as `preview.approve`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "Not the desktop app."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "No such preview."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            },
+            "description": "The hash is not that of the bytes for this choice."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/previews/{id}/approve`: send it. Desktop app only.",
+        "tags": [
+          "cloud"
+        ],
+        "x-aftersight-audit": "preview.approve",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/previews/{id}/cancel": {
+      "post": {
+        "operationId": "cancelPreview",
+        "parameters": [
+          {
+            "description": "Preview id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewDecided"
+                }
+              }
+            },
+            "description": "Cancelled; nothing is sent. Audited as `preview.cancel`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "Not the desktop app."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "No such preview."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/previews/{id}/cancel`: do not send it. Desktop app only.",
+        "tags": [
+          "cloud"
+        ],
+        "x-aftersight-audit": "preview.cancel",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
+    "/v1/previews/{id}/trim": {
+      "post": {
+        "operationId": "trimPreview",
+        "parameters": [
+          {
+            "description": "Preview id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewTrimRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewView"
+                }
+              }
+            },
+            "description": "Exactly what would be sent without those items."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "An item is unknown, or nothing would be left."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            },
+            "description": "No such preview."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The token store, database, or audit log is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/previews/{id}/trim`: the preview with items taken out.",
+        "tags": [
+          "cloud"
+        ],
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 10000
+      }
+    },
     "/v1/search": {
       "get": {
         "description": "Hits are ranked by relevance. `next` pages through the same query; a cursor\nfrom the timeline is rejected here.",
@@ -17080,6 +19531,263 @@
         ],
         "x-aftersight-timeout-ms": 5000
       }
+    },
+    "/v1/update/manifest": {
+      "post": {
+        "operationId": "fetchUpdateManifest",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateManifest"
+                }
+              }
+            },
+            "description": "The release manifest, through the egress broker (purpose `update_check`, ledgered). Audited as `update.check`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The request is invalid, or it put a token in the query string."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The broker refused, the server could not be reached (the kill switch, a refused redirect, a timeout), or it sent something that is not a JSON object."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/update/manifest`: fetch the release manifest.",
+        "tags": [
+          "update"
+        ],
+        "x-aftersight-audit": "update.check",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 60000
+      }
+    },
+    "/v1/update/package": {
+      "post": {
+        "operationId": "fetchUpdatePackage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePackageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The package bytes, through the egress broker (purpose `update_check`, ledgered). Not verified here: the app checks the signature before installing. Audited as `update.download`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            },
+            "description": "The URL is not an https URL."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            },
+            "description": "The token is missing, malformed, wrong, or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            },
+            "description": "The token's scope is too low, or the Origin is not allowed."
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeoutError"
+                }
+              }
+            },
+            "description": "The request ran past the route deadline."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeError"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeError"
+                }
+              }
+            },
+            "description": "TCP only: the content type is not application/json."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisdirectedError"
+                }
+              }
+            },
+            "description": "TCP only: the Host header is not 127.0.0.1 or localhost."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "The rate limit is exhausted."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableError"
+                }
+              }
+            },
+            "description": "The broker refused (host not allowed, kill switch) or the download failed."
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "`POST /v1/update/package`: download an update package.",
+        "tags": [
+          "update"
+        ],
+        "x-aftersight-audit": "update.download",
+        "x-aftersight-scope": [
+          "admin"
+        ],
+        "x-aftersight-timeout-ms": 900000
+      }
     }
   },
   "servers": [
@@ -17120,6 +19828,18 @@
     {
       "description": "Meetings, transcripts, and audio playback. Needs `read_audio`, which `read` does not include (ADR 0026).",
       "name": "audio"
+    },
+    {
+      "description": "Offline mode, \"Stop all network activity\", and the egress ledger: what left this device, never the content (ADR 0046). Needs `admin`.",
+      "name": "egress"
+    },
+    {
+      "description": "Cloud request previews, standing grants and the monthly budget: the user sees exactly what would leave before it does (ADR 0047). Needs `admin`; approving, cancelling and creating grants need the desktop app.",
+      "name": "cloud"
+    },
+    {
+      "description": "The app's update check and package download, fetched by the daemon through the egress broker (ADR 0046). Needs `admin`.",
+      "name": "update"
     },
     {
       "description": "Ask your history, on this Mac only. Needs `chat`; retrieval also needs `read` for screen text and `read_audio` for transcripts (ADR 0026, ADR 0037).",

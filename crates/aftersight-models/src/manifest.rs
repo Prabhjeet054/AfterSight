@@ -2,8 +2,8 @@
 
 use std::collections::HashSet;
 
-use reqwest::Url;
 use serde::Deserialize;
+use url::Url;
 
 use crate::error::ModelError;
 use crate::format::FileFormat;

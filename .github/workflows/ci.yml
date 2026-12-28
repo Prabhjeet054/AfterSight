@@ -41,7 +41,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with:
           tool: cargo-nextest
 
@@ -147,7 +147,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with:
           tool: cargo-nextest
 
@@ -179,6 +179,14 @@ jobs:
           cargo nextest run -p aftersight-api --test mcp_injection
           cargo nextest run -p aftersight-cli -E 'test(the_only_tools_read) | test(corpus_content_stays_inside_its_block)'
 
+      # evals/outbound (P2-12): 0 secrets and at most 1% per PII category
+      # leave the outbound pipeline; 50 QA answers survive it.
+      - name: Outbound leak eval
+        run: |
+          python3 -I -B evals/outbound/generate.py
+          git diff --exit-code -- evals/outbound/cases
+          cargo nextest run -p aftersight-scrub --test outbound_eval
+
       # The CLI cannot link the models crate. This is the same check the
       # daemon runs before a model can load, including in a release build.
       - name: Verify the signed model manifest
@@ -206,7 +214,7 @@ jobs:
             apps/desktop/src-tauri -> target
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with:
           tool: cargo-nextest
 
@@ -268,7 +276,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Install cargo-deny, cargo-audit, and cargo-vet
-        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with:
           tool: cargo-deny,cargo-audit,cargo-vet
 
@@ -419,7 +427,7 @@ jobs:
           toolchain: 1.100.0
 
       - name: Install cargo-cyclonedx
-        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with:
           tool: cargo-cyclonedx
 

@@ -38,9 +38,12 @@ mod boot;
 mod chat;
 #[cfg(all(test, target_os = "macos"))]
 mod chat_e2e;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+mod cloud;
 mod crash;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod desktop;
+mod egress;
 #[cfg(any(target_os = "macos", windows, target_os = "linux", feature = "test-keystore"))]
 mod erase;
 mod governor;

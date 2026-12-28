@@ -18,6 +18,8 @@ use crate::write_routes::{
 };
 
 /// Dispatches a matched route.
+// A flat table, one arm per route; splitting it hides the route list.
+#[allow(clippy::too_many_lines)]
 pub async fn dispatch(
     State(state): State<AppState>,
     request: Request<axum::body::Body>,
@@ -110,6 +112,21 @@ pub async fn dispatch(
         RouteId::DeleteModel => crate::model_routes::delete_model(state, request).await,
         RouteId::LlmModels => crate::model_routes::list_llm_models(state).await,
         RouteId::SelectLlmModel => crate::model_routes::select_llm_model(state, request).await,
+        RouteId::UpdateManifest => crate::update_routes::fetch_manifest(state).await,
+        RouteId::UpdatePackage => crate::update_routes::fetch_package(state, request).await,
+        RouteId::EgressStatus => crate::egress_routes::status(&state),
+        RouteId::EgressOffline => crate::egress_routes::set_offline(state, request).await,
+        RouteId::EgressPanicStop => crate::egress_routes::panic_stop(state, request).await,
+        RouteId::EgressLedger => crate::egress_routes::ledger(state, request).await,
+        id @ (RouteId::ListPreviews
+        | RouteId::GetPreview
+        | RouteId::TrimPreview
+        | RouteId::ApprovePreview
+        | RouteId::CancelPreview
+        | RouteId::ListGrants
+        | RouteId::CreateGrant
+        | RouteId::RevokeGrant
+        | RouteId::CloudBudget) => crate::cloud_routes::dispatch(id, state, request).await,
     }
 }
 

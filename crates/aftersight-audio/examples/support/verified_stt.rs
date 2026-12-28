@@ -88,9 +88,12 @@ fn test_manifest(id: &str) -> Manifest {
 /// starting the test host, so it works with the network denied
 /// (`sandbox-exec`). The store's own transport is never used to open.
 pub fn open_installed(data_dir: &Path, id: &str) -> Option<VerifiedModelPath> {
-    let store =
-        ModelStore::new(data_dir, test_manifest(id), Arc::new(TestClock::new(1_700_000_000_000)))
-            .expect("store");
+    let store = ModelStore::without_network(
+        data_dir,
+        test_manifest(id),
+        Arc::new(TestClock::new(1_700_000_000_000)),
+    )
+    .expect("store");
     let model_id = ModelId::parse(id).expect("id");
     store
         .is_installed(&model_id)
@@ -133,9 +136,12 @@ pub async fn open_or_install(data_dir: &Path, id: &str) -> VerifiedModelPath {
 /// Uninstalls `id` from the store under `data_dir`, as the user removing a
 /// model does.
 pub fn remove_installed(data_dir: &Path, id: &str) {
-    let store =
-        ModelStore::new(data_dir, test_manifest(id), Arc::new(TestClock::new(1_700_000_000_000)))
-            .expect("store");
+    let store = ModelStore::without_network(
+        data_dir,
+        test_manifest(id),
+        Arc::new(TestClock::new(1_700_000_000_000)),
+    )
+    .expect("store");
     store
         .remove(&ModelId::parse(id).expect("id"))
         .unwrap_or_else(|error| panic!("remove {id}: {error}"));

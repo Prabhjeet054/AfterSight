@@ -105,7 +105,6 @@ version = "0.2.0"
 dependencies = [
  "aftersight-audio",
  "aftersight-capture",
- "aftersight-capture-linux",
  "aftersight-core",
  "aftersight-platform",
  "pipewire",
@@ -277,6 +276,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "tempfile",
  "toml",
  "utoipa",
 ]
@@ -329,6 +329,7 @@ dependencies = [
  "aftersight-core",
  "aftersight-crypto",
  "aftersight-db",
+ "aftersight-egress",
  "aftersight-embed",
  "aftersight-fs",
  "aftersight-governor",
@@ -336,6 +337,7 @@ dependencies = [
  "aftersight-models",
  "aftersight-models-testkit",
  "aftersight-platform",
+ "aftersight-scrub",
  "aftersight-secrets",
  "assert_cmd",
  "futures-core",
@@ -376,6 +378,30 @@ dependencies = [
 [[package]]
 name = "aftersight-egress"
 version = "0.2.0"
+dependencies = [
+ "aftersight-config",
+ "aftersight-core",
+ "aftersight-egress",
+ "aftersight-fs",
+ "aftersight-scrub",
+ "bytes",
+ "http",
+ "proptest",
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "rustls-platform-verifier",
+ "secrecy",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tracing",
+ "trybuild",
+ "url",
+ "webpki-root-certs",
+]
 
 [[package]]
 name = "aftersight-embed"
@@ -467,14 +493,12 @@ name = "aftersight-models"
 version = "0.2.0"
 dependencies = [
  "aftersight-core",
+ "aftersight-egress",
  "aftersight-fs",
  "bytes",
  "ed25519-dalek",
  "ort",
  "proptest",
- "reqwest",
- "rustls",
- "rustls-platform-verifier",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -491,6 +515,7 @@ name = "aftersight-models-testkit"
 version = "0.2.0"
 dependencies = [
  "aftersight-core",
+ "aftersight-egress",
  "aftersight-models",
  "ed25519-dalek",
  "rcgen",
@@ -538,11 +563,14 @@ dependencies = [
  "aftersight-config",
  "aftersight-core",
  "criterion",
+ "hmac 0.12.1",
  "proptest",
  "regex",
+ "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
