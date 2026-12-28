@@ -18,7 +18,7 @@ aftersight-platform = { path = "../aftersight-platform" }
 aftersight-llm = { path = "../aftersight-llm", default-features = false }
 aftersight-scrub = { path = "../aftersight-scrub" }
 axum = { version = "0.8", features = ["ws"] }
-base64 = "0.22"
+base64 = "0.23"
 bytes = "1"
 governor = "0.8"
 hmac = "0.12"
