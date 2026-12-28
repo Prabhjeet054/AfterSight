@@ -34,6 +34,7 @@ mod audio_routes;
 mod chat_routes;
 mod client;
 mod client_calls;
+mod cloud_routes;
 mod control;
 mod data;
 mod egress_routes;
@@ -95,6 +96,11 @@ pub use client::{
     SearchQuery, TokenSummary, CLIENT_TIMEOUT, MAX_RESPONSE_BYTES,
 };
 pub use client_calls::AskEvent;
+pub use cloud_routes::{
+    CloudApprovalError, CloudApprovals, CloudBudget, GrantCreateRequest, GrantList, GrantRevoked,
+    GrantView, PreviewApproveRequest, PreviewDecided, PreviewItemView, PreviewList,
+    PreviewTrimRequest, PreviewView, MAX_GRANT_MS, MAX_REMOVED_ITEMS,
+};
 pub use control::{CaptureControl, PauseGate, PauseStatus, MAX_PAUSE_MINUTES};
 pub use data::{
     measure as measure_storage, DataEraser, DeleteAllRequest, DeletedAll, EraseError, Storage,

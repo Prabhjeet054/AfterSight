@@ -18,6 +18,8 @@ use crate::write_routes::{
 };
 
 /// Dispatches a matched route.
+// A flat table, one arm per route; splitting it hides the route list.
+#[allow(clippy::too_many_lines)]
 pub async fn dispatch(
     State(state): State<AppState>,
     request: Request<axum::body::Body>,
@@ -116,6 +118,15 @@ pub async fn dispatch(
         RouteId::EgressOffline => crate::egress_routes::set_offline(state, request).await,
         RouteId::EgressPanicStop => crate::egress_routes::panic_stop(state, request).await,
         RouteId::EgressLedger => crate::egress_routes::ledger(state, request).await,
+        id @ (RouteId::ListPreviews
+        | RouteId::GetPreview
+        | RouteId::TrimPreview
+        | RouteId::ApprovePreview
+        | RouteId::CancelPreview
+        | RouteId::ListGrants
+        | RouteId::CreateGrant
+        | RouteId::RevokeGrant
+        | RouteId::CloudBudget) => crate::cloud_routes::dispatch(id, state, request).await,
     }
 }
 

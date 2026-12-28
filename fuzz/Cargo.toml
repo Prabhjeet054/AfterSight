@@ -22,6 +22,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "outbound_scrub"
+path = "fuzz_targets/outbound_scrub.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "scrub"
 path = "fuzz_targets/scrub.rs"
 test = false

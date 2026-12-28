@@ -106,6 +106,16 @@ impl DbReader {
         .await
     }
 
+    /// Every standing grant, oldest first.
+    pub async fn egress_grants(&self) -> Result<Vec<crate::GrantRow>, DbError> {
+        self.read(|conn| map_statement(crate::cloud_sql::list_grants(conn))).await
+    }
+
+    /// Estimated cloud spend for a month (`yyyymm`), in micro-dollars.
+    pub async fn cloud_spend(&self, month: u32) -> Result<u64, DbError> {
+        self.read(move |conn| map_statement(crate::cloud_sql::spent(conn, month))).await
+    }
+
     /// One frame with its scrubbed text, or `None` when the id is absent.
     pub async fn frame_detail(
         &self,

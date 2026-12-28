@@ -279,6 +279,7 @@ Rules the diagram encodes:
 - Adapters run inline in the capture pipeline after scrub and before persist (≤ 2 ms per frame); everything else in "Background" yields to capture through the governor.
 - The only way captured content becomes an outbound request is payload builder → outbound scrubber → pseudonymizer → preview or grant → broker → ledger. Ollama is loopback and outside the broker.
 - Lenses see only what host functions return; their egress goes through the same outbound pipeline.
+- As built (P2-12): `aftersight_scrub::outbound::OutboundPayloadBuilder` is the only constructor of an `OutboundPayload`, and `EgressBroker::send_payload` is the only place one becomes a request body (budget, then a standing grant or the preview, then a single-use token bound to the approved bytes). Previews are served at `/v1/previews/*` and announced as `LiveEvent::Preview`. Grants are created at `/v1/cloud/grants` (desktop app only), and the budget is reported at `/v1/cloud/budget`. Pseudonym tokens use a per-request key, so they cannot be linked across requests. See ADR 0047 and ADR 0048 "As built", and `evals/outbound/report.md`.
 
 ### Phase 2 key hierarchy
 
@@ -326,6 +327,7 @@ Migration `0010_phase2` (P2-03; the plan calls it "0004", but Phase 1 already us
 | `suggestions` † | id, kind, created_at, expires_at, title (scrubbed), body (scrubbed), citations (JSON ids), source (`engine` / `lens:<id>`), state (`new` / `seen` / `dismissed` / `snoozed`), snoozed_until, feedback (`useful` / `not_useful`) |
 | `egress_ledger` | id, ts, purpose (`model_download` / `update_check` / `cloud_llm` / `cloud_stt` / `lens:<id>`), host, bytes_out, bytes_in, data_classes (bitmask), redaction_count, pseudonym_count, payload_sha256, approval (`preview` / `grant:<id>` / `system`, NULL when refused before approval), outcome, prev_hmac, hmac (chained under the audit key, like `audit_log`). Never the payload. |
 | `egress_grants` | id, purpose, provider_id, data_classes, max_requests, max_bytes, used_requests, used_bytes, created_at, expires_at (at most 30 days after created_at, enforced by a CHECK), revoked_at |
+| `cloud_spend` | month (`yyyymm`, UTC), micro_usd: estimated cloud spend counted against `cloud.monthly_budget_usd` (migration 0012, P2-12) |
 | `cloud_providers` | id, kind (`anthropic` / `openai` / `openai_compat` / `stt_*`), base_url, model, secret_ref, enabled, created_at. The key itself is in `aftersight-secrets`. |
 | `lenses` | id (the `LensId` bound into `KeyClass::Lens`), package_id (manifest reverse-DNS id, unique), publisher_key_id (NULL when unsigned), version, manifest (JSON), wasm_sha256, granted_caps (JSON), state (`enabled` / `disabled` / `quarantined`), installed_at, wrapped_key (73 bytes, sealed under the lens root; NULL after uninstall) |
 | `lens_storage` † | lens_id, key, value (encrypted with the per-lens key), source_refs (JSON), updated_at |

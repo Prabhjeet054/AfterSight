@@ -118,6 +118,15 @@ pub enum LiveEvent {
         /// The new state, as in `GET /v1/health`.
         governor: crate::wire::HealthGovernor,
     },
+    /// A cloud request is waiting for the user, or stopped waiting. Read
+    /// the preview from `GET /v1/previews/{id}`. The id only, never content.
+    Preview {
+        /// Preview id.
+        id: u64,
+        /// `requested` or `resolved`.
+        #[schema(max_length = 16)]
+        phase: &'static str,
+    },
 }
 
 impl LiveEvent {

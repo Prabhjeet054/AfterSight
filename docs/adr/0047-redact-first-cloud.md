@@ -37,3 +37,32 @@ Local models on a laptop are slower and weaker than hosted ones. Some users will
 - **Send embeddings instead of text.** Rejected: embeddings are invertible (T38), and providers need text.
 - **Server-side redaction by a proxy we operate.** Rejected: it would put an Aftersight server in the data path.
 - **Allow provider tools with confirmation.** Rejected for Phase 2: models must not be able to act (S8); acting agents are Phase 3.
+
+## As built (P2-12)
+
+- **Builder** (`aftersight_scrub::outbound`): `OutboundPayloadBuilder::new(policy, &key, request_nonce)`; `add(ContextSource)` takes frame text (with bundle id and URL), transcript segments, entity names and chat turns. `Image`, `Binary` and `Vector` variants exist only to be refused. Text holding a NUL, mostly control characters, or a `data:` URI is refused as binary or image. Refusals carry stable codes `AS-OUTBOUND-001`..`010` (local-only app, local-only host, audio not allowed, image, binary, vector, empty, too large, not text, unknown item). Bundle ids match without case; hosts match exactly, or `*.domain` matches the domain and its subdomains, read from the URL with user info and port removed. Audio-derived entities and chat turns are refused like transcripts.
+- **OutboundScrubber**: every Phase 0/1 detector at `Strict` (the spoken set for transcripts and audio-derived turns), plus the outbound set:
+  - postal addresses: street lines, PO Box, German street names, UK postcodes, US state + ZIP;
+  - national ids: UK NINO, Canadian SIN (Luhn), Aadhaar, PAN, Spanish DNI (check letter), French NIR, spaced SSN;
+  - IBANs in any grouping (mod-97);
+  - international phones;
+  - IPv4 and IPv6;
+  - hosts on `.local`, `.internal`, `.corp`, `.lan`, `.intranet`, `.localdomain`, `.private`, `.home.arpa`;
+  - home-directory paths (`/Users/x`, `/home/x`, `C:\Users\x`; not Shared or Public);
+  - `cloud.block_list` (new setting, up to 1024 terms of 1 to 200 characters, `AS-CONFIG-070`), case-insensitive on word edges.
+  
+  Replacement repeats until stable, and a last pass after pseudonymization must find nothing.
+- **Payload**: `OutboundPayload` has no public constructor (compile-fail case `payload_literal.rs`). `PayloadFormat` renders the items. Providers bring their own format in P2-13; `JsonFormat` is the neutral one, and no format ever receives source ids. `without(&[ItemId])` re-renders the payload without the given items.
+- **Broker**: `EgressBroker::send_payload(CloudRequest)` is the only way a payload becomes a body (`OutboundBody::from_payload` is crate-private; compile-fail case `body_from_payload.rs`). Order of checks:
+  1. the kill switch, then Offline mode;
+  2. the budget (cloud purposes);
+  3. a standing grant when `cloud.approval = "grant"`;
+  4. otherwise the preview.
+  
+  Approval then mints a single-use token bound to the approved bytes' hash, carrying the estimated cost.
+- **Preview**: `PreviewRequest { purpose, description, provider, payload_text, payload_sha256, data_classes, items, redaction/pseudonym counts, size, est_cost, expires }`. It waits at most 10 minutes, with at most 16 waiting. It is announced as `LiveEvent::Preview { id, phase }` and read at `GET /v1/previews/{id}`. `POST /v1/previews/{id}/trim` shows the exact bytes without some items. `approve` names the SHA-256 of the bytes shown, and any other hash is refused (409). Approve and cancel are accepted only from the desktop app's own bearer. The kill switch cancels waiting previews. A cancel or expiry is ledgered as `refused_preview`.
+- **Grants**: stored in `egress_grants`. `POST /v1/cloud/grants` is accepted only from the desktop app's bearer, at most 30 days, with purpose, provider and data classes; a lens grant names no provider. Any admin can revoke a grant (`DELETE`), because revoking only narrows access. Each use is taken atomically by the DB writer: the grant must be unrevoked, unexpired, cover every data class, and have requests and bytes left. A transcript is covered only when the grant names class 2. When no grant covers a request, it falls back to the preview. Each use is ledgered as `grant:<id>`.
+- **Budget**: `cloud_spend` (migration 0012) holds micro-dollars per UTC month. The broker reserves the estimate before sending and refuses with `AS-EGRESS-017` / `refused_budget` when it would pass `monthly_budget_usd`. A budget of 0 refuses every cloud request. The daemon copies the budget and approval mode from settings every second. `GET /v1/cloud/budget` reports spend.
+- **Prices**: `aftersight_config::PriceTable` reads `data/prices.toml`, which ships **empty** until P2-13 verifies each price on the provider's page. A user `prices.toml` in the config directory overrides it. An unknown price gives no estimate, which P2-13 must refuse as over budget. Estimate: one token per 3 input bytes plus the output limit, rounded up.
+- **Evals**: `evals/outbound` holds 300 payloads and 50 QA cases. Result: 0 secrets leaked, PII at most 0.33% in every category, 50/50 answers correct. Names the pipeline cannot know leak, and the report shows that. See `evals/outbound/report.md`. Fuzz target: `outbound_scrub`.
+- **Not in P2-12**: the desktop preview and grant UI (P2-27), provider request formats and calling `send_payload` from chat (P2-13), lens payloads (P2-16).

@@ -13,12 +13,18 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
+use aftersight_config::CloudApproval;
+use aftersight_scrub::outbound::OutboundPayload;
+
 use crate::approval::{ApprovalKind, ApprovalToken, Initiator};
 use crate::body::{DataClasses, OutboundBody};
+use crate::budget::{month_of, MemorySpend, SpendStore, MICRO_USD_PER_USD};
 use crate::error::EgressError;
+use crate::grant::{GrantStore, GrantUse};
 use crate::ledger::{hex, LedgerRecord, LedgerSink, Outcome};
 use crate::limits::{ByteCeiling, RateLimiter};
 use crate::policy::{domain, Endpoint, HostRegistry};
+use crate::preview::{Decision, PreviewEvent, PreviewMeta, PreviewRequest, Previews, PREVIEW_TTL};
 use crate::purpose::{Purpose, PurposeClass, MAX_REDIRECTS};
 use crate::resolve::{AddrRefusal, BoxFuture, Gate, Resolver, SystemResolver};
 use crate::transport::{Clients, ProxyConfig, Trust};
@@ -74,16 +80,23 @@ pub struct EgressConfig {
     /// A file whose presence means "Stop all network activity" is in force,
     /// so the kill switch survives a restart. `None` keeps it in memory only.
     pub stop_marker: Option<PathBuf>,
+    /// `settings.cloud.monthly_budget_usd`. 0 refuses every cloud request.
+    pub monthly_budget_usd: u32,
+    /// `settings.cloud.approval`: always preview, or standing grants first.
+    pub approval: CloudApproval,
 }
 
 impl Default for EgressConfig {
-    /// Offline, no proxy, the default ceiling, no marker.
+    /// Offline, no proxy, the default ceiling, no marker, no cloud budget,
+    /// preview for every request.
     fn default() -> Self {
         Self {
             offline: true,
             proxy: None,
             max_bytes_per_hour: DEFAULT_MAX_BYTES_PER_HOUR,
             stop_marker: None,
+            monthly_budget_usd: 0,
+            approval: CloudApproval::Preview,
         }
     }
 }
@@ -187,6 +200,41 @@ impl std::fmt::Debug for EgressRequest {
     }
 }
 
+/// A cloud or lens request built from an outbound payload: see
+/// [`EgressBroker::send_payload`].
+pub struct CloudRequest {
+    /// [`Purpose::CloudLlm`], [`Purpose::CloudStt`] or [`Purpose::Lens`].
+    pub purpose: Purpose,
+    /// What it is for, in words, for the preview.
+    pub description: String,
+    /// The provider, in words, for the preview.
+    pub provider: String,
+    /// `https` on the provider's host.
+    pub url: Url,
+    /// Caller headers (the provider's key, content type).
+    pub headers: HeaderMap,
+    /// What to send. Only the outbound pipeline can build one.
+    pub payload: OutboundPayload,
+    /// From the provider's price table; counted against the monthly budget.
+    pub est_cost_micro_usd: u64,
+}
+
+impl std::fmt::Debug for CloudRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CloudRequest")
+            .field("purpose", &self.purpose)
+            .field("payload", &self.payload)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CloudPolicy {
+    monthly_budget_usd: u32,
+    approval: CloudApproval,
+}
+
 /// Test-only network: one CA, host pins, an injected resolver.
 #[cfg(any(test, feature = "test-network"))]
 #[derive(Clone, Default)]
@@ -245,6 +293,10 @@ pub struct EgressBroker {
     audit: Arc<dyn AdminAudit>,
     clock: Arc<dyn Clock>,
     used: Mutex<HashSet<u64>>,
+    previews: Previews,
+    cloud: RwLock<CloudPolicy>,
+    spend: RwLock<Arc<dyn SpendStore>>,
+    grants: RwLock<Option<Arc<dyn GrantStore>>>,
 }
 
 impl std::fmt::Debug for EgressBroker {
@@ -325,6 +377,13 @@ impl EgressBroker {
             audit,
             clock,
             used: Mutex::new(HashSet::new()),
+            previews: Previews::default(),
+            cloud: RwLock::new(CloudPolicy {
+                monthly_budget_usd: config.monthly_budget_usd,
+                approval: config.approval,
+            }),
+            spend: RwLock::new(Arc::new(MemorySpend::default())),
+            grants: RwLock::new(None),
         })
     }
 
@@ -383,6 +442,7 @@ impl EgressBroker {
             std::mem::replace(&mut *slot, CancellationToken::new())
         };
         previous.cancel();
+        self.previews.cancel_all();
         tracing::warn!("all network activity stopped");
         self.audit.record("egress.panic_stop", actor_token_id, "ok").await;
     }
@@ -477,6 +537,7 @@ impl EgressBroker {
     /// failure.
     pub async fn request(&self, request: EgressRequest) -> Result<Response, EgressError> {
         let EgressRequest { purpose, method, url, headers, body, data_classes, approval } = request;
+        let cost = approval.cost_micro_usd();
         let pending = PendingRecord {
             ts: self.clock.now_ms(),
             purpose: purpose.label(),
@@ -497,11 +558,288 @@ impl EgressBroker {
             self.shared.record(pending.finish(outcome, 0, 0)).await?;
             return Err(error);
         }
+        if purpose.class() == PurposeClass::Cloud && !self.charge(cost).await {
+            self.shared.record(pending.finish(Outcome::RefusedBudget, 0, 0)).await?;
+            return Err(EgressError::Budget);
+        }
         if purpose.carries_user_content() && !self.shared.ledger.ready().await {
             self.shared.halt();
             return Err(EgressError::Ledger);
         }
         self.send(purpose, method, url, headers, body.into_bytes(), pending).await
+    }
+
+    /// Sends an outbound payload to a cloud provider or for a lens: the only
+    /// way captured content leaves (ADR 0047).
+    ///
+    /// 1. Refused at once, and ledgered, when the kill switch or Offline mode
+    ///    is on, or (cloud purposes) when the monthly budget would be passed.
+    /// 2. With `cloud.approval = "grant"`, an active standing grant that
+    ///    covers the purpose, provider, every data class and the size is
+    ///    used (one use taken, ledgered as `grant:<id>`).
+    /// 3. Otherwise the preview: the user sees the exact bytes and approves,
+    ///    cancels, or removes items and approves the rest.
+    /// 4. The approved bytes go through [`Self::request`] with a single-use
+    ///    token bound to their hash.
+    ///
+    /// # Errors
+    ///
+    /// [`EgressError::Budget`], [`EgressError::Preview`] (cancelled or
+    /// expired), or anything [`Self::request`] returns.
+    pub async fn send_payload(&self, request: CloudRequest) -> Result<Response, EgressError> {
+        let CloudRequest {
+            purpose,
+            description,
+            provider,
+            url,
+            headers,
+            payload,
+            est_cost_micro_usd,
+        } = request;
+        if !purpose.carries_user_content() {
+            return Err(EgressError::RequestRefused(
+                "only cloud and lens requests carry a payload",
+            ));
+        }
+        let status = self.status();
+        if status.stopped {
+            return self
+                .refuse(purpose, &url, &payload, Outcome::RefusedStopped, EgressError::Stopped)
+                .await;
+        }
+        if status.offline {
+            return self
+                .refuse(purpose, &url, &payload, Outcome::RefusedOffline, EgressError::Offline)
+                .await;
+        }
+        if purpose.class() == PurposeClass::Cloud && !self.budget_allows(est_cost_micro_usd).await {
+            return self
+                .refuse(purpose, &url, &payload, Outcome::RefusedBudget, EgressError::Budget)
+                .await;
+        }
+        if let Some(grant_id) = self.take_grant(purpose, &payload).await {
+            let body = OutboundBody::from_payload(&payload);
+            let approval = ApprovalToken::grant(grant_id, &body, est_cost_micro_usd);
+            return self.send_approved(purpose, url, headers, body, &payload, approval).await;
+        }
+        let meta = PreviewMeta {
+            purpose: purpose.label(),
+            description,
+            provider,
+            est_cost_micro_usd,
+            expires_at_ms: self
+                .clock
+                .now_ms()
+                .saturating_add(i64::try_from(PREVIEW_TTL.as_millis()).unwrap_or(i64::MAX)),
+        };
+        match self.previews.ask(meta, payload.clone(), PREVIEW_TTL).await {
+            Ok(Decision::Approve(approved)) => {
+                let body = OutboundBody::from_payload(&approved);
+                let approval = ApprovalToken::preview(&body, est_cost_micro_usd);
+                self.send_approved(purpose, url, headers, body, &approved, approval).await
+            }
+            Ok(Decision::Cancel) => {
+                self.refuse(purpose, &url, &payload, Outcome::RefusedPreview, EgressError::Preview)
+                    .await
+            }
+            Err(error) => {
+                self.refuse(purpose, &url, &payload, Outcome::RefusedPreview, error).await
+            }
+        }
+    }
+
+    async fn send_approved(
+        &self,
+        purpose: Purpose,
+        url: Url,
+        headers: HeaderMap,
+        body: OutboundBody,
+        payload: &OutboundPayload,
+        approval: ApprovalToken,
+    ) -> Result<Response, EgressError> {
+        let data_classes = DataClasses::from_bits(payload.data_classes())
+            .ok_or(EgressError::RequestRefused("unknown data classes"))?;
+        self.request(EgressRequest {
+            purpose,
+            method: Method::POST,
+            url,
+            headers,
+            body,
+            data_classes,
+            approval,
+        })
+        .await
+    }
+
+    /// Ledgers a refusal decided before any approval, and returns `error`.
+    async fn refuse(
+        &self,
+        purpose: Purpose,
+        url: &Url,
+        payload: &OutboundPayload,
+        outcome: Outcome,
+        error: EgressError,
+    ) -> Result<Response, EgressError> {
+        let pending = PendingRecord {
+            ts: self.clock.now_ms(),
+            purpose: purpose.label(),
+            host: host_label(url),
+            data_classes: DataClasses::from_bits(payload.data_classes()).unwrap_or_default(),
+            redactions: payload.redaction_count(),
+            pseudonyms: payload.pseudonym_count(),
+            payload_sha256: hex(&payload.sha256()),
+            approval: ApprovalKind::Preview.label(),
+        };
+        self.shared.record(pending.finish(outcome, 0, 0)).await?;
+        Err(error)
+    }
+
+    async fn take_grant(&self, purpose: Purpose, payload: &OutboundPayload) -> Option<i64> {
+        if self.cloud_policy().approval != CloudApproval::Grant {
+            return None;
+        }
+        let store = self.grants.read().unwrap_or_else(PoisonError::into_inner).clone()?;
+        let provider_id = match purpose {
+            Purpose::CloudLlm { provider_id } | Purpose::CloudStt { provider_id } => {
+                Some(provider_id)
+            }
+            _ => None,
+        };
+        let request = GrantUse {
+            purpose: purpose.label(),
+            provider_id,
+            data_classes: payload.data_classes(),
+            bytes: payload.len() as u64,
+            now_ms: self.clock.now_ms(),
+        };
+        // A store that fails covers nothing: the preview asks instead.
+        store.take(request).await.ok().flatten()
+    }
+
+    fn cloud_policy(&self) -> CloudPolicy {
+        *self.cloud.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn budget_limit(&self) -> u64 {
+        u64::from(self.cloud_policy().monthly_budget_usd) * MICRO_USD_PER_USD
+    }
+
+    fn spend_store(&self) -> Arc<dyn SpendStore> {
+        Arc::clone(&self.spend.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// True when `cost` fits in what is left of this month's budget.
+    async fn budget_allows(&self, cost: u64) -> bool {
+        let limit = self.budget_limit();
+        if limit == 0 {
+            return false;
+        }
+        let month = month_of(self.clock.now_ms());
+        match self.spend_store().spent(month).await {
+            Ok(spent) => spent.checked_add(cost).is_some_and(|total| total <= limit),
+            Err(_) => false,
+        }
+    }
+
+    /// Adds `cost` to this month's spend, or refuses.
+    async fn charge(&self, cost: u64) -> bool {
+        let limit = self.budget_limit();
+        if limit == 0 {
+            return false;
+        }
+        let month = month_of(self.clock.now_ms());
+        matches!(self.spend_store().reserve(month, cost, limit).await, Ok(true))
+    }
+
+    /// Updates the budget and approval mode from settings.
+    pub fn set_cloud_policy(&self, monthly_budget_usd: u32, approval: CloudApproval) {
+        *self.cloud.write().unwrap_or_else(PoisonError::into_inner) =
+            CloudPolicy { monthly_budget_usd, approval };
+    }
+
+    /// Where monthly spend is kept. The default is in memory.
+    pub fn set_spend_store(&self, store: Arc<dyn SpendStore>) {
+        *self.spend.write().unwrap_or_else(PoisonError::into_inner) = store;
+    }
+
+    /// Where standing grants are kept. With none, every request previews.
+    pub fn set_grant_store(&self, store: Option<Arc<dyn GrantStore>>) {
+        *self.grants.write().unwrap_or_else(PoisonError::into_inner) = store;
+    }
+
+    /// Micro-dollars counted against this month's budget, and the budget.
+    ///
+    /// # Errors
+    ///
+    /// [`EgressError::Ledger`] when the spend store cannot be read.
+    pub async fn budget_status(&self) -> Result<(u64, u64), EgressError> {
+        let spent = self
+            .spend_store()
+            .spent(month_of(self.clock.now_ms()))
+            .await
+            .map_err(|_| EgressError::Ledger)?;
+        Ok((spent, self.budget_limit()))
+    }
+
+    /// Follows previews as they are requested and resolved.
+    #[must_use]
+    pub fn subscribe_previews(&self) -> tokio::sync::broadcast::Receiver<PreviewEvent> {
+        self.previews.subscribe()
+    }
+
+    /// A waiting preview.
+    #[must_use]
+    pub fn preview(&self, id: u64) -> Option<PreviewRequest> {
+        self.previews.get(id)
+    }
+
+    /// Ids of the previews waiting, oldest first.
+    #[must_use]
+    pub fn pending_previews(&self) -> Vec<u64> {
+        self.previews.pending()
+    }
+
+    /// A waiting preview as it would be with `removed` items taken out.
+    ///
+    /// # Errors
+    ///
+    /// [`EgressError::Preview`] for an unknown preview or item, or when
+    /// nothing would be left.
+    pub fn preview_without(&self, id: u64, removed: &[u32]) -> Result<PreviewRequest, EgressError> {
+        self.previews.without(id, removed)
+    }
+
+    /// Approves a waiting preview without `removed` items. `payload_sha256`
+    /// must be the hash of exactly the bytes the user saw for that choice.
+    /// Audited.
+    ///
+    /// # Errors
+    ///
+    /// [`EgressError::Preview`] for an unknown preview or item;
+    /// [`EgressError::Approval`] when the hash does not match.
+    pub async fn approve_preview(
+        &self,
+        id: u64,
+        removed: &[u32],
+        payload_sha256: &str,
+        admin: AdminAction,
+    ) -> Result<(), EgressError> {
+        let result = self.previews.approve(id, removed, payload_sha256);
+        let label = if result.is_ok() { "ok" } else { "refused" };
+        self.audit.record("egress.preview_approve", admin.actor_token_id, label).await;
+        result
+    }
+
+    /// Cancels a waiting preview. Audited.
+    ///
+    /// # Errors
+    ///
+    /// [`EgressError::Preview`] for an unknown preview.
+    pub async fn cancel_preview(&self, id: u64, admin: AdminAction) -> Result<(), EgressError> {
+        let result = self.previews.cancel(id);
+        let label = if result.is_ok() { "ok" } else { "refused" };
+        self.audit.record("egress.preview_cancel", admin.actor_token_id, label).await;
+        result
     }
 
     /// Every check that needs no network. `Err` carries the ledger outcome.

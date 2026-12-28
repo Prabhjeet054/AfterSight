@@ -41,6 +41,11 @@ pub enum EgressError {
     /// The caller is not allowed to do this (turning Offline mode off or
     /// clearing the kill switch without admin).
     NotAdmin,
+    /// The monthly cloud budget would be passed, is zero, or the price is
+    /// unknown.
+    Budget,
+    /// The user cancelled the preview, it expired, or it is unknown.
+    Preview,
 }
 
 impl EgressError {
@@ -64,6 +69,8 @@ impl EgressError {
             Self::Ledger => "AS-EGRESS-014",
             Self::Config(_) => "AS-EGRESS-015",
             Self::NotAdmin => "AS-EGRESS-016",
+            Self::Budget => "AS-EGRESS-017",
+            Self::Preview => "AS-EGRESS-018",
         }
     }
 
@@ -84,6 +91,8 @@ impl EgressError {
             Self::Cancelled => "the request was cancelled",
             Self::Ledger => "the egress ledger could not be written",
             Self::NotAdmin => "only an admin can do this",
+            Self::Budget => "the monthly cloud budget does not allow this request",
+            Self::Preview => "the request was not approved in the preview",
             Self::RequestRefused(message) | Self::Network(message) | Self::Config(message) => {
                 message
             }

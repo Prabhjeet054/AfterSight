@@ -56,6 +56,19 @@ pub enum Label {
     /// A long number read out loud (6 or more digits) that is not a card,
     /// code, or phone number: an account or ID number. Speech transcripts only.
     SpokenNumber,
+    /// A street address or postal code (outbound only).
+    PostalAddress,
+    /// A national identity number other than a US SSN (outbound only).
+    NationalId,
+    /// An IPv4 or IPv6 address (outbound only).
+    IpAddress,
+    /// A host name on a non-public suffix (`*.local`, `*.internal`, `*.corp`, ...)
+    /// (outbound only).
+    InternalHost,
+    /// A file path that names a user's home directory (outbound only).
+    UserPath,
+    /// A term on the user's custom block list (outbound only).
+    Blocked,
 }
 
 impl Label {
@@ -85,6 +98,12 @@ impl Label {
             Self::ConnectionString => "CONNECTIONSTRING",
             Self::SeedPhrase => "SEEDPHRASE",
             Self::SpokenNumber => "NUMBER",
+            Self::PostalAddress => "ADDRESS",
+            Self::NationalId => "NATIONALID",
+            Self::IpAddress => "IP",
+            Self::InternalHost => "INTERNALHOST",
+            Self::UserPath => "USERPATH",
+            Self::Blocked => "BLOCKED",
         }
     }
 
@@ -110,9 +129,16 @@ impl Label {
             Self::Password => 16,
             Self::ApiKey => 17,
             Self::Email => 18,
-            Self::Phone => 19,
-            Self::HighEntropy => 20,
-            Self::SpokenNumber => 21,
+            // An address that a phone pattern also matches is an address.
+            Self::IpAddress => 19,
+            Self::Phone => 20,
+            Self::HighEntropy => 21,
+            Self::SpokenNumber => 22,
+            Self::Blocked => 23,
+            Self::NationalId => 24,
+            Self::PostalAddress => 25,
+            Self::UserPath => 26,
+            Self::InternalHost => 27,
         }
     }
 }

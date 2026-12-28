@@ -53,6 +53,14 @@ fn scrub_with(text: &str, level: ScrubLevel, spoken: bool) -> Scrubbed {
 }
 
 fn scrub_once(text: &str, level: ScrubLevel, spoken: bool) -> Scrubbed {
+    let spans = merge(detector_spans(text, level, spoken));
+    let counts = counts_of(&spans);
+    let replaced = replace(text, &spans);
+    Scrubbed { text: replaced, spans, counts }
+}
+
+/// Every Phase 0/1 detector's spans on `text`, validated, not yet merged.
+pub(crate) fn detector_spans(text: &str, level: ScrubLevel, spoken: bool) -> Vec<Span> {
     let card = CardDetector::for_level(level);
     let entropy = EntropyDetector::for_level(level);
     let mut spans = Vec::new();
@@ -67,10 +75,7 @@ fn scrub_once(text: &str, level: ScrubLevel, spoken: bool) -> Scrubbed {
         spans.extend(SpokenDetector::for_level(level).detect(text));
     }
     spans.retain(|span| valid_span(text, span));
-    let spans = merge(spans);
-    let counts = counts_of(&spans);
-    let replaced = replace(text, &spans);
-    Scrubbed { text: replaced, spans, counts }
+    spans
 }
 
 /// Scrubs `title` at strict level, then keeps at most [`TITLE_MAX_CHARS`] characters.
@@ -88,14 +93,14 @@ pub fn scrub_title_at(title: &str, level: ScrubLevel) -> String {
     }
 }
 
-fn valid_span(text: &str, span: &Span) -> bool {
+pub(crate) fn valid_span(text: &str, span: &Span) -> bool {
     span.start < span.end
         && span.end <= text.len()
         && text.is_char_boundary(span.start)
         && text.is_char_boundary(span.end)
 }
 
-fn merge(mut spans: Vec<Span>) -> Vec<Span> {
+pub(crate) fn merge(mut spans: Vec<Span>) -> Vec<Span> {
     if spans.is_empty() {
         return spans;
     }

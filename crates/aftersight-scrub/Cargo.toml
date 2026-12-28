@@ -10,13 +10,17 @@ description = "Detectors and redaction for secrets and other sensitive text."
 [dependencies]
 aftersight-config = { path = "../aftersight-config" }
 aftersight-core = { path = "../aftersight-core" }
+hmac = "0.12"
 regex = { workspace = true }
 sha2 = "0.10"
 thiserror = { workspace = true }
+zeroize = "1"
 
 [dev-dependencies]
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 proptest = { workspace = true }
+# Reads the evals/outbound corpus (JSON Lines).
+serde_json = { workspace = true }
 tracing = { workspace = true }
 
 [[bench]]

@@ -480,6 +480,19 @@ impl Settings {
                 "local-only sites must be host names or *.domain patterns, at most 1024 of them",
             ));
         }
+        if cloud.block_list.len() > crate::phase2::MAX_BLOCK_LIST_ENTRIES
+            || cloud.block_list.iter().any(|term| {
+                term.trim().is_empty()
+                    || term.chars().count() > crate::phase2::MAX_BLOCK_LIST_TERM_CHARS
+                    || term.chars().any(char::is_control)
+            })
+        {
+            violations.push(Violation::new(
+                "cloud.block_list",
+                "AS-CONFIG-070",
+                "block-list terms must be 1 to 200 characters, at most 1024 of them",
+            ));
+        }
         check_range(
             violations,
             "cloud.monthly_budget_usd",

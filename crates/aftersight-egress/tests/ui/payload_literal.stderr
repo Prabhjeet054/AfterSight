@@ -1,0 +1,20 @@
+error: cannot construct `OutboundPayload` with struct literal syntax due to private fields
+ --> tests/ui/payload_literal.rs:6:20
+  |
+6 |     let _payload = OutboundPayload { bytes: Vec::new() };
+  |                    ^^^^^^^^^^^^^^^   ----------------- private field
+  |
+  = note: ...and other private fields `items`, `removed`, `question` and `format` that were not provided
+
+error[E0308]: mismatched types
+ --> tests/ui/payload_literal.rs:6:45
+  |
+6 |     let _payload = OutboundPayload { bytes: Vec::new() };
+  |                                             ^^^^^^^^^^ expected `Arc<Vec<u8>>`, found `Vec<_>`
+  |
+  = note: expected struct `Arc<Vec<u8>>`
+             found struct `Vec<_>`
+help: call `Into::into` on this expression to convert `Vec<_>` into `Arc<Vec<u8>>`
+  |
+6 |     let _payload = OutboundPayload { bytes: Vec::new().into() };
+  |                                                       +++++++

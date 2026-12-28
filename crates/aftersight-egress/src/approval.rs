@@ -3,7 +3,9 @@
 //! - `System` tokens are minted only by the model download and update shims,
 //!   for bodies with no user content, and say whether the user started it.
 //! - `Preview` and `Grant` tokens are minted only by the preview flow and by
-//!   standing grants (Prompt 12), through this crate-private module.
+//!   standing grants (`crate::EgressBroker::send_payload`), with the
+//!   request's estimated cost, which the broker counts against the monthly
+//!   budget.
 //!
 //! A token is not `Clone`: [`crate::EgressBroker::request`] consumes it. The
 //! broker also remembers every serial it has seen, so a token can never
@@ -62,35 +64,45 @@ pub struct ApprovalToken {
     initiator: Initiator,
     payload_sha256: [u8; 32],
     serial: u64,
+    cost_micro_usd: u64,
 }
 
 static SERIAL: AtomicU64 = AtomicU64::new(1);
 
 impl ApprovalToken {
-    fn mint(kind: ApprovalKind, initiator: Initiator, body: &OutboundBody) -> Self {
+    fn mint(
+        kind: ApprovalKind,
+        initiator: Initiator,
+        body: &OutboundBody,
+        cost_micro_usd: u64,
+    ) -> Self {
         Self {
             kind,
             initiator,
             payload_sha256: body.sha256(),
             serial: SERIAL.fetch_add(1, Ordering::Relaxed),
+            cost_micro_usd,
         }
     }
 
     /// For the shims only.
     pub(crate) fn system(initiator: Initiator, body: &OutboundBody) -> Self {
-        Self::mint(ApprovalKind::System, initiator, body)
+        Self::mint(ApprovalKind::System, initiator, body, 0)
     }
 
-    /// For the preview flow only (Prompt 12).
-    #[cfg_attr(not(test), allow(dead_code, reason = "the preview flow arrives in P2-12"))]
-    pub(crate) fn preview(body: &OutboundBody) -> Self {
-        Self::mint(ApprovalKind::Preview, Initiator::User, body)
+    /// For the preview flow only.
+    pub(crate) fn preview(body: &OutboundBody, cost_micro_usd: u64) -> Self {
+        Self::mint(ApprovalKind::Preview, Initiator::User, body, cost_micro_usd)
     }
 
-    /// For standing grants only (Prompt 12).
-    #[cfg_attr(not(test), allow(dead_code, reason = "standing grants arrive in P2-12"))]
-    pub(crate) fn grant(grant_id: i64, body: &OutboundBody) -> Self {
-        Self::mint(ApprovalKind::Grant { grant_id }, Initiator::User, body)
+    /// For standing grants only.
+    pub(crate) fn grant(grant_id: i64, body: &OutboundBody, cost_micro_usd: u64) -> Self {
+        Self::mint(ApprovalKind::Grant { grant_id }, Initiator::User, body, cost_micro_usd)
+    }
+
+    /// Estimated cost the request counts against the budget.
+    pub(crate) fn cost_micro_usd(&self) -> u64 {
+        self.cost_micro_usd
     }
 
     /// How the request was approved.
@@ -114,8 +126,11 @@ impl ApprovalToken {
     /// A copy with a chosen serial, to test the broker's reuse check.
     #[cfg(test)]
     pub(crate) fn forge_for_test(token: &Self, serial: u64) -> Self {
-        Self { serial, ..Self::mint(token.kind, token.initiator, &OutboundBody::empty()) }
-            .with_hash(token.payload_sha256)
+        Self {
+            serial,
+            ..Self::mint(token.kind, token.initiator, &OutboundBody::empty(), token.cost_micro_usd)
+        }
+        .with_hash(token.payload_sha256)
     }
 
     #[cfg(test)]
@@ -145,8 +160,8 @@ mod tests {
     #[test]
     fn tokens_are_bound_to_the_body_and_unique() {
         let body = OutboundBody::empty();
-        let first = ApprovalToken::preview(&body);
-        let second = ApprovalToken::preview(&body);
+        let first = ApprovalToken::preview(&body, 0);
+        let second = ApprovalToken::preview(&body, 0);
         assert_eq!(first.payload_sha256(), &body.sha256());
         assert_ne!(first.serial(), second.serial());
     }

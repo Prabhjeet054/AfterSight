@@ -27,7 +27,7 @@ use crate::resolve::{BoxFuture, Resolver};
 use crate::transport::{ProxyConfig, ProxyCredentials};
 
 #[path = "../tests/support/server.rs"]
-mod server;
+pub(crate) mod server;
 
 use server::{Route, TestProxy, TestServer};
 
@@ -98,7 +98,7 @@ async fn rig(config: EgressConfig) -> Rig {
 }
 
 fn online() -> EgressConfig {
-    EgressConfig { offline: false, ..EgressConfig::default() }
+    EgressConfig { offline: false, monthly_budget_usd: 1, ..EgressConfig::default() }
 }
 
 fn url(text: &str) -> Url {
@@ -119,7 +119,7 @@ fn pipeline(bytes: &[u8]) -> OutboundBody {
 
 fn cloud_post(purpose: Purpose, target: &str, bytes: &[u8]) -> EgressRequest {
     let body = pipeline(bytes);
-    let approval = ApprovalToken::preview(&body);
+    let approval = ApprovalToken::preview(&body, 0);
     let mut headers = HeaderMap::new();
     headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
     EgressRequest {
@@ -207,7 +207,7 @@ async fn hosts_redirects_and_private_addresses_are_refused_before_connecting() {
         Route::Redirect("https://evil.example/steal".into()),
     );
     let body = OutboundBody::empty();
-    let approval = ApprovalToken::preview(&body);
+    let approval = ApprovalToken::preview(&body, 0);
     let get = EgressRequest {
         purpose: Purpose::CloudLlm { provider_id: PROVIDER },
         method: Method::GET,
@@ -280,6 +280,7 @@ async fn an_explicit_proxy_carries_the_traffic_with_its_credentials() {
     let config = EgressConfig {
         offline: false,
         proxy: ProxyConfig::from_settings(&setting, Some(credentials)).expect("proxy"),
+        monthly_budget_usd: 1,
         ..EgressConfig::default()
     };
     let ledger = Arc::new(MemoryLedger::new());
@@ -355,7 +356,7 @@ async fn approvals_are_bound_to_the_body_and_the_purpose() {
     rig.server.route("api.provider.test", "/v1/chat", Route::File(b"{}".to_vec()));
     // A token minted for payload A, sent with payload B.
     let a = pipeline(b"payload A");
-    let token_for_a = ApprovalToken::preview(&a);
+    let token_for_a = ApprovalToken::preview(&a, 0);
     let mut swapped = llm("https://api.provider.test/v1/chat", b"payload B");
     swapped.approval = token_for_a;
     assert_eq!(rig.broker.request(swapped).await.expect_err("swap"), EgressError::Approval);
@@ -365,7 +366,7 @@ async fn approvals_are_bound_to_the_body_and_the_purpose() {
     assert_eq!(rig.broker.request(system).await.expect_err("system"), EgressError::Approval);
     // A preview cannot approve a download.
     let body = OutboundBody::empty();
-    let approval = ApprovalToken::preview(&body);
+    let approval = ApprovalToken::preview(&body, 0);
     let download = EgressRequest {
         purpose: Purpose::ModelDownload,
         method: Method::GET,
@@ -378,7 +379,7 @@ async fn approvals_are_bound_to_the_body_and_the_purpose() {
     assert_eq!(rig.broker.request(download).await.expect_err("preview"), EgressError::Approval);
     // Bytes that did not come from the pipeline are refused for user content.
     let raw = OutboundBody::no_user_content(&b"raw text"[..]);
-    let approval = ApprovalToken::preview(&raw);
+    let approval = ApprovalToken::preview(&raw, 0);
     let mut not_pipeline = llm("https://api.provider.test/v1/chat", b"");
     not_pipeline.body = raw;
     not_pipeline.approval = approval;
@@ -488,9 +489,13 @@ async fn the_kill_switch_survives_a_restart() {
 
 #[tokio::test]
 async fn the_rate_and_the_hourly_ceiling_are_backstops() {
-    let rig =
-        rig(EgressConfig { offline: false, max_bytes_per_hour: 100, ..EgressConfig::default() })
-            .await;
+    let rig = rig(EgressConfig {
+        offline: false,
+        max_bytes_per_hour: 100,
+        monthly_budget_usd: 1,
+        ..EgressConfig::default()
+    })
+    .await;
     rig.server.route("api.provider.test", "/v1/chat", Route::File(b"{}".to_vec()));
     rig.broker
         .request(llm("https://api.provider.test/v1/chat", &[b'x'; 60]))
@@ -573,7 +578,7 @@ async fn a_grant_is_named_in_the_ledger() {
     let rig = rig(online()).await;
     rig.server.route("api.provider.test", "/v1/chat", Route::File(b"{}".to_vec()));
     let mut request = llm("https://api.provider.test/v1/chat", b"{\"q\":2}");
-    request.approval = ApprovalToken::grant(5, &request.body);
+    request.approval = ApprovalToken::grant(5, &request.body, 0);
     rig.broker.request(request).await.expect("granted").bytes().await.expect("body");
     assert_eq!(rig.ledger.records()[0].approval, "grant:5");
 }

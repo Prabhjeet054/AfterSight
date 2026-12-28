@@ -23,6 +23,10 @@
 //!   do not exist in this crate; `tests/no_reversible_redaction.rs` enforces it.
 //! - [`scrub_spoken`] adds the spoken detectors for speech transcripts: digits
 //!   said as words, said passwords and codes, and spelled-out emails.
+//! - [`outbound`] is the only path from captured content to a cloud
+//!   payload: [`outbound::OutboundPayloadBuilder`] refuses local-only, audio,
+//!   binary and vector input, re-scrubs at strict level with the outbound
+//!   detector set, and pseudonymizes (ADR 0047, ADR 0048).
 //!
 //! # Must never
 //!
@@ -39,6 +43,7 @@ mod detect;
 mod entropy;
 mod iban;
 mod label;
+pub mod outbound;
 mod patterns;
 mod pem;
 mod region;
@@ -75,6 +80,7 @@ pub use url::scrub_url;
 pub fn warm_up() {
     patterns::warm_up();
     seed::warm_up();
+    outbound::warm_up();
 }
 
 /// Log redactor. String fields are scrubbed at [`ScrubLevel::Strict`].

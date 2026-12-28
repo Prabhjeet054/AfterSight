@@ -8,9 +8,10 @@
 //! - `OutboundBody::no_user_content`: crate-private. Used only by the model
 //!   download and update shims (`crate::shims`), whose bytes are fixed
 //!   protocol data, never user content.
-//! - `OutboundBody::from_pipeline`: crate-private. The outbound pipeline
-//!   (Prompt 12) builds payloads from scrubbed, pseudonymized text and
-//!   reaches it through this crate's approval module.
+//! - `OutboundBody::from_payload`: crate-private. An
+//!   [`aftersight_scrub::outbound::OutboundPayload`] (which only the outbound
+//!   pipeline can build) becomes a body only inside
+//!   `crate::EgressBroker::send_payload`, after the preview or a grant.
 //!
 //! `tests/compile_fail.rs` proves the type cannot be built from a `String`,
 //! bytes or a struct literal elsewhere.
@@ -102,7 +103,6 @@ pub struct OutboundBody {
 enum Repr {
     Empty,
     NoUserContent(Bytes),
-    #[cfg_attr(not(test), allow(dead_code, reason = "the outbound pipeline arrives in P2-12"))]
     Pipeline(PipelinePayload),
 }
 
@@ -126,10 +126,18 @@ impl OutboundBody {
         Self { repr: Repr::NoUserContent(bytes.into()) }
     }
 
-    /// A payload the outbound pipeline built (Prompt 12).
-    #[cfg_attr(not(test), allow(dead_code, reason = "the outbound pipeline arrives in P2-12"))]
+    /// A payload the outbound pipeline built.
     pub(crate) fn from_pipeline(payload: PipelinePayload) -> Self {
         Self { repr: Repr::Pipeline(payload) }
+    }
+
+    /// The exact bytes of an approved outbound payload.
+    pub(crate) fn from_payload(payload: &aftersight_scrub::outbound::OutboundPayload) -> Self {
+        Self::from_pipeline(PipelinePayload {
+            bytes: Bytes::copy_from_slice(payload.bytes()),
+            redactions: payload.redaction_count(),
+            pseudonyms: payload.pseudonym_count(),
+        })
     }
 
     /// Body length in bytes.

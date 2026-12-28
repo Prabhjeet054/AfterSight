@@ -191,6 +191,24 @@ pub enum RouteId {
     EgressPanicStop,
     /// `GET /v1/egress/ledger`.
     EgressLedger,
+    /// `GET /v1/previews`.
+    ListPreviews,
+    /// `GET /v1/previews/{id}`.
+    GetPreview,
+    /// `POST /v1/previews/{id}/trim`.
+    TrimPreview,
+    /// `POST /v1/previews/{id}/approve`.
+    ApprovePreview,
+    /// `POST /v1/previews/{id}/cancel`.
+    CancelPreview,
+    /// `GET /v1/cloud/grants`.
+    ListGrants,
+    /// `POST /v1/cloud/grants`.
+    CreateGrant,
+    /// `DELETE /v1/cloud/grants/{id}`.
+    RevokeGrant,
+    /// `GET /v1/cloud/budget`.
+    CloudBudget,
 }
 
 impl RouteId {
@@ -863,6 +881,78 @@ pub const ROUTES: &[RouteSpec] = &[
         id: RouteId::EgressLedger,
         method: &Method::GET,
         path: "/v1/egress/ledger",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::ListPreviews,
+        method: &Method::GET,
+        path: "/v1/previews",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::GetPreview,
+        method: &Method::GET,
+        path: "/v1/previews/{id}",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::TrimPreview,
+        method: &Method::POST,
+        path: "/v1/previews/{id}/trim",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::ApprovePreview,
+        method: &Method::POST,
+        path: "/v1/previews/{id}/approve",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("preview.approve"),
+    },
+    RouteSpec {
+        id: RouteId::CancelPreview,
+        method: &Method::POST,
+        path: "/v1/previews/{id}/cancel",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("preview.cancel"),
+    },
+    RouteSpec {
+        id: RouteId::ListGrants,
+        method: &Method::GET,
+        path: "/v1/cloud/grants",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: None,
+    },
+    RouteSpec {
+        id: RouteId::CreateGrant,
+        method: &Method::POST,
+        path: "/v1/cloud/grants",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("grant.create"),
+    },
+    RouteSpec {
+        id: RouteId::RevokeGrant,
+        method: &Method::DELETE,
+        path: "/v1/cloud/grants/{id}",
+        scope: Some(Scope::Admin),
+        timeout: REQUEST_TIMEOUT,
+        audit: Some("grant.revoke"),
+    },
+    RouteSpec {
+        id: RouteId::CloudBudget,
+        method: &Method::GET,
+        path: "/v1/cloud/budget",
         scope: Some(Scope::Admin),
         timeout: REQUEST_TIMEOUT,
         audit: None,

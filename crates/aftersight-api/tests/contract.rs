@@ -1024,6 +1024,7 @@ async fn every_operation_matches_the_openapi_document() {
         400,
     )
     .await;
+    cloud_routes(c, socket, &admin, &desktop_bearer).await;
     // The update and egress calls above spend most of the admin token's
     // burst; let it refill so the websocket below is not rate limited.
     tokio::time::sleep(Duration::from_millis(
@@ -1471,6 +1472,75 @@ where
 }
 
 /// `POST /v1/models/{id}/install` as a websocket and returns the first text frame.
+/// Previews, grants and the budget (P2-12): every route's success, the
+/// desktop-only refusals, a stale hash and a bound grant.
+async fn cloud_routes(c: &mut Contract, socket: &Path, admin: &str, desktop: &str) {
+    // The calls before this spend the admin token's burst; let it refill.
+    tokio::time::sleep(Duration::from_millis(
+        1_000 * u64::from(aftersight_api::RATE_BURST) / u64::from(RATE_PER_SECOND),
+    ))
+    .await;
+    let list =
+        c.expect(socket, "GET", "/v1/previews", "/v1/previews", Some(desktop), None, 200).await;
+    assert_eq!(list.body_json()["ids"], json!([1, 2]));
+    let one = "/v1/previews/{id}";
+    let shown = c.expect(socket, "GET", one, "/v1/previews/1", Some(desktop), None, 200).await;
+    assert_eq!(shown.body_json()["payload_sha256"], sha_hex(CONTRACT_PAYLOAD));
+    c.expect(socket, "GET", one, "/v1/previews/9", Some(desktop), None, 404).await;
+    let trim = "/v1/previews/{id}/trim";
+    let trimmed = c
+        .expect(
+            socket,
+            "POST",
+            trim,
+            "/v1/previews/1/trim",
+            Some(desktop),
+            Some(r#"{"removed_items":[2]}"#),
+            200,
+        )
+        .await;
+    assert_eq!(trimmed.body_json()["payload_text"], CONTRACT_TRIMMED);
+    let approve = "/v1/previews/{id}/approve";
+    let stale =
+        format!(r#"{{"removed_items":[2],"payload_sha256":"{}"}}"#, sha_hex(CONTRACT_PAYLOAD));
+    let fresh =
+        format!(r#"{{"removed_items":[2],"payload_sha256":"{}"}}"#, sha_hex(CONTRACT_TRIMMED));
+    c.expect(socket, "POST", approve, "/v1/previews/1/approve", Some(admin), Some(&fresh), 403)
+        .await;
+    c.expect(socket, "POST", approve, "/v1/previews/1/approve", Some(desktop), Some(&stale), 409)
+        .await;
+    let approved = c
+        .expect(socket, "POST", approve, "/v1/previews/1/approve", Some(desktop), Some(&fresh), 200)
+        .await;
+    assert_eq!(approved.body_json()["approved"], true);
+    c.expect(socket, "POST", approve, "/v1/previews/1/approve", Some(desktop), Some(&fresh), 404)
+        .await;
+    let cancel = "/v1/previews/{id}/cancel";
+    c.expect(socket, "POST", cancel, "/v1/previews/2/cancel", Some(admin), None, 403).await;
+    let cancelled =
+        c.expect(socket, "POST", cancel, "/v1/previews/2/cancel", Some(desktop), None, 200).await;
+    assert_eq!(cancelled.body_json()["approved"], false);
+
+    let grants = "/v1/cloud/grants";
+    let grant = r#"{"purpose":"cloud_llm","provider_id":3,"data_classes":9,"max_requests":3,"max_bytes":100000,"expires_in_ms":86400000}"#;
+    let too_long = r#"{"purpose":"cloud_llm","provider_id":3,"data_classes":9,"max_requests":3,"max_bytes":100000,"expires_in_ms":2592000001}"#;
+    c.expect(socket, "POST", grants, grants, Some(admin), Some(grant), 403).await;
+    c.expect(socket, "POST", grants, grants, Some(desktop), Some(too_long), 400).await;
+    let created = c.expect(socket, "POST", grants, grants, Some(desktop), Some(grant), 200).await;
+    assert_eq!(created.body_json()["max_requests"], 3);
+    let listed = c.expect(socket, "GET", grants, grants, Some(admin), None, 200).await;
+    assert_eq!(listed.body_json()["grants"].as_array().map(Vec::len), Some(1));
+    let revoke = "/v1/cloud/grants/{id}";
+    let revoked =
+        c.expect(socket, "DELETE", revoke, "/v1/cloud/grants/1", Some(admin), None, 200).await;
+    assert_eq!(revoked.body_json()["revoked"], true);
+    c.expect(socket, "DELETE", revoke, "/v1/cloud/grants/5", Some(desktop), None, 404).await;
+    let budget = c
+        .expect(socket, "GET", "/v1/cloud/budget", "/v1/cloud/budget", Some(desktop), None, 200)
+        .await;
+    assert_eq!(budget.body_json()["limit_micro_usd"], 0);
+}
+
 async fn install_progress(socket: &Path, token: &str, path: &str) -> Value {
     let request = format!(
         "POST {path} HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
@@ -1596,6 +1666,7 @@ impl World {
         deps.llm = Some(Arc::new(ContractLlm));
         deps.updates = Some(Arc::new(ContractUpdates));
         deps.egress = Some(Arc::new(ContractEgress::default()));
+        deps.cloud = Some(Arc::new(ContractCloud::default()));
         db.writer()
             .append_egress_ledger(aftersight_db::EgressLedgerWrite {
                 ts: SystemClock.now_ms(),
@@ -1949,6 +2020,168 @@ impl LlmCatalog for ContractLlm {
                 parameter_size: None,
                 quantization: None,
             }])
+        })
+    }
+}
+
+const CONTRACT_PAYLOAD: &str =
+    r#"{"context":[{"item":1,"kind":"screen","text":"a"},{"item":2,"kind":"screen","text":"b"}]}"#;
+const CONTRACT_TRIMMED: &str = r#"{"context":[{"item":1,"kind":"screen","text":"a"}]}"#;
+
+fn sha_hex(text: &str) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(text.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Two waiting previews and an in-memory grant list, without a broker.
+struct ContractCloud {
+    waiting: Mutex<Vec<u64>>,
+    grants: Mutex<Vec<aftersight_api::GrantView>>,
+}
+
+impl Default for ContractCloud {
+    fn default() -> Self {
+        Self { waiting: Mutex::new(vec![1, 2]), grants: Mutex::new(Vec::new()) }
+    }
+}
+
+impl aftersight_api::CloudApprovals for ContractCloud {
+    fn pending(&self) -> Vec<u64> {
+        self.waiting.lock().expect("lock").clone()
+    }
+
+    fn preview(
+        &self,
+        id: u64,
+        removed: &[u32],
+    ) -> Result<aftersight_api::PreviewView, aftersight_api::CloudApprovalError> {
+        if !self.waiting.lock().expect("lock").contains(&id) {
+            return Err(aftersight_api::CloudApprovalError::Missing);
+        }
+        let text = match removed {
+            [] => CONTRACT_PAYLOAD,
+            [2] => CONTRACT_TRIMMED,
+            _ => return Err(aftersight_api::CloudApprovalError::Invalid("no such item")),
+        };
+        let items = if removed.is_empty() { vec![1, 2] } else { vec![1] };
+        Ok(aftersight_api::PreviewView {
+            id,
+            purpose: "cloud_llm".to_owned(),
+            description: "Answer a chat question".to_owned(),
+            provider: "Contract provider".to_owned(),
+            payload_text: text.to_owned(),
+            payload_sha256: sha_hex(text),
+            data_classes: 1,
+            items: items
+                .into_iter()
+                .map(|item| aftersight_api::PreviewItemView {
+                    id: item,
+                    kind: "screen".to_owned(),
+                    bytes: 1,
+                    redactions: 0,
+                    pseudonyms: 0,
+                    data_classes: 1,
+                })
+                .collect(),
+            redaction_count: 0,
+            pseudonym_count: 0,
+            size: text.len() as u64,
+            est_cost_micro_usd: 10,
+            expires_at: SystemClock.now_ms() + 600_000,
+        })
+    }
+
+    fn approve(
+        &self,
+        id: u64,
+        removed: Vec<u32>,
+        payload_sha256: String,
+        _actor: Option<aftersight_core::TokenId>,
+    ) -> CatalogFuture<'_, Result<(), aftersight_api::CloudApprovalError>> {
+        Box::pin(async move {
+            let view = self.preview(id, &removed)?;
+            if view.payload_sha256 != payload_sha256 {
+                return Err(aftersight_api::CloudApprovalError::Mismatch);
+            }
+            self.waiting.lock().expect("lock").retain(|waiting| *waiting != id);
+            Ok(())
+        })
+    }
+
+    fn cancel(
+        &self,
+        id: u64,
+        _actor: Option<aftersight_core::TokenId>,
+    ) -> CatalogFuture<'_, Result<(), aftersight_api::CloudApprovalError>> {
+        Box::pin(async move {
+            let mut waiting = self.waiting.lock().expect("lock");
+            if !waiting.contains(&id) {
+                return Err(aftersight_api::CloudApprovalError::Missing);
+            }
+            waiting.retain(|waiting| *waiting != id);
+            Ok(())
+        })
+    }
+
+    fn grants(
+        &self,
+    ) -> CatalogFuture<'_, Result<Vec<aftersight_api::GrantView>, aftersight_api::CloudApprovalError>>
+    {
+        Box::pin(async move { Ok(self.grants.lock().expect("lock").clone()) })
+    }
+
+    fn create_grant(
+        &self,
+        request: aftersight_api::GrantCreateRequest,
+    ) -> CatalogFuture<'_, Result<aftersight_api::GrantView, aftersight_api::CloudApprovalError>>
+    {
+        Box::pin(async move {
+            let mut grants = self.grants.lock().expect("lock");
+            let now = SystemClock.now_ms();
+            let view = aftersight_api::GrantView {
+                id: i64::try_from(grants.len()).expect("small") + 1,
+                purpose: request.purpose,
+                provider_id: request.provider_id,
+                data_classes: request.data_classes,
+                max_requests: request.max_requests,
+                max_bytes: request.max_bytes,
+                used_requests: 0,
+                used_bytes: 0,
+                created_at: now,
+                expires_at: now + request.expires_in_ms,
+                revoked_at: None,
+            };
+            grants.push(view.clone());
+            Ok(view)
+        })
+    }
+
+    fn revoke_grant(
+        &self,
+        id: i64,
+    ) -> CatalogFuture<'_, Result<bool, aftersight_api::CloudApprovalError>> {
+        Box::pin(async move {
+            let mut grants = self.grants.lock().expect("lock");
+            let grant = grants
+                .iter_mut()
+                .find(|grant| grant.id == id)
+                .ok_or(aftersight_api::CloudApprovalError::Missing)?;
+            let revoked = grant.revoked_at.is_none();
+            grant.revoked_at.get_or_insert(SystemClock.now_ms());
+            Ok(revoked)
+        })
+    }
+
+    fn budget(
+        &self,
+    ) -> CatalogFuture<'_, Result<aftersight_api::CloudBudget, aftersight_api::CloudApprovalError>>
+    {
+        Box::pin(async {
+            Ok(aftersight_api::CloudBudget {
+                month: 202_612,
+                spent_micro_usd: 0,
+                limit_micro_usd: 0,
+            })
         })
     }
 }

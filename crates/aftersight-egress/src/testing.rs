@@ -20,5 +20,5 @@ pub fn pipeline_body(bytes: Vec<u8>, redactions: u32, pseudonyms: u32) -> Outbou
 /// A preview approval for exactly `body`, as if the user approved it.
 #[must_use]
 pub fn preview_token(body: &OutboundBody) -> ApprovalToken {
-    ApprovalToken::preview(body)
+    ApprovalToken::preview(body, 0)
 }

@@ -516,6 +516,16 @@ fn apply_phase2_env_var(
                 );
             }
         }
+        "AFTERSIGHT_CLOUD_PSEUDONYMIZE_ORGS" => {
+            if let Some(parsed) = parse_bool(key, value, rejections) {
+                settings.cloud.pseudonymize_orgs = tighten_on(
+                    settings.cloud.pseudonymize_orgs,
+                    parsed,
+                    "cloud.pseudonymize_orgs",
+                    rejections,
+                );
+            }
+        }
         "AFTERSIGHT_CLOUD_SEND_AUDIO_TRANSCRIPTS" => {
             if let Some(parsed) = parse_bool(key, value, rejections) {
                 settings.cloud.send_audio_transcripts = tighten_off(

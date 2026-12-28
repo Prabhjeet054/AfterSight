@@ -47,6 +47,10 @@ pub enum Outcome {
     Cancelled,
     /// Connection, TLS or protocol failure.
     NetworkError,
+    /// The monthly cloud budget would be passed.
+    RefusedBudget,
+    /// The user cancelled the preview, or it expired.
+    RefusedPreview,
 }
 
 impl Outcome {
@@ -74,6 +78,8 @@ impl Outcome {
             Self::Timeout => "timeout".to_owned(),
             Self::Cancelled => "cancelled".to_owned(),
             Self::NetworkError => "network_error".to_owned(),
+            Self::RefusedBudget => "refused_budget".to_owned(),
+            Self::RefusedPreview => "refused_preview".to_owned(),
         }
     }
 
@@ -90,6 +96,8 @@ impl Outcome {
                 | Self::RefusedRequest
                 | Self::RefusedRate
                 | Self::RefusedCeiling
+                | Self::RefusedBudget
+                | Self::RefusedPreview
         )
     }
 }

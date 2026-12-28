@@ -1,0 +1,5 @@
+error[E0599]: no method named `clone` found for struct `Rehydrator` in the current scope
+  --> tests/ui/rehydrator_clone.rs:16:22
+   |
+16 |     let _copy = back.clone();
+   |                      ^^^^^ method not found in `Rehydrator`

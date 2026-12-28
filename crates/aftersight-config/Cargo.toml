@@ -20,6 +20,7 @@ openapi = ["dep:utoipa"]
 [dev-dependencies]
 insta = "1"
 proptest = { workspace = true }
+tempfile = "3"
 serde_json.workspace = true
 
 [lints]

@@ -276,6 +276,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "tempfile",
  "toml",
  "utoipa",
 ]
@@ -336,6 +337,7 @@ dependencies = [
  "aftersight-models",
  "aftersight-models-testkit",
  "aftersight-platform",
+ "aftersight-scrub",
  "aftersight-secrets",
  "assert_cmd",
  "futures-core",
@@ -381,6 +383,7 @@ dependencies = [
  "aftersight-core",
  "aftersight-egress",
  "aftersight-fs",
+ "aftersight-scrub",
  "bytes",
  "http",
  "proptest",
@@ -560,11 +563,14 @@ dependencies = [
  "aftersight-config",
  "aftersight-core",
  "criterion",
+ "hmac 0.12.1",
  "proptest",
  "regex",
+ "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]

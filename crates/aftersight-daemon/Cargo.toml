@@ -63,6 +63,8 @@ aftersight-platform = { path = "../aftersight-platform", features = ["testing"] 
 sha2 = "0.10"
 # The local HTTPS model host for the install test. Test-only crate.
 aftersight-models-testkit = { path = "../aftersight-models-testkit" }
+# Outbound payloads for the grant, preview and budget tests (P2-12).
+aftersight-scrub = { path = "../aftersight-scrub" }
 assert_cmd = "2"
 insta = { version = "1", features = ["json", "redactions", "filters"] }
 jpeg-encoder = "0.7"

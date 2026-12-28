@@ -14,6 +14,7 @@ workspace = true
 aftersight-config = { path = "../aftersight-config" }
 aftersight-core = { path = "../aftersight-core" }
 aftersight-fs = { path = "../aftersight-fs" }
+aftersight-scrub = { path = "../aftersight-scrub" }
 bytes = "1"
 http = "1"
 # HTTPS only through rustls with the ring provider: no native-tls, no

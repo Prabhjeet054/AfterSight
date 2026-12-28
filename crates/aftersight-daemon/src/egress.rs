@@ -108,6 +108,8 @@ pub(crate) fn build_broker(
         proxy,
         max_bytes_per_hour: settings.egress.max_bytes_per_hour,
         stop_marker: Some(data_dir.join(STOP_MARKER)),
+        monthly_budget_usd: settings.cloud.monthly_budget_usd,
+        approval: settings.cloud.approval,
     };
     let ledger = Arc::new(DbLedger(writer.clone()));
     let audit = Arc::new(DbAudit { writer: writer.clone(), clock: Arc::clone(&clock) });
@@ -418,7 +420,7 @@ mod tests {
         let url = Url::parse("https://api.provider.test/v1/secret-path-canary").expect("url");
         host.route(url.as_str(), Route::File(FileRoute::new(b"{}".to_vec())));
         let broker = host.broker_with(
-            EgressConfig::default(),
+            EgressConfig { monthly_budget_usd: 1, ..EgressConfig::default() },
             Arc::new(DbLedger(db.writer().clone())),
             Arc::new(DbAudit { writer: db.writer().clone(), clock: Arc::new(SystemClock) }),
         );

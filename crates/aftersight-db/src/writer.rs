@@ -261,6 +261,29 @@ enum Command {
     VerifyEgress {
         reply: Reply<Option<i64>>,
     },
+    GrantCreate {
+        grant: crate::GrantWrite,
+        reply: Reply<i64>,
+    },
+    GrantRevoke {
+        id: i64,
+        at: i64,
+        reply: Reply<bool>,
+    },
+    GrantTake {
+        take: crate::GrantTake,
+        reply: Reply<Option<i64>>,
+    },
+    SpendReserve {
+        month: u32,
+        micro_usd: u64,
+        limit: u64,
+        reply: Reply<bool>,
+    },
+    ProviderInsert {
+        provider: crate::CloudProviderWrite,
+        reply: Reply<i64>,
+    },
     AppendAudit {
         ts: i64,
         actor: Option<TokenId>,
@@ -984,6 +1007,45 @@ impl DbWriter {
     pub async fn verify_egress_chain(&self) -> Result<Option<i64>, WriteError> {
         let (reply, rx) = oneshot::channel();
         self.send_wait(Command::VerifyEgress { reply }, rx).await
+    }
+
+    /// Creates a standing grant (desktop app only, ADR 0047) and returns its id.
+    pub async fn create_grant(&self, grant: crate::GrantWrite) -> Result<i64, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::GrantCreate { grant, reply }, rx).await
+    }
+
+    /// Revokes a grant now. `Ok(false)` when it is unknown or already revoked.
+    pub async fn revoke_grant(&self, id: i64, at: i64) -> Result<bool, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::GrantRevoke { id, at, reply }, rx).await
+    }
+
+    /// Takes one use of an active grant that covers `take`; its id, or `None`.
+    pub async fn take_grant(&self, take: crate::GrantTake) -> Result<Option<i64>, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::GrantTake { take, reply }, rx).await
+    }
+
+    /// Adds estimated spend to a month (`yyyymm`) unless the total would pass
+    /// `limit`, in micro-dollars. `Ok(true)` when added.
+    pub async fn reserve_cloud_spend(
+        &self,
+        month: u32,
+        micro_usd: u64,
+        limit: u64,
+    ) -> Result<bool, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::SpendReserve { month, micro_usd, limit, reply }, rx).await
+    }
+
+    /// Adds a configured cloud provider and returns its id.
+    pub async fn insert_cloud_provider(
+        &self,
+        provider: crate::CloudProviderWrite,
+    ) -> Result<i64, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::ProviderInsert { provider, reply }, rx).await
     }
 
     /// Records `last_used_at` for a token that is still active.
@@ -1808,6 +1870,25 @@ impl Actor {
                 })
                 .await;
             }
+            Command::GrantCreate { grant, reply } => {
+                self.run_sql(reply, move |conn| crate::cloud_sql::create_grant(conn, &grant)).await;
+            }
+            Command::GrantRevoke { id, at, reply } => {
+                self.run_sql(reply, move |conn| crate::cloud_sql::revoke_grant(conn, id, at)).await;
+            }
+            Command::GrantTake { take, reply } => {
+                self.run_sql(reply, move |conn| crate::cloud_sql::take_grant(conn, &take)).await;
+            }
+            Command::SpendReserve { month, micro_usd, limit, reply } => {
+                self.run_sql(reply, move |conn| {
+                    crate::cloud_sql::reserve_spend(conn, month, micro_usd, limit)
+                })
+                .await;
+            }
+            Command::ProviderInsert { provider, reply } => {
+                self.run_sql(reply, move |conn| crate::cloud_sql::insert_provider(conn, &provider))
+                    .await;
+            }
             Command::VerifyEgress { reply } => {
                 self.with_audit(reply, |conn, key| {
                     let rows = crate::egress_sql::list_all(conn)?;
@@ -2368,6 +2449,11 @@ fn reject(command: Command) {
         Command::AppendAudit { reply, .. } => fail(reply),
         Command::AppendEgress { reply, .. } => fail(reply),
         Command::VerifyEgress { reply } => fail(reply),
+        Command::GrantCreate { reply, .. } => fail(reply),
+        Command::GrantRevoke { reply, .. } => fail(reply),
+        Command::GrantTake { reply, .. } => fail(reply),
+        Command::SpendReserve { reply, .. } => fail(reply),
+        Command::ProviderInsert { reply, .. } => fail(reply),
         Command::VerifyAudit { reply } => fail(reply),
         Command::RebuildSearch { reply } => fail(reply),
         Command::IndexChunks { reply, .. } => fail(reply),

@@ -246,6 +246,10 @@ pub(crate) async fn run(
     // 10. API.
     let settings_handle =
         SettingsHandle::persisted(settings.clone(), paths.config_dir().to_path_buf());
+    // Grants, spend and preview events for the outbound pipeline (P2-12).
+    let _cloud_tasks = broker.as_ref().map(|broker| {
+        crate::cloud::attach(broker, &writer, db.reader(), settings_handle.clone(), events.clone())
+    });
     let onboarding = Arc::new(crate::onboarding::DesktopOnboarding::new(
         settings_handle.clone(),
         writer.clone(),
@@ -294,6 +298,14 @@ pub(crate) async fn run(
             egress: broker.as_ref().map(|broker| {
                 Arc::new(crate::egress::BrokerControl(Arc::clone(broker)))
                     as Arc<dyn aftersight_api::EgressControl>
+            }),
+            cloud: broker.as_ref().map(|broker| {
+                Arc::new(crate::cloud::BrokerCloud {
+                    broker: Arc::clone(broker),
+                    writer: writer.clone(),
+                    reader: db.reader().clone(),
+                    clock: Arc::new(SystemClock),
+                }) as Arc<dyn aftersight_api::CloudApprovals>
             }),
             keystore: Some(keystore_kind),
         },

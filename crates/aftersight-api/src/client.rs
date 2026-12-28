@@ -329,6 +329,67 @@ impl LocalClient {
         self.json(Method::GET, path, Body::None, true).await
     }
 
+    /// `GET /v1/previews`: cloud requests waiting for the user.
+    pub async fn previews(&self) -> Result<crate::PreviewList, ClientError> {
+        self.json(Method::GET, "/v1/previews".to_owned(), Body::None, true).await
+    }
+
+    /// `GET /v1/previews/{id}`: exactly what a waiting request would send.
+    pub async fn preview(&self, id: u64) -> Result<crate::PreviewView, ClientError> {
+        self.json(Method::GET, format!("/v1/previews/{id}"), Body::None, true).await
+    }
+
+    /// `POST /v1/previews/{id}/trim`: the preview without `removed_items`.
+    pub async fn trim_preview(
+        &self,
+        id: u64,
+        removed_items: Vec<u32>,
+    ) -> Result<crate::PreviewView, ClientError> {
+        let body = to_body(&crate::PreviewTrimRequest { removed_items })?;
+        self.json(Method::POST, format!("/v1/previews/{id}/trim"), body, true).await
+    }
+
+    /// `POST /v1/previews/{id}/approve`: send exactly the bytes whose hash is
+    /// `payload_sha256`. Desktop app only.
+    pub async fn approve_preview(
+        &self,
+        id: u64,
+        removed_items: Vec<u32>,
+        payload_sha256: String,
+    ) -> Result<crate::PreviewDecided, ClientError> {
+        let body = to_body(&crate::PreviewApproveRequest { removed_items, payload_sha256 })?;
+        self.json(Method::POST, format!("/v1/previews/{id}/approve"), body, true).await
+    }
+
+    /// `POST /v1/previews/{id}/cancel`: send nothing. Desktop app only.
+    pub async fn cancel_preview(&self, id: u64) -> Result<crate::PreviewDecided, ClientError> {
+        self.json(Method::POST, format!("/v1/previews/{id}/cancel"), Body::None, true).await
+    }
+
+    /// `GET /v1/cloud/grants`: every standing grant.
+    pub async fn grants(&self) -> Result<crate::GrantList, ClientError> {
+        self.json(Method::GET, "/v1/cloud/grants".to_owned(), Body::None, true).await
+    }
+
+    /// `POST /v1/cloud/grants`: a standing grant. Desktop app only.
+    pub async fn create_grant(
+        &self,
+        grant: &crate::GrantCreateRequest,
+    ) -> Result<crate::GrantView, ClientError> {
+        let body = to_body(grant)?;
+        self.json(Method::POST, "/v1/cloud/grants".to_owned(), body, true).await
+    }
+
+    /// `DELETE /v1/cloud/grants/{id}`: revoke a grant now.
+    pub async fn revoke_grant(&self, id: i64) -> Result<crate::GrantRevoked, ClientError> {
+        self.json(Method::DELETE, format!("/v1/cloud/grants/{id}"), Body::None, true).await
+    }
+
+    /// `GET /v1/cloud/budget`: this month's estimated spend and the budget.
+    pub async fn cloud_budget(&self) -> Result<crate::CloudBudget, ClientError> {
+        self.json(Method::GET, "/v1/cloud/budget".to_owned(), Body::None, true).await
+    }
+
     /// `POST /v1/update/manifest`: the release manifest, fetched by the daemon
     /// through the egress broker. Untrusted until the package verifies.
     pub async fn update_manifest(&self) -> Result<crate::UpdateManifest, ClientError> {
