@@ -88,6 +88,8 @@ pub enum ContentType {
     Opus,
     /// A compiled lens component (wasmtime's serialized form). Byte `2`.
     LensComponent,
+    /// An installed lens package (`.alens`) or its re-encoded icon. Byte `3`.
+    LensPackage,
 }
 
 impl ContentType {
@@ -98,6 +100,7 @@ impl ContentType {
             Self::Jpeg => 0,
             Self::Opus => 1,
             Self::LensComponent => 2,
+            Self::LensPackage => 3,
         }
     }
 
@@ -108,6 +111,7 @@ impl ContentType {
             0 => Some(Self::Jpeg),
             1 => Some(Self::Opus),
             2 => Some(Self::LensComponent),
+            3 => Some(Self::LensPackage),
             _ => None,
         }
     }
@@ -357,9 +361,35 @@ pub fn encrypt_lens_component_to_file(
     plaintext: impl Read,
     dest: &Path,
 ) -> Result<(), CoreError> {
+    encrypt_lens_file(key, key_id, ContentType::LensComponent, lens, plaintext, dest)
+}
+
+/// Encrypts an installed lens package, or its re-encoded icon, under that
+/// lens's key and atomically replaces `dest` (ADR 0051, install).
+///
+/// The content type is [`ContentType::LensPackage`] and every chunk binds
+/// `lens`. Crypto-shredding the lens key makes the file unreadable.
+pub fn encrypt_lens_package_to_file(
+    key: &LensKey,
+    key_id: &MediaKeyId,
+    lens: LensId,
+    plaintext: impl Read,
+    dest: &Path,
+) -> Result<(), CoreError> {
+    encrypt_lens_file(key, key_id, ContentType::LensPackage, lens, plaintext, dest)
+}
+
+fn encrypt_lens_file(
+    key: &LensKey,
+    key_id: &MediaKeyId,
+    content_type: ContentType,
+    lens: LensId,
+    plaintext: impl Read,
+    dest: &Path,
+) -> Result<(), CoreError> {
     let mut writer = AtomicWriter::create(dest)?;
     let raw = key.with_key(|bytes| Zeroizing::new(*bytes));
-    seal(&raw, key_id, ContentType::LensComponent, lens.as_raw(), plaintext, &mut writer)?;
+    seal(&raw, key_id, content_type, lens.as_raw(), plaintext, &mut writer)?;
     writer.commit()
 }
 
@@ -371,10 +401,31 @@ pub fn encrypt_lens_component_to_file(
 pub fn decrypt_lens_component_stream<R: Read>(
     key: &LensKey,
     lens: LensId,
+    src: R,
+) -> Result<AsmReader<R>, CoreError> {
+    decrypt_lens_stream(key, ContentType::LensComponent, lens, src)
+}
+
+/// Decrypts a lens package or icon written by [`encrypt_lens_package_to_file`].
+///
+/// A compiled-component entry, a media file, another lens's file, a wrong key
+/// or any edited byte fails with an integrity error.
+pub fn decrypt_lens_package_stream<R: Read>(
+    key: &LensKey,
+    lens: LensId,
+    src: R,
+) -> Result<AsmReader<R>, CoreError> {
+    decrypt_lens_stream(key, ContentType::LensPackage, lens, src)
+}
+
+fn decrypt_lens_stream<R: Read>(
+    key: &LensKey,
+    expected: ContentType,
+    lens: LensId,
     mut src: R,
 ) -> Result<AsmReader<R>, CoreError> {
     let header = read_header(&mut src)?;
-    if header.content_type() != ContentType::LensComponent {
+    if header.content_type() != expected {
         return Err(CoreError::integrity("media file content type does not match"));
     }
     let aad = aad_bytes(header.as_bytes(), lens.as_raw());
@@ -1028,5 +1079,26 @@ mod tests {
             .is_err());
         let frame_file = seal_bytes(b"jpeg");
         assert!(lens_open([0x11; 32], 7, &frame_file).is_err());
+    }
+
+    #[test]
+    fn lens_packages_and_compiled_components_never_open_as_each_other() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("pkg.asm");
+        let key = LensKey::from_bytes([0x33; 32]);
+        let lens = LensId::from_raw(7);
+        encrypt_lens_package_to_file(&key, &key_id(), lens, &b"package"[..], &path).unwrap();
+        let package = std::fs::read(&path).unwrap();
+        assert_eq!(package[5], ContentType::LensPackage.as_byte());
+        let open = |lens: i64, file: &[u8]| -> Result<Vec<u8>, CoreError> {
+            let mut reader = decrypt_lens_package_stream(&key, LensId::from_raw(lens), file)?;
+            let mut out = Vec::new();
+            reader.read_to_end(&mut out).map_err(|err| CoreError::from_io(&err))?;
+            Ok(out)
+        };
+        assert_eq!(open(7, &package).unwrap(), b"package");
+        assert!(lens_open([0x33; 32], 7, &package).is_err(), "package opened as component");
+        assert!(open(7, &lens_sealed(7, b"compiled")).is_err(), "component opened as package");
+        assert!(open(8, &package).is_err(), "another lens id");
     }
 }

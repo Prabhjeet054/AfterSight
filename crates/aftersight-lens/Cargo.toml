@@ -17,9 +17,18 @@ aftersight-crypto = { path = "../aftersight-crypto" }
 aftersight-db = { path = "../aftersight-db" }
 aftersight-governor = { path = "../aftersight-governor" }
 aftersight-scrub = { path = "../aftersight-scrub" }
+# Package signatures and publisher keys (ADR 0051): verification is strict.
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
 getrandom = "0.3"
+# icon.png is decoded with limits and re-encoded on install (ADR 0051).
+png = "0.18.1"
+semver = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
 sha2 = "0.10"
 thiserror = { workspace = true }
+toml = "1.2"
+
 tokio = { workspace = true }
 tracing = { workspace = true }
 # Pinned (ADR 0050 "As built"): upgraded only for a security release or with

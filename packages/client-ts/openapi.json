@@ -3649,6 +3649,11 @@
             "description": "When false, no lens runs.",
             "type": "boolean"
           },
+          "keep_suggestions_on_uninstall": {
+            "default": false,
+            "description": "On uninstall, keep the suggestions a lens made instead of deleting\nthem with it.",
+            "type": "boolean"
+          },
           "max_runs_per_hour": {
             "default": 60,
             "description": "Most invocations of one lens per hour.",
@@ -7123,6 +7128,7 @@
               "default_fuel": 1000000000,
               "default_memory_mb": 64,
               "enabled": true,
+              "keep_suggestions_on_uninstall": false,
               "max_runs_per_hour": 60
             },
             "description": "The lens runtime (Phase 2)."

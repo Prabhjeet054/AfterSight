@@ -116,6 +116,31 @@ impl DbReader {
         self.read(move |conn| map_statement(crate::lens_sql::list_lens_runs(conn, lens_id))).await
     }
 
+    /// One installed lens (ADR 0051).
+    pub async fn lens(&self, lens_id: i64) -> Result<Option<crate::LensRow>, DbError> {
+        self.read(move |conn| map_statement(crate::lens_sql::get_lens(conn, lens_id))).await
+    }
+
+    /// The installed lens with this package id.
+    pub async fn lens_by_package(
+        &self,
+        package_id: &str,
+    ) -> Result<Option<crate::LensRow>, DbError> {
+        let package_id = package_id.to_owned();
+        self.read(move |conn| map_statement(crate::lens_sql::lens_by_package(conn, &package_id)))
+            .await
+    }
+
+    /// Every installed lens, by id.
+    pub async fn lenses(&self) -> Result<Vec<crate::LensRow>, DbError> {
+        self.read(|conn| map_statement(crate::lens_sql::list_lenses(conn))).await
+    }
+
+    /// Every trusted publisher key, built-in first.
+    pub async fn trusted_publishers(&self) -> Result<Vec<crate::TrustedPublisherRow>, DbError> {
+        self.read(|conn| map_statement(crate::lens_sql::list_trusted_publishers(conn))).await
+    }
+
     /// A lens's `state` (`enabled`, `disabled`, `quarantined`), or `None`.
     pub async fn lens_state(&self, lens_id: i64) -> Result<Option<String>, DbError> {
         self.read(move |conn| map_statement(crate::lens_sql::lens_state(conn, lens_id))).await

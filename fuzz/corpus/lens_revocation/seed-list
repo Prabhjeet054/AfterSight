@@ -1,0 +1,8 @@
+aftersight-revocation-v1 8602da37a67431ec9c6e5e8d61a216aedb44b7f90ea49dc8cea62074cf7c87de01266f52d076ac974c19b1cdd3bd942dfb9d3490e6c130df6d810f55a53c8e0c
+publisher = "34750f98bd59fcfc946da45aaabe933b"
+sequence = 1
+
+[[revoked]]
+id = "com.example.hello"
+versions = ["*"]
+reason = "malware"

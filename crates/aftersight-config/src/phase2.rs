@@ -303,6 +303,9 @@ pub struct LensSettings {
     /// Most invocations of one lens per hour.
     #[cfg_attr(feature = "openapi", schema(minimum = 1, maximum = 3600))]
     pub max_runs_per_hour: u32,
+    /// On uninstall, keep the suggestions a lens made instead of deleting
+    /// them with it.
+    pub keep_suggestions_on_uninstall: bool,
 }
 
 impl Default for LensSettings {
@@ -313,6 +316,7 @@ impl Default for LensSettings {
             default_memory_mb: DEFAULT_LENS_MEMORY_MB,
             default_fuel: DEFAULT_LENS_FUEL,
             max_runs_per_hour: 60,
+            keep_suggestions_on_uninstall: false,
         }
     }
 }

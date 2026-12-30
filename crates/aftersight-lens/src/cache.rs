@@ -51,7 +51,7 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
-fn key_id(lens: LensId) -> MediaKeyId {
+pub(crate) fn key_id(lens: LensId) -> MediaKeyId {
     let digest = Sha256::new()
         .chain_update(b"aftersight/lens-cache-key-id/v1\0")
         .chain_update(lens.as_raw().to_be_bytes())

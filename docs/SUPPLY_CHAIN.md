@@ -275,6 +275,22 @@ ADR 0050 "As built".
 Vetting Succeeded (189 fully audited, 12 partially audited, 502 exempted)
 ```
 
+Phase 2 Prompt 16 (lens packages, [ADR 0051](adr/0051-lens-signing-and-capabilities.md))
+adds no new crate. `aftersight-lens` now uses `ed25519-dalek` 3, `toml` 1,
+`semver` 1, `serde`/`serde_json` and `png` 0.18.1, all already in the tree.
+`png` decodes the publisher's `icon.png` on install (1 MiB decoder limit,
+at most 256×256, re-encoded as RGBA8), so the inflate stack now ships in the
+daemon and handles untrusted input. Its exemptions move from `safe-to-run`
+to `safe-to-deploy`: `png` 0.18.1, `flate2` 1.1.11, `simd-adler32` 0.3.10 and
+`zlib-rs` 0.6.9, plus a new `safe-to-deploy` exemption for `miniz_oxide`
+0.9.1 (flate2's backend for png). They join the audit backlog at the same
+priority as the other parsers of untrusted bytes. The `lens_package` fuzz
+target exercises them.
+
+```
+Vetting Succeeded (188 fully audited, 12 partially audited, 503 exempted)
+```
+
 ## SBOMs
 
 `scripts/release/sbom.sh` writes CycloneDX 1.5 JSON for each shipped binary

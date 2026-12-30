@@ -283,6 +283,41 @@ enum Command {
         lens: crate::LensRegistration,
         reply: Reply<i64>,
     },
+    LensInstallBegin {
+        lens: crate::LensInstallWrite,
+        reply: Reply<i64>,
+    },
+    LensActivate {
+        activation: crate::LensActivation,
+        reply: Reply<()>,
+    },
+    LensUpdate {
+        update: crate::LensUpdateWrite,
+        reply: Reply<()>,
+    },
+    LensSetState {
+        change: crate::LensStateWrite,
+        reply: Reply<bool>,
+    },
+    LensUninstall {
+        lens_id: i64,
+        keep_suggestions: bool,
+        at: i64,
+        reply: Reply<Option<crate::LensUninstallTally>>,
+    },
+    PublisherTrust {
+        publisher: crate::TrustedPublisherWrite,
+        reply: Reply<bool>,
+    },
+    PublisherUntrust {
+        key_id: String,
+        at: i64,
+        reply: Reply<crate::PublisherRemoval>,
+    },
+    RevocationApply {
+        revocation: crate::RevocationWrite,
+        reply: Reply<crate::RevocationOutcome>,
+    },
     SpendReserve {
         month: u32,
         micro_usd: u64,
@@ -1078,6 +1113,78 @@ impl DbWriter {
     ) -> Result<crate::LensRunTally, WriteError> {
         let (reply, rx) = oneshot::channel();
         self.send_wait(Command::LensRunRecord { run, reply }, rx).await
+    }
+
+    /// Writes an installing lens's row (`disabled`, reason `installing`, no
+    /// key yet) and returns its id (ADR 0051).
+    pub async fn begin_lens_install(
+        &self,
+        lens: crate::LensInstallWrite,
+    ) -> Result<i64, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::LensInstallBegin { lens, reply }, rx).await
+    }
+
+    /// Stores the wrapped key and enables an installing lens; audited.
+    pub async fn activate_lens(&self, activation: crate::LensActivation) -> Result<(), WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::LensActivate { activation, reply }, rx).await
+    }
+
+    /// Replaces an installed lens's version, manifest, component hash and
+    /// grants, if `from_version` is still current; audited.
+    pub async fn update_lens(&self, update: crate::LensUpdateWrite) -> Result<(), WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::LensUpdate { update, reply }, rx).await
+    }
+
+    /// Enables, disables or quarantines a lens; audited. `Ok(false)` when
+    /// nothing changed. A quarantine is lifted only by uninstalling.
+    pub async fn set_lens_state(&self, change: crate::LensStateWrite) -> Result<bool, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::LensSetState { change, reply }, rx).await
+    }
+
+    /// Deletes a lens's storage rows, crypto-shreds its key, deletes (or keeps)
+    /// its suggestions and its row, and audits it, in one transaction.
+    /// `Ok(None)` when no such lens.
+    pub async fn uninstall_lens(
+        &self,
+        lens_id: i64,
+        keep_suggestions: bool,
+        at: i64,
+    ) -> Result<Option<crate::LensUninstallTally>, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::LensUninstall { lens_id, keep_suggestions, at, reply }, rx).await
+    }
+
+    /// Trusts a publisher key; audited. `Ok(false)` when already trusted.
+    pub async fn trust_publisher(
+        &self,
+        publisher: crate::TrustedPublisherWrite,
+    ) -> Result<bool, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::PublisherTrust { publisher, reply }, rx).await
+    }
+
+    /// Stops trusting a user-added publisher with no installed lenses; audited.
+    pub async fn untrust_publisher(
+        &self,
+        key_id: String,
+        at: i64,
+    ) -> Result<crate::PublisherRemoval, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::PublisherUntrust { key_id, at, reply }, rx).await
+    }
+
+    /// Applies a verified revocation list: records its sequence and
+    /// quarantines the listed lenses, with an audit row each.
+    pub async fn apply_revocation(
+        &self,
+        revocation: crate::RevocationWrite,
+    ) -> Result<crate::RevocationOutcome, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::RevocationApply { revocation, reply }, rx).await
     }
 
     /// Inserts an enabled `lenses` row and returns its id (ADR 0050). A
@@ -1996,6 +2103,54 @@ impl Actor {
             Command::LensRegister { lens, reply } => {
                 self.run_sql(reply, move |conn| crate::lens_sql::register_lens(conn, &lens)).await;
             }
+            Command::LensInstallBegin { lens, reply } => {
+                self.run_sql(reply, move |conn| {
+                    crate::lens_sql::insert_installing_lens(conn, &lens)
+                })
+                .await;
+            }
+            Command::LensActivate { activation, reply } => {
+                self.with_audit(reply, move |conn, key| {
+                    crate::lens_sql::activate_lens(conn, key, &activation)
+                })
+                .await;
+            }
+            Command::LensUpdate { update, reply } => {
+                self.with_audit(reply, move |conn, key| {
+                    crate::lens_sql::update_lens(conn, key, &update)
+                })
+                .await;
+            }
+            Command::LensSetState { change, reply } => {
+                self.with_audit(reply, move |conn, key| {
+                    crate::lens_sql::set_lens_state(conn, key, &change)
+                })
+                .await;
+            }
+            Command::LensUninstall { lens_id, keep_suggestions, at, reply } => {
+                self.with_audit(reply, move |conn, key| {
+                    crate::lens_sql::uninstall_lens(conn, key, lens_id, keep_suggestions, at)
+                })
+                .await;
+            }
+            Command::PublisherTrust { publisher, reply } => {
+                self.with_audit(reply, move |conn, key| {
+                    crate::lens_sql::trust_publisher(conn, key, &publisher)
+                })
+                .await;
+            }
+            Command::PublisherUntrust { key_id, at, reply } => {
+                self.with_audit(reply, move |conn, key| {
+                    crate::lens_sql::untrust_publisher(conn, key, &key_id, at)
+                })
+                .await;
+            }
+            Command::RevocationApply { revocation, reply } => {
+                self.with_audit(reply, move |conn, key| {
+                    crate::lens_sql::apply_revocation(conn, key, &revocation)
+                })
+                .await;
+            }
             Command::SpendReserve { month, micro_usd, limit, reply } => {
                 self.run_sql(reply, move |conn| {
                     crate::cloud_sql::reserve_spend(conn, month, micro_usd, limit)
@@ -2596,6 +2751,14 @@ fn reject(command: Command) {
         Command::GrantTake { reply, .. } => fail(reply),
         Command::LensRunRecord { reply, .. } => fail(reply),
         Command::LensRegister { reply, .. } => fail(reply),
+        Command::LensInstallBegin { reply, .. } => fail(reply),
+        Command::LensActivate { reply, .. } => fail(reply),
+        Command::LensUpdate { reply, .. } => fail(reply),
+        Command::LensSetState { reply, .. } => fail(reply),
+        Command::LensUninstall { reply, .. } => fail(reply),
+        Command::PublisherTrust { reply, .. } => fail(reply),
+        Command::PublisherUntrust { reply, .. } => fail(reply),
+        Command::RevocationApply { reply, .. } => fail(reply),
         Command::SpendReserve { reply, .. } => fail(reply),
         Command::ProviderInsert { reply, .. } => fail(reply),
         Command::ProviderModel { reply, .. }

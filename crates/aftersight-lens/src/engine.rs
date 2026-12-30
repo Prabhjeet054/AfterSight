@@ -234,6 +234,16 @@ impl LensEngine {
         LensPre::new(pre).map_err(|_| LensError::Invalid)
     }
 
+    /// The names of a component's imports (instance names such as
+    /// `aftersight:lens/egress@0.1.0`).
+    pub(crate) fn import_names(&self, component: &Component) -> Vec<String> {
+        component
+            .component_type()
+            .imports(&self.inner.engine)
+            .map(|(name, _)| name.to_owned())
+            .collect()
+    }
+
     /// The part of a cache key that changes with the engine: the wasmtime
     /// version, the target architecture, and wasmtime's own compatibility
     /// hash (compiler settings and the CPU features it detected).

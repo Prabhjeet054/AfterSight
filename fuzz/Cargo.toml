@@ -12,7 +12,9 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 aftersight-core = { path = "../crates/aftersight-core" }
 aftersight-crypto = { path = "../crates/aftersight-crypto" }
+aftersight-lens = { path = "../crates/aftersight-lens" }
 aftersight-scrub = { path = "../crates/aftersight-scrub" }
+semver = "1"
 
 [[bin]]
 name = "media_decrypt"
@@ -31,6 +33,34 @@ bench = false
 [[bin]]
 name = "scrub"
 path = "fuzz_targets/scrub.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lens_manifest"
+path = "fuzz_targets/lens_manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lens_package"
+path = "fuzz_targets/lens_package.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lens_revocation"
+path = "fuzz_targets/lens_revocation.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lens_tar"
+path = "fuzz_targets/lens_tar.rs"
 test = false
 doc = false
 bench = false

@@ -1,0 +1,20 @@
+id = "com.example.hello"
+name = "Hello"
+version = "1.0.0"
+description = "Says hello with the text of a frame."
+min_host_version = "0.1.0"
+wit_version = "0.1.0"
+triggers = ["manual"]
+
+[[capabilities]]
+name = "read:screen"
+purpose = "Reads the text of one frame to quote it back to you."
+
+[[capabilities]]
+name = "suggest"
+purpose = "Shows you one suggestion with what it read."
+
+[[capabilities]]
+name = "egress:api.example.com"
+purpose = "Sends it."
+optional = true

@@ -30,24 +30,24 @@ use crate::{
     NoServices, RunRecorder, RunReport, MAX_WALL_TIMEOUT, STORAGE_QUOTA, SUGGESTIONS_PER_RUN_MAX,
 };
 
-const NOW_MS: i64 = 1_700_000_123_456;
+pub(super) const NOW_MS: i64 = 1_700_000_123_456;
 
 // ---------------------------------------------------------------- fixtures
 
 /// Pieces of one test component.
 #[derive(Default)]
-struct Wat<'a> {
+pub(super) struct Wat<'a> {
     /// Component-level imports and their `canon lower`s.
-    imports: &'a str,
+    pub(super) imports: &'a str,
     /// Imports of the main core module (from instance "host").
-    core_imports: &'a str,
+    pub(super) core_imports: &'a str,
     /// Exports of the "host" core instance.
-    host: &'a str,
+    pub(super) host: &'a str,
     /// Data segments in the libc memory.
-    data: &'a str,
+    pub(super) data: &'a str,
     /// The body of the core `handle` function. Params: `$disc` (event case),
     /// `$p1` (i64 payload), `$p2`..`$p4`; locals `$n` (i32) and `$x` (i64).
-    body: &'a str,
+    pub(super) body: &'a str,
 }
 
 fn wat(parts: &Wat<'_>) -> String {
@@ -105,7 +105,7 @@ fn wat(parts: &Wat<'_>) -> String {
     )
 }
 
-fn bytes(parts: &Wat<'_>) -> Vec<u8> {
+pub(super) fn bytes(parts: &Wat<'_>) -> Vec<u8> {
     wat::parse_str(wat(parts)).expect("test component parses")
 }
 
@@ -123,7 +123,7 @@ const ERROR: &str = r#"
 
 const LOWER: &str = "(memory $mem) (realloc $realloc)";
 
-fn storage_import() -> String {
+pub(super) fn storage_import() -> String {
     format!(
         r#"(import "aftersight:lens/storage@0.1.0" (instance $storage
     {SOURCE_REF}
@@ -135,7 +135,7 @@ fn storage_import() -> String {
     )
 }
 
-fn suggest_import() -> String {
+pub(super) fn suggest_import() -> String {
     format!(
         r#"(import "aftersight:lens/suggest@0.1.0" (instance $suggest
     {SOURCE_REF}
@@ -148,7 +148,7 @@ fn suggest_import() -> String {
     )
 }
 
-fn egress_import() -> String {
+pub(super) fn egress_import() -> String {
     format!(
         r#"(import "aftersight:lens/egress@0.1.0" (instance $egress
     {ERROR}
@@ -223,7 +223,7 @@ impl RunRecorder for Recorder {
 }
 
 #[derive(Default)]
-struct Services {
+pub(super) struct Services {
     usage: u64,
     puts: Mutex<Vec<(String, usize, usize)>>,
     emitted: Mutex<Vec<SuggestionDraft>>,
@@ -276,7 +276,7 @@ struct Rig {
     runtime: LensRuntime,
 }
 
-fn governor(max_ml_cores: u32) -> Arc<Governor> {
+pub(super) fn governor(max_ml_cores: u32) -> Arc<Governor> {
     let inputs = Arc::new(FixedInputs::new());
     let config = GovernorConfig { max_ml_cores, ..GovernorConfig::default() };
     Governor::new(config, GovernorSources::fixed(&inputs), Arc::new(Metrics::new()))
@@ -327,7 +327,7 @@ fn manual() -> LensEvent {
     LensEvent::ScheduleTick(Schedule::Daily)
 }
 
-fn assert_ok(report: &RunReport) {
+pub(super) fn assert_ok(report: &RunReport) {
     assert_eq!(
         (report.outcome, report.error_code),
         (LensRunOutcome::Ok, None),
@@ -1061,7 +1061,7 @@ fn cache_keys_cover_the_engine_and_the_lens() {
 /// `fixtures/hello_lens.rs`, compiled with `rustc` for `wasm32-unknown-unknown`
 /// and made a component against `lenses/wit` with `wit-component`, once per
 /// test binary.
-fn rust_guest() -> &'static [u8] {
+pub(super) fn rust_guest() -> &'static [u8] {
     static GUEST: OnceLock<Vec<u8>> = OnceLock::new();
     GUEST.get_or_init(|| {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1104,7 +1104,7 @@ fn rust_guest() -> &'static [u8] {
     })
 }
 
-fn command(name: &str) -> LensEvent {
+pub(super) fn command(name: &str) -> LensEvent {
     LensEvent::Manual(crate::wit::ManualInvocation { command: name.to_owned(), args: Vec::new() })
 }
 
@@ -1356,7 +1356,7 @@ fn cache_files_hold_no_plaintext_wasm_or_compiled_code() {
     assert_eq!(files, 1);
 }
 
-fn open_capture_db(dir: &Path) -> CaptureDb {
+pub(super) fn open_capture_db(dir: &Path) -> CaptureDb {
     let master = MasterKey::generate().expect("rng");
     let key = |class| derive_key(&master, class, b"").expect("key class");
     CaptureDb::open(

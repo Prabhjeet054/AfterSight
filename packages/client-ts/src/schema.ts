@@ -3452,6 +3452,12 @@ export interface components {
              */
             readonly enabled: boolean;
             /**
+             * @description On uninstall, keep the suggestions a lens made instead of deleting
+             *     them with it.
+             * @default false
+             */
+            readonly keep_suggestions_on_uninstall: boolean;
+            /**
              * Format: int32
              * @description Most invocations of one lens per hour.
              * @default 60
@@ -5189,6 +5195,7 @@ export interface components {
              *       "default_fuel": 1000000000,
              *       "default_memory_mb": 64,
              *       "enabled": true,
+             *       "keep_suggestions_on_uninstall": false,
              *       "max_runs_per_hour": 60
              *     }
              */

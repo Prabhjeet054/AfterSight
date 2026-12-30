@@ -53,9 +53,13 @@ mod engine;
 mod error;
 mod host;
 mod limits;
+mod manager;
+pub mod package;
 mod runtime;
 mod services;
 
+#[cfg(test)]
+mod package_tests;
 #[cfg(test)]
 mod tests;
 
@@ -64,6 +68,13 @@ pub use capability::{Capability, CapabilityError, GrantedCaps};
 pub use engine::{LensEngine, ALLOWED_IMPORTS, MAX_COMPONENT_BYTES, WASMTIME_VERSION};
 pub use error::LensError;
 pub use limits::*;
+pub use manager::{
+    ConsentItem, LensManager, LensPlan, ManagerConfig, PlanKind, RevocationCheck, FIRST_PARTY_NAME,
+    RISK_EXFILTRATION, RISK_SANDBOX, RISK_UNSIGNED,
+};
+pub use package::revocation::{FetchError, RevocationFetcher, RevocationList};
+pub use package::sign::PublisherKey;
+pub use package::{PackageError, Signer, VerifiedPackage};
 pub use runtime::{
     trigger_label, DbRunRecorder, LensRuntime, LoadedLens, RunRecorder, RunReport,
     DEFAULT_PERMIT_WAIT,
