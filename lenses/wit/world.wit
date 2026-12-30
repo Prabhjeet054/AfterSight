@@ -1,0 +1,19 @@
+package aftersight:lens@0.1.0;
+
+/// A lens: a WebAssembly component with no ambient authority. It can call
+/// only these imports, each checked against the capabilities the user
+/// granted. `wasi:random` is the one WASI interface the host also links.
+world lens {
+    import query;
+    import storage;
+    import suggest;
+    import egress;
+    import log;
+    import clock;
+
+    use types.{lens-event};
+
+    /// Called once per event. `err` is the lens's own failure; it is counted
+    /// but its text is never logged or stored.
+    export handle: func(event: lens-event) -> result<_, string>;
+}

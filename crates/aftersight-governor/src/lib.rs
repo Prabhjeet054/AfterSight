@@ -1,10 +1,10 @@
 //! Resource governor for heavy ML: decides when speech-to-text,
-//! diarization, embeddings, and backfill may run, so capture and the battery
+//! diarization, embeddings, backfill and lenses may run, so capture and the battery
 //! always come first.
 //!
 //! # Purpose
 //!
-//! Own the ML thread pools (STT, diarization, embeddings: one thread each,
+//! Own the ML thread pools (STT, diarization, embeddings, lenses: one thread each,
 //! with a macOS `QoS` class) and hand out revocable [`Permit`]s. Inputs (power
 //! source and charge, Low Power Mode, thermal state, this process's CPU, and
 //! screen capture latency from [`aftersight_core::Metrics`]) are read on the
@@ -26,7 +26,7 @@
 //! - This process above `(max_ml_cores + 1) * 100`% CPU sheds background ML.
 //! - At most `governor.max_ml_cores` cores are held by permits at once, and
 //!   a waiting higher-priority class (LLM, STT, diarization, backfill,
-//!   embeddings) goes first. Work checks [`Permit::should_yield`] between
+//!   embeddings, lenses) goes first. Lenses run only when embeddings may. Work checks [`Permit::should_yield`] between
 //!   batches.
 //!
 //! # Invariants

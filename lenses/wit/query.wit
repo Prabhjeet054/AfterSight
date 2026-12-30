@@ -1,0 +1,37 @@
+package aftersight:lens@0.1.0;
+
+/// Read access to what the user captured (`read:screen`, `read:audio`,
+/// `read:memory`). Results are scrubbed, bounded and exclude MCP-excluded and
+/// local-only apps.
+interface query {
+    use types.{source-ref, hit, entity, episode, error, time-range};
+
+    record search-filters {
+        range: option<time-range>,
+        app: option<string>,
+        /// At most 50; 0 means the host default.
+        limit: u32,
+    }
+
+    record transcript-segment {
+        id: s64,
+        start-ms: s64,
+        end-ms: s64,
+        /// "Speaker N" unless `read:people` is granted.
+        speaker: string,
+        text: string,
+    }
+
+    record entity-filters {
+        kind: option<string>,
+        name-prefix: option<string>,
+        /// At most 200; 0 means the host default.
+        limit: u32,
+    }
+
+    search: func(query: string, filters: search-filters) -> result<list<hit>, error>;
+    get-frame-text: func(id: s64) -> result<option<string>, error>;
+    get-transcript: func(meeting-id: s64) -> result<list<transcript-segment>, error>;
+    list-entities: func(filters: entity-filters) -> result<list<entity>, error>;
+    list-episodes: func(range: time-range) -> result<list<episode>, error>;
+}

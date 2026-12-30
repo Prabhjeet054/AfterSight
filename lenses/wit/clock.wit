@@ -1,0 +1,7 @@
+package aftersight:lens@0.1.0;
+
+/// Wall time at one-second resolution. There is no finer clock.
+interface clock {
+    /// Seconds since the Unix epoch, rounded down.
+    now-coarse: func() -> u64;
+}

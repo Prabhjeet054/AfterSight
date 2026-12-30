@@ -23,11 +23,15 @@ pub enum WorkClass {
     Backfill,
     /// Embedding of new text.
     Embed,
+    /// One lens invocation (Phase 2, ADR 0050). Lowest priority: it runs only
+    /// when embeddings may, and waits while the user is chatting.
+    Lens,
 }
 
 impl WorkClass {
     /// Every class, highest priority first.
-    pub const ALL: [Self; 5] = [Self::Llm, Self::Stt, Self::Diarize, Self::Backfill, Self::Embed];
+    pub const ALL: [Self; 6] =
+        [Self::Llm, Self::Stt, Self::Diarize, Self::Backfill, Self::Embed, Self::Lens];
 
     pub(crate) const fn rank(self) -> usize {
         match self {
@@ -36,6 +40,7 @@ impl WorkClass {
             Self::Diarize => 2,
             Self::Backfill => 3,
             Self::Embed => 4,
+            Self::Lens => 5,
         }
     }
 
@@ -48,6 +53,7 @@ impl WorkClass {
             Self::Diarize => "diarize",
             Self::Backfill => "backfill",
             Self::Embed => "embed",
+            Self::Lens => "lens",
         }
     }
 
@@ -101,7 +107,9 @@ impl Slots {
             // permits see `should_yield`, new ones are granted when the chat
             // permit drops. Live speech-to-text and diarization keep going.
             WorkClass::Backfill => self.decision.backfill && self.llm_used == 0,
-            WorkClass::Embed => self.decision.embed && self.llm_used == 0,
+            // Lenses are background work like embeddings: paused on low
+            // battery, in Low Power Mode, under thermal pressure or shedding.
+            WorkClass::Embed | WorkClass::Lens => self.decision.embed && self.llm_used == 0,
         }
     }
 

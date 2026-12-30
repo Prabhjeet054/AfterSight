@@ -175,7 +175,7 @@ Master Key (256-bit, random)  ── macOS Keychain (kSecAttrAccessibleWhenUnloc
 ```
 
 - `KeyClass::AudioRoot` derives `audio_root_key`. `KeyClass::AudioSegment(SegmentId)` is a random per-segment key wrapped under it and stored in `audio_segments.wrapped_key`, the same pattern as screen media ([ADR 0010](adr/0010-retention-and-forget.md)). Audio segments are 1-hour buckets independent of screen segments, so audio can be kept for fewer days (`keep_audio_days`, default 7) than screens.
-- ASM1 version 2 adds a `content_type` byte (0 = JPEG, 1 = Opus) that is part of the AAD. Header: magic `ASM1` | version `2` | content_type | key id (16) | nonce base (19) | chunk size u32 = 45 bytes (version 1 is 44 bytes, no content type, JPEG only). The AAD is the whole header plus the 8-byte big-endian object id (`FrameId` or `AudioChunkId`). New files are always written as version 2; version 1 files still decrypt. A reader that expects audio refuses a JPEG file before decrypting, and vice versa.
+- ASM1 version 2 adds a `content_type` byte (0 = JPEG, 1 = Opus; 2 = a compiled lens component sealed with the lens key and bound to the lens id, P2-15) that is part of the AAD. Header: magic `ASM1` | version `2` | content_type | key id (16) | nonce base (19) | chunk size u32 = 45 bytes (version 1 is 44 bytes, no content type, JPEG only). The AAD is the whole header plus the 8-byte big-endian object id (`FrameId` or `AudioChunkId`). New files are always written as version 2; version 1 files still decrypt. A reader that expects audio refuses a JPEG file before decrypting, and vice versa.
 - `KeyClass::SyncRoot` and `KeyClass::Lens` exist and return `CryptoError::Reserved`. (Phase 2, P2-03: `Lens` became `Lens(LensId)` and derives a key; `PolicyRoot` is now the second reserved class.) `derive_key` is therefore fallible (`Result<DerivedKey, CryptoError>`); `CryptoError` converts to `CoreError` of kind `Crypto`.
 - Wrapped audio segment keys use their own AAD domain (`aftersight/v1/wrapped-audio-segment/`), so a wrapped screen key never unwraps as an audio key even under the same root bytes.
 - The model-manifest key is a public verification key, not a secret, and is not part of the master-key hierarchy. Its private half lives only in CI secrets and offline backup, separate from the updater key.
@@ -803,7 +803,7 @@ Responsibility: decide when heavy ML may run, so that capture always wins and th
 Public API sketch:
 
 ```rust
-enum WorkClass { Llm, Stt, Diarize, Backfill, Embed }          // priority order
+enum WorkClass { Llm, Stt, Diarize, Backfill, Embed, Lens }    // priority order; Lens (P2-15) runs only when Embed may
 struct Governor;
 impl Governor {
     fn new(cfg: GovernorConfig, sources: GovernorSources, metrics: Arc<Metrics>) -> Arc<Self>;
@@ -816,7 +816,7 @@ impl Governor {
     fn start(self: &Arc<Self>) -> Result<Poller, GovernorError>;
 }
 struct Permit; impl Permit { fn should_yield(&self) -> bool; }   // revocable
-enum MlPool { Stt, Diarize, Embed }                             // one thread each
+enum MlPool { Stt, Diarize, Embed, Lens }                       // one thread each; Lens (P2-15) background QoS
 trait PowerSource { fn snapshot(&self) -> PowerSnapshot; }       // AC/battery %, Low Power Mode
 trait ThermalSource { fn state(&self) -> ThermalLevel; }         // nominal/fair/serious/critical
 trait CpuSource { fn cpu_time(&self) -> Option<Duration>; }      // this process, user + system
@@ -1263,9 +1263,11 @@ trait LensData;             // host-side data access the daemon implements over 
 trait LensEgress;           // implemented by the daemon over the outbound pipeline + broker
 ```
 
-Invariants: no WASI filesystem, sockets, environment or fine clocks; data in and out is untrusted; `#![forbid(unsafe_code)]`.
+As built (P2-15): `LensEngine` (wasmtime 52.0.1, Cranelift, pooling allocator, fuel, epoch ticks every 10 ms only while a lens runs; a linker holding the `aftersight:lens` imports and `wasi:random/random` only), `ComponentCache` (ASM1 entries under the lens key, keyed by lens id + wasm SHA-256 + engine compatibility), `LensRuntime::run(&LoadedLens, LensEvent) -> RunReport` (rate limit, one run per lens, `WorkClass::Lens` permit, `MlPool::Lens`, a fresh `Store` with a `ResourceLimiter`, a `lens_runs` row through `RunRecorder`/`DbRunRecorder`, quarantine after five failures), `Capability`/`GrantedCaps` (`act:*` parse and are always refused), and `LensServices`, the trait the daemon implements in P2-17 (every method defaults to `unavailable`). The WIT lives in `lenses/wit/`. The daemon does not wire the host yet.
 
-Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-crypto` (per-lens keys, encrypted cache), `aftersight-scrub` (re-scrub outputs, payload builder), `aftersight-db` (lens tables), `aftersight-governor`, `aftersight-memory` and `aftersight-llm` types (queries, `llm:local`). External: `wasmtime` (pinned), `wasmtime-wasi` with only the linked interfaces, `ed25519-dalek`, `tar` (hardened reader).
+Invariants: no WASI filesystem, sockets, environment, arguments, stdio, exit or clocks: an import name outside `ALLOWED_IMPORTS` or an item the linker lacks fails at load; data in and out is untrusted; run records hold fixed codes, never lens text; `#![deny(unsafe_code)]` with one audited `unsafe` call (`Component::deserialize` of an authenticated cache entry, `cache.rs`; `scripts/check-headers.sh` enforces it).
+
+Dependencies allowed: `aftersight-core`, `aftersight-config`, `aftersight-crypto` (per-lens keys, encrypted cache), `aftersight-scrub` (re-scrub outputs, payload builder), `aftersight-db` (lens tables), `aftersight-governor`, `aftersight-memory` and `aftersight-llm` types (queries, `llm:local`). External: `wasmtime` (pinned `=52.0.1`, no WASI crate: `wasi:random` is implemented in the crate over `getrandom`), `ed25519-dalek`, `tar` (hardened reader).
 
 Dependencies forbidden: `aftersight-capture`, `aftersight-audio`, `aftersight-platform`, every OS backend, `aftersight-egress` directly (egress through the `LensEgress` trait the daemon wires), `aftersight-secrets`, `aftersight-api`.
 

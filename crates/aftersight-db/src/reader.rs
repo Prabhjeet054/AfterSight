@@ -111,6 +111,16 @@ impl DbReader {
         self.read(|conn| map_statement(crate::cloud_sql::list_grants(conn))).await
     }
 
+    /// One lens's runs, oldest first (ADR 0050).
+    pub async fn lens_runs(&self, lens_id: i64) -> Result<Vec<crate::LensRunRow>, DbError> {
+        self.read(move |conn| map_statement(crate::lens_sql::list_lens_runs(conn, lens_id))).await
+    }
+
+    /// A lens's `state` (`enabled`, `disabled`, `quarantined`), or `None`.
+    pub async fn lens_state(&self, lens_id: i64) -> Result<Option<String>, DbError> {
+        self.read(move |conn| map_statement(crate::lens_sql::lens_state(conn, lens_id))).await
+    }
+
     /// Every configured cloud provider (P2-13). Keys are not here.
     pub async fn cloud_providers(&self) -> Result<Vec<crate::CloudProviderRow>, DbError> {
         self.read(|conn| map_statement(crate::cloud_sql::list_providers(conn))).await

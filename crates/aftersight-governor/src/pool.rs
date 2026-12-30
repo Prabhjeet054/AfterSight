@@ -1,5 +1,5 @@
-//! The ML thread pools: one thread each for STT, diarization, and
-//! embeddings, with the `QoS` class set when the thread starts.
+//! The ML thread pools: one thread each for STT, diarization, embeddings and
+//! lenses, with the `QoS` class set when the thread starts.
 
 use std::panic::AssertUnwindSafe;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -18,11 +18,13 @@ pub enum MlPool {
     Diarize,
     /// Embeddings, one thread, background `QoS`.
     Embed,
+    /// Lens invocations (ADR 0050), one thread, background `QoS`.
+    Lens,
 }
 
 impl MlPool {
     /// Every pool.
-    pub const ALL: [Self; 3] = [Self::Stt, Self::Diarize, Self::Embed];
+    pub const ALL: [Self; 4] = [Self::Stt, Self::Diarize, Self::Embed, Self::Lens];
 
     /// The thread's name.
     #[must_use]
@@ -31,6 +33,7 @@ impl MlPool {
             Self::Stt => "aftersight-ml-stt",
             Self::Diarize => "aftersight-ml-diarize",
             Self::Embed => "aftersight-ml-embed",
+            Self::Lens => "aftersight-lens",
         }
     }
 
@@ -39,7 +42,7 @@ impl MlPool {
     pub const fn qos(self) -> QosClass {
         match self {
             Self::Stt | Self::Diarize => QosClass::Utility,
-            Self::Embed => QosClass::Background,
+            Self::Embed | Self::Lens => QosClass::Background,
         }
     }
 
@@ -48,6 +51,7 @@ impl MlPool {
             Self::Stt => 0,
             Self::Diarize => 1,
             Self::Embed => 2,
+            Self::Lens => 3,
         }
     }
 }
@@ -77,12 +81,12 @@ impl JobHandle {
 /// queues; each thread ends after its current job.
 pub(crate) struct Pools {
     qos: Arc<dyn ThreadQos>,
-    senders: [OnceLock<Mutex<Sender<Job>>>; 3],
+    senders: [OnceLock<Mutex<Sender<Job>>>; 4],
 }
 
 impl Pools {
     pub(crate) fn new(qos: Arc<dyn ThreadQos>) -> Self {
-        Self { qos, senders: [OnceLock::new(), OnceLock::new(), OnceLock::new()] }
+        Self { qos, senders: [const { OnceLock::new() }; 4] }
     }
 
     pub(crate) fn spawn(

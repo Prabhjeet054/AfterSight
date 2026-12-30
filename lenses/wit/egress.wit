@@ -1,0 +1,35 @@
+package aftersight:lens@0.1.0;
+
+/// One HTTPS request to a granted host (`egress:<exact hostname>`), through
+/// the outbound pipeline: scrubbed, previewed or granted, and on the ledger
+/// as `lens:<id>`. Text bodies only (P2-17).
+interface egress {
+    use types.{error};
+
+    enum method {
+        get,
+        post,
+        put,
+        patch,
+        delete,
+    }
+
+    record header {
+        name: string,
+        value: string,
+    }
+
+    record response {
+        status: u16,
+        headers: list<header>,
+        body: string,
+    }
+
+    request: func(
+        host: string,
+        method: method,
+        path: string,
+        headers: list<header>,
+        body: option<string>,
+    ) -> result<response, error>;
+}

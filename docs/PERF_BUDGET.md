@@ -207,9 +207,9 @@ The Windows and Linux memory figure is higher than macOS's 300 MB (Phase 0) and 
 | Budget | Target | Owner | Measured |
 | --- | --- | --- | --- |
 | Egress broker overhead | under 5 ms per request, excluding network time (allowlist, ledger row, hashing) | P2-11 | — |
-| Lens cold start | under 150 ms from invocation to `handle` running, compiled-component cache warm on disk | P2-15 | — |
-| Lens warm invocation | under 10 ms host overhead per invocation | P2-15 | — |
-| Lens memory cap | 64 MB per lens by default (`lenses.default_memory_mb`) | P2-03, P2-15 | — |
+| Lens cold start | under 150 ms from invocation to `handle` running, compiled-component cache warm on disk | P2-15 | p95 0.48 ms on the Phase 1 Mac and 1.15 ms on the Fedora aarch64 VM: cache warm on disk, 3 KB Rust guest, release (TP2-15, [testing/lens-host.md](testing/lens-host.md)); P2-18 re-measures with an SDK lens |
+| Lens warm invocation | under 10 ms host overhead per invocation | P2-15 | p95 36 µs (Mac) and 46 µs (Linux VM) end to end, including the governor permit, the pool-thread hop, a fresh store and the run record (TP2-15) |
+| Lens memory cap | 64 MB per lens by default (`lenses.default_memory_mb`) | P2-03, P2-15 | enforced: growth past the cap traps with outcome `memory` (macOS and Linux tests) |
 | Entity extraction | at most 0.5 core average in the background | P2-21 | — |
 | Episode availability | within 2 minutes of an episode ending | P2-22 | — |
 | Image embedding backfill | at most 1 core average; paused on battery below 30% (unless `vision.index_on_battery`) | P2-23 | — |

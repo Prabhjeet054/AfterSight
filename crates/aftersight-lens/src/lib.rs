@@ -1,29 +1,84 @@
-//! Lens (plugin) host: wasmtime components with WASI Preview 2, the WIT
-//! interface, manifests, signing, the capability broker and per-lens
-//! storage.
+//! Lens (plugin) host: wasmtime components, the `aftersight:lens@0.1.0` WIT
+//! interface, capabilities, limits, the encrypted compiled-component cache,
+//! and run accounting.
 //!
 //! # Purpose
 //!
-//! Runs signed WebAssembly lenses with no ambient authority. Everything a
-//! lens can do is a host function gated by a capability it declared and the
-//! user granted. Later prompts add the runtime, packages and host API.
+//! Runs WebAssembly lenses with no ambient authority. Everything a lens can
+//! do is a host function gated by a capability it declared and the user
+//! granted. P2-15 is the runtime and WIT; P2-16 adds packages and signing,
+//! P2-17 the full capability broker behind [`LensServices`].
 //!
-//! Phase 2 scaffold (P2-01): no behaviour yet.
+//! - [`LensEngine`]: wasmtime 52 with Cranelift, the pooling allocator, fuel
+//!   and epoch interruption (10 ms). Its linker holds the lens imports and
+//!   `wasi:random/random` only.
+//! - [`ComponentCache`]: compiled components, ASM1-encrypted with the lens
+//!   key, keyed by wasm SHA-256 + wasmtime version + CPU features.
+//! - [`LensRuntime`]: one run per lens at a time, `max_runs_per_hour`, a
+//!   governor permit (`WorkClass::Lens`) on the lens pool, a fresh `Store`
+//!   per run with a `ResourceLimiter`, and a `lens_runs` row per run; five
+//!   consecutive failures quarantine the lens.
 //!
 //! # Invariants
 //!
-//! - Fuel, memory, time and output limits are always on.
-//! - A lens has no filesystem, sockets, environment, process spawning, or
-//!   clock finer than one second. Its only network path is the egress broker.
-//! - Data passed to and returned from a lens is untrusted.
+//! - Fuel, memory, table, instance, time and output limits are always on.
+//! - A lens has no filesystem, sockets, environment, arguments, process
+//!   spawning, or clock finer than one second. A component that imports
+//!   anything else fails before it runs. Its only network path is the egress
+//!   interface, which delegates to the broker.
+//! - Data passed to and returned from a lens is untrusted. Run records and
+//!   logs hold fixed codes, never lens text.
 //! - Platform-neutral: no `cfg(target_os)` (`scripts/ci/no-cfg-os.sh`).
-//! - No `unsafe` of our own; wasmtime's is reviewed as a dependency.
+//! - One `unsafe` call: `Component::deserialize` of an authenticated cache
+//!   entry (`cache.rs`, ADR 0050 "As built"). wasmtime's own `unsafe` is
+//!   reviewed as a dependency.
 //!
 //! # Must never
 //!
 //! - Depend on `aftersight-capture`, `aftersight-audio`, `aftersight-platform`
 //!   or any OS backend crate.
-//! - Grant egress or `read_audio` to an unsigned (developer) lens.
+//! - Grant egress or `read:audio` to an unsigned (developer) lens.
 //! - Grant any `act:*` capability.
+//! - Load a cache entry that did not authenticate under the lens key, or
+//!   whose source hash differs from the wasm being loaded.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+#![deny(clippy::undocumented_unsafe_blocks)]
+#![warn(clippy::pedantic)]
+
+mod bindings;
+mod cache;
+mod capability;
+mod engine;
+mod error;
+mod host;
+mod limits;
+mod runtime;
+mod services;
+
+#[cfg(test)]
+mod tests;
+
+pub use cache::{wasm_sha256, CacheOutcome, ComponentCache};
+pub use capability::{Capability, CapabilityError, GrantedCaps};
+pub use engine::{LensEngine, ALLOWED_IMPORTS, MAX_COMPONENT_BYTES, WASMTIME_VERSION};
+pub use error::LensError;
+pub use limits::*;
+pub use runtime::{
+    trigger_label, DbRunRecorder, LensRuntime, LoadedLens, RunRecorder, RunReport,
+    DEFAULT_PERMIT_WAIT,
+};
+pub use services::{EgressCall, LensServices, NoServices};
+
+/// The WIT types, as Rust (`aftersight:lens@0.1.0`).
+pub mod wit {
+    pub use crate::bindings::aftersight::lens::egress::{Header, Method, Response};
+    pub use crate::bindings::aftersight::lens::log::Level;
+    pub use crate::bindings::aftersight::lens::query::{
+        EntityFilters, SearchFilters, TranscriptSegment,
+    };
+    pub use crate::bindings::aftersight::lens::types::{
+        Entity, Episode, Error, Hit, LensEvent, ManualInvocation, Schedule, SourceRef,
+        SuggestionDraft, TimeRange,
+    };
+}

@@ -35,6 +35,8 @@ jobs:
         with:
           # Keep in step with rust-toolchain.toml. The action requires it at this ref.
           toolchain: 1.100.0
+          # The lens tests compile a Rust guest (TP2-15).
+          targets: wasm32-unknown-unknown
           components: rustfmt, clippy
 
       - name: Cache Cargo
@@ -144,6 +146,8 @@ jobs:
         with:
           # Keep in step with rust-toolchain.toml. The action requires it at this ref.
           toolchain: 1.100.0
+          # The lens tests compile a Rust guest (TP2-15).
+          targets: wasm32-unknown-unknown
           components: rustfmt, clippy
 
       - name: Cache Cargo
@@ -207,6 +211,8 @@ jobs:
         with:
           # Keep in step with rust-toolchain.toml. The action requires it at this ref.
           toolchain: 1.100.0
+          # The lens tests compile a Rust guest (TP2-15).
+          targets: wasm32-unknown-unknown
           components: rustfmt, clippy
 
       - name: Cache Cargo

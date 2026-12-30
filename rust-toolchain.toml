@@ -1,4 +1,6 @@
 [toolchain]
 channel = "1.100.0"
 components = ["rustfmt", "clippy"]
+# The lens host tests compile a Rust guest component (TP2-15).
+targets = ["wasm32-unknown-unknown"]
 profile = "minimal"

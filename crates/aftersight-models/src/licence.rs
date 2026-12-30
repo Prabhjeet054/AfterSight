@@ -8,6 +8,7 @@
 pub const ALLOWED_LICENCES: &[&str] = &[
     "MIT",
     "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
     "ISC",
@@ -22,7 +23,7 @@ pub const ALLOWED_LICENCES: &[&str] = &[
 
 /// The entries of [`ALLOWED_LICENCES`] that come from `deny.toml`.
 #[cfg(test)]
-pub(crate) const CARGO_DENY_LICENCES: usize = 10;
+pub(crate) const CARGO_DENY_LICENCES: usize = 11;
 
 /// True when `spdx` is a single allowed SPDX id. Expressions such as
 /// `MIT OR GPL-3.0` are not accepted: a model has one licence.

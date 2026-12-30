@@ -1,0 +1,14 @@
+package aftersight:lens@0.1.0;
+
+/// Developer logging. Debug builds only: in a release build `write` does
+/// nothing. Messages are cut to 512 bytes and redacted before they are logged.
+interface log {
+    enum level {
+        debug,
+        info,
+        warn,
+        error,
+    }
+
+    write: func(level: level, message: string);
+}

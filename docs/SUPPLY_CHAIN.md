@@ -240,6 +240,41 @@ network.
 Vetting Succeeded (138 fully audited, 11 partially audited, 500 exempted)
 ```
 
+Phase 2 Prompt 15 (the lens host, [ADR 0050](adr/0050-lens-runtime-wasmtime-wit.md))
+added `wasmtime` `=52.0.1`, pinned exactly, with default features off and only
+`component-model`, `cranelift`, `pooling-allocator`, `runtime` and `std`. No
+`wasmtime-wasi`, no `wasmtime-cache`, no async, profiling or debugger hooks.
+Its tree is Bytecode Alliance crates (`wasmtime-internal-*`, `wasmtime-environ`,
+`cranelift-*` 0.139.1, `pulley-*`, `regalloc2`, `wasmparser`, `wasm-encoder`,
+`wit-parser`, `wit-component` 0.264), all covered by the imported
+`bytecode-alliance` audits after the imports were refreshed, plus:
+
+- **Trusted publishers** (`supply-chain/audits.toml`, `safe-to-deploy`, the
+  same publishers the Bytecode Alliance, Mozilla and ISRG trust): `anyhow`
+  (dtolnay), `termcolor` (BurntSushi), `id-arena` (fitzgen), `addr2line` and
+  `object` (philipc), `rustc-demangle` (rust-lang-owner), `mach2`
+  (trusted publishing from `JohnTitor/mach2`). The old `object` 0.39.1
+  `safe-to-run` exemption was pruned: the trust covers it.
+- **Exempted** `safe-to-deploy`: `cpp_demangle` 0.5.1, `memfd` 0.6.6 (Linux),
+  `postcard` 1.2.0, and `crc32fast` 1.5.6, which moves up from `safe-to-run`
+  because wasmtime now links it into the daemon.
+- `bumpalo` moved from 3.20.3 to 3.20.4 (wasmtime's minimum); it is covered
+  by the Bytecode Alliance wildcard audit.
+- `wat` 1 is a dev-dependency of `aftersight-lens` only: the tests write their
+  components in the text format.
+- Licence: wasmtime, Cranelift, Pulley and wasm-tools are
+  `Apache-2.0 WITH LLVM-exception`, now on the `deny.toml` allow-list. The
+  exception only removes obligations.
+
+In the audit backlog, wasmtime's own `unsafe` is covered by the Bytecode
+Alliance's audits and fuzzing; the one `unsafe` call in our code is
+`Component::deserialize` in `crates/aftersight-lens/src/cache.rs`, reviewed in
+ADR 0050 "As built".
+
+```
+Vetting Succeeded (189 fully audited, 12 partially audited, 502 exempted)
+```
+
 ## SBOMs
 
 `scripts/release/sbom.sh` writes CycloneDX 1.5 JSON for each shipped binary
@@ -264,6 +299,8 @@ DMG, the updater tarball and signature, `latest.json`, and the SBOMs.
   not a lockfile refresh. The RustCrypto crates use caret ranges
   (`chacha20poly1305 = "0.10"`, `hkdf = "0.12"`); the lockfile and `cargo vet`
   catch any version change.
+- The lens runtime is pinned exactly (`wasmtime = "=52.0.1"`) and upgraded only
+  for a security release or with an ADR 0050 update (S10).
 - Frontend: `bun.lock`, `--frozen-lockfile`.
 - Actions: every `uses:` is pinned to a commit SHA, updated by Dependabot.
 - Toolchain: `rust-toolchain.toml`.

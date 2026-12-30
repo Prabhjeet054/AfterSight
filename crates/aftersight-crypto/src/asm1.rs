@@ -14,14 +14,16 @@
 //! | STREAM chunks
 //! ```
 //!
-//! Content types: `0` = JPEG (a screen frame), `1` = Ogg/Opus (an audio chunk).
+//! Content types: `0` = JPEG (a screen frame), `1` = Ogg/Opus (an audio chunk),
+//! `2` = a compiled lens component (Phase 2, ADR 0050), sealed with the lens's
+//! own [`LensKey`] and bound to its lens id.
 //!
 //! Chunks use XChaCha20-Poly1305 STREAM (`EncryptorBE32` / `DecryptorBE32`).
 //! The nonce base is the 19-byte STREAM prefix; the construction appends a
 //! big-endian counter and a last-chunk flag. Every chunk's associated data is
 //! the raw header (which, in version 2, includes the content type) followed by
 //! the object id as 8 big-endian bytes: the frame id for JPEG, the audio chunk
-//! id for Opus. A changed header, content type, or id fails the tag. The writer
+//! id for Opus, the lens id for a compiled lens component. A changed header, content type, or id fails the tag. The writer
 //! emits 64 KiB plaintext chunks. A reader rejects a chunk size above 1 MiB, an
 //! unknown version or content type, a header of the wrong length for its
 //! version, and a file whose content type is not the one the caller expects.
@@ -40,13 +42,13 @@ use aead::generic_array::GenericArray;
 use aead::stream::{DecryptorBE32, EncryptorBE32};
 use aead::Payload;
 use chacha20poly1305::XChaCha20Poly1305;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
-use aftersight_core::{AudioChunkId, CoreError, FrameId};
+use aftersight_core::{AudioChunkId, CoreError, FrameId, LensId};
 use aftersight_fs::AtomicWriter;
 
 use crate::random::random_bytes;
-use crate::secret::SegmentKey;
+use crate::secret::{LensKey, SegmentKey};
 
 /// File magic. A file that starts with anything else is rejected.
 pub const ASM1_MAGIC: &[u8; 4] = b"ASM1";
@@ -84,6 +86,8 @@ pub enum ContentType {
     Jpeg,
     /// An Ogg/Opus audio chunk. Byte `1`.
     Opus,
+    /// A compiled lens component (wasmtime's serialized form). Byte `2`.
+    LensComponent,
 }
 
 impl ContentType {
@@ -93,6 +97,7 @@ impl ContentType {
         match self {
             Self::Jpeg => 0,
             Self::Opus => 1,
+            Self::LensComponent => 2,
         }
     }
 
@@ -102,6 +107,7 @@ impl ContentType {
         match byte {
             0 => Some(Self::Jpeg),
             1 => Some(Self::Opus),
+            2 => Some(Self::LensComponent),
             _ => None,
         }
     }
@@ -290,7 +296,8 @@ pub fn encrypt_media_to_file(
     dest: &Path,
 ) -> Result<(), CoreError> {
     let mut writer = AtomicWriter::create(dest)?;
-    seal(key, key_id, object, plaintext, &mut writer)?;
+    let raw = key.with_key(|bytes| Zeroizing::new(*bytes));
+    seal(&raw, key_id, object.content_type(), object.raw_id(), plaintext, &mut writer)?;
     writer.commit()
 }
 
@@ -323,8 +330,55 @@ pub fn decrypt_media_stream<R: Read>(
     if header.content_type() != object.content_type() {
         return Err(CoreError::integrity("media file content type does not match"));
     }
-    let aad = aad_bytes(header.as_bytes(), object);
-    let decryptor = open_decryptor(key, header.nonce_base())?;
+    let aad = aad_bytes(header.as_bytes(), object.raw_id());
+    let decryptor = key.with_key(|bytes| open_decryptor(bytes, header.nonce_base()));
+    Ok(AsmReader {
+        src,
+        decryptor: Some(decryptor),
+        aad,
+        chunk_size: header.chunk_size() as usize,
+        pending: Vec::new(),
+        pending_pos: 0,
+        scratch: Vec::new(),
+        done: false,
+        failed: None,
+    })
+}
+
+/// Encrypts the compiled form of one lens's component under that lens's key
+/// and atomically replaces `dest` (ADR 0050, compiled-component cache).
+///
+/// The content type is [`ContentType::LensComponent`] and every chunk binds
+/// `lens`, so the entry opens only with the same lens key and lens id.
+pub fn encrypt_lens_component_to_file(
+    key: &LensKey,
+    key_id: &MediaKeyId,
+    lens: LensId,
+    plaintext: impl Read,
+    dest: &Path,
+) -> Result<(), CoreError> {
+    let mut writer = AtomicWriter::create(dest)?;
+    let raw = key.with_key(|bytes| Zeroizing::new(*bytes));
+    seal(&raw, key_id, ContentType::LensComponent, lens.as_raw(), plaintext, &mut writer)?;
+    writer.commit()
+}
+
+/// Decrypts a compiled lens component written by
+/// [`encrypt_lens_component_to_file`].
+///
+/// A media file, another lens's entry, a wrong key or any edited byte fails
+/// with an integrity error before its plaintext is returned.
+pub fn decrypt_lens_component_stream<R: Read>(
+    key: &LensKey,
+    lens: LensId,
+    mut src: R,
+) -> Result<AsmReader<R>, CoreError> {
+    let header = read_header(&mut src)?;
+    if header.content_type() != ContentType::LensComponent {
+        return Err(CoreError::integrity("media file content type does not match"));
+    }
+    let aad = aad_bytes(header.as_bytes(), lens.as_raw());
+    let decryptor = key.with_key(|bytes| open_decryptor(bytes, header.nonce_base()));
     Ok(AsmReader {
         src,
         decryptor: Some(decryptor),
@@ -438,17 +492,19 @@ impl<R: Read> AsmReader<R> {
     }
 }
 
+/// Seals `plaintext` under the raw key bytes `key`.
 fn seal(
-    key: &SegmentKey,
+    key: &[u8; 32],
     key_id: &MediaKeyId,
-    object: MediaObject,
+    content_type: ContentType,
+    object_id: i64,
     mut plaintext: impl Read,
     dest: &mut impl Write,
 ) -> Result<(), CoreError> {
     let nonce_base: [u8; NONCE_BASE_LEN] = random_bytes()?;
-    let header = header_bytes(key_id, object.content_type(), &nonce_base, ASM1_CHUNK_SIZE);
-    let aad = aad_bytes(&header, object);
-    let mut encryptor = Some(open_encryptor(key, &nonce_base)?);
+    let mut encryptor = Some(open_encryptor(key, &nonce_base));
+    let header = header_bytes(key_id, content_type, &nonce_base, ASM1_CHUNK_SIZE);
+    let aad = aad_bytes(&header, object_id);
     write_all(dest, &header)?;
 
     let chunk_size = ASM1_CHUNK_SIZE as usize;
@@ -520,10 +576,10 @@ fn header_bytes(
     out
 }
 
-fn aad_bytes(header: &[u8], object: MediaObject) -> Vec<u8> {
+fn aad_bytes(header: &[u8], object_id: i64) -> Vec<u8> {
     let mut out = Vec::with_capacity(MAX_AAD_LEN);
     out.extend_from_slice(header);
-    out.extend_from_slice(&object.raw_id().to_be_bytes());
+    out.extend_from_slice(&object_id.to_be_bytes());
     out
 }
 
@@ -551,31 +607,27 @@ fn read_header_part(src: &mut impl Read, buf: &mut [u8]) -> Result<(), CoreError
 }
 
 fn open_encryptor(
-    key: &SegmentKey,
+    raw: &[u8; 32],
     nonce_base: &[u8; NONCE_BASE_LEN],
-) -> Result<EncryptorBE32<XChaCha20Poly1305>, CoreError> {
-    let mut raw = key.with_key(|bytes| *bytes);
+) -> EncryptorBE32<XChaCha20Poly1305> {
     let mut cipher_key = GenericArray::<u8, U32>::default();
-    cipher_key.copy_from_slice(&raw);
-    raw.zeroize();
+    cipher_key.copy_from_slice(raw);
     let nonce = nonce_array(nonce_base);
     let encryptor = EncryptorBE32::<XChaCha20Poly1305>::new(&cipher_key, &nonce);
     cipher_key.as_mut_slice().zeroize();
-    Ok(encryptor)
+    encryptor
 }
 
 fn open_decryptor(
-    key: &SegmentKey,
+    raw: &[u8; 32],
     nonce_base: &[u8; NONCE_BASE_LEN],
-) -> Result<DecryptorBE32<XChaCha20Poly1305>, CoreError> {
-    let mut raw = key.with_key(|bytes| *bytes);
+) -> DecryptorBE32<XChaCha20Poly1305> {
     let mut cipher_key = GenericArray::<u8, U32>::default();
-    cipher_key.copy_from_slice(&raw);
-    raw.zeroize();
+    cipher_key.copy_from_slice(raw);
     let nonce = nonce_array(nonce_base);
     let decryptor = DecryptorBE32::<XChaCha20Poly1305>::new(&cipher_key, &nonce);
     cipher_key.as_mut_slice().zeroize();
-    Ok(decryptor)
+    decryptor
 }
 
 fn nonce_array(bytes: &[u8; NONCE_BASE_LEN]) -> GenericArray<u8, U19> {
@@ -665,7 +717,9 @@ mod tests {
 
     fn seal_object(bytes: &[u8], object: MediaObject) -> Vec<u8> {
         let mut out = Vec::new();
-        seal(&key(), &key_id(), object, Cursor::new(bytes), &mut out).unwrap();
+        let raw = key().with_key(|bytes| Zeroizing::new(*bytes));
+        seal(&raw, &key_id(), object.content_type(), object.raw_id(), Cursor::new(bytes), &mut out)
+            .unwrap();
         out
     }
 
@@ -934,5 +988,45 @@ mod tests {
             rng.fill(&mut bytes[..len]);
             let _ = open_bytes(&bytes[..len], frame());
         }
+    }
+
+    fn lens_sealed(lens: i64, bytes: &[u8]) -> Vec<u8> {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("lens.asm");
+        let key = LensKey::from_bytes([0x33; 32]);
+        encrypt_lens_component_to_file(&key, &key_id(), LensId::from_raw(lens), bytes, &path)
+            .unwrap();
+        std::fs::read(&path).unwrap()
+    }
+
+    fn lens_open(key: [u8; 32], lens: i64, file: &[u8]) -> Result<Vec<u8>, CoreError> {
+        let key = LensKey::from_bytes(key);
+        let mut reader = decrypt_lens_component_stream(&key, LensId::from_raw(lens), file)?;
+        let mut out = Vec::new();
+        reader.read_to_end(&mut out).map_err(|err| CoreError::from_io(&err))?;
+        Ok(out)
+    }
+
+    #[test]
+    fn a_lens_component_round_trips_only_with_its_key_and_lens_id() {
+        let bytes = plaintext(200_000);
+        let file = lens_sealed(5, &bytes);
+        assert_eq!(file[5], ContentType::LensComponent.as_byte());
+        assert_eq!(lens_open([0x33; 32], 5, &file).unwrap(), bytes);
+        assert!(lens_open([0x34; 32], 5, &file).is_err(), "another lens's key");
+        assert!(lens_open([0x33; 32], 6, &file).is_err(), "another lens id");
+        let mut edited = file.clone();
+        let last = edited.len() - 1;
+        edited[last] ^= 1;
+        assert!(lens_open([0x33; 32], 5, &edited).is_err(), "an edited byte");
+    }
+
+    #[test]
+    fn lens_components_and_media_never_open_as_each_other() {
+        let lens_file = lens_sealed(7, b"compiled");
+        assert!(decrypt_media_stream(&key(), MediaObject::Frame(frame()), lens_file.as_slice())
+            .is_err());
+        let frame_file = seal_bytes(b"jpeg");
+        assert!(lens_open([0x11; 32], 7, &frame_file).is_err());
     }
 }

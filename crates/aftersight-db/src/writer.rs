@@ -275,6 +275,14 @@ enum Command {
         take: crate::GrantTake,
         reply: Reply<Option<i64>>,
     },
+    LensRunRecord {
+        run: crate::LensRunWrite,
+        reply: Reply<crate::LensRunTally>,
+    },
+    LensRegister {
+        lens: crate::LensRegistration,
+        reply: Reply<i64>,
+    },
     SpendReserve {
         month: u32,
         micro_usd: u64,
@@ -1059,6 +1067,24 @@ impl DbWriter {
     pub async fn revoke_grant(&self, id: i64, at: i64) -> Result<bool, WriteError> {
         let (reply, rx) = oneshot::channel();
         self.send_wait(Command::GrantRevoke { id, at, reply }, rx).await
+    }
+
+    /// Records one lens run (ADR 0050) and quarantines the lens after
+    /// [`crate::LENS_QUARANTINE_AFTER`] consecutive failures, in one
+    /// transaction.
+    pub async fn record_lens_run(
+        &self,
+        run: crate::LensRunWrite,
+    ) -> Result<crate::LensRunTally, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::LensRunRecord { run, reply }, rx).await
+    }
+
+    /// Inserts an enabled `lenses` row and returns its id (ADR 0050). A
+    /// duplicate package id is a constraint error.
+    pub async fn register_lens(&self, lens: crate::LensRegistration) -> Result<i64, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::LensRegister { lens, reply }, rx).await
     }
 
     /// Takes one use of an active grant that covers `take`; its id, or `None`.
@@ -1964,6 +1990,12 @@ impl Actor {
             Command::GrantTake { take, reply } => {
                 self.run_sql(reply, move |conn| crate::cloud_sql::take_grant(conn, &take)).await;
             }
+            Command::LensRunRecord { run, reply } => {
+                self.run_sql(reply, move |conn| crate::lens_sql::record_lens_run(conn, &run)).await;
+            }
+            Command::LensRegister { lens, reply } => {
+                self.run_sql(reply, move |conn| crate::lens_sql::register_lens(conn, &lens)).await;
+            }
             Command::SpendReserve { month, micro_usd, limit, reply } => {
                 self.run_sql(reply, move |conn| {
                     crate::cloud_sql::reserve_spend(conn, month, micro_usd, limit)
@@ -2562,6 +2594,8 @@ fn reject(command: Command) {
         Command::GrantCreate { reply, .. } => fail(reply),
         Command::GrantRevoke { reply, .. } => fail(reply),
         Command::GrantTake { reply, .. } => fail(reply),
+        Command::LensRunRecord { reply, .. } => fail(reply),
+        Command::LensRegister { reply, .. } => fail(reply),
         Command::SpendReserve { reply, .. } => fail(reply),
         Command::ProviderInsert { reply, .. } => fail(reply),
         Command::ProviderModel { reply, .. }

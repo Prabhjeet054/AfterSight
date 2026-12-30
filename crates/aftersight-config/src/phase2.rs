@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 /// Fuel is roughly one unit per WebAssembly instruction. One billion is about a
 /// second of straight-line work on the reference machines, well inside the 5 s
 /// default wall-clock limit, so the epoch deadline and fuel stop the same
-/// runaway loop. P2-15 measures it and records the number in ADR 0050.
+/// runaway loop. Measured by P2-15 (ADR 0050 "As built"): one billion runs
+/// out after about 0.3 s of a tight loop on the Phase 1 Mac.
 pub const DEFAULT_LENS_FUEL: u64 = 1_000_000_000;
 
 /// Default per-lens memory cap in MiB (`lenses.default_memory_mb`).

@@ -56,6 +56,7 @@ mod guard;
 mod hybrid;
 mod hybrid_sql;
 mod index_sql;
+mod lens_sql;
 mod lifecycle;
 mod media;
 mod meeting_sql;
@@ -101,6 +102,10 @@ pub use index_sql::{
     PendingChunk, TranscribeBacklog, TranscriptForIndex, VectorHit, VectorWriteOutcome,
     DEFAULT_VECTOR_CAP, MAX_CHUNK_MEMBERS, MAX_CHUNK_TEXT, MAX_VECTORS_PER_WRITE, VECTOR_DIM,
 };
+pub use lens_sql::{
+    LensRegistration, LensRunOutcome, LensRunRow, LensRunTally, LensRunWrite,
+    LENS_QUARANTINE_AFTER, LENS_RUN_LABEL_MAX,
+};
 pub use lifecycle::SEGMENT_MS;
 pub use media::{sweep_orphan_files, DirectoryMediaCleanup, MediaCleanup, NopMediaCleanup};
 pub use meeting_sql::MEETING_TITLE_MAX_CHARS;
@@ -140,6 +145,8 @@ mod egress_tests;
 mod hybrid_tests;
 #[cfg(test)]
 mod index_tests;
+#[cfg(test)]
+mod lens_tests;
 #[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]

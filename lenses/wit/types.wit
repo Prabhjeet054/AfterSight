@@ -1,0 +1,96 @@
+package aftersight:lens@0.1.0;
+
+/// Values shared by every interface. Everything the host hands a lens is
+/// untrusted data the user captured; everything a lens returns is untrusted
+/// input to the host (ADR 0050, ADR 0051).
+interface types {
+    /// A record the host handed the lens. Storage writes and suggestions may
+    /// cite only ids the lens actually received (P2-17).
+    variant source-ref {
+        frame(s64),
+        transcript(s64),
+        entity(s64),
+        episode(s64),
+    }
+
+    /// One search result. `snippet` is scrubbed and bounded by the host.
+    record hit {
+        source: source-ref,
+        ts-ms: s64,
+        app: option<string>,
+        snippet: string,
+        score: f32,
+    }
+
+    /// A non-person entity (`read:memory` never returns people).
+    record entity {
+        id: s64,
+        kind: string,
+        name: string,
+        first-seen-ms: s64,
+        last-seen-ms: s64,
+        mentions: u32,
+    }
+
+    /// A stretch of related activity.
+    record episode {
+        id: s64,
+        start-ms: s64,
+        end-ms: s64,
+        title: string,
+        apps: list<string>,
+    }
+
+    /// A suggestion the lens proposes. Plain text; the body is at most 4 KB.
+    /// Suggestions never act (ADR 0054): the user decides.
+    record suggestion-draft {
+        title: string,
+        body: string,
+        sources: list<source-ref>,
+    }
+
+    /// How often a scheduled lens runs.
+    enum schedule {
+        daily,
+        hourly,
+    }
+
+    /// A command the user ran from the lens's menu.
+    record manual-invocation {
+        command: string,
+        args: list<string>,
+    }
+
+    /// Why the lens is running.
+    variant lens-event {
+        meeting-ended(s64),
+        episode-ended(s64),
+        schedule-tick(schedule),
+        manual(manual-invocation),
+    }
+
+    /// A refused host call. Always a typed value, never a trap, so a lens can
+    /// tell "not granted" from "failed".
+    enum error {
+        /// The capability was not granted.
+        not-granted,
+        /// The input is malformed (empty key, unknown id, bad host).
+        invalid-input,
+        /// The value, body or request is over its size cap.
+        too-large,
+        /// The lens's storage quota (10 MB) would be exceeded.
+        quota-exceeded,
+        /// Too many calls; try a later run.
+        rate-limited,
+        /// The host could not do it now (offline, locked, shutting down).
+        unavailable,
+        /// The run's wall-clock limit passed.
+        deadline,
+    }
+
+    /// Unix milliseconds, `from-ms` inclusive, `to-ms` exclusive.
+    record time-range {
+        from-ms: s64,
+        to-ms: s64,
+    }
+}

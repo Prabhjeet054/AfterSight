@@ -21,6 +21,9 @@ unused-allowed-license = "allow"
 allow = [
     "MIT",
     "Apache-2.0",
+    # wasmtime, Cranelift, Pulley and wasm-tools (the lens runtime, ADR 0050).
+    # Apache-2.0 plus the LLVM exception, which only removes obligations.
+    "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
     "ISC",

@@ -1,0 +1,17 @@
+package aftersight:lens@0.1.0;
+
+/// The lens's private notebook (`storage`), encrypted with its own key.
+/// Keys are 1 to 256 bytes; a value is at most 64 KB; all values together
+/// at most 10 MB per lens.
+interface storage {
+    use types.{source-ref, error};
+
+    get: func(key: string) -> result<option<list<u8>>, error>;
+    /// `sources` are the records the value was derived from, so forgetting
+    /// them also forgets this entry.
+    put: func(key: string, value: list<u8>, sources: list<source-ref>) -> result<_, error>;
+    /// True when the key existed.
+    delete: func(key: string) -> result<bool, error>;
+    /// Keys starting with `prefix`, sorted, at most 1000.
+    %list: func(prefix: string) -> result<list<string>, error>;
+}

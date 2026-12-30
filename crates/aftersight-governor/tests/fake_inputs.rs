@@ -235,6 +235,7 @@ fn item4_one_core_never_runs_two_ml_jobs_at_once() {
             MlPool::Stt => WorkClass::Stt,
             MlPool::Diarize => WorkClass::Diarize,
             MlPool::Embed => WorkClass::Embed,
+            MlPool::Lens => WorkClass::Lens,
         };
         let governor = Arc::clone(&rig.governor);
         let counter = Arc::clone(&counter);

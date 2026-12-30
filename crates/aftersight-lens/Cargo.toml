@@ -10,5 +10,38 @@ description = "WebAssembly lens host: WIT interface, manifests, signing, capabil
 [lints]
 workspace = true
 
-# Phase 2 scaffold (P2-01): no dependencies until the crate gains behaviour.
 [dependencies]
+aftersight-config = { path = "../aftersight-config" }
+aftersight-core = { path = "../aftersight-core" }
+aftersight-crypto = { path = "../aftersight-crypto" }
+aftersight-db = { path = "../aftersight-db" }
+aftersight-governor = { path = "../aftersight-governor" }
+aftersight-scrub = { path = "../aftersight-scrub" }
+getrandom = "0.3"
+sha2 = "0.10"
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+# Pinned (ADR 0050 "As built"): upgraded only for a security release or with
+# an ADR update. Only what the host needs: Cranelift, the pooling allocator
+# and the component model. No WASI crate, no cache crate (the encrypted
+# cache is ours), no async, no profiling, no debugger hooks, no wat parser.
+wasmtime = { version = "=52.0.1", default-features = false, features = [
+    "component-model",
+    "cranelift",
+    "pooling-allocator",
+    "runtime",
+    "std",
+] }
+
+[dev-dependencies]
+aftersight-governor = { path = "../aftersight-governor" }
+tempfile = "3"
+# Tests build their components from the text format (already in the tree
+# through wasmtime's own dev tooling, same version).
+wat = "1"
+# The Rust guest fixture (fixtures/hello_lens.rs) is compiled by rustc and
+# made a component against lenses/wit. Both crates are already in the tree
+# through wasmtime's bindgen, at the same version.
+wit-component = { version = "=0.264.0", default-features = false }
+wit-parser = { version = "=0.264.0", default-features = false, features = ["std"] }

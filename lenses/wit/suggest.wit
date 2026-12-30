@@ -1,0 +1,10 @@
+package aftersight:lens@0.1.0;
+
+/// Propose a suggestion (`suggest`). It is re-scrubbed, labelled with the
+/// lens name, rate-limited and shown to the user; it never acts (ADR 0054).
+interface suggest {
+    use types.{suggestion-draft, error};
+
+    /// The new suggestion's id.
+    emit: func(draft: suggestion-draft) -> result<s64, error>;
+}

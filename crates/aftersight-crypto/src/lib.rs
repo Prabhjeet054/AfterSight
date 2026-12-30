@@ -60,7 +60,8 @@ mod store;
 mod wrap;
 
 pub use asm1::{
-    decrypt_media_stream, decrypt_stream, encrypt_media_to_file, encrypt_to_file, parse_header,
+    decrypt_lens_component_stream, decrypt_media_stream, decrypt_stream,
+    encrypt_lens_component_to_file, encrypt_media_to_file, encrypt_to_file, parse_header,
     AsmHeader, AsmReader, ContentType, MediaKeyId, MediaObject, ASM1_CHUNK_SIZE, ASM1_HEADER_LEN,
     ASM1_HEADER_LEN_V1, ASM1_MAGIC, ASM1_MAX_CHUNK_SIZE, ASM1_VERSION, ASM1_VERSION_1,
     ASM1_VERSION_2,

@@ -25,6 +25,11 @@
 #                                       #![deny(clippy::undocumented_unsafe_blocks)] at the root;
 #                                       allow(unsafe_code) appears only in src/vec_ext.rs
 #                                       (sqlite-vec registration, ADR 0024)
+#   aftersight-lens                   #![deny(unsafe_code)] and
+#                                       #![deny(clippy::undocumented_unsafe_blocks)] at the root;
+#                                       allow(unsafe_code) appears once, in src/cache.rs
+#                                       (Component::deserialize of an authenticated cache
+#                                       entry, ADR 0050)
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -140,6 +145,20 @@ for crate_dir in "${crate_dirs[@]}"; do
                 others="$(grep -rl 'allow(unsafe_code)' "${crate_dir}src" | grep -v '/src/vec_ext\.rs$' || true)"
                 if [[ -n "$others" ]]; then
                     echo "FAIL $rel: allow(unsafe_code) outside src/vec_ext.rs: $(echo ${others//"$root"\//})" >&2
+                    failed=1
+                fi
+                ;;
+            aftersight-lens)
+                require '^#!\[deny(unsafe_code)\]' "missing #![deny(unsafe_code)]"
+                require '^#!\[deny(clippy::undocumented_unsafe_blocks)\]' \
+                    "missing #![deny(clippy::undocumented_unsafe_blocks)]"
+                others="$(grep -rl 'allow(unsafe_code)' "${crate_dir}src" | grep -v '/src/cache\.rs$' || true)"
+                if [[ -n "$others" ]]; then
+                    echo "FAIL $rel: allow(unsafe_code) outside src/cache.rs: $(echo ${others//"$root"\//})" >&2
+                    failed=1
+                fi
+                if [[ "$(grep -c 'allow(unsafe_code)' "${crate_dir}src/cache.rs")" != 1 ]]; then
+                    echo "FAIL $rel: src/cache.rs must have exactly one allow(unsafe_code)" >&2
                     failed=1
                 fi
                 ;;

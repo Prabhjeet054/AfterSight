@@ -297,12 +297,13 @@ fn pools_run_one_thread_each_with_their_qos_and_survive_a_panic() {
         handle.join();
     }
     assert!(after.wait(Duration::from_secs(5)));
-    assert_eq!(ran.load(Ordering::SeqCst), 4);
+    assert_eq!(ran.load(Ordering::SeqCst), 5);
     let mut calls = rig.inputs.qos_calls();
     calls.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(
         calls,
         vec![
+            ("aftersight-lens".to_owned(), QosClass::Background),
             ("aftersight-ml-diarize".to_owned(), QosClass::Utility),
             ("aftersight-ml-embed".to_owned(), QosClass::Background),
             ("aftersight-ml-stt".to_owned(), QosClass::Utility),
@@ -409,4 +410,23 @@ fn a_chat_makes_embedding_and_backfill_yield_until_it_ends() {
     std::thread::sleep(Duration::from_millis(50));
     drop(chat);
     assert_eq!(waiter.join().expect("join"), Some(WorkClass::Embed));
+}
+
+#[test]
+fn lens_work_is_lowest_priority_and_waits_for_a_chat() {
+    let mut config = config();
+    config.max_ml_cores = 1;
+    let rig = rig(config);
+    let governor = &rig.governor;
+    assert_eq!(WorkClass::ALL.last(), Some(&WorkClass::Lens));
+    let lens = governor.try_acquire(WorkClass::Lens, Cost::ONE).expect("idle machine");
+    assert_eq!(lens.cores(), 1);
+    drop(lens);
+    let chat = governor.try_acquire(WorkClass::Llm, Cost::ONE).expect("chat");
+    assert!(governor.try_acquire(WorkClass::Lens, Cost::ONE).is_none(), "waits for the chat");
+    drop(chat);
+    let embed = governor.try_acquire(WorkClass::Embed, Cost::ONE).expect("embed");
+    assert!(governor.try_acquire(WorkClass::Lens, Cost::ONE).is_none(), "the core is taken");
+    drop(embed);
+    assert!(governor.allows(WorkClass::Lens));
 }
