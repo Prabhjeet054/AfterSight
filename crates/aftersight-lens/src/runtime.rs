@@ -17,10 +17,10 @@ use wasmtime::{Store, Trap, UpdateDeadline};
 use crate::bindings::aftersight::lens::types::{LensEvent, Schedule};
 use crate::bindings::LensPre;
 use crate::cache::ComponentCache;
-use crate::capability::GrantedCaps;
+use crate::capability::{Capability, GrantedCaps};
 use crate::engine::LensEngine;
 use crate::error::LensError;
-use crate::host::{HostState, Stop};
+use crate::host::{CallTally, Grant, HostState, Stop};
 use crate::limits::{LensLimits, MAX_WALL_TIMEOUT};
 use crate::services::LensServices;
 
@@ -98,6 +98,8 @@ pub struct LoadedLens {
     caps: Arc<GrantedCaps>,
     limits: LensLimits,
     slot: Arc<Slot>,
+    name: Arc<str>,
+    key: Option<Arc<aftersight_crypto::LensKey>>,
 }
 
 impl std::fmt::Debug for LoadedLens {
@@ -124,6 +126,34 @@ impl LoadedLens {
     pub fn is_quarantined(&self) -> bool {
         self.slot.quarantined.load(Ordering::Acquire)
     }
+
+    /// The name suggestions are labelled with ("from <name>") and the egress
+    /// preview shows. Defaults to `lens <id>`.
+    #[must_use]
+    pub fn with_name(mut self, name: &str) -> Self {
+        self.name = Arc::from(name);
+        self
+    }
+
+    /// The lens's own key: storage values are sealed with it. Without one,
+    /// every storage call gets `unavailable`.
+    #[must_use]
+    pub fn with_storage_key(mut self, key: aftersight_crypto::LensKey) -> Self {
+        self.key = Some(Arc::new(key));
+        self
+    }
+
+    /// The label name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// What the user granted it.
+    #[must_use]
+    pub fn caps(&self) -> &GrantedCaps {
+        &self.caps
+    }
 }
 
 impl LensEngine {
@@ -146,7 +176,8 @@ impl LensEngine {
         let pre = self.prepare(component)?;
         let slot = Arc::new(Slot::default());
         slot.quarantined.store(quarantined, Ordering::Release);
-        Ok(LoadedLens { id, pre, caps: Arc::new(caps), limits, slot })
+        let name = Arc::from(format!("lens {}", id.as_raw()));
+        Ok(LoadedLens { id, pre, caps: Arc::new(caps), limits, slot, name, key: None })
     }
 
     /// [`Self::load`] from wasm bytes, through the encrypted cache when one
@@ -189,10 +220,12 @@ pub struct RunReport {
     pub recorded: bool,
     /// The lens is quarantined after this run.
     pub quarantined: bool,
+    /// Its capability-gated host calls, as counts (also in `lens_runs`).
+    pub calls: CallTally,
 }
 
 impl RunReport {
-    const fn refused(code: &'static str, quarantined: bool) -> Self {
+    fn refused(code: &'static str, quarantined: bool) -> Self {
         Self {
             outcome: LensRunOutcome::Refused,
             error_code: Some(code),
@@ -201,6 +234,7 @@ impl RunReport {
             mem_peak: 0,
             recorded: false,
             quarantined,
+            calls: CallTally::default(),
         }
     }
 }
@@ -212,6 +246,20 @@ struct Measured {
     duration: Duration,
     fuel_used: u64,
     mem_peak: u64,
+    calls: CallTally,
+}
+
+impl Measured {
+    fn refused(code: &'static str, duration: Duration) -> Self {
+        Self {
+            outcome: LensRunOutcome::Refused,
+            error_code: Some(code),
+            duration,
+            fuel_used: 0,
+            mem_peak: 0,
+            calls: CallTally::default(),
+        }
+    }
 }
 
 /// The `lens_runs.trigger` label.
@@ -290,6 +338,15 @@ impl LensRuntime {
         if lens.is_quarantined() {
             return RunReport::refused("quarantined", true);
         }
+        // The scheduler picks who to run; the grant is checked here as well.
+        let needs = match event {
+            LensEvent::ScheduleTick(Schedule::Daily) => Some(Capability::ScheduleDaily),
+            LensEvent::ScheduleTick(Schedule::Hourly) => Some(Capability::ScheduleHourly),
+            _ => None,
+        };
+        if needs.is_some_and(|cap| !lens.caps.has(&cap)) {
+            return self.refuse(lens, trigger, started_at, "not_granted");
+        }
         if !Self::within_rate(lens) {
             return self.refuse(lens, trigger, started_at, "rate_limited");
         }
@@ -307,17 +364,29 @@ impl LensRuntime {
             let engine = self.engine.clone();
             let pre = lens.pre.clone();
             let limits = lens.limits;
+            let grant = Grant {
+                name: Arc::clone(&lens.name),
+                caps: Arc::clone(&lens.caps),
+                key: lens.key.clone(),
+            };
+            let services = Arc::clone(&self.services);
             let state = HostState::new(
                 lens.id,
-                Arc::clone(&lens.caps),
-                Arc::clone(&self.services),
+                grant,
+                Arc::clone(&services),
                 Arc::clone(&self.clock),
                 &limits,
                 Some(permit),
             );
+            let id = lens.id;
             move || {
                 let _busy = busy;
-                let _ = tx.send(execute(&engine, &pre, state, &limits, &event));
+                let (measured, receipts) = execute(&engine, &pre, state, &limits, &event);
+                // Whatever the outcome, the lens saw these records.
+                if !receipts.is_empty() {
+                    services.record_received(id, &receipts);
+                }
+                let _ = tx.send(measured);
             }
         };
         if self.governor.spawn_on(MlPool::Lens, job).is_err() {
@@ -326,13 +395,9 @@ impl LensRuntime {
         // The run's own deadline stops the wasm; this bounds a host service
         // that never returns, plus time queued behind another lens.
         let patience = lens.limits.wall_timeout + MAX_WALL_TIMEOUT * 2;
-        let measured = rx.recv_timeout(patience).unwrap_or(Measured {
-            outcome: LensRunOutcome::Refused,
-            error_code: Some("host_stalled"),
-            duration: patience,
-            fuel_used: 0,
-            mem_peak: 0,
-        });
+        let measured = rx
+            .recv_timeout(patience)
+            .unwrap_or_else(|_| Measured::refused("host_stalled", patience));
         self.account(lens, trigger, started_at, &measured)
     }
 
@@ -352,14 +417,7 @@ impl LensRuntime {
         started_at: i64,
         code: &'static str,
     ) -> RunReport {
-        let measured = Measured {
-            outcome: LensRunOutcome::Refused,
-            error_code: Some(code),
-            duration: Duration::ZERO,
-            fuel_used: 0,
-            mem_peak: 0,
-        };
-        self.account(lens, trigger, started_at, &measured)
+        self.account(lens, trigger, started_at, &Measured::refused(code, Duration::ZERO))
     }
 
     fn account(
@@ -388,6 +446,7 @@ impl LensRuntime {
             mem_peak: m.mem_peak,
             outcome: m.outcome,
             error_code: m.error_code.map(str::to_owned),
+            cap_calls: m.calls.to_json(),
         };
         let tally = self.recorder.record(write);
         let quarantine = tally.as_ref().is_ok_and(|tally| tally.quarantined_now)
@@ -406,6 +465,7 @@ impl LensRuntime {
             mem_peak: m.mem_peak,
             recorded: tally.is_ok(),
             quarantined: lens.is_quarantined(),
+            calls: m.calls,
         }
     }
 }
@@ -414,27 +474,30 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// One invocation in a fresh store, on the lens pool thread.
+/// One invocation in a fresh store, on the lens pool thread. Returns the
+/// measurements and the records the lens received.
 fn execute(
     engine: &LensEngine,
     pre: &LensPre<HostState>,
     mut state: HostState,
     limits: &LensLimits,
     event: &LensEvent,
-) -> Measured {
+) -> (Measured, Vec<crate::wit::SourceRef>) {
     let _ticking = engine.tick();
     state.receive_event(event);
     let mut store = Store::new(engine.engine(), state);
     store.limiter(|state| &mut state.limiter);
     let started = Instant::now();
     if store.set_fuel(limits.fuel).is_err() {
-        return Measured {
+        let measured = Measured {
             outcome: LensRunOutcome::Trap,
             error_code: Some("fuel_setup"),
             duration: started.elapsed(),
             fuel_used: 0,
             mem_peak: 0,
+            calls: CallTally::default(),
         };
+        return (measured, Vec::new());
     }
     // Every tick (10 ms) checks the wall-clock deadline and the permit.
     store.set_epoch_deadline(1);
@@ -448,7 +511,15 @@ fn execute(
     let fuel_used = limits.fuel.saturating_sub(store.get_fuel().unwrap_or(0));
     let data = store.data();
     let (outcome, error_code) = classify(&result, data);
-    Measured { outcome, error_code, duration, fuel_used, mem_peak: data.limiter.peak as u64 }
+    let measured = Measured {
+        outcome,
+        error_code,
+        duration,
+        fuel_used,
+        mem_peak: data.limiter.peak as u64,
+        calls: data.tally,
+    };
+    (measured, data.receipts())
 }
 
 fn classify(

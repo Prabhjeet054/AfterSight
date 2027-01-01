@@ -196,6 +196,8 @@ default_memory_mb = 64
 default_fuel = 1000000000
 max_runs_per_hour = 60
 keep_suggestions_on_uninstall = false
+respect_mcp_exclusions = true
+suggestions_per_day = 5
 
 [memory]
 entities_enabled = true

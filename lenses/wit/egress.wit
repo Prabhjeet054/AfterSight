@@ -1,8 +1,17 @@
 package aftersight:lens@0.1.0;
 
 /// One HTTPS request to a granted host (`egress:<exact hostname>`), through
-/// the outbound pipeline: scrubbed, previewed or granted, and on the ledger
-/// as `lens:<id>`. Text bodies only (P2-17).
+/// the outbound pipeline: the body is re-scrubbed and pseudonymized, shown to
+/// the user in the preview (or covered by a standing grant for this lens),
+/// and the request is on the egress ledger as `lens:<id>`. The lens must also
+/// hold a `read:*` capability, or the call is `not-granted`.
+///
+/// Phase 2 rules: method `post` only, with a text body (other methods get
+/// `invalid-input`); a path of URL-safe characters with no query string,
+/// shown in the preview; headers `accept` and `content-type` only; Offline
+/// mode refuses (`unavailable`). The user may take longer than the run's
+/// wall-clock limit to answer the preview: the call then gets `deadline`.
+/// The response body is text, at most 256 KB, and untrusted.
 interface egress {
     use types.{error};
 
@@ -21,8 +30,11 @@ interface egress {
 
     record response {
         status: u16,
+        /// `content-type` only.
         headers: list<header>,
         body: string,
+        /// Always true: `body` came from the network.
+        untrusted: bool,
     }
 
     request: func(

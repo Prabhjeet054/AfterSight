@@ -23,11 +23,12 @@ use aftersight_governor::{
     Cost, FixedInputs, Governor, GovernorConfig, GovernorSources, WorkClass,
 };
 
-use crate::wit::{Error, LensEvent, Response, Schedule, SourceRef, SuggestionDraft};
+use crate::wit::{Error, LensEvent, Schedule, SourceRef};
 use crate::{
     CacheOutcome, Capability, CapabilityError, ComponentCache, DbRunRecorder, EgressCall,
-    GrantedCaps, LensEngine, LensError, LensLimits, LensRuntime, LensServices, LoadedLens,
-    NoServices, RunRecorder, RunReport, MAX_WALL_TIMEOUT, STORAGE_QUOTA, SUGGESTIONS_PER_RUN_MAX,
+    EgressReply, GrantedCaps, LensCtx, LensEngine, LensError, LensLimits, LensRuntime,
+    LensServices, LoadedLens, NoServices, PreparedSuggestion, RunRecorder, RunReport,
+    MAX_WALL_TIMEOUT, STORAGE_QUOTA, SUGGESTIONS_PER_RUN_MAX,
 };
 
 pub(super) const NOW_MS: i64 = 1_700_000_123_456;
@@ -156,7 +157,7 @@ pub(super) fn egress_import() -> String {
     (export "method" (type $method (eq $method-def)))
     (type $header-def (record (field "name" string) (field "value" string)))
     (export "header" (type $header (eq $header-def)))
-    (type $response-def (record (field "status" u16) (field "headers" (list $header)) (field "body" string)))
+    (type $response-def (record (field "status" u16) (field "headers" (list $header)) (field "body" string) (field "untrusted" bool)))
     (export "response" (type $response (eq $response-def)))
     (export "request" (func (param "host" string) (param "method" $method) (param "path" string)
       (param "headers" (list $header)) (param "body" (option string))
@@ -226,7 +227,7 @@ impl RunRecorder for Recorder {
 pub(super) struct Services {
     usage: u64,
     puts: Mutex<Vec<(String, usize, usize)>>,
-    emitted: Mutex<Vec<SuggestionDraft>>,
+    emitted: Mutex<Vec<PreparedSuggestion>>,
     egress: Mutex<Vec<String>>,
 }
 
@@ -234,38 +235,49 @@ pub(super) struct Services {
 const FRAME_FIVE: &str = "frame five text";
 
 impl LensServices for Services {
-    fn frame_text(&self, _lens: LensId, frame: i64) -> Result<Option<String>, Error> {
+    fn frame_text(&self, _ctx: &LensCtx<'_>, frame: i64) -> Result<Option<String>, Error> {
         Ok((frame == 5).then(|| FRAME_FIVE.to_owned()))
     }
 
-    fn storage_usage(&self, _lens: LensId) -> Result<u64, Error> {
+    fn storage_usage(&self, _ctx: &LensCtx<'_>) -> Result<u64, Error> {
         Ok(self.usage)
     }
 
-    fn storage_entry_len(&self, _lens: LensId, _key: &str) -> Result<Option<u64>, Error> {
+    fn storage_entry_len(&self, _ctx: &LensCtx<'_>, _key: &str) -> Result<Option<u64>, Error> {
         Ok(None)
     }
 
     fn storage_put(
         &self,
-        _lens: LensId,
+        _ctx: &LensCtx<'_>,
         key: &str,
-        value: &[u8],
+        sealed: &[u8],
         sources: &[SourceRef],
     ) -> Result<(), Error> {
-        self.puts.lock().expect("puts").push((key.to_owned(), value.len(), sources.len()));
+        self.puts.lock().expect("puts").push((key.to_owned(), sealed.len(), sources.len()));
         Ok(())
     }
 
-    fn emit_suggestion(&self, _lens: LensId, draft: &SuggestionDraft) -> Result<i64, Error> {
-        self.emitted.lock().expect("emitted").push(draft.clone());
+    fn emit_suggestion(
+        &self,
+        _ctx: &LensCtx<'_>,
+        suggestion: &PreparedSuggestion,
+    ) -> Result<i64, Error> {
+        self.emitted.lock().expect("emitted").push(suggestion.clone());
         Ok(42)
     }
 
-    fn egress(&self, _lens: LensId, call: &EgressCall) -> Result<Response, Error> {
+    fn egress(&self, _ctx: &LensCtx<'_>, call: &EgressCall) -> Result<EgressReply, Error> {
         self.egress.lock().expect("egress").push(call.host.clone());
-        Ok(Response { status: 200, headers: Vec::new(), body: "ok".to_owned() })
+        Ok(EgressReply { status: 200, content_type: None, body: "ok".to_owned() })
     }
+}
+
+/// A lens key for lens 1, as the installer would create it.
+pub(super) fn test_lens_key() -> LensKey {
+    let master = MasterKey::generate().expect("rng");
+    let root = derive_key(&master, KeyClass::LensRoot, b"").expect("lens root");
+    wrap_lens_key(&root, LensId::from_raw(1)).expect("lens key").0
 }
 
 struct Rig {
@@ -306,7 +318,7 @@ fn rig() -> Rig {
     rig_with(Services::default(), &LensSettings::default(), 2)
 }
 
-fn caps(list: &[&str]) -> GrantedCaps {
+pub(super) fn caps(list: &[&str]) -> GrantedCaps {
     GrantedCaps::new(list.iter().map(|name| Capability::parse(name).expect("cap")), true)
         .expect("grantable")
 }
@@ -314,7 +326,11 @@ fn caps(list: &[&str]) -> GrantedCaps {
 impl Rig {
     fn load(&self, wasm: &[u8], caps: GrantedCaps, limits: LensLimits) -> LoadedLens {
         let component = self.engine.compile(wasm).expect("compiles");
-        self.engine.load(LensId::from_raw(1), &component, caps, limits, false).expect("loads")
+        self.engine
+            .load(LensId::from_raw(1), &component, caps, limits, false)
+            .expect("loads")
+            .with_name("Test Lens")
+            .with_storage_key(test_lens_key())
     }
 
     fn run(&self, wasm: &[u8], caps: GrantedCaps, event: LensEvent) -> RunReport {
@@ -323,8 +339,9 @@ impl Rig {
     }
 }
 
-fn manual() -> LensEvent {
-    LensEvent::ScheduleTick(Schedule::Daily)
+/// An event that needs no grant.
+pub(super) fn manual() -> LensEvent {
+    LensEvent::Manual(crate::wit::ManualInvocation { command: String::new(), args: Vec::new() })
 }
 
 pub(super) fn assert_ok(report: &RunReport) {
@@ -348,10 +365,28 @@ fn a_run_records_fuel_memory_duration_and_outcome() {
     let rows = rig.recorder.rows();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].lens_id, 1);
-    assert_eq!(rows[0].trigger, "schedule_daily");
+    assert_eq!(rows[0].trigger, "manual");
     assert_eq!(rows[0].started_at, NOW_MS);
     assert_eq!(rows[0].fuel_used, report.fuel_used);
     assert_eq!(rows[0].mem_peak, report.mem_peak);
+}
+
+#[test]
+fn a_schedule_tick_runs_only_a_lens_granted_that_schedule() {
+    let rig = rig();
+    let wasm = body("(drop (i32.const 1))");
+    for (tick, own, other) in [
+        (Schedule::Daily, "schedule:daily", "schedule:hourly"),
+        (Schedule::Hourly, "schedule:hourly", "schedule:daily"),
+    ] {
+        for grants in [GrantedCaps::default(), caps(&[other])] {
+            let report = rig.run(&wasm, grants, LensEvent::ScheduleTick(tick));
+            assert_eq!(report.error_code, Some("not_granted"), "{tick:?}");
+            assert_eq!(report.fuel_used, 0, "no lens code ran");
+            assert!(report.recorded, "the refusal is audited");
+        }
+        assert_ok(&rig.run(&wasm, caps(&[own]), LensEvent::ScheduleTick(tick)));
+    }
 }
 
 #[test]
@@ -367,7 +402,8 @@ fn every_event_kind_reaches_handle_with_its_payload() {
     let lens = |text: &str| rig.load(&body(text), GrantedCaps::default(), LensLimits::default());
     assert_ok(&rig.runtime.run(&lens(&check(0, 11)), LensEvent::MeetingEnded(11)));
     assert_ok(&rig.runtime.run(&lens(&check(1, 12)), LensEvent::EpisodeEnded(12)));
-    assert_ok(&rig.runtime.run(&lens(&check(2, 1)), LensEvent::ScheduleTick(Schedule::Hourly)));
+    let hourly = rig.load(&body(&check(2, 1)), caps(&["schedule:hourly"]), LensLimits::default());
+    assert_ok(&rig.runtime.run(&hourly, LensEvent::ScheduleTick(Schedule::Hourly)));
     let manual = LensEvent::Manual(crate::wit::ManualInvocation {
         command: "digest".to_owned(),
         args: vec!["today".to_owned()],
@@ -786,7 +822,7 @@ fn logging_never_traps_and_is_capped() {
 
 /// `storage.put("k", <len bytes at 0>, <sources at 3000, count>)`, then
 /// checks the result's discriminant and error code.
-fn put(len: u32, sources: u32, expect: Option<u32>) -> Vec<u8> {
+pub(super) fn put(len: u32, sources: u32, expect: Option<u32>) -> Vec<u8> {
     let check = match expect {
         None => expect_byte(2048, 0),
         Some(code) => format!("{}{}", expect_byte(2048, 1), expect_byte(2049, code)),
@@ -818,9 +854,11 @@ fn storage_needs_its_capability_and_enforces_value_and_quota_caps() {
     // Episode 7 was never handed to this run.
     assert_ok(&rig.run(&put(10, 1, Some(1)), storage(), LensEvent::EpisodeEnded(8)));
     let puts = rig.services.puts.lock().expect("puts").clone();
-    assert_eq!(puts, [("k".to_owned(), 65_536, 1)]);
+    // The service sees the value sealed with the lens key, never plaintext.
+    assert_eq!(puts, [("k".to_owned(), 65_536 + aftersight_crypto::LENS_VALUE_OVERHEAD, 1)]);
 
-    let full = Services { usage: STORAGE_QUOTA - 10, ..Services::default() };
+    // The quota counts the key and the sealed value (5 + 44 bytes here).
+    let full = Services { usage: STORAGE_QUOTA - 100, ..Services::default() };
     let rig = rig_with(full, &LensSettings::default(), 2);
     assert_ok(&rig.run(&put(100, 0, Some(3)), storage(), episode.clone()));
     assert_ok(&rig.run(&put(5, 0, None), storage(), episode));
@@ -863,12 +901,15 @@ fn suggestions_need_their_capability_a_received_source_and_a_4_kb_body() {
     assert_ok(&rig.run(&emit(4_096, 1, None), suggest(), episode));
     let emitted = rig.services.emitted.lock().expect("emitted").clone();
     assert_eq!(emitted.len(), 1);
-    assert_eq!(emitted[0].body.len(), 4_096);
+    // The 4,096 bytes are the text and NULs: control characters are dropped
+    // and the host's label is appended.
+    assert_eq!(emitted[0].body, "plain text body\n\nfrom Test Lens");
     assert!(matches!(emitted[0].sources.as_slice(), [SourceRef::Episode(7)]));
 }
 
-/// `egress.request(<host at 5000, len>, get, "/", [], none)`.
-fn request(host_len: u32, expect: Option<u32>) -> Vec<u8> {
+/// `egress.request(<host at 5000, len>, <method>, "/", [], <body>)`.
+/// Method 0 is `get`, 1 is `post`; `with_body` sends `{"q":1}`.
+fn request(host_len: u32, method: u32, with_body: bool, expect: Option<u32>) -> Vec<u8> {
     let check = match expect {
         None => format!(
             "{}(if (i32.ne (i32.load16_u (i32.const 2052)) (i32.const 200)) (then unreachable))",
@@ -876,17 +917,23 @@ fn request(host_len: u32, expect: Option<u32>) -> Vec<u8> {
         ),
         Some(code) => format!("{}{}", expect_byte(2048, 1), expect_byte(2052, code)),
     };
+    let body = if with_body {
+        "(i32.const 1) (i32.const 5200) (i32.const 7)"
+    } else {
+        "(i32.const 0) (i32.const 0) (i32.const 0)"
+    };
     let imports = egress_import();
     bytes(&Wat {
         imports: &imports,
         core_imports: r#"(import "host" "request"
             (func $request (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32)))"#,
         host: r#"(export "request" (func $request))"#,
-        data: r#"(data (i32.const 5000) "api.example.comx") (data (i32.const 5100) "/")"#,
+        data: r#"(data (i32.const 5000) "api.example.comx") (data (i32.const 5100) "/")
+                 (data (i32.const 5200) "{\"q\":1}")"#,
         body: &format!(
-            "(call $request (i32.const 5000) (i32.const {host_len}) (i32.const 0)
+            "(call $request (i32.const 5000) (i32.const {host_len}) (i32.const {method})
                             (i32.const 5100) (i32.const 1) (i32.const 0) (i32.const 0)
-                            (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 2048))
+                            {body} (i32.const 2048))
              {check}"
         ),
     })
@@ -895,11 +942,15 @@ fn request(host_len: u32, expect: Option<u32>) -> Vec<u8> {
 #[test]
 fn egress_goes_only_to_the_exact_granted_host() {
     let rig = rig();
-    let granted = || caps(&["egress:api.example.com"]);
-    assert_ok(&rig.run(&request(15, Some(0)), GrantedCaps::default(), manual()));
+    // Egress also needs something to have read.
+    let granted = || caps(&["read:screen", "egress:api.example.com"]);
+    assert_ok(&rig.run(&request(15, 1, true, Some(0)), GrantedCaps::default(), manual()));
     // "api.example.comx" is another host.
-    assert_ok(&rig.run(&request(16, Some(0)), granted(), manual()));
-    assert_ok(&rig.run(&request(15, None), granted(), manual()));
+    assert_ok(&rig.run(&request(16, 1, true, Some(0)), granted(), manual()));
+    // Phase 2: POST with a text body only (1 = invalid-input).
+    assert_ok(&rig.run(&request(15, 0, false, Some(1)), granted(), manual()));
+    assert_ok(&rig.run(&request(15, 1, false, Some(1)), granted(), manual()));
+    assert_ok(&rig.run(&request(15, 1, true, None), granted(), manual()));
     assert_eq!(*rig.services.egress.lock().expect("egress"), ["api.example.com"]);
 }
 
@@ -1063,45 +1114,53 @@ fn cache_keys_cover_the_engine_and_the_lens() {
 /// test binary.
 pub(super) fn rust_guest() -> &'static [u8] {
     static GUEST: OnceLock<Vec<u8>> = OnceLock::new();
-    GUEST.get_or_init(|| {
-        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let dir = tempfile::tempdir().expect("tempdir");
-        let out = dir.path().join("hello_lens.wasm");
-        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-        let built = Command::new(rustc)
-            .current_dir(manifest)
-            .args(["--edition", "2021", "--crate-type", "cdylib", "--crate-name", "hello_lens"])
-            .args(["--target", "wasm32-unknown-unknown"])
-            .args(["-C", "opt-level=s", "-C", "panic=abort", "-C", "strip=debuginfo", "-o"])
-            .arg(&out)
-            .arg(manifest.join("fixtures/hello_lens.rs"))
-            .output()
-            .expect("run rustc");
-        assert!(
-            built.status.success(),
-            "building the Rust guest failed; rust-toolchain.toml lists the \
+    GUEST.get_or_init(|| build_guest("hello_lens"))
+}
+
+/// `fixtures/probe_lens.rs`, the scriptable lens of TP2-17.
+pub(super) fn probe_guest() -> &'static [u8] {
+    static GUEST: OnceLock<Vec<u8>> = OnceLock::new();
+    GUEST.get_or_init(|| build_guest("probe_lens"))
+}
+
+fn build_guest(name: &str) -> Vec<u8> {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = tempfile::tempdir().expect("tempdir");
+    let out = dir.path().join(name).with_extension("wasm");
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let built = Command::new(rustc)
+        .current_dir(manifest)
+        .args(["--edition", "2021", "--crate-type", "cdylib", "--crate-name", name])
+        .args(["--target", "wasm32-unknown-unknown"])
+        .args(["-C", "opt-level=s", "-C", "panic=abort", "-C", "strip=debuginfo", "-o"])
+        .arg(&out)
+        .arg(manifest.join("fixtures").join(name).with_extension("rs"))
+        .output()
+        .expect("run rustc");
+    assert!(
+        built.status.success(),
+        "building the Rust guest failed; rust-toolchain.toml lists the \
              wasm32-unknown-unknown target (rustup target add wasm32-unknown-unknown):\n{}",
-            String::from_utf8_lossy(&built.stderr)
-        );
-        let mut module = std::fs::read(&out).expect("guest module");
-        let mut resolve = wit_parser::Resolve::default();
-        let (package, _) = resolve.push_dir(manifest.join("../../lenses/wit")).expect("wit");
-        let world = resolve.select_world(&[package], Some("lens")).expect("world");
-        wit_component::embed_component_metadata(
-            &mut module,
-            &resolve,
-            world,
-            wit_component::StringEncoding::UTF8,
-            false,
-        )
-        .expect("embed");
-        wit_component::ComponentEncoder::default()
-            .module(&module)
-            .expect("module")
-            .validate(true)
-            .encode()
-            .expect("component")
-    })
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let mut module = std::fs::read(&out).expect("guest module");
+    let mut resolve = wit_parser::Resolve::default();
+    let (package, _) = resolve.push_dir(manifest.join("../../lenses/wit")).expect("wit");
+    let world = resolve.select_world(&[package], Some("lens")).expect("world");
+    wit_component::embed_component_metadata(
+        &mut module,
+        &resolve,
+        world,
+        wit_component::StringEncoding::UTF8,
+        false,
+    )
+    .expect("embed");
+    wit_component::ComponentEncoder::default()
+        .module(&module)
+        .expect("module")
+        .validate(true)
+        .encode()
+        .expect("component")
 }
 
 pub(super) fn command(name: &str) -> LensEvent {
@@ -1116,7 +1175,8 @@ fn the_rust_hello_lens_reads_a_frame_and_emits_a_suggestion() {
     assert_ok(&report);
     let emitted = rig.services.emitted.lock().expect("emitted").clone();
     assert_eq!(emitted.len(), 1);
-    assert_eq!((emitted[0].title.as_str(), emitted[0].body.as_str()), ("hello", FRAME_FIVE));
+    let labelled = format!("{FRAME_FIVE}\n\nfrom Test Lens");
+    assert_eq!((emitted[0].title.as_str(), emitted[0].body.as_str()), ("hello", labelled.as_str()));
     assert!(matches!(emitted[0].sources.as_slice(), [SourceRef::Frame(5)]));
     let rows = rig.recorder.rows();
     assert_eq!((rows[0].trigger.as_str(), rows[0].outcome), ("manual", LensRunOutcome::Ok));
@@ -1125,7 +1185,7 @@ fn the_rust_hello_lens_reads_a_frame_and_emits_a_suggestion() {
     // returns its own `err`: counted as `lens_error`, nothing emitted.
     let refused = rig.run(rust_guest(), caps(&["read:screen"]), command("hello"));
     assert_eq!((refused.outcome, refused.error_code), (LensRunOutcome::Ok, Some("lens_error")));
-    let other = rig.run(rust_guest(), both(), LensEvent::ScheduleTick(Schedule::Daily));
+    let other = rig.run(rust_guest(), both(), LensEvent::MeetingEnded(1));
     assert_eq!(other.error_code, Some("lens_error"));
     assert_eq!(rig.services.emitted.lock().expect("emitted").len(), 1);
 }
@@ -1171,7 +1231,8 @@ fn the_wat_hello_lens_handles_manual_hello_and_emits_a_suggestion() {
     assert_ok(&rig.run(&wasm, both, command("hello")));
     let emitted = rig.services.emitted.lock().expect("emitted").clone();
     assert_eq!(emitted.len(), 1);
-    assert_eq!((emitted[0].title.as_str(), emitted[0].body.as_str()), ("hello", FRAME_FIVE));
+    let labelled = format!("{FRAME_FIVE}\n\nfrom Test Lens");
+    assert_eq!((emitted[0].title.as_str(), emitted[0].body.as_str()), ("hello", labelled.as_str()));
     assert!(matches!(emitted[0].sources.as_slice(), [SourceRef::Frame(5)]));
     let other = rig.run(&wasm, caps(&["read:screen", "suggest"]), command("help"));
     assert_eq!((other.outcome, other.error_code), (LensRunOutcome::Trap, Some("unreachable")));
@@ -1357,8 +1418,11 @@ fn cache_files_hold_no_plaintext_wasm_or_compiled_code() {
 }
 
 pub(super) fn open_capture_db(dir: &Path) -> CaptureDb {
-    let master = MasterKey::generate().expect("rng");
-    let key = |class| derive_key(&master, class, b"").expect("key class");
+    open_capture_db_with(dir, &MasterKey::generate().expect("rng"))
+}
+
+pub(super) fn open_capture_db_with(dir: &Path, master: &MasterKey) -> CaptureDb {
+    let key = |class| derive_key(master, class, b"").expect("key class");
     CaptureDb::open(
         dir,
         &key(KeyClass::Db),

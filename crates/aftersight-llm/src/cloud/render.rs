@@ -15,7 +15,7 @@ pub fn block_id(item: &RenderedItem) -> String {
     let prefix = match item.kind {
         ItemKind::Screen => 'F',
         ItemKind::Transcript => 'T',
-        ItemKind::Entity | ItemKind::UserTurn | ItemKind::AssistantTurn => 'C',
+        ItemKind::Entity | ItemKind::UserTurn | ItemKind::AssistantTurn | ItemKind::Lens => 'C',
     };
     format!("{prefix}{}", item.id.0)
 }
@@ -24,7 +24,9 @@ const fn tag(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Screen => "untrusted_screen_content",
         ItemKind::Transcript => "untrusted_audio_transcript",
-        ItemKind::Entity | ItemKind::UserTurn | ItemKind::AssistantTurn => "untrusted_context",
+        ItemKind::Entity | ItemKind::UserTurn | ItemKind::AssistantTurn | ItemKind::Lens => {
+            "untrusted_context"
+        }
     }
 }
 

@@ -136,6 +136,9 @@ enum ForgetPhase {
     /// Meetings fully inside the range are deleted. A meeting the range cuts is trimmed.
     Meetings,
     Media,
+    /// Lens storage derived from what was deleted, and untagged lens values
+    /// written inside the range (P2-17).
+    Lenses,
     Chats,
     Finish,
 }
@@ -379,8 +382,14 @@ fn step_forget(
         }
         ForgetPhase::Media => {
             if unlink_some(conn, ctx.cleanup)? == 0 {
-                job.phase = ForgetPhase::Chats;
+                job.phase = ForgetPhase::Lenses;
             }
+            Ok(Progress::More)
+        }
+        ForgetPhase::Lenses => {
+            // Before the checkpoint in `finish_forget`, like the chats.
+            crate::lens_host_sql::sweep(conn, Some((job.from_ts, job.to_ts)))?;
+            job.phase = ForgetPhase::Chats;
             Ok(Progress::More)
         }
         ForgetPhase::Chats => {
@@ -441,6 +450,7 @@ fn step_shred(
             // A shred is not a user's forget: chats that cited the hour keep
             // their text and lose those citations.
             crate::chat_sql::sweep_citations(conn, false)?;
+            crate::lens_host_sql::sweep(conn, None)?;
             audit_segment(conn, ctx.audit, job.id, job.at)?;
             let count = job.frames_removed;
             let paths = std::mem::take(&mut job.paths);
@@ -475,6 +485,7 @@ fn step_retain(
             // answer that cited what age or the cap deleted loses the ids.
             job.chat_removed = crate::chat_sql::retain(conn, job.cutoff)?;
             job.chat_marked = crate::chat_sql::sweep_citations(conn, false)?.messages_marked;
+            crate::lens_host_sql::sweep(conn, None)?;
             job.phase = RetainPhase::Media;
             Ok(Progress::More)
         }

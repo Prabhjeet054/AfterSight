@@ -40,9 +40,13 @@ pub const SUGGESTION_BODY_MAX: usize = 4 * 1024;
 /// Largest suggestion title, bytes.
 pub const SUGGESTION_TITLE_MAX: usize = 200;
 
-/// Suggestions one run may emit; later emits get `rate-limited`. P2-17's
-/// services add the per-hour and per-day limits on top.
+/// Suggestions one run may emit; later emits get `rate-limited`. The
+/// per-lens daily limit (`lenses.suggestions_per_day`, default 5) applies on
+/// top (P2-17).
 pub const SUGGESTIONS_PER_RUN_MAX: u32 = 16;
+
+/// How long a lens suggestion is kept before it expires (ADR 0054: 30 days).
+pub const SUGGESTION_TTL_MS: i64 = 30 * 86_400_000;
 
 /// Most sources one suggestion or storage value may cite.
 pub const MAX_SOURCES: usize = 64;
@@ -68,17 +72,39 @@ pub const RANDOM_BYTES_MAX: u64 = 64 * 1024;
 /// Most host calls in one invocation.
 pub const MAX_HOST_CALLS: u32 = 10_000;
 
-/// Most search hits returned to a lens.
-pub const SEARCH_HITS_MAX: usize = 50;
+/// Most items one query call returns (hits, segments, meetings, entities,
+/// episodes), P2-17.
+pub const QUERY_ITEMS_MAX: usize = 50;
 
-/// Most entities, episodes or transcript segments returned to a lens.
-pub const LIST_MAX: usize = 1_000;
+/// Most search hits returned to a lens.
+pub const SEARCH_HITS_MAX: usize = QUERY_ITEMS_MAX;
+
+/// Most entities, episodes, meetings or transcript segments in one call.
+pub const LIST_MAX: usize = QUERY_ITEMS_MAX;
+
+/// Most text bytes one query (or `llm.ask`) call returns.
+pub const QUERY_CALL_TEXT_MAX: usize = 16 * 1024;
+
+/// Most text bytes one run reads through query and `llm.ask`; later calls
+/// get `rate-limited`.
+pub const QUERY_RUN_TEXT_MAX: usize = 1024 * 1024;
+
+/// Longest search query, bytes.
+pub const QUERY_TEXT_MAX: usize = 1_024;
+
+/// Longest `llm.ask` question, bytes.
+pub const LLM_QUESTION_MAX: usize = 2 * 1024;
 
 /// Largest egress request body, bytes.
 pub const EGRESS_BODY_MAX: usize = 64 * 1024;
 
-/// Largest egress response body handed to a lens, bytes.
-pub const EGRESS_RESPONSE_MAX: usize = 1024 * 1024;
+/// Largest egress response body handed to a lens, bytes (the broker's
+/// `Purpose::Lens` response limit is the same).
+pub const EGRESS_RESPONSE_MAX: usize = 256 * 1024;
+
+/// Request headers a lens may set (lowercase). Everything else, including
+/// `authorization` and cookies, gets `invalid-input`.
+pub const EGRESS_HEADERS_ALLOWED: [&str; 2] = ["accept", "content-type"];
 
 /// Most request headers, and longest header name and value, bytes.
 pub const EGRESS_HEADERS_MAX: usize = 32;

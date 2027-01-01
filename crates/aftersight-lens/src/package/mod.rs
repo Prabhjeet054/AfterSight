@@ -318,14 +318,15 @@ fn import_needs(name: &str) -> Option<fn(&Capability) -> bool> {
         },
         "storage" => |c| matches!(c, Capability::Storage),
         "suggest" => |c| matches!(c, Capability::Suggest),
+        "llm" => |c| matches!(c, Capability::LlmLocal),
         _ => return None,
     })
 }
 
 /// Compiles the component and checks that each interface it imports is
 /// covered by a declared capability: no `egress` import without an
-/// `egress:*` capability, no `query` without a `read:*`, no `storage` or
-/// `suggest` without that capability. `log`, `clock`, `types` and
+/// `egress:*` capability, no `query` without a `read:*`, no `storage`,
+/// `suggest` or `llm` (`llm:local`) without that capability. `log`, `clock`, `types` and
 /// `wasi:random` need none. An import outside the world fails as well.
 ///
 /// # Errors

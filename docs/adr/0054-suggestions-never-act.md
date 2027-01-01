@@ -33,3 +33,7 @@ Proactive suggestions ("you said you'd send the deck to Sam", "continue the bill
 - **Rich notifications with the suggestion text.** Rejected: S20; the notification store is outside our encryption and visible on lock screens.
 - **Actions behind a confirmation dialog.** Rejected for Phase 2: confirmation fatigue, and injected text can be persuasive. Revisit with acting agents in Phase 3.
 - **LLM-generated suggestions from scratch.** Rejected as the primary source: harder to explain and evaluate; rules give citations and a "why am I seeing this".
+
+## As built (P2-17, lens suggestions)
+
+Lens suggestions are inserted by the lens host (`suggest.emit`). Each is re-scrubbed, reduced to plain text (markdown images and links become their text, tags are dropped), labelled "from <lens name>", must cite ids the lens received, is stored with `source = 'lens:<id>'`, and expires after 30 days. The cap here is **per lens**: `lenses.suggestions_per_day`, default 5, over a rolling 24 hours. The daily cap across all sources in decision 5 belongs to the suggestion engine (P2-22) and counts these rows with the rest. Deleting a lens suggestion when its citations are forgotten is part of P2-29.

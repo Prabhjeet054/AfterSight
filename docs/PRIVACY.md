@@ -255,17 +255,22 @@ Audio cannot have secrets removed before it is sent: if someone reads out a card
 
 Lenses are small add-ons that do something with your history, such as a daily digest or a list of action items after a meeting. They run in a sealed sandbox inside Aftersight. A lens cannot open files, connect to the network, read your settings or keys, or run programs. It can only ask Aftersight for the things you allowed when you installed it:
 
-- **Read screen text**: text and app context from your screen history, excluding local-only apps and apps you kept out of AI assistants.
+- **Read screen text**: text and app context from your screen history, excluding local-only apps and websites, and apps you kept out of AI assistants (the setting `lenses.respect_mcp_exclusions` can let lenses see those last ones).
 - **Read audio**: meeting transcripts, with speakers shown as "Speaker 1", "Speaker 2" unless it also has **read people**.
 - **Read memory**: projects, repositories, tickets, documents and work episodes (not people).
 - **Read people**: people Aftersight has noticed, and real speaker names.
 - **Storage**: a private, encrypted notebook only that lens can read.
-- **Suggest**: show you a suggestion, labelled with the lens's name, a few per day at most.
+- **Suggest**: show you a suggestion as plain text, labelled with the lens's name, citing what it read, five per day at most unless you change it. Links and images in it do nothing.
+- **Ask the local model**: ask the model on this computer about what the lens may read. Never a cloud model.
 - **Reach a website**: send text to one named website, through the same preview, grant and ledger as cloud providers, and only while Offline mode is off.
 
 The install screen lists each permission with the lens's own explanation. An update that asks for more needs your approval again; until then the old version keeps running. Lenses must be signed by Aftersight or by a publisher you chose to trust. Unsigned lenses are blocked unless you change a setting, and even then can never reach a website, read audio or read people.
 
 **A lens that can read something and reach a website can send what it reads to that website.** Aftersight removes secrets and replaces names again on the way out, and shows you a preview, but a determined lens can disguise data. Only give network access to lenses you trust.
+
+Everything a lens reads is marked as untrusted, and each call returns at most 50 items and a limited amount of text. Each run records only how many times the lens used each permission, never what it asked for.
+
+Forgetting a time range also deletes what lenses stored from that time. A note or suggestion a lens tied to records you forget is deleted with them. A note it did not tie to anything is deleted by any forget that covers the time it was last written.
 
 Removing a lens deletes its notebook and destroys its key, so what it stored can no longer be read.
 

@@ -1,0 +1,20 @@
+package aftersight:lens@0.1.0;
+
+/// Questions to the local model (`llm:local`): the same local
+/// retrieval-augmented engine as Ask, over Ollama on loopback, limited to
+/// what the lens's `read:*` capabilities cover. Never a cloud provider.
+interface llm {
+    use types.{source-ref, error, time-range};
+
+    record answer {
+        /// The model's answer, scrubbed and cut to 16 KB.
+        text: string,
+        /// Records the answer drew on. They count as received.
+        sources: list<source-ref>,
+        /// Always true: the answer is model output over captured text.
+        untrusted: bool,
+    }
+
+    /// At most 2 KB of question. `range` narrows retrieval.
+    ask: func(question: string, range: option<time-range>) -> result<answer, error>;
+}

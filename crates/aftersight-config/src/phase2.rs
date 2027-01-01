@@ -306,6 +306,13 @@ pub struct LensSettings {
     /// On uninstall, keep the suggestions a lens made instead of deleting
     /// them with it.
     pub keep_suggestions_on_uninstall: bool,
+    /// Leave apps excluded from MCP (`mcp.excluded_bundle_ids`) out of what
+    /// lenses can read, as well as the local-only apps and hosts, which are
+    /// always left out. Environment and CLI can only turn it on.
+    pub respect_mcp_exclusions: bool,
+    /// Most suggestions one lens may add in 24 hours.
+    #[cfg_attr(feature = "openapi", schema(minimum = 1, maximum = 50))]
+    pub suggestions_per_day: u32,
 }
 
 impl Default for LensSettings {
@@ -317,6 +324,8 @@ impl Default for LensSettings {
             default_fuel: DEFAULT_LENS_FUEL,
             max_runs_per_hour: 60,
             keep_suggestions_on_uninstall: false,
+            respect_mcp_exclusions: true,
+            suggestions_per_day: 5,
         }
     }
 }

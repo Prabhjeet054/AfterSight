@@ -71,7 +71,8 @@ pub use error::{CryptoError, ReservedClass};
 pub use kcv::{key_check_value, verify_key_check, KeyCheckFailure, KeyCheckValue, KEY_CHECK_LABEL};
 pub use kdf::derive_key;
 pub use lens::{
-    rewrap_lens_key, unwrap_lens_key, wrap_lens_key, WrappedLensKey, WRAPPED_LENS_KEY_LEN,
+    open_lens_value, rewrap_lens_key, seal_lens_value, unwrap_lens_key, wrap_lens_key,
+    WrappedLensKey, LENS_VALUE_MAGIC, LENS_VALUE_OVERHEAD, WRAPPED_LENS_KEY_LEN,
 };
 pub use secret::{DerivedKey, LensKey, MasterKey, SegmentKey};
 pub use store::{begin_rotation, keystore_error, load_master, load_or_create_master, KeyRotation};

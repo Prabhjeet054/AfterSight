@@ -44,6 +44,8 @@ pub const LENS_MEMORY_MB_RANGE: RangeInclusive<u32> = 16..=512;
 pub const LENS_FUEL_RANGE: RangeInclusive<u64> = 1_000_000..=50_000_000_000;
 /// Allowed `lenses.max_runs_per_hour`.
 pub const LENS_RUNS_PER_HOUR_RANGE: RangeInclusive<u32> = 1..=3_600;
+/// Allowed `lenses.suggestions_per_day`.
+pub const LENS_SUGGESTIONS_PER_DAY_RANGE: RangeInclusive<u32> = 1..=50;
 /// Allowed `memory.max_suggestions_per_day`.
 pub const SUGGESTIONS_PER_DAY_RANGE: RangeInclusive<u32> = 1..=50;
 /// Allowed `cloud.monthly_budget_usd`.
@@ -523,6 +525,14 @@ impl Settings {
             "lens runs per hour must be from 1 to 3600",
             self.lenses.max_runs_per_hour,
             LENS_RUNS_PER_HOUR_RANGE,
+        );
+        check_range(
+            violations,
+            "lenses.suggestions_per_day",
+            "AS-CONFIG-076",
+            "suggestions per lens per day must be from 1 to 50",
+            self.lenses.suggestions_per_day,
+            LENS_SUGGESTIONS_PER_DAY_RANGE,
         );
         check_range(
             violations,

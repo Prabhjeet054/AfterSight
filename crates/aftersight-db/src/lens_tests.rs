@@ -32,6 +32,7 @@ fn run(lens_id: i64, outcome: LensRunOutcome) -> LensRunWrite {
         mem_peak: 65_536,
         outcome,
         error_code: (outcome != LensRunOutcome::Ok).then(|| "limit".to_owned()),
+        cap_calls: "{}".to_owned(),
     }
 }
 

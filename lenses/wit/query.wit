@@ -1,15 +1,23 @@
 package aftersight:lens@0.1.0;
 
-/// Read access to what the user captured (`read:screen`, `read:audio`,
-/// `read:memory`). Results are scrubbed, bounded and exclude MCP-excluded and
-/// local-only apps.
+/// Read access to what the user captured, scoped by capability:
+///
+/// - `read:screen`: screen text (`search` hits of kind frame, `get-frame-text`).
+/// - `read:audio`: transcripts and meetings, speakers as "Speaker N".
+/// - `read:memory`: non-person entities and episodes.
+/// - `read:people`: person entities and the names the user gave speakers.
+///
+/// Results are scrubbed DB text and untrusted. They leave out local-only
+/// apps and, by default (`lenses.respect_mcp_exclusions`), MCP-excluded
+/// apps, and entities known only from those. Every call returns at most 50 items and 16 KB of text, and one run
+/// reads at most 1 MB; past that a call gets `rate-limited`.
 interface query {
-    use types.{source-ref, hit, entity, episode, error, time-range};
+    use types.{source-ref, hit, entity, episode, meeting, error, time-range};
 
     record search-filters {
         range: option<time-range>,
         app: option<string>,
-        /// At most 50; 0 means the host default.
+        /// At most 50; 0 means 50.
         limit: u32,
     }
 
@@ -20,18 +28,31 @@ interface query {
         /// "Speaker N" unless `read:people` is granted.
         speaker: string,
         text: string,
+        /// Always true: `text` is what someone said.
+        untrusted: bool,
     }
 
     record entity-filters {
         kind: option<string>,
         name-prefix: option<string>,
-        /// At most 200; 0 means the host default.
+        /// At most 50; 0 means 50.
         limit: u32,
     }
 
+    /// Screen text (`read:screen`) and transcripts (`read:audio`), whichever
+    /// the lens holds. An empty query lists the newest first.
     search: func(query: string, filters: search-filters) -> result<list<hit>, error>;
+    /// One frame's text (`read:screen`), cut to 16 KB. `none` when there is
+    /// no such frame or it is out of scope. The text is untrusted.
     get-frame-text: func(id: s64) -> result<option<string>, error>;
-    get-transcript: func(meeting-id: s64) -> result<list<transcript-segment>, error>;
+    /// A meeting's transcript in time order (`read:audio`), 50 segments at a
+    /// time: pass the last segment id you got as `after` for the next page.
+    get-transcript: func(meeting-id: s64, after: option<s64>) -> result<list<transcript-segment>, error>;
+    /// Meetings that overlap `range`, newest first (`read:audio`).
+    list-meetings: func(range: time-range) -> result<list<meeting>, error>;
+    /// Entities (`read:memory` for non-person kinds, `read:people` for people).
+    /// Asking for a kind the lens may not see is `not-granted`.
     list-entities: func(filters: entity-filters) -> result<list<entity>, error>;
+    /// Episodes that overlap `range`, newest first (`read:memory`).
     list-episodes: func(range: time-range) -> result<list<episode>, error>;
 }

@@ -587,6 +587,26 @@ fn apply_phase2_env_var(
                 }
             }
         }
+        "AFTERSIGHT_LENSES_RESPECT_MCP_EXCLUSIONS" => {
+            if let Some(parsed) = parse_bool(key, value, rejections) {
+                settings.lenses.respect_mcp_exclusions = tighten_on(
+                    settings.lenses.respect_mcp_exclusions,
+                    parsed,
+                    "lenses.respect_mcp_exclusions",
+                    rejections,
+                );
+            }
+        }
+        "AFTERSIGHT_LENSES_SUGGESTIONS_PER_DAY" => {
+            if let Some(parsed) = parse_u32(key, value, rejections) {
+                settings.lenses.suggestions_per_day = lower_only(
+                    settings.lenses.suggestions_per_day,
+                    parsed,
+                    "lenses.suggestions_per_day",
+                    rejections,
+                );
+            }
+        }
         "AFTERSIGHT_LENSES_MAX_RUNS_PER_HOUR" => {
             if let Some(parsed) = parse_u32(key, value, rejections) {
                 settings.lenses.max_runs_per_hour = lower_only(

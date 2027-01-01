@@ -3463,6 +3463,19 @@ export interface components {
              * @default 60
              */
             readonly max_runs_per_hour: number;
+            /**
+             * @description Leave apps excluded from MCP (`mcp.excluded_bundle_ids`) out of what
+             *     lenses can read, as well as the local-only apps and hosts, which are
+             *     always left out. Environment and CLI can only turn it on.
+             * @default true
+             */
+            readonly respect_mcp_exclusions: boolean;
+            /**
+             * Format: int32
+             * @description Most suggestions one lens may add in 24 hours.
+             * @default 5
+             */
+            readonly suggestions_per_day: number;
         };
         /**
          * @description Linux screen capture backend (`docs/adr/0045-linux-capture-wayland-x11.md`).
@@ -5196,7 +5209,9 @@ export interface components {
              *       "default_memory_mb": 64,
              *       "enabled": true,
              *       "keep_suggestions_on_uninstall": false,
-             *       "max_runs_per_hour": 60
+             *       "max_runs_per_hour": 60,
+             *       "respect_mcp_exclusions": true,
+             *       "suggestions_per_day": 5
              *     }
              */
             readonly lenses: components["schemas"]["LensSettings"];

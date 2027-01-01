@@ -3661,6 +3661,19 @@
             "maximum": 3600,
             "minimum": 1,
             "type": "integer"
+          },
+          "respect_mcp_exclusions": {
+            "default": true,
+            "description": "Leave apps excluded from MCP (`mcp.excluded_bundle_ids`) out of what\nlenses can read, as well as the local-only apps and hosts, which are\nalways left out. Environment and CLI can only turn it on.",
+            "type": "boolean"
+          },
+          "suggestions_per_day": {
+            "default": 5,
+            "description": "Most suggestions one lens may add in 24 hours.",
+            "format": "int32",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
           }
         },
         "type": "object"
@@ -7129,7 +7142,9 @@
               "default_memory_mb": 64,
               "enabled": true,
               "keep_suggestions_on_uninstall": false,
-              "max_runs_per_hour": 60
+              "max_runs_per_hour": 60,
+              "respect_mcp_exclusions": true,
+              "suggestions_per_day": 5
             },
             "description": "The lens runtime (Phase 2)."
           },

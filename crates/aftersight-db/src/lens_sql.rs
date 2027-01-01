@@ -17,6 +17,9 @@ pub const LENS_QUARANTINE_AFTER: u32 = 5;
 /// Longest `lens_runs.trigger` or `error_code` stored, in bytes.
 pub const LENS_RUN_LABEL_MAX: usize = 64;
 
+/// Longest `lens_runs.cap_calls` JSON stored, in bytes (the table's CHECK).
+pub const LENS_CAP_CALLS_MAX: usize = 4096;
+
 /// How one run ended (the table's CHECK).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LensRunOutcome {
@@ -75,6 +78,9 @@ pub struct LensRunWrite {
     /// Short machine code (`rate_limited`, `unknown_import`, ...), never text
     /// from the lens.
     pub error_code: Option<String>,
+    /// The run's host calls as counts: a JSON object from call name to
+    /// `{"ok":n,"denied":n,"error":n}` (P2-17). `{}` when it made none.
+    pub cap_calls: String,
 }
 
 /// What recording a run decided.
@@ -95,6 +101,18 @@ pub struct LensRunRow {
     pub id: i64,
     /// The values written.
     pub run: LensRunWrite,
+}
+
+/// A JSON object of call name to `{"ok","denied","error"}` counts. Only
+/// the characters such an object needs are accepted (the column's CHECK
+/// adds `json_valid`), so no lens text can ride along.
+fn cap_calls_ok(json: &str) -> bool {
+    json.len() <= LENS_CAP_CALLS_MAX
+        && json.starts_with('{')
+        && json.ends_with('}')
+        && json
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"{}\":,._-".contains(&b))
 }
 
 fn label_ok(label: &str) -> bool {
@@ -149,15 +167,19 @@ pub(crate) fn record_lens_run(
     conn: &Connection,
     run: &LensRunWrite,
 ) -> Result<LensRunTally, StatementError> {
-    if !label_ok(&run.trigger) || run.error_code.as_deref().is_some_and(|code| !label_ok(code)) {
+    if !label_ok(&run.trigger)
+        || run.error_code.as_deref().is_some_and(|code| !label_ok(code))
+        || !cap_calls_ok(&run.cap_calls)
+    {
         return Err(StatementError::Db(DbError::Constraint));
     }
     let tx = conn.unchecked_transaction().map_err(|err| statement_error(&err))?;
     let run_id: i64 = tx
         .query_row(
             "INSERT INTO lens_runs
-                (lens_id, trigger, started_at, duration_ms, fuel_used, mem_peak, outcome, error_code)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                (lens_id, trigger, started_at, duration_ms, fuel_used, mem_peak, outcome, error_code,
+                 cap_calls)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              RETURNING id",
             params![
                 run.lens_id,
@@ -168,6 +190,7 @@ pub(crate) fn record_lens_run(
                 to_i64(run.mem_peak),
                 run.outcome.as_str(),
                 run.error_code,
+                run.cap_calls,
             ],
             |row| row.get(0),
         )
@@ -228,7 +251,7 @@ pub(crate) fn list_lens_runs(
     let mut stmt = conn
         .prepare(
             "SELECT id, lens_id, trigger, started_at, duration_ms, fuel_used, mem_peak, outcome,
-                    error_code
+                    error_code, cap_calls
                FROM lens_runs WHERE lens_id = ?1 ORDER BY id",
         )
         .map_err(|err| statement_error(&err))?;
@@ -250,6 +273,7 @@ pub(crate) fn list_lens_runs(
                     mem_peak: as_u64(6)?,
                     outcome: outcome_from(&outcome).unwrap_or(LensRunOutcome::Trap),
                     error_code: row.get(8)?,
+                    cap_calls: row.get(9)?,
                 },
             })
         })

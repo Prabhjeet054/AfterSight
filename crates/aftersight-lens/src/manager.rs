@@ -581,13 +581,19 @@ impl LensManager {
             .map_err(|_| PackageError::NotGrantable)?;
         let engine = self.engine.clone();
         let cache = self.cache.clone();
-        let (compiled, _) = tokio::task::spawn_blocking(move || {
-            cache.load_or_compile(&engine, lens, &key, &component.data)
+        let (compiled, key) = tokio::task::spawn_blocking(move || {
+            let compiled = cache.load_or_compile(&engine, lens, &key, &component.data);
+            (compiled, key)
         })
         .await
-        .map_err(|_| PackageError::Component)?
         .map_err(|_| PackageError::Component)?;
-        self.engine
+        let (compiled, _) = compiled.map_err(|_| PackageError::Component)?;
+        let name = serde_json::from_str::<serde_json::Value>(&row.manifest_json)
+            .ok()
+            .and_then(|manifest| manifest.get("name").and_then(|n| n.as_str()).map(str::to_owned))
+            .unwrap_or_else(|| row.package_id.clone());
+        let loaded = self
+            .engine
             .load(
                 lens,
                 &compiled,
@@ -595,7 +601,8 @@ impl LensManager {
                 LensLimits::from_settings(settings),
                 row.state == "quarantined",
             )
-            .map_err(|_| PackageError::Component)
+            .map_err(|_| PackageError::Component)?;
+        Ok(loaded.with_name(&name).with_storage_key(key))
     }
 
     /// The decrypted re-encoded icon of an installed lens, if it has one.

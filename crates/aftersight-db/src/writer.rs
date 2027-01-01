@@ -279,6 +279,25 @@ enum Command {
         run: crate::LensRunWrite,
         reply: Reply<crate::LensRunTally>,
     },
+    LensStoragePut {
+        write: crate::LensStorageWrite,
+        reply: Reply<()>,
+    },
+    LensStorageDelete {
+        lens_id: i64,
+        key: String,
+        reply: Reply<bool>,
+    },
+    LensReceived {
+        lens_id: i64,
+        sources: Vec<(String, i64)>,
+        at: i64,
+        reply: Reply<()>,
+    },
+    LensSuggestion {
+        write: crate::LensSuggestionWrite,
+        reply: Reply<Option<i64>>,
+    },
     LensRegister {
         lens: crate::LensRegistration,
         reply: Reply<i64>,
@@ -1113,6 +1132,42 @@ impl DbWriter {
     ) -> Result<crate::LensRunTally, WriteError> {
         let (reply, rx) = oneshot::channel();
         self.send_wait(Command::LensRunRecord { run, reply }, rx).await
+    }
+
+    /// Writes one sealed lens storage value (P2-17). The host has already
+    /// checked the caps, the quota and that every source was received.
+    pub async fn put_lens_storage(&self, write: crate::LensStorageWrite) -> Result<(), WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::LensStoragePut { write, reply }, rx).await
+    }
+
+    /// Deletes one lens storage key. `Ok(true)` when it existed.
+    pub async fn delete_lens_storage(&self, lens_id: i64, key: String) -> Result<bool, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::LensStorageDelete { lens_id, key, reply }, rx).await
+    }
+
+    /// Adds to a lens's seen-set: `(kind, id)` with kind `F`, `T`, `N` or
+    /// `E` (P2-17). Keeps at most [`crate::LENS_RECEIVED_MAX`] per lens.
+    pub async fn record_lens_received(
+        &self,
+        lens_id: i64,
+        sources: Vec<(String, i64)>,
+        at: i64,
+    ) -> Result<(), WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::LensReceived { lens_id, sources, at, reply }, rx).await
+    }
+
+    /// Adds a lens suggestion unless the lens already added `per_day` in the
+    /// last 24 hours (checked in the same transaction). `Ok(None)` when rate
+    /// limited.
+    pub async fn add_lens_suggestion(
+        &self,
+        write: crate::LensSuggestionWrite,
+    ) -> Result<Option<i64>, WriteError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_wait(Command::LensSuggestion { write, reply }, rx).await
     }
 
     /// Writes an installing lens's row (`disabled`, reason `installing`, no
@@ -2100,6 +2155,28 @@ impl Actor {
             Command::LensRunRecord { run, reply } => {
                 self.run_sql(reply, move |conn| crate::lens_sql::record_lens_run(conn, &run)).await;
             }
+            Command::LensStoragePut { write, reply } => {
+                self.run_sql(reply, move |conn| crate::lens_host_sql::storage_put(conn, &write))
+                    .await;
+            }
+            Command::LensStorageDelete { lens_id, key, reply } => {
+                self.run_sql(reply, move |conn| {
+                    crate::lens_host_sql::storage_delete(conn, lens_id, &key)
+                })
+                .await;
+            }
+            Command::LensReceived { lens_id, sources, at, reply } => {
+                self.run_sql(reply, move |conn| {
+                    crate::lens_host_sql::record_received(conn, lens_id, &sources, at)
+                })
+                .await;
+            }
+            Command::LensSuggestion { write, reply } => {
+                self.run_sql(reply, move |conn| {
+                    crate::lens_host_sql::insert_lens_suggestion(conn, &write)
+                })
+                .await;
+            }
             Command::LensRegister { lens, reply } => {
                 self.run_sql(reply, move |conn| crate::lens_sql::register_lens(conn, &lens)).await;
             }
@@ -2750,6 +2827,10 @@ fn reject(command: Command) {
         Command::GrantRevoke { reply, .. } => fail(reply),
         Command::GrantTake { reply, .. } => fail(reply),
         Command::LensRunRecord { reply, .. } => fail(reply),
+        Command::LensStoragePut { reply, .. } => fail(reply),
+        Command::LensStorageDelete { reply, .. } => fail(reply),
+        Command::LensReceived { reply, .. } => fail(reply),
+        Command::LensSuggestion { reply, .. } => fail(reply),
         Command::LensRegister { reply, .. } => fail(reply),
         Command::LensInstallBegin { reply, .. } => fail(reply),
         Command::LensActivate { reply, .. } => fail(reply),

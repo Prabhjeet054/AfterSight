@@ -8,6 +8,7 @@ world lens {
     import storage;
     import suggest;
     import egress;
+    import llm;
     import log;
     import clock;
 

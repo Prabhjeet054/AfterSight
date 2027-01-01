@@ -116,6 +116,135 @@ impl DbReader {
         self.read(move |conn| map_statement(crate::lens_sql::list_lens_runs(conn, lens_id))).await
     }
 
+    /// A lens's sealed storage value (P2-17).
+    pub async fn lens_storage_get(
+        &self,
+        lens_id: i64,
+        key: String,
+    ) -> Result<Option<Vec<u8>>, DbError> {
+        self.read(move |conn| map_statement(crate::lens_host_sql::storage_get(conn, lens_id, &key)))
+            .await
+    }
+
+    /// Bytes a lens's storage uses: every key plus every sealed value.
+    pub async fn lens_storage_usage(&self, lens_id: i64) -> Result<u64, DbError> {
+        self.read(move |conn| map_statement(crate::lens_host_sql::storage_usage(conn, lens_id)))
+            .await
+    }
+
+    /// Bytes one key and its sealed value use, if the key exists.
+    pub async fn lens_storage_entry_len(
+        &self,
+        lens_id: i64,
+        key: String,
+    ) -> Result<Option<u64>, DbError> {
+        self.read(move |conn| {
+            map_statement(crate::lens_host_sql::storage_entry_len(conn, lens_id, &key))
+        })
+        .await
+    }
+
+    /// Keys starting with `prefix`, sorted, at most `limit`.
+    pub async fn lens_storage_list(
+        &self,
+        lens_id: i64,
+        prefix: String,
+        limit: usize,
+    ) -> Result<Vec<String>, DbError> {
+        self.read(move |conn| {
+            map_statement(crate::lens_host_sql::storage_list(conn, lens_id, &prefix, limit))
+        })
+        .await
+    }
+
+    /// A lens's storage keys, sources and times (never the values).
+    pub async fn lens_storage_meta(
+        &self,
+        lens_id: i64,
+    ) -> Result<Vec<crate::LensStorageMeta>, DbError> {
+        self.read(move |conn| map_statement(crate::lens_host_sql::storage_meta(conn, lens_id)))
+            .await
+    }
+
+    /// The lens was handed this record in an earlier run (`kind` `F`, `T`,
+    /// `N` or `E`).
+    pub async fn lens_was_received(
+        &self,
+        lens_id: i64,
+        kind: &'static str,
+        id: i64,
+    ) -> Result<bool, DbError> {
+        self.read(move |conn| {
+            map_statement(crate::lens_host_sql::was_received(conn, lens_id, kind, id))
+        })
+        .await
+    }
+
+    /// A lens's suggestions, oldest first.
+    pub async fn lens_suggestions(
+        &self,
+        lens_id: i64,
+    ) -> Result<Vec<crate::LensSuggestionRow>, DbError> {
+        self.read(move |conn| map_statement(crate::lens_host_sql::lens_suggestions(conn, lens_id)))
+            .await
+    }
+
+    /// App and URL of each frame in `ids` (at most [`crate::LENS_LOOKUP_MAX`]).
+    pub async fn lens_frame_meta(
+        &self,
+        ids: Vec<i64>,
+    ) -> Result<Vec<crate::LensFrameMeta>, DbError> {
+        self.read(move |conn| map_statement(crate::lens_host_sql::frame_meta(conn, &ids))).await
+    }
+
+    /// One frame's stored (scrubbed) text.
+    pub async fn lens_frame_text(&self, id: i64) -> Result<Option<String>, DbError> {
+        self.read(move |conn| map_statement(crate::lens_host_sql::frame_text(conn, id))).await
+    }
+
+    /// The meeting (and its app) each transcript segment was heard in, and
+    /// whether `exclusions` hide it.
+    pub async fn lens_segment_meetings(
+        &self,
+        ids: Vec<i64>,
+        exclusions: crate::LensExclusions,
+    ) -> Result<Vec<crate::LensSegmentMeeting>, DbError> {
+        self.read(move |conn| {
+            map_statement(crate::lens_host_sql::segment_meetings(conn, &ids, &exclusions))
+        })
+        .await
+    }
+
+    /// Entities in a lens's scope, most recently seen first. Visibility,
+    /// counts and dates come only from mentions outside `exclusions`.
+    pub async fn lens_entities(
+        &self,
+        query: crate::LensEntityQuery,
+        exclusions: crate::LensExclusions,
+    ) -> Result<Vec<crate::LensEntityRow>, DbError> {
+        self.read(move |conn| {
+            map_statement(crate::lens_host_sql::entities(conn, &query, &exclusions))
+        })
+        .await
+    }
+
+    /// Episodes overlapping `[from, to)`, newest first; meeting episodes only
+    /// when `audio`. Episodes of an excluded app, or whose project is known
+    /// only from excluded content, are left out.
+    pub async fn lens_episodes(
+        &self,
+        from: i64,
+        to: i64,
+        audio: bool,
+        exclusions: crate::LensExclusions,
+        limit: u32,
+    ) -> Result<Vec<crate::LensEpisodeRow>, DbError> {
+        self.read(move |conn| {
+            map_statement(crate::lens_host_sql::episodes(conn, from, to, audio, &exclusions, limit))
+        })
+        .await
+    }
+
     /// One installed lens (ADR 0051).
     pub async fn lens(&self, lens_id: i64) -> Result<Option<crate::LensRow>, DbError> {
         self.read(move |conn| map_statement(crate::lens_sql::get_lens(conn, lens_id))).await

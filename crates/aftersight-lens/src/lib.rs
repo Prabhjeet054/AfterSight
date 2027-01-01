@@ -18,6 +18,17 @@
 //!   governor permit (`WorkClass::Lens`) on the lens pool, a fresh `Store`
 //!   per run with a `ResourceLimiter`, and a `lens_runs` row per run; five
 //!   consecutive failures quarantine the lens.
+//! - The host functions (`host.rs`): every gated call checks the grants
+//!   first, answers `not-granted` rather than trapping, and is counted in
+//!   `lens_runs.cap_calls` (counts only). Returned records are marked
+//!   untrusted and bounded (50 items, 16 KiB per call, 1 MiB per run).
+//!   Storage values are sealed with the lens key. Storage sources and
+//!   suggestion citations must be ids the lens received (the seen-set).
+//! - [`DbLensServices`]: the data side over the capture database, scoped by
+//!   [`LensScope`] (local-only and MCP-excluded content, audio on or off,
+//!   speaker names only with `read:people`). Egress goes through the outbound
+//!   pipeline and the broker as `Purpose::Lens`. `llm:local` goes through
+//!   [`LocalLlm`], never a cloud provider. See ADR 0050 "As built (P2-17)".
 //!
 //! # Invariants
 //!
@@ -49,6 +60,7 @@
 mod bindings;
 mod cache;
 mod capability;
+mod data;
 mod engine;
 mod error;
 mod host;
@@ -59,14 +71,18 @@ mod runtime;
 mod services;
 
 #[cfg(test)]
+mod host_api_tests;
+#[cfg(test)]
 mod package_tests;
 #[cfg(test)]
 mod tests;
 
 pub use cache::{wasm_sha256, CacheOutcome, ComponentCache};
 pub use capability::{Capability, CapabilityError, GrantedCaps};
+pub use data::{DbLensServices, LensScope, LlmScope, LocalLlm};
 pub use engine::{LensEngine, ALLOWED_IMPORTS, MAX_COMPONENT_BYTES, WASMTIME_VERSION};
 pub use error::LensError;
+pub use host::{CallCount, CallTally};
 pub use limits::*;
 pub use manager::{
     ConsentItem, LensManager, LensPlan, ManagerConfig, PlanKind, RevocationCheck, FIRST_PARTY_NAME,
@@ -79,17 +95,21 @@ pub use runtime::{
     trigger_label, DbRunRecorder, LensRuntime, LoadedLens, RunRecorder, RunReport,
     DEFAULT_PERMIT_WAIT,
 };
-pub use services::{EgressCall, LensServices, NoServices};
+pub use services::{
+    source_code, sources_json, EgressCall, EgressReply, LensCtx, LensServices, LocalAnswer,
+    NoServices, PreparedSuggestion,
+};
 
 /// The WIT types, as Rust (`aftersight:lens@0.1.0`).
 pub mod wit {
     pub use crate::bindings::aftersight::lens::egress::{Header, Method, Response};
+    pub use crate::bindings::aftersight::lens::llm::Answer;
     pub use crate::bindings::aftersight::lens::log::Level;
     pub use crate::bindings::aftersight::lens::query::{
         EntityFilters, SearchFilters, TranscriptSegment,
     };
     pub use crate::bindings::aftersight::lens::types::{
-        Entity, Episode, Error, Hit, LensEvent, ManualInvocation, Schedule, SourceRef,
+        Entity, Episode, Error, Hit, LensEvent, ManualInvocation, Meeting, Schedule, SourceRef,
         SuggestionDraft, TimeRange,
     };
 }

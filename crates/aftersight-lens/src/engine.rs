@@ -31,19 +31,21 @@ pub const WASMTIME_VERSION: &str = "52.0.1";
 /// The only import names a lens may have: the lens interfaces at exactly
 /// `0.1.0`, and `wasi:random/random` at any `0.2.x` (wasmtime matches those
 /// to the host's `0.2.6`).
-pub const ALLOWED_IMPORTS: [&str; 8] = [
+pub const ALLOWED_IMPORTS: [&str; 9] = [
     "aftersight:lens/types@0.1.0",
     "aftersight:lens/query@0.1.0",
     "aftersight:lens/storage@0.1.0",
     "aftersight:lens/suggest@0.1.0",
     "aftersight:lens/egress@0.1.0",
+    "aftersight:lens/llm@0.1.0",
     "aftersight:lens/log@0.1.0",
     "aftersight:lens/clock@0.1.0",
     "wasi:random/random@0.2",
 ];
 
 fn import_allowed(name: &str) -> bool {
-    ALLOWED_IMPORTS[..7].contains(&name)
+    // Every entry but the last (the wasi:random prefix) is an exact name.
+    ALLOWED_IMPORTS[..ALLOWED_IMPORTS.len() - 1].contains(&name)
         || name.strip_prefix("wasi:random/random@0.2.").is_some_and(|patch| {
             !patch.is_empty() && patch.len() <= 4 && patch.bytes().all(|b| b.is_ascii_digit())
         })

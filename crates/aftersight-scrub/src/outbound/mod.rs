@@ -187,6 +187,17 @@ pub enum ContextSource {
         /// It quoted or cited a transcript.
         audio_derived: bool,
     },
+    /// Text a lens wrote from what the host handed it: the body of its
+    /// egress request (P2-17). `data_classes` is what the lens was able to
+    /// read (screen, transcripts, entity names); only those bits are kept.
+    LensText {
+        /// `lenses.id`.
+        lens_id: i64,
+        /// The lens's text.
+        text: String,
+        /// Data-class bits of what the lens received.
+        data_classes: u32,
+    },
     /// An image. Always refused.
     Image {
         /// Encoded bytes.
@@ -211,6 +222,7 @@ impl fmt::Debug for ContextSource {
             Self::Transcript { text, .. } => ("transcript", text.len()),
             Self::Entity { name, .. } => ("entity", name.len()),
             Self::ChatTurn { text, .. } => ("chat_turn", text.len()),
+            Self::LensText { text, .. } => ("lens_text", text.len()),
             Self::Image { bytes } => ("image", bytes.len()),
             Self::Binary { bytes } => ("binary", bytes.len()),
             Self::Vector { values } => ("vector", values.len()),
@@ -232,10 +244,13 @@ pub enum ItemKind {
     UserTurn,
     /// An earlier model turn.
     AssistantTurn,
+    /// Text a lens wrote (its egress request body).
+    Lens,
 }
 
 impl ItemKind {
-    /// Lowercase label: `screen`, `transcript`, `entity`, `user`, `assistant`.
+    /// Lowercase label: `screen`, `transcript`, `entity`, `user`, `assistant`,
+    /// `lens`.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -244,6 +259,7 @@ impl ItemKind {
             Self::Entity => "entity",
             Self::UserTurn => "user",
             Self::AssistantTurn => "assistant",
+            Self::Lens => "lens",
         }
     }
 }
@@ -553,6 +569,15 @@ impl OutboundPayloadBuilder {
                 };
                 let audio = if audio_derived { class::AUDIO_TRANSCRIPT } else { 0 };
                 (kind, turn_id, class::CHAT_HISTORY | audio, audio_derived, text)
+            }
+            ContextSource::LensText { lens_id, text, data_classes } => {
+                let classes = data_classes
+                    & (class::SCREEN_TEXT | class::AUDIO_TRANSCRIPT | class::ENTITY_NAMES);
+                let audio = classes & class::AUDIO_TRANSCRIPT != 0;
+                if audio && !self.policy.audio_allowed() {
+                    return Err(OutboundError::AudioNotAllowed);
+                }
+                (ItemKind::Lens, lens_id, classes, audio, text)
             }
         };
         check_text(&text)?;

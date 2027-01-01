@@ -83,6 +83,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "0015_lens_packages",
         sql: include_str!("../migrations/0015_lens_packages.sql"),
     },
+    Migration {
+        version: 16,
+        name: "0016_lens_host_api",
+        sql: include_str!("../migrations/0016_lens_host_api.sql"),
+    },
 ];
 
 const MIGRATIONS_TABLE: &str = "

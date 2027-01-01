@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use aftersight_core::Clock;
 use bytes::Bytes;
@@ -793,6 +793,23 @@ impl EgressBroker {
     /// [`EgressError::Budget`], [`EgressError::Preview`] (cancelled or
     /// expired), or anything [`Self::request`] returns.
     pub async fn send_payload(&self, request: CloudRequest) -> Result<Response, EgressError> {
+        self.send_payload_within(request, PREVIEW_TTL).await
+    }
+
+    /// [`Self::send_payload`] with a shorter preview wait: the preview is
+    /// cancelled (and the refusal ledgered) after `preview_wait`, at most
+    /// [`PREVIEW_TTL`]. A lens request uses its run's remaining wall time, so
+    /// the user can never approve a request whose lens has stopped waiting.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::send_payload`].
+    pub async fn send_payload_within(
+        &self,
+        request: CloudRequest,
+        preview_wait: Duration,
+    ) -> Result<Response, EgressError> {
+        let preview_wait = preview_wait.min(PREVIEW_TTL);
         let CloudRequest {
             purpose,
             description,
@@ -836,9 +853,9 @@ impl EgressBroker {
             expires_at_ms: self
                 .clock
                 .now_ms()
-                .saturating_add(i64::try_from(PREVIEW_TTL.as_millis()).unwrap_or(i64::MAX)),
+                .saturating_add(i64::try_from(preview_wait.as_millis()).unwrap_or(i64::MAX)),
         };
-        match self.previews.ask(meta, payload.clone(), PREVIEW_TTL).await {
+        match self.previews.ask(meta, payload.clone(), preview_wait).await {
             Ok(Decision::Approve(approved)) => {
                 let body = OutboundBody::from_payload(&approved);
                 let approval = ApprovalToken::preview(&body, est_cost_micro_usd);

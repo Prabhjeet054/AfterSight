@@ -56,6 +56,7 @@ mod guard;
 mod hybrid;
 mod hybrid_sql;
 mod index_sql;
+mod lens_host_sql;
 mod lens_sql;
 mod lifecycle;
 mod media;
@@ -102,11 +103,18 @@ pub use index_sql::{
     PendingChunk, TranscribeBacklog, TranscriptForIndex, VectorHit, VectorWriteOutcome,
     DEFAULT_VECTOR_CAP, MAX_CHUNK_MEMBERS, MAX_CHUNK_TEXT, MAX_VECTORS_PER_WRITE, VECTOR_DIM,
 };
+pub use lens_host_sql::{
+    LensEntityQuery, LensEntityRow, LensEpisodeRow, LensExclusions, LensFrameMeta,
+    LensSegmentMeeting, LensStorageMeta, LensStorageWrite, LensSuggestionRow, LensSuggestionWrite,
+    LensSweep, LENS_LOOKUP_MAX, LENS_RECEIVED_MAX, LENS_STORAGE_BLOB_MAX, LENS_STORAGE_KEY_MAX,
+    LENS_SUGGESTION_TEXT_MAX,
+};
 pub use lens_sql::{
     LensActivation, LensInstallWrite, LensRegistration, LensRow, LensRunOutcome, LensRunRow,
     LensRunTally, LensRunWrite, LensStateWrite, LensUninstallTally, LensUpdateWrite,
     PublisherRemoval, RevocationOutcome, RevocationWrite, TrustedPublisherRow,
-    TrustedPublisherWrite, LENS_QUARANTINE_AFTER, LENS_RUN_LABEL_MAX, PUBLISHER_NAME_MAX,
+    TrustedPublisherWrite, LENS_CAP_CALLS_MAX, LENS_QUARANTINE_AFTER, LENS_RUN_LABEL_MAX,
+    PUBLISHER_NAME_MAX,
 };
 pub use lifecycle::SEGMENT_MS;
 pub use media::{sweep_orphan_files, DirectoryMediaCleanup, MediaCleanup, NopMediaCleanup};
@@ -147,6 +155,8 @@ mod egress_tests;
 mod hybrid_tests;
 #[cfg(test)]
 mod index_tests;
+#[cfg(test)]
+mod lens_host_tests;
 #[cfg(test)]
 mod lens_tests;
 #[cfg(test)]
